@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -117,10 +118,60 @@ type AcceptOptions struct {
 	// MaxAcceptance ahead, and refused on a periodic rule, whose acceptance
 	// ends with the period.
 	ExpiresAt *time.Time
-	// UpTo accepts the gap up to the amount accepted: a later failure with
-	// the same sign and an amount no larger in absolute value stays
+	// UpTo accepts the gap up to a ceiling: a later failure on the same side
+	// whose amount is no larger in absolute value than the ceiling stays
+	// accepted. Without Limit or MarginBps the ceiling is the amount
 	// accepted. By default the acceptance holds for that exact amount only.
 	UpTo bool
+	// Limit sets the ceiling explicitly, as a signed integer in minor units
+	// of the gap's asset, on the side of the gap and not below it. It implies
+	// UpTo.
+	Limit string
+	// MarginBps sets the ceiling as the amount accepted plus a margin, in
+	// basis points (1,000 = 10 %), at most MaxMarginBps. It implies UpTo.
+	MarginBps int64
+}
+
+// MaxMarginBps bounds the margin of an acceptance: 100 %.
+const MaxMarginBps = 10_000
+
+// ceiling returns the ceiling of an up-to acceptance of the amount
+// accepted, from Limit or MarginBps, as a signed integer string. It returns
+// "" when the ceiling is the amount accepted itself. A margin is rounded
+// towards the amount accepted, so the ceiling never exceeds what was asked.
+func (o AcceptOptions) ceiling(accepted string) (string, error) {
+	if o.Limit == "" && o.MarginBps == 0 {
+		return "", nil
+	}
+	if o.Limit != "" && o.MarginBps != 0 {
+		return "", fmt.Errorf("%w: give a limit or a margin, not both", controlstate.ErrInvalid)
+	}
+	acc, ok := new(big.Int).SetString(accepted, 10)
+	if !ok || acc.Sign() == 0 {
+		return "", fmt.Errorf("%w: the alert has no amount to accept up to", controlstate.ErrInvalid)
+	}
+	if o.MarginBps != 0 {
+		if o.MarginBps < 0 || o.MarginBps > MaxMarginBps {
+			return "", fmt.Errorf("%w: the margin must be between 1 and %d basis points", controlstate.ErrInvalid, MaxMarginBps)
+		}
+		abs := new(big.Int).Abs(acc)
+		abs.Mul(abs, big.NewInt(MaxMarginBps+o.MarginBps))
+		abs.Quo(abs, big.NewInt(MaxMarginBps)) // truncates towards the amount accepted
+		if acc.Sign() < 0 {
+			abs.Neg(abs)
+		}
+		return abs.String(), nil
+	}
+	lim, ok := new(big.Int).SetString(o.Limit, 10)
+	switch {
+	case !ok:
+		return "", fmt.Errorf("%w: limit %q is not an integer in minor units", controlstate.ErrInvalid, o.Limit)
+	case lim.Sign() != acc.Sign():
+		return "", fmt.Errorf("%w: limit %s is not on the side of the gap %s", controlstate.ErrInvalid, lim, acc)
+	case lim.CmpAbs(acc) < 0:
+		return "", fmt.Errorf("%w: limit %s is below the gap %s, the next run would reopen the alert", controlstate.ErrInvalid, lim, acc)
+	}
+	return lim.String(), nil
 }
 
 // Accept modes, as the field acceptMode records them.
@@ -157,12 +208,24 @@ func Accept(ctx context.Context, cs controlstate.ControlState, a Action, opts Ac
 		if last := e.Live[LiveLastAmount]; last != "" {
 			f[FieldAcceptedAmount] = last
 		}
+		limit, err := opts.ceiling(f[FieldAcceptedAmount])
+		if err != nil {
+			return nil, err
+		}
 		if expiresAt != nil {
 			f[FieldExpiresAt] = expiresAt.UTC().Format(time.RFC3339Nano)
 		}
 		f[FieldAcceptMode] = AcceptExact
-		if opts.UpTo {
+		if opts.UpTo || limit != "" {
 			f[FieldAcceptMode] = AcceptUpTo
+		}
+		if limit != "" {
+			// The request and the ceiling it gives are both kept: an auditor
+			// reads the limit without redoing the arithmetic.
+			f[FieldAcceptLimit] = limit
+		}
+		if opts.MarginBps != 0 {
+			f[FieldAcceptMarginBps] = fmt.Sprint(opts.MarginBps)
 		}
 		return map[string]int64{unit: -1, AssetAccepted: 1}, nil
 	})

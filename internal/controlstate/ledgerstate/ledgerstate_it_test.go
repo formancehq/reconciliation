@@ -365,8 +365,9 @@ func TestIntegration_ReconCheckedResolveAndExpiry(t *testing.T) {
 	assert.Equal(t, alertlife.ResolutionManual, load("a").Fields[alertlife.FieldResolution])
 
 	exp := clock.Add(10 * time.Minute)
-	_, err = alertlife.Accept(ctx, store, act("b"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &exp, UpTo: true})
+	_, err = alertlife.Accept(ctx, store, act("b"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &exp, Limit: "-5"})
 	require.NoError(t, err)
+	assert.Equal(t, "-5", load("b").Fields[alertlife.FieldAcceptLimit], "the ceiling is stored on the alert")
 	n, err := alertlife.ExpireAcceptances(ctx, store, rid, clock.Add(time.Hour), 3)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)

@@ -562,3 +562,71 @@ func TestExpireAcceptances(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, n, "a second sweep finds nothing")
 }
+
+// An up-to acceptance can carry its own ceiling: an explicit limit or a
+// margin on the amount accepted. Both become one integer at acceptance time.
+func TestAcceptCeiling(t *testing.T) {
+	accept := func(t *testing.T, f *fixture, opts alertlife.AcceptOptions) error {
+		t.Helper()
+		exp := f.clock.Add(24 * time.Hour)
+		opts.Continuous, opts.ExpiresAt = true, &exp
+		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), opts)
+		return err
+	}
+	for _, tc := range []struct {
+		name    string
+		gap     string
+		opts    alertlife.AcceptOptions
+		ceiling string
+		next    string
+		kept    bool
+	}{
+		{"limit: a larger gap within it stays accepted", "-50", alertlife.AcceptOptions{Limit: "-100"}, "-100", "-80", true},
+		{"limit: beyond it reopens", "-50", alertlife.AcceptOptions{Limit: "-100"}, "-100", "-120", false},
+		{"limit: the other side reopens", "-50", alertlife.AcceptOptions{Limit: "-100"}, "-100", "10", false},
+		{"margin: 10 % on -50 gives -55", "-50", alertlife.AcceptOptions{MarginBps: 1000}, "-55", "-55", true},
+		{"margin: beyond it reopens", "-50", alertlife.AcceptOptions{MarginBps: 1000}, "-55", "-56", false},
+		{"margin: rounded towards the gap", "-5005", alertlife.AcceptOptions{MarginBps: 1000}, "-5505", "-5506", false},
+		{"margin on a positive gap", "200", alertlife.AcceptOptions{MarginBps: 2500}, "250", "250", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.eval(fail("a", tc.gap))
+			require.NoError(t, accept(t, f, tc.opts))
+			a := f.alert("a")
+			assert.Equal(t, alertlife.AcceptUpTo, a.Fields[alertlife.FieldAcceptMode], "a limit or a margin implies up to")
+			assert.Equal(t, tc.ceiling, a.Fields[alertlife.FieldAcceptLimit])
+			sum := f.eval(fail("a", tc.next))
+			if tc.kept {
+				assert.Equal(t, 1, sum.Kept)
+			} else {
+				assert.Equal(t, 1, sum.Reopened)
+			}
+		})
+	}
+	t.Run("the margin is kept beside the ceiling", func(t *testing.T) {
+		f := newFixture(t)
+		f.eval(fail("a", "-50"))
+		require.NoError(t, accept(t, f, alertlife.AcceptOptions{MarginBps: 1000}))
+		assert.Equal(t, "1000", f.alert("a").Fields[alertlife.FieldAcceptMarginBps])
+	})
+	for name, tc := range map[string]struct {
+		gap  string
+		opts alertlife.AcceptOptions
+	}{
+		"limit and margin":        {"-50", alertlife.AcceptOptions{Limit: "-100", MarginBps: 1000}},
+		"limit on the other side": {"-50", alertlife.AcceptOptions{Limit: "100"}},
+		"limit below the gap":     {"-50", alertlife.AcceptOptions{Limit: "-40"}},
+		"limit not an integer":    {"-50", alertlife.AcceptOptions{Limit: "-100.5"}},
+		"margin above 100 %":      {"-50", alertlife.AcceptOptions{MarginBps: 10_001}},
+		"negative margin":         {"-50", alertlife.AcceptOptions{MarginBps: -10}},
+		"no amount to accept":     {"", alertlife.AcceptOptions{MarginBps: 1000}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.eval(fail("a", tc.gap))
+			require.ErrorIs(t, accept(t, f, tc.opts), controlstate.ErrInvalid)
+			assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus], "nothing written")
+		})
+	}
+}

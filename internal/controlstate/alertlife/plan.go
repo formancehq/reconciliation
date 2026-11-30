@@ -78,8 +78,12 @@ const (
 	FieldAcceptedAmount = "acceptedAmount"
 	FieldExpiresAt      = "expiresAt"
 	FieldAcceptMode     = "acceptMode"
-	LiveLastSeenAt      = "lastSeenAt"
-	LiveLastAmount      = "lastAmount"
+	// FieldAcceptLimit is the ceiling of an up_to acceptance given as a
+	// limit or a margin; without it the ceiling is the amount accepted.
+	FieldAcceptLimit     = "acceptLimit"
+	FieldAcceptMarginBps = "acceptMarginBps"
+	LiveLastSeenAt       = "lastSeenAt"
+	LiveLastAmount       = "lastAmount"
 )
 
 // Resolutions and reopen reasons the planner writes.
@@ -407,8 +411,14 @@ func (p *planner) acceptanceEnds(e controlstate.Entry, o Outcome) string {
 		return ReasonAmountChanged
 	case !ok1, accepted.Cmp(now) == 0:
 		return ""
-	case e.Fields[FieldAcceptMode] == AcceptUpTo && accepted.Sign() == now.Sign() && now.CmpAbs(accepted) <= 0:
-		return "" // a smaller gap, on the same side, stays within what was accepted
+	case e.Fields[FieldAcceptMode] == AcceptUpTo:
+		ceiling := accepted
+		if lim, ok := new(big.Int).SetString(e.Fields[FieldAcceptLimit], 10); ok {
+			ceiling = lim
+		}
+		if ceiling.Sign() == now.Sign() && now.CmpAbs(ceiling) <= 0 {
+			return "" // on the same side, within the ceiling
+		}
 	}
 	return ReasonAmountChanged
 }
