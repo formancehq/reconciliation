@@ -11,6 +11,7 @@ This spike implements the control ledger layout of RFC 0022 (`9959818`) behind t
 | `internal/controlstate/controlstatetest` | Adds two contract tests: `StatusMoveGuardsTheStatus` and `BumpKeepsTheVersion`. |
 | `internal/controlstate/ledgerstate` | The new adapter: one account per entity, `[V 1]` under the reference `<entity>:v<n+1>`, status assets, a gauge per rule, indexed transaction metadata, and `Load` in one `ListAccounts`. `layout.go` holds the generic layout for the contract suite and the reconciliation chart (`Recon`, STRICT). |
 | `internal/controlstate/rulelife` | Rule creation, turning a rule on and off, deletion, and the sweep that resolves a deleted rule's alerts. See [Deleting a rule](#deleting-a-rule) and [Turning a rule off](#turning-a-rule-off). |
+| `internal/controlstate/alertlife` | The evaluation planner and the alert actions (acknowledge, resolve, accept). See [The alert lifecycle](#the-alert-lifecycle). |
 | `internal/controlstate/tokenstate` | The prototype adapter (one account per version), kept for comparison. |
 
 How the new adapter maps the port:
@@ -31,6 +32,7 @@ Fact checked against this Ledger: an index needs its field declared in the metad
 
 - `TestIntegration_RejectedBatchFreesItsReferences`: a batch the ledger rejects takes none of its transaction references. The batch writes a new rule A, then a stale write on rule B, in that order. B's reference conflict rejects the batch, and A's reference `rule:{a}:v1` stays free: no transaction holds it, and the same write re-planned under a new idempotency key commits at version 1. Replaying the rejected idempotency key returns the first outcome, the same conflict. So re-planning after a conflict never needs a new reference, only a new idempotency key.
 
+- `TestIntegration_ReconAlertLifecycle`: the planner and the alert actions on the reconciliation chart in STRICT mode. An alert opens, takes an occurrence, is acknowledged and accepted, absorbs a failure with the same amount, reopens on a new amount and is resolved by a pass. A read failure opens `evaluation.failed`, and the next run resolves it. At the end the rule's gauge counts no open, acknowledged or accepted alert.
 - `TestIntegration_ReconRuleDeletion`: a rule with an open alert is deleted on the reconciliation chart in STRICT mode. The rule leaves the active list, the alert is resolved, the gauge counts no open alert, and the rule account stays, marked `deleted`.
 
 Run them with `RECON_LEDGER_ADDR=<ledger> go test -tags it -run 'TestIntegration_' ./internal/controlstate/ledgerstate/`.
@@ -122,6 +124,39 @@ Now `rulelife.SetEnabled` is a rule change like the others:
 - **Lists.** A rule that is off stays in the default list (`state=active`), where the console shows it as Off. The scheduler lists `enabled=true` only. `state=active` with `enabled=false` lists the rules that are off.
 
 Contract scenarios: `DisabledRuleLeavesTheSchedulerList`, `DisableStopsAScheduledTickInFlight` (the rule is turned off while the tick reads its sources: one read, no capture, `RuleDisabled`), and `SetEnabledRequiresTheVersionRead`, on `memstate` and on Ledger `main`.
+
+## The alert lifecycle
+
+Package `internal/controlstate/alertlife` holds the evaluation planner and the actions people take on alerts. Nothing uses it in the service yet: the service still runs on the prototype store.
+
+**The planner.** `Plan` is a pure function. It takes the state loaded before the sources were read (the sequence, the period's alerts, the two meta-alerts) and what the evaluation found, and returns one unit of work: the capture, which claims the next version of the sequence, and every alert transition. `Evaluate` (on demand) and `TickPlan` (for `tick.Commit`) load, read the sources, plan and commit. A conflict means the rule, its sequence or an alert moved: they load and read again.
+
+| Result \ alert | None | Open or acknowledged | Resolved | Accepted |
+|---|---|---|---|---|
+| Fail | Open (`OPEN +1`, `OCC +1`) | Occurrence: a bump (`OCC +1`, `lastSeenAt`, `lastAmount`), the version stays | Reopen, `failed_again` | Occurrence while the amount is the one accepted and `expiresAt` is ahead; otherwise reopen, `amount_changed` or `acceptance_expired` |
+| Pass | Nothing | Auto-resolve, the unit goes back | Nothing | Resolve |
+
+- An open, acknowledged or accepted alert of the evaluated period that the evaluation no longer reports counts as a pass. Alerts of other periods never move.
+- A read or evaluation failure moves no data alert. The capture records the error, and the meta-alert `evaluation.failed` opens or takes an occurrence. The next successful run resolves it.
+- A plan with more alert transitions than `MaxTransitions` (200 by default) moves no data alert and opens `alert.cap`, with the planned count. A later run that fits resolves it.
+- Every transition except an occurrence expects the alert's version and moves its status unit, and records an `activity` with an event ID (UUIDv7) for the publisher.
+- The idempotency key is derived from the rule, the period and every version the plan expects, so a re-plan after a conflict never reuses a rejected key.
+
+**The actions.** `Ack`, `Resolve` and `Accept` take the alert version read (`If-Match`; an occurrence does not change it). Each checks and writes in one commit, which the prototype API does not. A status that forbids the action returns `ErrInvalidTransition`, which the API answers with `409`.
+
+- **Resolve** needs a note. On a continuous rule the service evaluates right after; a failure that is still there reopens the alert through the planner.
+- **Accept** needs a note and records the latest amount as the amount accepted. A continuous rule needs `expiresAt`, at most 90 days ahead. A periodic rule refuses it: its acceptance ends with the period, because the next period has alerts of its own.
+
+**This fixes the third race of the 2026-10-07 review**: an accepted alert no longer reopens on the next failing run that reports the same amount.
+
+**Known limits**
+
+- An occurrence is a bump with no precondition, as RFC 0022 wants, so an acknowledgement written meanwhile lands. The other side: if a person resolves the alert while an evaluation that still fails is in flight, the bump lands on the resolved alert and the reopen waits for the next run. A guard on the alert would close this, at one more transaction per failing fingerprint.
+- Occurrences carry no event ID. RFC 0022 keeps `UPDATED_ALERT`; the publisher would derive it from the capture.
+- The `transactionRefs` check of a resolution needs ledger reads, so it stays in the service.
+- The closing evaluation of a period and snooze are not in the planner yet.
+
+Tests: 21 cases in `alertlife` on memory, 94 % coverage, including two races (an acknowledgement during an evaluation keeps both; an acceptance during a passing evaluation makes it re-read and resolve the accepted alert), and the STRICT integration test above on Ledger `main`.
 
 ## API and UI
 

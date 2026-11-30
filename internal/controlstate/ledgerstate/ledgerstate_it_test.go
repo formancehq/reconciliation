@@ -4,10 +4,13 @@ package ledgerstate_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/controlstatetest"
 	"github.com/formancehq/reconciliation/internal/controlstate/ledgerstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
@@ -253,4 +256,76 @@ func TestIntegration_ReconRuleDeletion(t *testing.T) {
 	rule, err := client.GetAccount(ctx, name, "rule:"+rid)
 	require.NoError(t, err)
 	assert.Equal(t, "deleted", commonpb.MetadataToMap(rule.GetMetadata())["state"], "the rule account stays, marked deleted")
+}
+
+// TestIntegration_ReconAlertLifecycle runs the planner and the alert actions
+// on the reconciliation chart in STRICT mode: open, occurrence, acknowledge,
+// accept, an occurrence the acceptance absorbs, a new amount that reopens it,
+// a pass that resolves it, and a read failure that opens evaluation.failed.
+// The rule's gauge counts nothing open at the end.
+func TestIntegration_ReconAlertLifecycle(t *testing.T) {
+	store, client, name := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
+	ctx := t.Context()
+	rid := uuid.NewString()
+	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString())
+	require.NoError(t, err)
+	clock := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	evaluate := func(outcomes []alertlife.Outcome, evalErr error) alertlife.Summary {
+		t.Helper()
+		clock = clock.Add(5 * time.Minute)
+		sum, err := alertlife.Evaluate(ctx, store, alertlife.Run{RuleID: rid, Period: "2026-11", At: clock, Trigger: "manual"},
+			func(context.Context) ([]alertlife.Outcome, error) { return outcomes, evalErr }, 3)
+		require.NoError(t, err)
+		return sum
+	}
+	key := alertlife.AlertKey(rid, "2026-11", "usd")
+	alert := func() controlstate.Entry {
+		t.Helper()
+		snap, err := store.Load(ctx, key)
+		require.NoError(t, err)
+		return snap.Get(key)
+	}
+	action := func() alertlife.Action {
+		clock = clock.Add(time.Minute)
+		return alertlife.Action{Key: key, Actor: "ops@acme", Note: "checked", At: clock}
+	}
+	usd := func(amount string) []alertlife.Outcome {
+		return []alertlife.Outcome{{Fingerprint: "usd", Amount: amount}}
+	}
+
+	assert.Equal(t, 1, evaluate(usd("-50"), nil).Opened)
+	assert.Equal(t, 1, evaluate(usd("-50"), nil).Occurred)
+	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 2}, alert().Balances)
+	assert.Equal(t, controlstate.Version(1), alert().Version)
+
+	_, err = alertlife.Ack(ctx, store, action())
+	require.NoError(t, err)
+	exp := clock.Add(24 * time.Hour)
+	_, err = alertlife.Accept(ctx, store, action(), true, &exp)
+	require.NoError(t, err)
+	assert.Equal(t, 1, evaluate(usd("-50"), nil).Kept, "the acceptance absorbs the same amount")
+	assert.Equal(t, 1, evaluate(usd("-90"), nil).Reopened, "a new amount reopens")
+	assert.Equal(t, alertlife.ReasonAmountChanged, alert().Fields[alertlife.FieldReopenReason])
+	assert.Equal(t, 1, evaluate([]alertlife.Outcome{{Fingerprint: "usd", Passed: true}}, nil).Resolved)
+
+	assert.Equal(t, "error", evaluate(nil, errors.New("ledger unavailable")).Verdict)
+	open, err := store.List(ctx, ledgerstate.KindAlert, map[string]string{"rule": rid, "status": "open"})
+	require.NoError(t, err)
+	require.Len(t, open, 1)
+	assert.Equal(t, alertlife.MetaEvaluationFailed, open[0].Fields[alertlife.FieldFingerprint])
+	evaluate(nil, nil)
+
+	acct, err := client.GetAccount(ctx, name, "pool:rule:"+rid)
+	require.NoError(t, err)
+	for _, v := range acct.GetVolumes() {
+		switch v.GetAsset() {
+		case "OPEN", "ACK", "ACCEPTED":
+			b, err := v.GetVolumes().GetBalance().ToBigInt()
+			require.NoError(t, err)
+			assert.Zero(t, b.Sign(), "the gauge counts no %s alert at the end", v.GetAsset())
+		}
+	}
+	a := alert()
+	assert.Equal(t, alertlife.StatusResolved, a.Fields[alertlife.FieldStatus])
+	assert.Equal(t, int64(4), a.Balances["OCC"], "occurrences: two runs, one kept, one reopen")
 }
