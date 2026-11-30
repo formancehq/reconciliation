@@ -301,7 +301,7 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 	_, err = alertlife.Ack(ctx, store, action())
 	require.NoError(t, err)
 	exp := clock.Add(24 * time.Hour)
-	_, err = alertlife.Accept(ctx, store, action(), true, &exp)
+	_, err = alertlife.Accept(ctx, store, action(), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &exp})
 	require.NoError(t, err)
 	assert.Equal(t, 1, evaluate(usd("-50"), nil).Kept, "the acceptance absorbs the same amount")
 	assert.Equal(t, 1, evaluate(usd("-90"), nil).Reopened, "a new amount reopens")
@@ -328,4 +328,49 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 	a := alert()
 	assert.Equal(t, alertlife.StatusResolved, a.Fields[alertlife.FieldStatus])
 	assert.Equal(t, int64(4), a.Balances["OCC"], "occurrences: two runs, one kept, one reopen")
+}
+
+// TestIntegration_ReconCheckedResolveAndExpiry checks, on the STRICT chart,
+// that a checked resolution is refused while the gap is there and lands with
+// its capture once it is gone, and that the expiry sweep reopens an
+// acceptance past its expiresAt through a status-filtered list.
+func TestIntegration_ReconCheckedResolveAndExpiry(t *testing.T) {
+	store, _, _ := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
+	ctx := t.Context()
+	rid := uuid.NewString()
+	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString())
+	require.NoError(t, err)
+	clock := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	found := func(outcomes ...alertlife.Outcome) alertlife.Evaluator {
+		return func(context.Context) ([]alertlife.Outcome, error) { return outcomes, nil }
+	}
+	_, err = alertlife.Evaluate(ctx, store, alertlife.Run{RuleID: rid, Period: "2026-11", At: clock, Trigger: "manual"},
+		found(alertlife.Outcome{Fingerprint: "a", Amount: "-1"}, alertlife.Outcome{Fingerprint: "b", Amount: "-2"}), 3)
+	require.NoError(t, err)
+	load := func(fp string) controlstate.Entry {
+		k := alertlife.AlertKey(rid, "2026-11", fp)
+		snap, err := store.Load(ctx, k)
+		require.NoError(t, err)
+		return snap.Get(k)
+	}
+	act := func(fp string) alertlife.Action {
+		clock = clock.Add(time.Minute)
+		return alertlife.Action{Key: alertlife.AlertKey(rid, "2026-11", fp), Actor: "ops@acme", Note: "booked", At: clock}
+	}
+
+	_, err = alertlife.ResolveChecked(ctx, store, act("a"), found(alertlife.Outcome{Fingerprint: "a", Amount: "-1"}, alertlife.Outcome{Fingerprint: "b", Amount: "-2"}), 3)
+	require.ErrorIs(t, err, alertlife.ErrStillFailing)
+	_, err = alertlife.ResolveChecked(ctx, store, act("a"), found(alertlife.Outcome{Fingerprint: "a", Passed: true}, alertlife.Outcome{Fingerprint: "b", Amount: "-2"}), 3)
+	require.NoError(t, err)
+	assert.Equal(t, alertlife.ResolutionManual, load("a").Fields[alertlife.FieldResolution])
+
+	exp := clock.Add(10 * time.Minute)
+	_, err = alertlife.Accept(ctx, store, act("b"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &exp, UpTo: true})
+	require.NoError(t, err)
+	n, err := alertlife.ExpireAcceptances(ctx, store, rid, clock.Add(time.Hour), 3)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	b := load("b")
+	assert.Equal(t, alertlife.StatusOpen, b.Fields[alertlife.FieldStatus])
+	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 2}, b.Balances, "the checked resolution was a real evaluation: b failed once more")
 }

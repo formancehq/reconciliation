@@ -77,13 +77,19 @@ const (
 	FieldResolvedAt     = "resolvedAt"
 	FieldAcceptedAmount = "acceptedAmount"
 	FieldExpiresAt      = "expiresAt"
+	FieldAcceptMode     = "acceptMode"
 	LiveLastSeenAt      = "lastSeenAt"
 	LiveLastAmount      = "lastAmount"
 )
 
 // Resolutions and reopen reasons the planner writes.
 const (
-	ResolutionAuto         = "auto"
+	ResolutionAuto = "auto"
+	// ResolutionNotReported closes an alert the evaluation no longer reports,
+	// for example after a rule change renamed its sources: the gap did not
+	// pass, it left the result.
+	ResolutionNotReported  = "not_reported"
+	ResolutionManual       = "manual"
 	ReasonFailedAgain      = "failed_again"
 	ReasonAmountChanged    = "amount_changed"
 	ReasonAcceptanceExpiry = "acceptance_expired"
@@ -122,6 +128,10 @@ type Run struct {
 	MaxTransitions int
 	// NewEventID returns the ID of an alert event; nil means UUIDv7.
 	NewEventID func() string
+	// Resolve, when set, is a person's resolution checked by this
+	// evaluation: the alert is resolved by hand only if the evaluation does
+	// not find it failing (see ResolveChecked).
+	Resolve *Action
 }
 
 // State is what the planner needs, loaded before the sources are read.
@@ -164,6 +174,14 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	}
 	if err := rulelife.Evaluable(st.Seq); err != nil {
 		return controlstate.UnitOfWork{}, Summary{}, err
+	}
+	if r := run.Resolve; r != nil {
+		if err := checkResolvable(run, st, r); err != nil {
+			return controlstate.UnitOfWork{}, Summary{}, err
+		}
+		if evalErr != nil {
+			return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: the evaluation that checks it failed: %w", ErrNotChecked, evalErr)
+		}
 	}
 	p := &planner{run: run, at: run.At.UTC().Format(time.RFC3339Nano)}
 	if p.run.NewEventID == nil {
@@ -212,7 +230,7 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 			}
 			delete(byKey, k)
 			if o.Passed {
-				data.pass(e, &dataSum)
+				data.pass(e, ResolutionAuto, &dataSum)
 			} else {
 				failing++
 				data.fail(e, run.Period, o, &dataSum)
@@ -220,21 +238,27 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 		}
 		// Alerts of the period the evaluation no longer reports count as a pass.
 		for _, k := range slices.SortedFunc(maps.Keys(byKey), func(a, b controlstate.Key) int { return cmp.Compare(a.ID, b.ID) }) {
-			data.pass(byKey[k], &dataSum)
+			data.pass(byKey[k], ResolutionNotReported, &dataSum)
+		}
+		if data.stillFailing {
+			return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: the evaluation still finds %s failing", ErrStillFailing, run.Resolve.Key.ID)
 		}
 		if failing > 0 {
 			sum.Verdict = "fail"
 		}
 		if transitions := len(data.uow.Put) + len(data.uow.Bumps); transitions > p.run.MaxTransitions {
+			if run.Resolve != nil {
+				return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: the evaluation that checks it plans %d transitions", ErrNotChecked, transitions)
+			}
 			sum.Capped = true
 			p.fail(meta(MetaCap), MetaPeriod, Outcome{Fingerprint: MetaCap, Amount: fmt.Sprint(transitions)}, &sum)
 		} else {
 			p.merge(data)
 			sum.Opened, sum.Occurred, sum.Reopened = dataSum.Opened, dataSum.Occurred, dataSum.Reopened
 			sum.Resolved, sum.Kept = dataSum.Resolved, dataSum.Kept
-			p.pass(meta(MetaCap), &Summary{})
+			p.pass(meta(MetaCap), ResolutionAuto, &Summary{})
 		}
-		p.pass(meta(MetaEvaluationFailed), &Summary{})
+		p.pass(meta(MetaEvaluationFailed), ResolutionAuto, &Summary{})
 	}
 
 	// The capture claims the next version of the sequence.
@@ -272,17 +296,24 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 // expects, so a re-plan after a conflict, which loaded at least one newer
 // version, never reuses the key of the rejected attempt.
 func idempotencyKey(run Run, uow controlstate.UnitOfWork) string {
+	return "eval:" + run.RuleID + ":" + run.Period + ":" + versionsHash(uow)
+}
+
+// versionsHash hashes every version a unit of work expects.
+func versionsHash(uow controlstate.UnitOfWork) string {
 	h := sha256.New()
 	for _, e := range slices.SortedFunc(slices.Values(uow.Expect), func(a, b controlstate.Precondition) int { return cmp.Compare(a.Key.String(), b.Key.String()) }) {
 		_, _ = fmt.Fprintf(h, "%s@%d;", e.Key, e.Version) // a hash never fails to write
 	}
-	return "eval:" + run.RuleID + ":" + run.Period + ":" + hex.EncodeToString(h.Sum(nil))[:32]
+	return hex.EncodeToString(h.Sum(nil))[:32]
 }
 
 type planner struct {
 	run Run
 	at  string
 	uow controlstate.UnitOfWork
+	// stillFailing is set when the alert of run.Resolve failed again.
+	stillFailing bool
 }
 
 func (p *planner) merge(o *planner) {
@@ -331,6 +362,9 @@ func (p *planner) reopened(e controlstate.Entry, o Outcome, reason string) map[s
 }
 
 func (p *planner) fail(e controlstate.Entry, period string, o Outcome, sum *Summary) {
+	if r := p.run.Resolve; r != nil && r.Key == e.Key {
+		p.stillFailing = true
+	}
 	switch status(e) {
 	case "":
 		f := map[string]string{FieldStatus: StatusOpen, FieldRule: p.run.RuleID, FieldPeriod: period, FieldFingerprint: o.Fingerprint, FieldOpenedAt: p.at}
@@ -368,13 +402,18 @@ func (p *planner) acceptanceEnds(e controlstate.Entry, o Outcome) string {
 	}
 	accepted, ok1 := new(big.Int).SetString(e.Fields[FieldAcceptedAmount], 10)
 	now, ok2 := new(big.Int).SetString(o.Amount, 10)
-	if ok1 != ok2 || (ok1 && accepted.Cmp(now) != 0) {
+	switch {
+	case ok1 != ok2:
 		return ReasonAmountChanged
+	case !ok1, accepted.Cmp(now) == 0:
+		return ""
+	case e.Fields[FieldAcceptMode] == AcceptUpTo && accepted.Sign() == now.Sign() && now.CmpAbs(accepted) <= 0:
+		return "" // a smaller gap, on the same side, stays within what was accepted
 	}
-	return ""
+	return ReasonAmountChanged
 }
 
-func (p *planner) pass(e controlstate.Entry, sum *Summary) {
+func (p *planner) pass(e controlstate.Entry, resolution string, sum *Summary) {
 	unit := ""
 	switch status(e) {
 	case StatusOpen:
@@ -388,8 +427,12 @@ func (p *planner) pass(e controlstate.Entry, sum *Summary) {
 	}
 	f := maps.Clone(e.Fields)
 	f[FieldStatus] = StatusResolved
-	f[FieldResolution] = ResolutionAuto
+	f[FieldResolution] = resolution
 	f[FieldResolvedAt] = p.at
+	if r := p.run.Resolve; r != nil && r.Key == e.Key {
+		f[FieldResolution] = ResolutionManual
+		f["resolvedBy"], f["note"] = r.Actor, r.Note
+	}
 	p.write(e, f, map[string]int64{unit: -1}, "alert.resolved")
 	sum.Resolved++
 }
@@ -457,4 +500,30 @@ func TickPlan(s rulelife.Store, run Run, eval Evaluator) tick.Plan {
 		uow, _, err := Plan(run, st, outcomes, evalErr)
 		return uow, err
 	}
+}
+
+var (
+	// ErrStillFailing refuses a resolution the evaluation contradicts: the
+	// gap is still there. The API answers 409 INVALID_TRANSITION.
+	ErrStillFailing = errors.New("alertlife: the alert is still failing")
+	// ErrNotChecked means the evaluation that checks a resolution could not
+	// conclude: its read failed or its plan was too large. Nothing was
+	// written; the person tries again.
+	ErrNotChecked = errors.New("alertlife: the resolution could not be checked")
+)
+
+// checkResolvable checks that the alert to resolve is in the evaluated
+// period, at the version the person read, and open or acknowledged.
+func checkResolvable(run Run, st State, r *Action) error {
+	for _, a := range st.Alerts {
+		if a.Key != r.Key {
+			continue
+		}
+		if r.IfMatch != controlstate.Absent && a.Version != r.IfMatch {
+			return fmt.Errorf("%w: alert %s is at v%d, the request read v%d", controlstate.ErrConflict, r.Key.ID, a.Version, r.IfMatch)
+		}
+		_, err := liveUnit(a, "resolved")
+		return err
+	}
+	return fmt.Errorf("%w: %s is not an alert of rule %s in period %s", ErrNotFound, r.Key.ID, run.RuleID, run.Period)
 }

@@ -101,6 +101,7 @@ func TestAFingerprintNoLongerReportedResolves(t *testing.T) {
 	sum := f.eval(fail("a", "-1"))
 	assert.Equal(t, 1, sum.Resolved)
 	assert.Equal(t, alertlife.StatusResolved, f.alert("b").Fields[alertlife.FieldStatus])
+	assert.Equal(t, alertlife.ResolutionNotReported, f.alert("b").Fields[alertlife.FieldResolution], "not a pass: the gap left the result")
 	assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus])
 }
 
@@ -136,7 +137,7 @@ func TestAcceptanceWindow(t *testing.T) {
 	t.Run("same amount stays accepted", func(t *testing.T) {
 		f := newFixture(t)
 		f.eval(fail("a", "-50"))
-		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), true, expires(f, 24*time.Hour))
+		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: expires(f, 24*time.Hour)})
 		require.NoError(t, err)
 		sum := f.eval(fail("a", "-50"))
 		assert.Equal(t, 1, sum.Kept)
@@ -147,7 +148,7 @@ func TestAcceptanceWindow(t *testing.T) {
 	t.Run("another amount reopens", func(t *testing.T) {
 		f := newFixture(t)
 		f.eval(fail("a", "-50"))
-		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), true, expires(f, 24*time.Hour))
+		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: expires(f, 24*time.Hour)})
 		require.NoError(t, err)
 		f.eval(fail("a", "-80"))
 		a := f.alert("a")
@@ -158,7 +159,7 @@ func TestAcceptanceWindow(t *testing.T) {
 	t.Run("the opposite sign reopens", func(t *testing.T) {
 		f := newFixture(t)
 		f.eval(fail("a", "-50"))
-		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), true, expires(f, 24*time.Hour))
+		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: expires(f, 24*time.Hour)})
 		require.NoError(t, err)
 		f.eval(fail("a", "50"))
 		assert.Equal(t, alertlife.ReasonAmountChanged, f.alert("a").Fields[alertlife.FieldReopenReason])
@@ -166,7 +167,7 @@ func TestAcceptanceWindow(t *testing.T) {
 	t.Run("expiry reopens", func(t *testing.T) {
 		f := newFixture(t)
 		f.eval(fail("a", "-50"))
-		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), true, expires(f, 2*time.Minute))
+		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: expires(f, 2*time.Minute)})
 		require.NoError(t, err)
 		f.eval(fail("a", "-50")) // five minutes later
 		assert.Equal(t, alertlife.ReasonAcceptanceExpiry, f.alert("a").Fields[alertlife.FieldReopenReason])
@@ -175,7 +176,7 @@ func TestAcceptanceWindow(t *testing.T) {
 		f := newFixture(t)
 		f.eval(fail("a", "-50"))
 		f.eval(fail("a", "-60"))
-		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), true, expires(f, 24*time.Hour))
+		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: expires(f, 24*time.Hour)})
 		require.NoError(t, err)
 		assert.Equal(t, "-60", f.alert("a").Fields[alertlife.FieldAcceptedAmount])
 		assert.Equal(t, 1, f.eval(fail("a", "-60")).Kept)
@@ -183,7 +184,7 @@ func TestAcceptanceWindow(t *testing.T) {
 	t.Run("a pass resolves an accepted alert", func(t *testing.T) {
 		f := newFixture(t)
 		f.eval(fail("a", "-50"))
-		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), true, expires(f, 24*time.Hour))
+		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: expires(f, 24*time.Hour)})
 		require.NoError(t, err)
 		f.eval(pass("a"))
 		a := f.alert("a")
@@ -211,7 +212,7 @@ func TestActionsFollowTheLifecycle(t *testing.T) {
 		"ack":     func() error { _, err := alertlife.Ack(t.Context(), f.s, f.action("a")); return err },
 		"resolve": func() error { _, err := alertlife.Resolve(t.Context(), f.s, f.action("a")); return err },
 		"accept": func() error {
-			_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), false, nil)
+			_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: false, ExpiresAt: nil})
 			return err
 		},
 	} {
@@ -253,14 +254,14 @@ func TestAcceptValidatesExpiresAt(t *testing.T) {
 		"continuous in the past":       {true, &past},
 		"periodic with expiresAt":      {false, &soon},
 	} {
-		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), tc.continuous, tc.expires)
+		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: tc.continuous, ExpiresAt: tc.expires})
 		require.ErrorIs(t, err, controlstate.ErrInvalid, name)
 	}
 	noNote := f.action("a")
 	noNote.Note = ""
-	_, err := alertlife.Accept(t.Context(), f.s, noNote, false, nil)
+	_, err := alertlife.Accept(t.Context(), f.s, noNote, alertlife.AcceptOptions{Continuous: false, ExpiresAt: nil})
 	require.ErrorIs(t, err, controlstate.ErrInvalid)
-	_, err = alertlife.Accept(t.Context(), f.s, f.action("a"), false, nil)
+	_, err = alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: false, ExpiresAt: nil})
 	require.NoError(t, err, "a periodic acceptance ends with the period")
 }
 
@@ -295,7 +296,7 @@ func TestAcceptDuringAPassingEvaluationReplans(t *testing.T) {
 		if first {
 			first = false
 			exp := f.clock.Add(time.Hour)
-			_, accErr := alertlife.Accept(t.Context(), f.s, f.action("a"), true, &exp)
+			_, accErr := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &exp})
 			require.NoError(t, accErr)
 		}
 		return []alertlife.Outcome{pass("a")}, nil
@@ -419,4 +420,145 @@ func TestPlanIsPure(t *testing.T) {
 	run.Period = alertlife.MetaPeriod
 	_, _, err = alertlife.Plan(run, alertlife.State{Seq: seq}, nil, nil)
 	require.ErrorIs(t, err, controlstate.ErrInvalid)
+}
+
+func (f *fixture) checkedResolve(outcomes []alertlife.Outcome, evalErr error) (alertlife.Summary, error) {
+	f.t.Helper()
+	return alertlife.ResolveChecked(f.t.Context(), f.s, f.action("a"), func(context.Context) ([]alertlife.Outcome, error) {
+		f.reads++
+		return outcomes, evalErr
+	}, 3)
+}
+
+func captures(t *testing.T, f *fixture) []map[string]string {
+	t.Helper()
+	_, seq := rulelife.Keys(f.rule)
+	rs, err := f.s.Records(t.Context(), seq)
+	require.NoError(t, err)
+	var out []map[string]string
+	for _, r := range rs {
+		if r.Kind == "capture" {
+			out = append(out, r.Fields)
+		}
+	}
+	return out
+}
+
+// RFC 0022, decision of 2026-10-12: a resolution on a continuous rule runs an
+// evaluation first, and is refused while the gap is still there.
+func TestResolveCheckedRefusesAStillFailingAlert(t *testing.T) {
+	f := newFixture(t)
+	f.eval(fail("a", "-1"))
+	before := f.alert("a")
+	n := len(captures(t, f))
+
+	_, err := f.checkedResolve([]alertlife.Outcome{fail("a", "-1")}, nil)
+	require.ErrorIs(t, err, alertlife.ErrStillFailing)
+	assert.Equal(t, before.Version, f.alert("a").Version, "nothing written")
+	assert.Len(t, captures(t, f), n, "no capture either")
+}
+
+func TestResolveCheckedResolvesByHandWithTheEvidence(t *testing.T) {
+	f := newFixture(t)
+	f.eval(fail("a", "-1"), fail("b", "-1"))
+	sum, err := f.checkedResolve([]alertlife.Outcome{pass("a"), fail("b", "-1")}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, sum.Resolved)
+	a := f.alert("a")
+	assert.Equal(t, alertlife.StatusResolved, a.Fields[alertlife.FieldStatus])
+	assert.Equal(t, alertlife.ResolutionManual, a.Fields[alertlife.FieldResolution], "resolved by the person, not auto")
+	assert.Equal(t, "ops@acme", a.Fields["resolvedBy"])
+	assert.Equal(t, "checked", a.Fields["note"])
+	cs := captures(t, f)
+	assert.Equal(t, "resolve", cs[len(cs)-1]["trigger"], "the capture that checked it lands with the resolution")
+	assert.Equal(t, alertlife.StatusOpen, f.alert("b").Fields[alertlife.FieldStatus], "the same run keeps the other alerts up to date")
+}
+
+func TestResolveCheckedNeedsAConclusiveEvaluation(t *testing.T) {
+	f := newFixture(t)
+	f.eval(fail("a", "-1"))
+	_, err := f.checkedResolve(nil, errors.New("ledger unavailable"))
+	require.ErrorIs(t, err, alertlife.ErrNotChecked)
+	assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus])
+
+	act := f.action("a")
+	act.IfMatch = f.alert("a").Version + 1
+	_, err = alertlife.ResolveChecked(t.Context(), f.s, act, func(context.Context) ([]alertlife.Outcome, error) { return nil, nil }, 3)
+	require.ErrorIs(t, err, controlstate.ErrConflict)
+}
+
+func TestResolveCheckedOnARuleThatIsOffSkipsTheCheck(t *testing.T) {
+	f := newFixture(t)
+	f.eval(fail("a", "-1"))
+	_, err := rulelife.SetEnabled(t.Context(), f.s, f.rule, false, controlstate.Absent, f.clock.Format(time.RFC3339), 3)
+	require.NoError(t, err)
+	f.reads = 0
+	_, err = f.checkedResolve(nil, nil)
+	require.NoError(t, err)
+	assert.Zero(t, f.reads, "a rule that is off is not evaluated")
+	assert.Equal(t, alertlife.ResolutionManual, f.alert("a").Fields[alertlife.FieldResolution])
+}
+
+func TestAcceptUpTo(t *testing.T) {
+	accept := func(f *fixture, upTo bool) {
+		t.Helper()
+		exp := f.clock.Add(24 * time.Hour)
+		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &exp, UpTo: upTo})
+		require.NoError(t, err)
+	}
+	for _, tc := range []struct {
+		name   string
+		upTo   bool
+		amount string
+		kept   bool
+	}{
+		{"exact: a smaller gap reopens", false, "-30", false},
+		{"up to: a smaller gap stays accepted", true, "-30", true},
+		{"up to: the same gap stays accepted", true, "-50", true},
+		{"up to: a larger gap reopens", true, "-80", false},
+		{"up to: the other side reopens", true, "30", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.eval(fail("a", "-50"))
+			accept(f, tc.upTo)
+			sum := f.eval(fail("a", tc.amount))
+			if tc.kept {
+				assert.Equal(t, 1, sum.Kept)
+				assert.Equal(t, alertlife.StatusAccepted, f.alert("a").Fields[alertlife.FieldStatus])
+				return
+			}
+			assert.Equal(t, 1, sum.Reopened)
+			assert.Equal(t, alertlife.ReasonAmountChanged, f.alert("a").Fields[alertlife.FieldReopenReason])
+		})
+	}
+}
+
+// An acceptance must end at expiresAt even when no evaluation runs any more.
+func TestExpireAcceptances(t *testing.T) {
+	f := newFixture(t)
+	f.eval(fail("a", "-1"), fail("b", "-1"))
+	soon, later := f.clock.Add(10*time.Minute), f.clock.Add(48*time.Hour)
+	actA, actB := f.action("a"), f.action("b")
+	_, err := alertlife.Accept(t.Context(), f.s, actA, alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
+	require.NoError(t, err)
+	_, err = alertlife.Accept(t.Context(), f.s, actB, alertlife.AcceptOptions{Continuous: true, ExpiresAt: &later})
+	require.NoError(t, err)
+
+	now := f.clock.Add(time.Hour)
+	assert.True(t, alertlife.AcceptanceExpired(f.alert("a"), now), "shown as expired before the sweep")
+	assert.False(t, alertlife.AcceptanceExpired(f.alert("b"), now))
+
+	n, err := alertlife.ExpireAcceptances(t.Context(), f.s, f.rule, now, 3)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	a := f.alert("a")
+	assert.Equal(t, alertlife.StatusOpen, a.Fields[alertlife.FieldStatus])
+	assert.Equal(t, alertlife.ReasonAcceptanceExpiry, a.Fields[alertlife.FieldReopenReason])
+	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 1}, a.Balances)
+	assert.Equal(t, alertlife.StatusAccepted, f.alert("b").Fields[alertlife.FieldStatus])
+
+	n, err = alertlife.ExpireAcceptances(t.Context(), f.s, f.rule, now, 3)
+	require.NoError(t, err)
+	assert.Zero(t, n, "a second sweep finds nothing")
 }

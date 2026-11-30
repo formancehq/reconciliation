@@ -1,13 +1,17 @@
 package alertlife
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/google/uuid"
 )
 
@@ -46,9 +50,10 @@ func Ack(ctx context.Context, cs controlstate.ControlState, a Action) (controlst
 	})
 }
 
-// Resolve resolves an open or acknowledged alert by hand, with a note. On a
-// continuous rule the service evaluates the rule right after: a failure that
-// is still there reopens the alert through the planner (failed_again).
+// Resolve resolves an open or acknowledged alert by hand, with a note,
+// without checking the sources. It serves periodic rules after their
+// cut-off, which cannot be evaluated again, rules that are turned off, and
+// the meta-alerts. A continuous rule uses ResolveChecked.
 func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (controlstate.Versions, error) {
 	if a.Note == "" {
 		return nil, fmt.Errorf("%w: a resolution needs a note", controlstate.ErrInvalid)
@@ -66,11 +71,69 @@ func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (contr
 	})
 }
 
+// ResolveChecked resolves an alert of a continuous rule by hand, after an
+// evaluation run right now (RFC 0022, decision of 2026-10-12). If the
+// evaluation still finds the alert failing, nothing is written and the
+// result is ErrStillFailing, which the API answers with 409. Otherwise the
+// evaluation's capture and the manual resolution land in one batch, so the
+// resolution carries the evidence that the gap is gone. A rule that is turned
+// off cannot be evaluated: its alerts, like the meta-alerts, are resolved
+// without the check.
+func ResolveChecked(ctx context.Context, s Store, a Action, eval Evaluator, maxAttempts int) (Summary, error) {
+	if a.Note == "" {
+		return Summary{}, fmt.Errorf("%w: a resolution needs a note", controlstate.ErrInvalid)
+	}
+	if a.At.IsZero() || a.Actor == "" {
+		return Summary{}, fmt.Errorf("%w: time and actor are required", controlstate.ErrInvalid)
+	}
+	snap, err := s.Load(ctx, a.Key)
+	if err != nil {
+		return Summary{}, err
+	}
+	e := snap.Get(a.Key)
+	if !e.Exists() {
+		return Summary{}, ErrNotFound
+	}
+	ruleID, period := e.Fields[FieldRule], e.Fields[FieldPeriod]
+	_, seqKey := rulelife.Keys(ruleID)
+	seq, err := s.Load(ctx, seqKey)
+	if err != nil {
+		return Summary{}, err
+	}
+	if period == MetaPeriod || errors.Is(rulelife.Evaluable(seq.Get(seqKey)), rulelife.ErrDisabled) {
+		_, err := Resolve(ctx, s, a)
+		return Summary{Resolved: 1}, err
+	}
+	run := Run{RuleID: ruleID, Period: period, At: a.At, Trigger: "resolve", Resolve: &a}
+	return Evaluate(ctx, s, run, eval, maxAttempts)
+}
+
+// AcceptOptions are the choices of the person who accepts an alert.
+type AcceptOptions struct {
+	// Continuous tells whether the rule is continuous; the API reads it from
+	// the rule.
+	Continuous bool
+	// ExpiresAt ends the acceptance: required on a continuous rule, at most
+	// MaxAcceptance ahead, and refused on a periodic rule, whose acceptance
+	// ends with the period.
+	ExpiresAt *time.Time
+	// UpTo accepts the gap up to the amount accepted: a later failure with
+	// the same sign and an amount no larger in absolute value stays
+	// accepted. By default the acceptance holds for that exact amount only.
+	UpTo bool
+}
+
+// Accept modes, as the field acceptMode records them.
+const (
+	AcceptExact = "exact"
+	AcceptUpTo  = "up_to"
+)
+
 // Accept accepts an open or acknowledged alert as a business decision. The
-// acceptance holds while later failures report the amount accepted, until
-// expiresAt. A continuous rule needs expiresAt, at most MaxAcceptance ahead;
-// a periodic rule refuses it, because its acceptance ends with the period.
-func Accept(ctx context.Context, cs controlstate.ControlState, a Action, continuous bool, expiresAt *time.Time) (controlstate.Versions, error) {
+// acceptance holds while later failures stay within what was accepted (see
+// AcceptOptions), until expiresAt.
+func Accept(ctx context.Context, cs controlstate.ControlState, a Action, opts AcceptOptions) (controlstate.Versions, error) {
+	continuous, expiresAt := opts.Continuous, opts.ExpiresAt
 	if a.Note == "" {
 		return nil, fmt.Errorf("%w: an acceptance needs a note", controlstate.ErrInvalid)
 	}
@@ -96,6 +159,10 @@ func Accept(ctx context.Context, cs controlstate.ControlState, a Action, continu
 		}
 		if expiresAt != nil {
 			f[FieldExpiresAt] = expiresAt.UTC().Format(time.RFC3339Nano)
+		}
+		f[FieldAcceptMode] = AcceptExact
+		if opts.UpTo {
+			f[FieldAcceptMode] = AcceptUpTo
 		}
 		return map[string]int64{unit: -1, AssetAccepted: 1}, nil
 	})
@@ -143,4 +210,72 @@ func act(ctx context.Context, cs controlstate.ControlState, a Action, transition
 			"event": uuid.Must(uuid.NewV7()).String(), "fromVersion": fmt.Sprint(e.Version),
 		}}},
 	})
+}
+
+// Store is what the evaluation and the sweeps need: commits and lists.
+type Store = rulelife.Store
+
+// AcceptanceExpired reports whether an accepted alert is past its expiresAt
+// at the given time. The API shows such an alert as expired even before the
+// sweep reopens it.
+func AcceptanceExpired(e controlstate.Entry, at time.Time) bool {
+	if status(e) != StatusAccepted || e.Fields[FieldExpiresAt] == "" {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339Nano, e.Fields[FieldExpiresAt])
+	return err != nil || !at.Before(t)
+}
+
+// ExpireAcceptances reopens the rule's accepted alerts that are past their
+// expiresAt, with the reason acceptance_expired, in batches. A rule that is
+// not evaluated any more would otherwise keep them accepted for good: the
+// planner only reopens them on the next failure. The scheduler runs it on
+// every tick of every rule, evaluated or not. It can run again at any time.
+func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time, maxAttempts int) (int, error) {
+	stamp := at.UTC().Format(time.RFC3339Nano)
+	reopened := 0
+	for range maxAttempts {
+		accepted, err := s.List(ctx, rulelife.KindAlert, map[string]string{FieldRule: ruleID, FieldStatus: StatusAccepted})
+		if err != nil {
+			return reopened, err
+		}
+		accepted = slices.DeleteFunc(accepted, func(e controlstate.Entry) bool { return !AcceptanceExpired(e, at) })
+		if len(accepted) == 0 {
+			return reopened, nil
+		}
+		slices.SortFunc(accepted, func(a, b controlstate.Entry) int { return strings.Compare(a.Key.ID, b.Key.ID) })
+		conflict := false
+		for batch := range slices.Chunk(accepted, rulelife.BatchSize) {
+			uow := controlstate.UnitOfWork{}
+			for _, e := range batch {
+				f := map[string]string{
+					FieldStatus: StatusOpen, FieldRule: e.Fields[FieldRule], FieldPeriod: e.Fields[FieldPeriod],
+					FieldFingerprint: e.Fields[FieldFingerprint], FieldOpenedAt: stamp, FieldReopenReason: ReasonAcceptanceExpiry,
+				}
+				if amt := cmp.Or(e.Live[LiveLastAmount], e.Fields[FieldAmount]); amt != "" {
+					f[FieldAmount] = amt
+				}
+				uow.Expect = append(uow.Expect, controlstate.Expect(e))
+				uow.Put = append(uow.Put, controlstate.Write{Key: e.Key, Fields: f, Move: map[string]int64{AssetAccepted: -1, AssetOpen: 1}})
+				uow.Records = append(uow.Records, controlstate.Record{Kind: "activity", Subject: e.Key, Fields: map[string]string{
+					"action": "alert.reopened", "reason": ReasonAcceptanceExpiry, "at": stamp,
+					"event": uuid.Must(uuid.NewV7()).String(), "fromVersion": fmt.Sprint(e.Version),
+				}})
+			}
+			uow.IdempotencyKey = "expire:" + ruleID + ":" + versionsHash(uow)
+			_, err := s.Commit(ctx, uow)
+			switch {
+			case err == nil:
+				reopened += len(batch)
+			case errors.Is(err, controlstate.ErrConflict):
+				conflict = true
+			default:
+				return reopened, err
+			}
+		}
+		if !conflict {
+			return reopened, nil
+		}
+	}
+	return reopened, ErrExhausted
 }
