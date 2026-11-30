@@ -123,9 +123,13 @@ func (s *LedgerStore) resolve(ctx context.Context, id uuid.UUID, resolution *mod
 }
 
 // AutoResolveAlert closes the active alert (if any) for (rule, fingerprint,
-// period) with resolution.kind = "auto". No-op returning (nil, nil) when no
+// period) with resolution.kind = kind: "auto" for a pass, "not_reported" for
+// a fingerprint the evaluation no longer reports. No-op returning (nil, nil) when no
 // active alert exists in that period. Addressed structurally (no id lookup).
-func (s *LedgerStore) AutoResolveAlert(ctx context.Context, ruleID uuid.UUID, fingerprint, periodID string, evaluationID uuid.UUID, at time.Time) (*models.Alert, error) {
+func (s *LedgerStore) AutoResolveAlert(ctx context.Context, ruleID uuid.UUID, fingerprint, periodID string, evaluationID uuid.UUID, at time.Time, kind models.ResolutionKind) (*models.Alert, error) {
+	if kind == "" {
+		kind = models.ResolutionAuto
+	}
 	if periodID == "" {
 		periodID = models.ContinuousPeriod
 	}
@@ -164,7 +168,7 @@ func (s *LedgerStore) AutoResolveAlert(ctx context.Context, ruleID uuid.UUID, fi
 	deletes := s.snoozeDelete(alert, fpHash)
 
 	alert.Status = models.AlertResolved
-	alert.Resolution = &models.Resolution{Kind: models.ResolutionAuto, By: "system", At: at}
+	alert.Resolution = &models.Resolution{Kind: kind, By: "system", At: at}
 	alert.Snooze = nil
 	alert.LastEvaluationID = evaluationID
 	alert.UpdatedAt = at

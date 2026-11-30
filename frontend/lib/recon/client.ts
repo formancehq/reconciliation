@@ -65,8 +65,17 @@ export class ReconError extends Error {
   }
 
   /** True when the entity changed since the caller read it (If-Match stale). */
+  /** The entity changed since it was read (If-Match no longer matches). */
   get isConflict(): boolean {
-    return this.status === 409
+    return this.status === 409 && this.errorCode !== "INVALID_TRANSITION"
+  }
+
+  /**
+   * The entity's state forbids the action: evaluating a rule that is off, or
+   * resolving an alert whose gap is still there.
+   */
+  get isInvalidTransition(): boolean {
+    return this.status === 409 && this.errorCode === "INVALID_TRANSITION"
   }
 
   /** True when the recon server (or its proxy) could not be reached at all. */

@@ -395,25 +395,43 @@ func (p *planner) fail(e controlstate.Entry, period string, o Outcome, sum *Summ
 }
 
 // acceptanceEnds returns why an accepted alert reopens on this failure, or
-// "" while the acceptance holds: the same amount, so the same sign, and
-// expiresAt still ahead.
+// "" while the acceptance holds.
 func (p *planner) acceptanceEnds(e controlstate.Entry, o Outcome) string {
-	if exp := e.Fields[FieldExpiresAt]; exp != "" {
-		t, err := time.Parse(time.RFC3339Nano, exp)
-		if err != nil || !p.run.At.Before(t) {
+	return AcceptanceEnds(Acceptance{
+		Amount: e.Fields[FieldAcceptedAmount], Mode: e.Fields[FieldAcceptMode],
+		Limit: e.Fields[FieldAcceptLimit], ExpiresAt: e.Fields[FieldExpiresAt],
+	}, p.run.At, o.Amount)
+}
+
+// Acceptance is what an acceptance recorded, as the alert stores it.
+type Acceptance struct {
+	Amount    string // the amount accepted, a signed integer in minor units
+	Mode      string // AcceptExact or AcceptUpTo
+	Limit     string // the ceiling of an up_to acceptance; "" means Amount
+	ExpiresAt string // RFC 3339; "" on a periodic rule
+}
+
+// AcceptanceEnds returns why an acceptance ends on a failure that reports
+// amount at the given time, or "" while it holds: expiresAt ahead, and the
+// amount equal to the one accepted, or, up to, on the same side and within
+// the ceiling. Both the planner and the prototype service call it.
+func AcceptanceEnds(a Acceptance, at time.Time, amount string) string {
+	if a.ExpiresAt != "" {
+		t, err := time.Parse(time.RFC3339Nano, a.ExpiresAt)
+		if err != nil || !at.Before(t) {
 			return ReasonAcceptanceExpiry
 		}
 	}
-	accepted, ok1 := new(big.Int).SetString(e.Fields[FieldAcceptedAmount], 10)
-	now, ok2 := new(big.Int).SetString(o.Amount, 10)
+	accepted, ok1 := new(big.Int).SetString(a.Amount, 10)
+	now, ok2 := new(big.Int).SetString(amount, 10)
 	switch {
 	case ok1 != ok2:
 		return ReasonAmountChanged
 	case !ok1, accepted.Cmp(now) == 0:
 		return ""
-	case e.Fields[FieldAcceptMode] == AcceptUpTo:
+	case a.Mode == AcceptUpTo:
 		ceiling := accepted
-		if lim, ok := new(big.Int).SetString(e.Fields[FieldAcceptLimit], 10); ok {
+		if lim, ok := new(big.Int).SetString(a.Limit, 10); ok {
 			ceiling = lim
 		}
 		if ceiling.Sign() == now.Sign() && now.CmpAbs(ceiling) <= 0 {

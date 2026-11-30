@@ -196,7 +196,7 @@ func TestAutoResolveAlert_OpenToResolved(t *testing.T) {
 			return nil
 		})
 
-	got, err := store.AutoResolveAlert(context.Background(), a.RuleID, a.Fingerprint, a.PeriodID, evalID, time.Now().UTC())
+	got, err := store.AutoResolveAlert(context.Background(), a.RuleID, a.Fingerprint, a.PeriodID, evalID, time.Now().UTC(), models.ResolutionAuto)
 	require.NoError(t, err)
 	require.Equal(t, models.AlertResolved, got.Status)
 	require.Equal(t, models.ResolutionAuto, got.Resolution.Kind)
@@ -215,7 +215,7 @@ func TestAutoResolveAlert_NoActiveAlert_NoOp(t *testing.T) {
 	// No item account → nothing to resolve, no transaction.
 	client.EXPECT().GetAccount(gomock.Any(), testControl, gomock.Any()).Return(nil, notFound())
 
-	got, err := store.AutoResolveAlert(context.Background(), ruleID, "fp", "2026-03", uuid.New(), time.Now().UTC())
+	got, err := store.AutoResolveAlert(context.Background(), ruleID, "fp", "2026-03", uuid.New(), time.Now().UTC(), models.ResolutionAuto)
 	require.NoError(t, err)
 	require.Nil(t, got)
 }
@@ -231,7 +231,7 @@ func TestAutoResolveAlert_AlreadyResolved_NoOp(t *testing.T) {
 	client.EXPECT().GetAccount(gomock.Any(), testControl, itemAddrOf(a)).Return(priorAccount(t, a, "1"), nil)
 	// No CreateTransaction — already closed.
 
-	got, err := store.AutoResolveAlert(context.Background(), a.RuleID, a.Fingerprint, a.PeriodID, uuid.New(), time.Now().UTC())
+	got, err := store.AutoResolveAlert(context.Background(), a.RuleID, a.Fingerprint, a.PeriodID, uuid.New(), time.Now().UTC(), models.ResolutionAuto)
 	require.NoError(t, err)
 	require.Nil(t, got)
 }

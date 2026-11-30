@@ -428,21 +428,51 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					columns={['Action', 'Use it when', 'Effect']}
 					rows={[
 						[<strong key="acknowledge">Acknowledge</strong>, 'You are investigating', 'Marks the break as being worked. It stays active, and counted as in progress, while the rule keeps failing; notifications keep flowing'],
-						[<strong key="resolve">Resolve</strong>, 'The break is fixed', 'Closes it. If the next evaluation still fails, the alert reopens. Adding booking transaction references records it as fixed by booking'],
-						[<strong key="accept">Accept</strong>, 'It is a known, tolerated difference', 'Closes it as accepted by the business until an end date you choose (30 days by default, 90 at most). It stays closed while the gap keeps the same amount and sign; a different gap reopens it. A note is required'],
+						[<strong key="resolve">Resolve</strong>, 'The break is fixed', 'Closes it. On a continuous rule the rule runs again first: if the gap is still there, the alert stays open and the page says so. Adding booking transaction references records it as fixed by booking'],
+						[<strong key="accept">Accept</strong>, 'It is a known, tolerated difference', 'Closes it as accepted by the business. You choose what stays accepted (see below); a gap outside it reopens the alert. A continuous alert needs an end date (30 days by default, 90 at most); a periodic alert\'s acceptance ends with its period. A note is required'],
 						[<strong key="snooze">Snooze / Unsnooze</strong>, 'You are waiting on something (e.g. a bank file)', 'Mutes notifications until a future time you set, then lifts the mute. The alert itself stays active'],
 					]}
 				/>
 				<P>
 					You can act from alert details or select one or more alerts in the inbox to reveal the same labelled
 					actions. The action form shows how many alerts will be changed. Every action records the
-					actor and an optional note; acceptance requires a reason and an end date, resolve can include comma-separated
+					actor and an optional note; acceptance requires a reason (and an end date on a continuous alert), resolve can include comma-separated
 					booking transaction references, and snooze requires a future time. Alert details show these
 					decisions together under <strong>Lifecycle</strong>. If the alert changed after you opened it,
 					because someone else acted on it or a run changed its status, the action is refused rather than
 					applied on top: the page says so and loads the latest state, and you apply your action again.
 					Another failing run that only adds an occurrence does not count as a change.
 				</P>
+
+				<SubHeading id="v3-rec-accept">What stays accepted</SubHeading>
+				<P>
+					An accepted alert records the gap you accepted. While later runs keep failing, each one compares its
+					gap with what you accepted: inside it, the alert stays accepted; outside it, the alert reopens with
+					the reason. Amounts are compared exactly, in the asset&apos;s smallest unit.
+				</P>
+				<GuideTable
+					caption="Acceptance choices"
+					columns={['Choice', 'Stays accepted while the gap is', 'Use it when']}
+					rows={[
+						[<strong key="exact">Exactly this gap</strong>, 'The gap you accepted, to the cent', 'The difference is fixed and documented: any change deserves a look, even a smaller gap'],
+						[<strong key="upto">Up to this gap</strong>, 'On the same side, and no larger than the gap you accepted', 'The difference is being cleared in steps, such as funds in transit or a correction booked in parts'],
+						[<strong key="limit">Up to a limit</strong>, 'On the same side, and no larger than the amount you set', 'You expect the gap to grow a little first, for example fees still to come. Only for a single alert; the limit must be at least the current gap'],
+						[<strong key="margin">Up to the gap plus a margin</strong>, 'On the same side, and no larger than the gap plus your percentage (100 % at most)', 'You accept many alerts at once and want the same tolerance on each, relative to its own gap'],
+					]}
+				/>
+				<P>
+					The form shows the resulting ceiling before you confirm. A margin is computed once, at acceptance,
+					and rounded towards the gap, so the ceiling never exceeds what you asked. Alert details show the
+					terms under <strong>Acceptance</strong>: what stays accepted and when it ends. Past its end date an
+					acceptance is marked <strong>Expired</strong>, and the next failing run reopens the alert.
+				</P>
+
+				<SubHeading id="v3-rec-closing">How alerts close by themselves</SubHeading>
+				<ul className="list-disc space-y-1 pl-5 text-sm">
+					<li><strong>The rule passes:</strong>{' '}the alert is resolved automatically, and its history says the rule passed.</li>
+					<li><strong>The rule no longer reports it:</strong>{' '}for example after a change to the rule&apos;s sources, a fingerprint can disappear from the result. Its alert is resolved as <em>no longer reported</em>, not as a pass, so nobody reads it as a fixed break.</li>
+					<li><strong>The rule is turned off:</strong>{' '}nothing closes. Turning a rule off stops new evidence; it does not settle what was found. Run now is refused until the rule is on again.</li>
+				</ul>
 
 				<Callout kind="tip" title="Resolve vs. accept">
 					<strong>Resolve</strong>{' '}says &quot;the books were corrected&quot; (ideally with the booking

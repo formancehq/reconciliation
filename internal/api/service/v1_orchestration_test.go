@@ -16,6 +16,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/formancehq/reconciliation/internal/templates"
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 )
 
 // --- in-memory store --------------------------------------------------------
@@ -227,7 +228,7 @@ func (f *fakeV1Store) OpenOrUpdateAlert(_ context.Context, in store.OpenAlertInp
 	return &store.OpenAlertResult{Alert: &copy, Event: event, Created: true}, nil
 }
 
-func (f *fakeV1Store) AutoResolveAlert(_ context.Context, ruleID uuid.UUID, fingerprint, periodID string, evID uuid.UUID, at time.Time) (*models.Alert, error) {
+func (f *fakeV1Store) AutoResolveAlert(_ context.Context, ruleID uuid.UUID, fingerprint, periodID string, evID uuid.UUID, at time.Time, kind models.ResolutionKind) (*models.Alert, error) {
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
@@ -240,7 +241,7 @@ func (f *fakeV1Store) AutoResolveAlert(_ context.Context, ruleID uuid.UUID, fing
 		return nil, nil
 	}
 	prev := alert.Status
-	res := &models.Resolution{Kind: models.ResolutionAuto, By: "system", At: at}
+	res := &models.Resolution{Kind: kind, By: "system", At: at}
 	alert.Status = models.AlertResolved
 	alert.Resolution = res
 	alert.LastEvaluationID = evID
@@ -337,8 +338,15 @@ func (f *fakeV1Store) GetAlert(_ context.Context, id uuid.UUID) (*models.Alert, 
 	copy := *alert
 	return &copy, nil
 }
+
+// ListAlerts ignores the query and returns every alert: callers re-check the
+// fields they filter on.
 func (f *fakeV1Store) ListAlerts(context.Context, store.GetAlertsQuery) (*bunpaginate.Cursor[models.Alert], error) {
-	return nil, nil
+	out := make([]models.Alert, 0, len(f.alerts))
+	for _, a := range f.alerts {
+		out = append(out, *a)
+	}
+	return &bunpaginate.Cursor[models.Alert]{Data: out}, nil
 }
 
 func (f *fakeV1Store) ListAlertEvents(_ context.Context, alertID uuid.UUID, _ store.GetAlertEventsQuery) (*bunpaginate.Cursor[models.AlertEvent], error) {
@@ -726,8 +734,8 @@ func TestEvaluate_FingerprintDisappears(t *testing.T) {
 	if resolved == nil || resolved.Status != models.AlertResolved {
 		t.Fatalf("expected RESOLVED USD/2 alert, got %v", resolved)
 	}
-	if resolved.Resolution == nil || resolved.Resolution.Kind != models.ResolutionAuto {
-		t.Errorf("expected resolution.kind=auto, got %v", resolved.Resolution)
+	if resolved.Resolution == nil || resolved.Resolution.Kind != models.ResolutionNotReported {
+		t.Errorf("expected resolution.kind=not_reported (the gap left the result, it did not pass), got %v", resolved.Resolution)
 	}
 }
 
@@ -797,7 +805,14 @@ func TestAckResolveAccept_StateTransitions(t *testing.T) {
 		t.Errorf("expected ack.by populated, got %v", acked.Ack)
 	}
 
-	// Resolve fixed_by_booking
+	// Resolve fixed_by_booking on a continuous rule: refused while the drift
+	// is still there (RFC 0022, decision of 2026-10-12), accepted once the
+	// booking closed it.
+	_, err = svc.ResolveAlert(context.Background(), alert.ID, &ResolveAlertRequest{By: "ops@buildr.com", Note: "too early"})
+	if !errors.Is(err, ErrAlertStillFailing) {
+		t.Fatalf("ResolveAlert while still failing: want ErrAlertStillFailing, got %v", err)
+	}
+	l.balances["control"]["USD/2"] = big.NewInt(100)
 	resolved, err := svc.ResolveAlert(context.Background(), alert.ID, &ResolveAlertRequest{
 		By:              "ops@buildr.com",
 		Note:            "posted correction tx_abc",
@@ -969,4 +984,72 @@ func TestEvaluateRule_DisabledRuleIsRefusedAndWritesNothing(t *testing.T) {
 	if len(fakeStore.evaluations) != 0 || len(fakeStore.captures) != 0 {
 		t.Fatalf("a refused evaluation writes nothing")
 	}
+}
+
+// The prototype now honors the acceptance window: an accepted alert stays
+// accepted while the drift is the one accepted, or within its ceiling.
+func TestAccept_WindowKeepsTheAlertAccepted(t *testing.T) {
+	setup := func(t *testing.T) (*Service, *fakeV1Store, *orchestrationLedger, *models.Rule, *models.Alert) {
+		t.Helper()
+		l := &orchestrationLedger{balances: map[string]map[string]*big.Int{
+			"sub":     {"USD/2": big.NewInt(100)},
+			"control": {"USD/2": big.NewInt(50)}, // drift 50
+		}}
+		svc, st := newOrchestrationService(t, l)
+		rule := mustCreateRule(t, svc, paritySpec(t, "sub", "control", `"q"`, nil))
+		_, err := svc.EvaluateRule(context.Background(), rule.ID, EvaluateRuleRequest{PIT: time.Now()})
+		require.NoError(t, err)
+		return svc, st, l, rule, st.activeFor(rule.ID, "asset:USD/2")
+	}
+	week := time.Now().Add(7 * 24 * time.Hour)
+	rerun := func(t *testing.T, svc *Service, l *orchestrationLedger, rule *models.Rule, control int64) {
+		t.Helper()
+		l.balances["control"]["USD/2"] = big.NewInt(control)
+		_, err := svc.EvaluateRule(context.Background(), rule.ID, EvaluateRuleRequest{PIT: time.Now()})
+		require.NoError(t, err)
+	}
+
+	t.Run("exact: the same drift stays accepted", func(t *testing.T) {
+		svc, st, l, rule, alert := setup(t)
+		got, err := svc.AcceptAlert(context.Background(), alert.ID, &AcceptAlertRequest{By: "t", Note: "known", ExpiresAt: &week})
+		require.NoError(t, err)
+		require.Equal(t, "50", got.Resolution.AcceptedAmount)
+		require.Equal(t, "exact", got.Resolution.AcceptMode)
+		rerun(t, svc, l, rule, 50)
+		require.Nil(t, st.activeFor(rule.ID, "asset:USD/2"), "not reopened")
+		rerun(t, svc, l, rule, 70) // drift 30
+		require.NotNil(t, st.activeFor(rule.ID, "asset:USD/2"), "exact: a smaller drift reopens")
+	})
+	t.Run("up to a limit: a larger drift within it stays accepted", func(t *testing.T) {
+		svc, st, l, rule, alert := setup(t)
+		got, err := svc.AcceptAlert(context.Background(), alert.ID, &AcceptAlertRequest{By: "t", Note: "fees", ExpiresAt: &week, Limit: "80"})
+		require.NoError(t, err)
+		require.Equal(t, "up_to", got.Resolution.AcceptMode)
+		require.Equal(t, "80", got.Resolution.AcceptLimit)
+		rerun(t, svc, l, rule, 30) // drift 70
+		require.Nil(t, st.activeFor(rule.ID, "asset:USD/2"))
+		rerun(t, svc, l, rule, 10) // drift 90
+		require.NotNil(t, st.activeFor(rule.ID, "asset:USD/2"), "beyond the limit reopens")
+	})
+	t.Run("margin: the ceiling is computed once", func(t *testing.T) {
+		svc, _, _, _, alert := setup(t)
+		got, err := svc.AcceptAlert(context.Background(), alert.ID, &AcceptAlertRequest{By: "t", Note: "fees", ExpiresAt: &week, MarginBps: 1000})
+		require.NoError(t, err)
+		require.Equal(t, "55", got.Resolution.AcceptLimit)
+		require.Equal(t, int64(1000), got.Resolution.AcceptMarginBps)
+	})
+	t.Run("invalid requests are validation errors", func(t *testing.T) {
+		svc, _, _, _, alert := setup(t)
+		tooFar := time.Now().Add(100 * 24 * time.Hour)
+		for name, req := range map[string]*AcceptAlertRequest{
+			"no expiresAt on a continuous rule": {By: "t", Note: "n"},
+			"beyond 90 days":                    {By: "t", Note: "n", ExpiresAt: &tooFar},
+			"limit below the drift":             {By: "t", Note: "n", ExpiresAt: &week, Limit: "40"},
+			"limit on the other side":           {By: "t", Note: "n", ExpiresAt: &week, Limit: "-80"},
+			"unknown mode":                      {By: "t", Note: "n", ExpiresAt: &week, Mode: "fuzzy"},
+		} {
+			_, err := svc.AcceptAlert(context.Background(), alert.ID, req)
+			require.ErrorIs(t, err, ErrValidation, name)
+		}
+	})
 }

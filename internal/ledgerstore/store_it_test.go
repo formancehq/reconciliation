@@ -285,7 +285,7 @@ func TestIntegration_AlertTransitions(t *testing.T) {
 	// Burn-on-close: the marker is burned back to the pool and st:ack purges —
 	// no marker lingers for a closed alert (auto-resolve reads structurally, so
 	// no index wait needed).
-	closed, err := store.AutoResolveAlert(ctx, ruleID, "fp-lifecycle", period, uuid.New(), time.Now().UTC())
+	closed, err := store.AutoResolveAlert(ctx, ruleID, "fp-lifecycle", period, uuid.New(), time.Now().UTC(), models.ResolutionAuto)
 	require.NoError(t, err, "close")
 	require.Equal(t, models.AlertResolved, closed.Status)
 	requireNoCurrentState(ctx, t, client, control, stAck, "marker burned → st:ack purged")
@@ -310,18 +310,18 @@ func TestIntegration_AlertTransitions(t *testing.T) {
 	requireNoCurrentState(ctx, t, client, control, stAck, "the reopen goes to st:open, st:ack stays empty")
 
 	// Close again so fp-lifecycle is not "active" for the sweep assertion below.
-	_, err = store.AutoResolveAlert(ctx, ruleID, "fp-lifecycle", period, uuid.New(), time.Now().UTC())
+	_, err = store.AutoResolveAlert(ctx, ruleID, "fp-lifecycle", period, uuid.New(), time.Now().UTC(), models.ResolutionAuto)
 	require.NoError(t, err, "re-close")
 
 	// Auto-resolve by (rule, fingerprint, period).
 	open("fp-auto")
-	ar, err := store.AutoResolveAlert(ctx, ruleID, "fp-auto", period, uuid.New(), time.Now().UTC())
+	ar, err := store.AutoResolveAlert(ctx, ruleID, "fp-auto", period, uuid.New(), time.Now().UTC(), models.ResolutionAuto)
 	require.NoError(t, err, "auto-resolve")
 	require.Equal(t, models.AlertResolved, ar.Status)
 	require.Equal(t, models.ResolutionAuto, ar.Resolution.Kind)
 
 	// Auto-resolve with no active alert → no-op.
-	none, err := store.AutoResolveAlert(ctx, ruleID, "fp-never", period, uuid.New(), time.Now().UTC())
+	none, err := store.AutoResolveAlert(ctx, ruleID, "fp-never", period, uuid.New(), time.Now().UTC(), models.ResolutionAuto)
 	require.NoError(t, err)
 	require.Nil(t, none, "no active alert → no-op")
 
@@ -449,7 +449,7 @@ func TestIntegration_Lists(t *testing.T) {
 	})
 
 	// Resolve one; the OPEN-filtered list drops it.
-	_, err = store.AutoResolveAlert(ctx, ruleID, "fp-a", period, uuid.New(), time.Now().UTC())
+	_, err = store.AutoResolveAlert(ctx, ruleID, "fp-a", period, uuid.New(), time.Now().UTC(), models.ResolutionAuto)
 	require.NoError(t, err)
 
 	eventuallyConsistent(t, func(c *assert.CollectT) {

@@ -172,6 +172,30 @@ func TestEvaluateRule_DisabledRuleConflicts(t *testing.T) {
 	require.Contains(t, rec.Body.String(), ErrInvalidTransition)
 }
 
+func TestResolveAlert_StillFailingConflictsAndUncheckedIsUnavailable(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err  error
+		code int
+		body string
+	}{
+		"still failing": {service.ErrAlertStillFailing, http.StatusConflict, ErrInvalidTransition},
+		"not checked":   {service.ErrResolutionNotChecked, http.StatusServiceUnavailable, ErrUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, mockSvc := newTestingBackend(t)
+			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, nil, ControlLedger(""), auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+			id := uuid.New()
+			mockSvc.EXPECT().ResolveAlert(gomock.Any(), id, gomock.Any()).Return(nil, fmt.Errorf("%w: asset:USD/2", tc.err))
+			r := httptest.NewRequest(http.MethodPost, "/alerts/"+id.String()+"/resolve", bytes.NewReader([]byte(`{"note":"booked"}`)))
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, r)
+			require.Equal(t, tc.code, rec.Code)
+			require.Contains(t, rec.Body.String(), tc.body)
+		})
+	}
+}
+
 func TestPreviewRule_Nominal(t *testing.T) {
 	t.Parallel()
 	b, mockSvc := newTestingBackend(t)

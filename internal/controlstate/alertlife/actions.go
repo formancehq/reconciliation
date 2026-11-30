@@ -132,14 +132,29 @@ type AcceptOptions struct {
 	MarginBps int64
 }
 
+// CheckExpiry checks expiresAt against the rule's period type at the
+// acceptance time: required on a continuous rule, ahead by MaxAcceptance at
+// most, and refused on a periodic rule.
+func (o AcceptOptions) CheckExpiry(at time.Time) error {
+	switch {
+	case o.Continuous && o.ExpiresAt == nil:
+		return fmt.Errorf("%w: an acceptance on a continuous rule needs expiresAt", controlstate.ErrInvalid)
+	case o.Continuous && (!o.ExpiresAt.After(at) || o.ExpiresAt.Sub(at) > MaxAcceptance):
+		return fmt.Errorf("%w: expiresAt must be ahead, by %s at most", controlstate.ErrInvalid, MaxAcceptance)
+	case !o.Continuous && o.ExpiresAt != nil:
+		return fmt.Errorf("%w: an acceptance on a periodic rule ends with the period, expiresAt is refused", controlstate.ErrInvalid)
+	}
+	return nil
+}
+
 // MaxMarginBps bounds the margin of an acceptance: 100 %.
 const MaxMarginBps = 10_000
 
-// ceiling returns the ceiling of an up-to acceptance of the amount
+// Ceiling returns the ceiling of an up-to acceptance of the amount
 // accepted, from Limit or MarginBps, as a signed integer string. It returns
 // "" when the ceiling is the amount accepted itself. A margin is rounded
 // towards the amount accepted, so the ceiling never exceeds what was asked.
-func (o AcceptOptions) ceiling(accepted string) (string, error) {
+func (o AcceptOptions) Ceiling(accepted string) (string, error) {
 	if o.Limit == "" && o.MarginBps == 0 {
 		return "", nil
 	}
@@ -184,17 +199,12 @@ const (
 // acceptance holds while later failures stay within what was accepted (see
 // AcceptOptions), until expiresAt.
 func Accept(ctx context.Context, cs controlstate.ControlState, a Action, opts AcceptOptions) (controlstate.Versions, error) {
-	continuous, expiresAt := opts.Continuous, opts.ExpiresAt
+	expiresAt := opts.ExpiresAt
 	if a.Note == "" {
 		return nil, fmt.Errorf("%w: an acceptance needs a note", controlstate.ErrInvalid)
 	}
-	switch {
-	case continuous && expiresAt == nil:
-		return nil, fmt.Errorf("%w: an acceptance on a continuous rule needs expiresAt", controlstate.ErrInvalid)
-	case continuous && (!expiresAt.After(a.At) || expiresAt.Sub(a.At) > MaxAcceptance):
-		return nil, fmt.Errorf("%w: expiresAt must be ahead, by %s at most", controlstate.ErrInvalid, MaxAcceptance)
-	case !continuous && expiresAt != nil:
-		return nil, fmt.Errorf("%w: an acceptance on a periodic rule ends with the period, expiresAt is refused", controlstate.ErrInvalid)
+	if err := opts.CheckExpiry(a.At); err != nil {
+		return nil, err
 	}
 	return act(ctx, cs, a, "alert.accepted", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
 		unit, err := liveUnit(e, "accepted")
@@ -208,7 +218,7 @@ func Accept(ctx context.Context, cs controlstate.ControlState, a Action, opts Ac
 		if last := e.Live[LiveLastAmount]; last != "" {
 			f[FieldAcceptedAmount] = last
 		}
-		limit, err := opts.ceiling(f[FieldAcceptedAmount])
+		limit, err := opts.Ceiling(f[FieldAcceptedAmount])
 		if err != nil {
 			return nil, err
 		}

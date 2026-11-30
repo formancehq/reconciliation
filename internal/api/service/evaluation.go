@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/formancehq/go-libs/query"
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
@@ -136,7 +138,11 @@ func (s *Service) EvaluateRule(ctx context.Context, ruleID uuid.UUID, req Evalua
 		if err != nil {
 			return fmt.Errorf("plan active alerts: %w", err)
 		}
-		plan := planAlertTransitions(outcomes, activeFingerprints)
+		planned, err := withinAcceptance(ctx, st, rule.ID, periodID, outcomes, ended)
+		if err != nil {
+			return fmt.Errorf("plan accepted alerts: %w", err)
+		}
+		plan := planAlertTransitions(planned, activeFingerprints)
 
 		evidence, err := marshalOutcomes(outcomes)
 		if err != nil {
@@ -292,7 +298,7 @@ func driveAlertTransitions(
 	for _, transition := range plan.outcomeTransitions {
 		outcome := transition.outcome
 		if transition.kind == alertTransitionAutoResolve {
-			if _, err := st.AutoResolveAlert(ctx, rule.ID, outcome.Fingerprint, periodID, evaluation.ID, ended); err != nil {
+			if _, err := st.AutoResolveAlert(ctx, rule.ID, outcome.Fingerprint, periodID, evaluation.ID, ended, models.ResolutionAuto); err != nil {
 				return fmt.Errorf("auto-resolve %s: %w", outcome.Fingerprint, err)
 			}
 			continue
@@ -321,7 +327,7 @@ func driveAlertTransitions(
 	// Sweep is scoped to this period. Prior periods' open cases are untouched —
 	// they remain the historical record for their period.
 	for _, fingerprint := range plan.disappearedActiveFPs {
-		if _, err := st.AutoResolveAlert(ctx, rule.ID, fingerprint, periodID, evaluation.ID, ended); err != nil {
+		if _, err := st.AutoResolveAlert(ctx, rule.ID, fingerprint, periodID, evaluation.ID, ended, models.ResolutionNotReported); err != nil {
 			return fmt.Errorf("auto-resolve disappeared fingerprint %s: %w", fingerprint, err)
 		}
 	}
@@ -484,4 +490,63 @@ func marshalErrorEvidence(err error) (json.RawMessage, error) {
 		return nil, fmt.Errorf("marshal error evidence: %w", mErr)
 	}
 	return b, nil
+}
+
+// withinAcceptance drops the failures that an acceptance still covers, so
+// they do not reopen their accepted alert (the third race of the 2026-10-07
+// review). The capture keeps every outcome; only the alert plan skips them.
+// An acceptance holds until expiresAt, while the gap equals the one accepted,
+// or, up to, stays on the same side within the ceiling (alertlife.AcceptanceEnds).
+// The prototype store keeps no occurrence on the accepted alert for them.
+func withinAcceptance(ctx context.Context, st Store, ruleID uuid.UUID, periodID string, outcomes []templates.Outcome, at time.Time) ([]templates.Outcome, error) {
+	failing := false
+	for _, o := range outcomes {
+		if !o.Passed {
+			failing = true
+			break
+		}
+	}
+	if !failing {
+		return outcomes, nil
+	}
+	q := store.NewGetAlertsQuery(store.NewPaginatedQueryOptions(store.AlertsFilters{}).WithPageSize(1000).WithQueryBuilder(query.And(
+		query.Match("ruleID", ruleID.String()),
+		query.Match("periodID", periodID),
+		query.Match("status", string(models.AlertResolved)),
+	)))
+	// One page: a (rule, period) with more than a thousand accepted alerts
+	// is out of the prototype's reach.
+	page, err := st.ListAlerts(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	if page == nil {
+		return outcomes, nil
+	}
+	accepted := map[string]alertlife.Acceptance{}
+	for _, a := range page.Data {
+		r := a.Resolution
+		if a.RuleID != ruleID || a.PeriodID != periodID || a.Status != models.AlertResolved || r == nil || r.Kind != models.ResolutionAcceptedByBusiness {
+			continue
+		}
+		acc := alertlife.Acceptance{Amount: r.AcceptedAmount, Mode: r.AcceptMode, Limit: r.AcceptLimit}
+		if acc.Amount == "" {
+			acc.Amount = templates.GapAmountJSON(r.EvidenceSnapshot)
+		}
+		if r.ExpiresAt != nil {
+			acc.ExpiresAt = r.ExpiresAt.UTC().Format(time.RFC3339Nano)
+		}
+		accepted[a.Fingerprint] = acc
+	}
+	if len(accepted) == 0 {
+		return outcomes, nil
+	}
+	out := make([]templates.Outcome, 0, len(outcomes))
+	for _, o := range outcomes {
+		if acc, ok := accepted[o.Fingerprint]; ok && !o.Passed && alertlife.AcceptanceEnds(acc, at, templates.GapAmount(o.Evidence)) == "" {
+			continue
+		}
+		out = append(out, o)
+	}
+	return out, nil
 }

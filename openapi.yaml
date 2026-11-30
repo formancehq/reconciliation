@@ -476,9 +476,15 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/ResolveAlertRequest' }
+      description: On a continuous rule the server evaluates the rule first and refuses the resolution with `409 INVALID_TRANSITION` while the gap is still there. A periodic rule, a rule that is turned off and the meta-alerts are resolved without that check.
       responses:
         '200': { $ref: '#/components/responses/Alert' }
         '409': { $ref: '#/components/responses/AlertConflict' }
+        '503':
+          description: The sources could not be read to check the resolution (`SERVICE_UNAVAILABLE`). Nothing was written; try again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         default: { $ref: '#/components/responses/ErrorResponse' }
       security:
         - Authorization: [reconciliation:write]
@@ -1785,7 +1791,10 @@ components:
       type: object
       required: [kind, by, at]
       properties:
-        kind: { type: string, enum: [auto, fixed_by_booking, accepted_by_business] }
+        kind:
+          type: string
+          enum: [auto, fixed_by_booking, accepted_by_business, not_reported]
+          description: "`not_reported` closes an alert the evaluation no longer reports (for example after a rule change): the gap left the result, it did not pass."
         by: { type: string }
         at: { type: string, format: date-time }
         note: { type: string }
@@ -1794,6 +1803,10 @@ components:
           items: { type: string }
         evidenceSnapshot: { $ref: '#/components/schemas/Evidence' }
         expiresAt: { type: string, format: date-time }
+        acceptedAmount: { type: string, description: The gap accepted, a signed integer in minor units. }
+        acceptMode: { type: string, enum: [exact, up_to] }
+        acceptLimit: { type: string, description: The ceiling of an `up_to` acceptance given a limit or a margin. }
+        acceptMarginBps: { type: integer, format: int64 }
     Snooze:
       type: object
       required: [until, by, at]
@@ -1910,7 +1923,24 @@ components:
       properties:
         by: { type: string }
         note: { type: string, minLength: 1 }
-        expiresAt: { type: string, format: date-time }
+        expiresAt:
+          type: string
+          format: date-time
+          description: Required on a continuous rule, at most 90 days ahead. Refused on a periodic rule, whose acceptance ends with the period.
+        mode:
+          type: string
+          enum: [exact, up_to]
+          description: "`exact` (default): the acceptance holds while a later failure reports the gap accepted. `up_to`: it holds while the gap stays on the same side and within a ceiling (the gap accepted, `limit` or the gap plus `marginBps`). A different gap reopens the alert."
+        limit:
+          type: string
+          description: Ceiling of an `up_to` acceptance, a signed integer in minor units of the gap's asset, on the side of the gap and not below it. Implies `up_to`.
+          example: "-10000"
+        marginBps:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 10000
+          description: Ceiling of an `up_to` acceptance as the gap accepted plus this margin in basis points (1000 = 10 %), rounded towards the gap. Implies `up_to`.
     SnoozeAlertRequest:
       type: object
       required: [by, until]

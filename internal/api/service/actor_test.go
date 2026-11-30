@@ -43,11 +43,18 @@ func TestResolveActor(t *testing.T) {
 }
 
 // seedOpenAlert puts a single OPEN alert into the fake store and returns its id.
+// seedOpenAlert seeds an open alert on a daily rule: a periodic rule is
+// resolved without a re-evaluation and accepted without expiresAt, which
+// keeps these tests on the actor.
 func seedOpenAlert(f *fakeV1Store) uuid.UUID {
-	id := uuid.New()
+	id, ruleID := uuid.New(), uuid.New()
+	f.rules[ruleID] = &models.Rule{
+		ID: ruleID, Name: "r", TemplateKind: models.TemplateBalanceEquation,
+		PeriodType: models.PeriodTypeDaily, Enabled: true, ContractVersion: models.ContractVersionV1,
+	}
 	f.alerts[id] = &models.Alert{
 		ID:              id,
-		RuleID:          uuid.New(),
+		RuleID:          ruleID,
 		Fingerprint:     "asset:USD/2",
 		Status:          models.AlertOpen,
 		Severity:        models.SeverityHigh,

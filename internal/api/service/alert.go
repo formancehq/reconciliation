@@ -9,8 +9,11 @@ import (
 
 	"github.com/formancehq/go-libs/bun/bunpaginate"
 	"github.com/formancehq/reconciliation/internal/contractversion"
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
+	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
+	"github.com/formancehq/reconciliation/internal/templates"
 	"github.com/google/uuid"
 )
 
@@ -32,10 +35,20 @@ type ResolveAlertRequest struct {
 
 // AcceptAlertRequest is the body of POST /alerts/{id}/accept. The note field
 // is required by spec — see PRD §6.4 (Resolution model).
+//
+// ExpiresAt is required on a continuous rule (90 days at most) and refused on
+// a periodic one, whose acceptance ends with the period. Mode is "exact"
+// (default: the acceptance holds for the gap accepted only) or "up_to" (it
+// holds while the gap stays on the same side and within a ceiling). Limit
+// (a signed integer in minor units) or MarginBps (basis points on the gap
+// accepted) set that ceiling, and imply up_to.
 type AcceptAlertRequest struct {
 	By        string     `json:"by"`
 	Note      string     `json:"note"`
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	Mode      string     `json:"mode,omitempty"`
+	Limit     string     `json:"limit,omitempty"`
+	MarginBps int64      `json:"marginBps,omitempty"`
 }
 
 // SnoozeAlertRequest is the body of POST /alerts/{id}/snooze. `until` is the
@@ -87,7 +100,11 @@ func (s *Service) ResolveAlert(ctx context.Context, id uuid.UUID, req *ResolveAl
 	if err != nil {
 		return nil, fmt.Errorf("resolve: %w", err)
 	}
-	if _, err := s.getAlertForContract(ctx, id); err != nil {
+	current, err := s.getAlertForContract(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkResolution(ctx, current); err != nil {
 		return nil, err
 	}
 	resolution := &models.Resolution{
@@ -109,7 +126,10 @@ func (s *Service) AcceptAlert(ctx context.Context, id uuid.UUID, req *AcceptAler
 		return nil, errors.New("accept: request is required")
 	}
 	if req.Note == "" {
-		return nil, errors.New("accept: 'note' is required for business acceptance")
+		return nil, fmt.Errorf("%w: accept: 'note' is required for business acceptance", ErrValidation)
+	}
+	if req.Mode != "" && req.Mode != alertlife.AcceptExact && req.Mode != alertlife.AcceptUpTo {
+		return nil, fmt.Errorf("%w: accept: mode must be %q or %q", ErrValidation, alertlife.AcceptExact, alertlife.AcceptUpTo)
 	}
 	by, actor, err := resolveActor(ctx, req.By)
 	if err != nil {
@@ -124,6 +144,30 @@ func (s *Service) AcceptAlert(ctx context.Context, id uuid.UUID, req *AcceptAler
 	if len(snapshot) == 0 {
 		snapshot = json.RawMessage("null")
 	}
+	rule, err := s.getRuleForContract(ctx, current.RuleID)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	opts := alertlife.AcceptOptions{
+		Continuous: rule.PeriodType == models.PeriodTypeContinuous || rule.PeriodType == "",
+		ExpiresAt:  req.ExpiresAt,
+		UpTo:       req.Mode == alertlife.AcceptUpTo,
+		Limit:      req.Limit,
+		MarginBps:  req.MarginBps,
+	}
+	if err := opts.CheckExpiry(now); err != nil {
+		return nil, fmt.Errorf("%w: accept: %v", ErrValidation, err)
+	}
+	accepted := templates.GapAmountJSON(current.Evidence)
+	ceiling, err := opts.Ceiling(accepted)
+	if err != nil {
+		return nil, fmt.Errorf("%w: accept: %v", ErrValidation, err)
+	}
+	mode := alertlife.AcceptExact
+	if opts.UpTo || ceiling != "" {
+		mode = alertlife.AcceptUpTo
+	}
 
 	resolution := &models.Resolution{
 		Kind:             models.ResolutionAcceptedByBusiness,
@@ -133,7 +177,12 @@ func (s *Service) AcceptAlert(ctx context.Context, id uuid.UUID, req *AcceptAler
 		EvidenceSnapshot: snapshot,
 		ExpiresAt:        req.ExpiresAt,
 		Actor:            actor,
+		AcceptedAmount:   accepted,
+		AcceptMode:       mode,
+		AcceptLimit:      ceiling,
+		AcceptMarginBps:  req.MarginBps,
 	}
+	resolution.At = now
 	return s.store.AcceptAlert(ctx, id, resolution)
 }
 
@@ -232,3 +281,39 @@ const engineErrorFingerprint = "engine.error"
 // evaluation.go). Like engine.error it is a fact about the module's behaviour
 // rather than about the money, and routing rules match on this literal.
 const alertCapFingerprint = "alert.cap"
+
+// checkResolution runs the rule now when it is continuous and refuses the
+// resolution while the evaluation still finds the alert failing (RFC 0022,
+// decision of 2026-10-12): ErrAlertStillFailing, which the API answers with
+// 409. A periodic rule cannot be evaluated again for a past period, a rule
+// that is turned off is not evaluated, and the meta-alerts have no gap, so
+// those are resolved without the check. Nothing is written by the check.
+func (s *Service) checkResolution(ctx context.Context, alert *models.Alert) error {
+	if alert.Fingerprint == engineErrorFingerprint || alert.Fingerprint == alertCapFingerprint {
+		return nil
+	}
+	rule, err := s.getRuleForContract(ctx, alert.RuleID)
+	if err != nil {
+		return err
+	}
+	if rule.PeriodType != models.PeriodTypeContinuous && rule.PeriodType != "" || !rule.Enabled {
+		return nil
+	}
+	if s.engine == nil || s.templates == nil {
+		return nil
+	}
+	ev, err := s.templates.Get(rule.TemplateKind)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrResolutionNotChecked, err)
+	}
+	outcomes, err := ev.Evaluate(ctx, rule.TemplateSpec, s.engine, s.resolvers, engine.EvalInput{PIT: time.Now().UTC()})
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrResolutionNotChecked, err)
+	}
+	for _, o := range outcomes {
+		if o.Fingerprint == alert.Fingerprint && !o.Passed {
+			return fmt.Errorf("%w: the rule still finds %s failing", ErrAlertStillFailing, alert.Fingerprint)
+		}
+	}
+	return nil
+}

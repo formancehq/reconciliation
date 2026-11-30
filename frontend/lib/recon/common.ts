@@ -53,7 +53,8 @@ export type PeriodType = "continuous" | "daily" | "weekly" | "monthly";
 
 export type AlertStatus = "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
 
-export type ResolutionKind = "auto" | "fixed_by_booking" | "accepted_by_business";
+/** not_reported: the evaluation no longer reports the gap (for example after a rule change). */
+export type ResolutionKind = "auto" | "fixed_by_booking" | "accepted_by_business" | "not_reported";
 
 export type Verdict = "pass" | "fail" | "error";
 
@@ -123,7 +124,16 @@ export interface Resolution<Evidence = Record<string, unknown>> {
   evidenceSnapshot?: Evidence;
   expiresAt?: string;
   actor?: Actor;
+  /** Acceptance terms (accepted_by_business): the gap accepted, in minor units. */
+  acceptedAmount?: string;
+  acceptMode?: AcceptMode;
+  /** Ceiling of an up_to acceptance given a limit or a margin, in minor units. */
+  acceptLimit?: string;
+  acceptMarginBps?: number;
 }
+
+/** exact: holds for the gap accepted only. up_to: holds while the gap stays on its side, within a ceiling. */
+export type AcceptMode = "exact" | "up_to";
 
 export interface Snooze {
   until: string;
@@ -310,7 +320,13 @@ export interface ResolveAlertRequest {
 export interface AcceptAlertRequest {
   by: string;
   note: string;
+  /** Required on a continuous rule (90 days at most); refused on a periodic rule. */
   expiresAt?: string;
+  mode?: AcceptMode;
+  /** Ceiling of an up_to acceptance: signed integer in minor units, on the gap's side, not below it. */
+  limit?: string;
+  /** Ceiling of an up_to acceptance as the gap plus this margin, in basis points (1000 = 10 %). */
+  marginBps?: number;
 }
 
 /** until must be in the future. */

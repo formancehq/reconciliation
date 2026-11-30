@@ -43,6 +43,10 @@ const (
 	// "accepted_by_business" form to mirror the "fixed_by_booking"
 	// naming pattern.
 	ResolutionAcceptedByBusiness ResolutionKind = "accepted_by_business"
+	// ResolutionNotReported closes an alert the evaluation no longer reports,
+	// for example after a rule change renamed its sources: the gap did not
+	// pass, it left the result.
+	ResolutionNotReported ResolutionKind = "not_reported"
 )
 
 // ActorSource records how an actor identity was obtained, and therefore how far
@@ -116,6 +120,13 @@ type Resolution struct {
 	EvidenceSnapshot json.RawMessage `json:"evidenceSnapshot,omitempty"`
 	ExpiresAt        *time.Time      `json:"expiresAt,omitempty"`
 	Actor            *Actor          `json:"actor,omitempty"`
+	// Acceptance window (accepted_by_business only): the gap accepted, the
+	// mode (exact or up_to), the ceiling of an up_to acceptance and the
+	// margin it was asked with. A later failure within them stays accepted.
+	AcceptedAmount  string `json:"acceptedAmount,omitempty"`
+	AcceptMode      string `json:"acceptMode,omitempty"`
+	AcceptLimit     string `json:"acceptLimit,omitempty"`
+	AcceptMarginBps int64  `json:"acceptMarginBps,omitempty"`
 }
 
 // Alert is the stable, dedup'd record of a failing fingerprint within a

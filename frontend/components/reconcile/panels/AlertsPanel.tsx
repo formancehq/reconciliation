@@ -101,6 +101,17 @@ import {
   ItemHeader,
 } from "@workspace/ui/components/item"
 import { cn } from "@workspace/ui/lib/utils"
+import { RadioGroup, RadioGroupItem } from "@workspace/ui/components/radio-group"
+import { formatAmount } from "@/lib/recon/display"
+import {
+  absAtLeast,
+  acceptanceExpired,
+  alertGap as evidenceGap,
+  assetOfFingerprint,
+  ceilingFromMargin,
+  majorToMinor,
+  withSignOf,
+} from "@/lib/recon/acceptance"
 import { ReconFilterMenu } from "../ReconFilterMenu"
 import { EvidenceView, isEvidence } from "../EvidenceView"
 import { AlertEventsTimeline } from "../AlertEventsTimeline"
@@ -188,7 +199,7 @@ function AlertsInbox() {
   const filter: StatusFilter = nav.alertFilter ?? DEFAULT_ALERT_FILTER
   const [dialog, setDialog] = useState<{
     kind: ActionKind
-    targets: Array<{ id: string; contractVersion: 1 | 2; version?: string }>
+    targets: AlertActionTarget[]
   } | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [grouped, setGrouped] = useState(false)
@@ -465,9 +476,7 @@ function AlertsInbox() {
                       setDialog({
                         kind,
                         targets: selectedAlerts.map((alert) => ({
-                          id: alert.id,
-                          contractVersion: contractVersionOf(alert),
-                          version: alert.version,
+                          ...alertActionTarget(alert, contractVersionOf(alert)),
                         })),
                       })
                     }
@@ -1176,6 +1185,10 @@ function AlertDetail({
           {/* The ack / resolve / snooze narrative now lives in the Timeline
               above. The one fact it doesn't surface is the evidence frozen at
               business acceptance, so keep just that. */}
+          {alert.resolution?.kind === "accepted_by_business" && (
+            <AcceptanceTerms alert={alert} />
+          )}
+
           {alert.resolution?.evidenceSnapshot && (
             <Section title="Evidence at resolution">
               <ResolutionEvidenceSnapshot
@@ -1189,7 +1202,11 @@ function AlertDetail({
       {action && (
         <AlertActionDialog
           kind={action}
-          targets={[{ id: alertId, contractVersion, version: alert?.version }]}
+          targets={[
+            alert
+              ? alertActionTarget(alert, contractVersion)
+              : { id: alertId, contractVersion },
+          ]}
           onClose={() => setAction(null)}
           onDone={async () => {
             setAction(null)
@@ -1497,12 +1514,12 @@ const ACTION_META: Record<
   },
   resolve: {
     title: "Resolve alert",
-    desc: "The break is fixed. If the next evaluation still fails, the alert reopens. Add the transactions that fixed it to record a fix by booking.",
+    desc: "The break is fixed. On a continuous rule the rule runs again first: if the gap is still there, the alert stays open. Add the transactions that fixed it to record a fix by booking.",
     cta: "Resolve",
   },
   accept: {
     title: "Accept alert",
-    desc: "The break is known and acceptable for now. The alert stays closed while the gap keeps the same amount and sign, until the date below; a different gap reopens it. A note is required.",
+    desc: "The break is known and acceptable for now. Choose what stays accepted; a gap outside it reopens the alert. A continuous alert's acceptance ends at the date below, a periodic one's with its period. A note is required.",
     cta: "Accept",
   },
   snooze: {
@@ -1517,6 +1534,40 @@ const ACTION_META: Record<
   },
 }
 
+/**
+ * An alert an action applies to. periodID tells a continuous alert (which an
+ * acceptance must end with expiresAt) from a periodic one; fingerprint and
+ * gap let the dialog show and check an acceptance ceiling.
+ */
+export type AlertActionTarget = {
+  id: string
+  contractVersion: 1 | 2
+  version?: string
+  periodID?: string
+  fingerprint?: string
+  gap?: string
+}
+
+export function alertActionTarget(alert: Alert, contractVersion: 1 | 2): AlertActionTarget {
+  return {
+    id: alert.id,
+    contractVersion,
+    version: alert.version,
+    periodID: alert.periodID,
+    fingerprint: alert.fingerprint,
+    gap: evidenceGap(alert.evidence),
+  }
+}
+
+type AcceptChoice = "exact" | "up_to" | "limit" | "margin"
+
+const ACCEPT_CHOICES: Array<{ value: AcceptChoice; label: string; hint: string }> = [
+  { value: "exact", label: "Exactly this gap", hint: "Any change in the gap reopens the alert." },
+  { value: "up_to", label: "Up to this gap", hint: "A smaller gap on the same side stays accepted, for a gap being cleared." },
+  { value: "limit", label: "Up to a limit", hint: "A gap up to the amount you set, on the same side, stays accepted." },
+  { value: "margin", label: "Up to the gap plus a margin", hint: "A gap that grows by up to this percentage stays accepted." },
+]
+
 export function AlertActionDialog({
   kind,
   targets,
@@ -1524,7 +1575,7 @@ export function AlertActionDialog({
   onDone,
 }: {
   kind: ActionKind
-  targets: Array<{ id: string; contractVersion: 1 | 2; version?: string }>
+  targets: AlertActionTarget[]
   onClose: () => void
   onDone: () => Promise<void> | void
 }) {
@@ -1538,15 +1589,46 @@ export function AlertActionDialog({
   const [until, setUntil] = useState(defaultSnoozeUntil())
   // Acceptance window: 30 days by default, 90 at most (RFC 0022).
   const [acceptUntil, setAcceptUntil] = useState(() => defaultLocalDateTime(30))
+  const [acceptChoice, setAcceptChoice] = useState<AcceptChoice>("exact")
+  const [limitText, setLimitText] = useState("")
+  const [marginText, setMarginText] = useState("10")
   const [busy, setBusy] = useState(false)
 
   const noteRequired = kind === "accept"
+  // A continuous alert's acceptance ends at a date; a periodic one ends with
+  // its period, and the server refuses a date for it.
+  const continuousTargets = targets.filter((t) => (t.periodID ?? "continuous") === "continuous")
+  const askUntil = kind === "accept" && continuousTargets.length > 0
   const acceptWithinWindow =
-    kind !== "accept" ||
+    !askUntil ||
     (isFuture(acceptUntil) &&
       new Date(acceptUntil).getTime() <= Date.now() + 90 * 24 * 3600 * 1000)
+  // A limit is typed in major units of the one alert's asset, on its gap's side.
+  const single = n === 1 ? targets[0] : undefined
+  const singleAsset = assetOfFingerprint(single?.fingerprint)
+  const singleGap = single?.gap
+  const choices = ACCEPT_CHOICES.filter((c) => c.value !== "limit" || (singleGap !== undefined && singleGap !== "0"))
+  const limitMinor = acceptChoice === "limit" ? majorToMinor(limitText, singleAsset) : undefined
+  const limitValid =
+    acceptChoice !== "limit" ||
+    (limitMinor !== undefined && singleGap !== undefined && absAtLeast(limitMinor, singleGap))
+  const marginPct = Number(marginText)
+  const marginBps = Math.round(marginPct * 100)
+  const marginValid =
+    acceptChoice !== "margin" || (Number.isFinite(marginPct) && marginBps >= 1 && marginBps <= 10_000)
+  const ceilingPreview =
+    singleGap === undefined
+      ? undefined
+      : acceptChoice === "margin" && marginValid
+        ? ceilingFromMargin(singleGap, marginBps)
+        : acceptChoice === "limit" && limitValid && limitMinor
+          ? withSignOf(limitMinor, singleGap)
+          : acceptChoice === "up_to"
+            ? singleGap
+            : undefined
+  const acceptTermsValid = kind !== "accept" || (limitValid && marginValid)
   const untilFuture = (kind !== "snooze" || isFuture(until)) && acceptWithinWindow
-  const valid = !!by.trim() && (!noteRequired || !!note.trim()) && untilFuture
+  const valid = !!by.trim() && (!noteRequired || !!note.trim()) && untilFuture && acceptTermsValid
   const verb =
     kind === "ack"
       ? "acknowledged"
@@ -1558,7 +1640,7 @@ export function AlertActionDialog({
             ? "snoozed"
             : "unsnoozed"
 
-  const applyOne = ({ id, version }: { id: string; contractVersion: 1 | 2; version?: string }) => {
+  const applyOne = ({ id, version, periodID, gap }: AlertActionTarget) => {
     if (kind === "ack")
       return acknowledgeAlert(id, {
         by: by.trim(),
@@ -1579,7 +1661,16 @@ export function AlertActionDialog({
       return acceptAlert(id, {
         by: by.trim(),
         note: note.trim(),
-        expiresAt: new Date(acceptUntil).toISOString(),
+        expiresAt:
+          (periodID ?? "continuous") === "continuous"
+            ? new Date(acceptUntil).toISOString()
+            : undefined,
+        mode: acceptChoice === "exact" ? undefined : "up_to",
+        limit:
+          acceptChoice === "limit" && limitMinor && gap
+            ? withSignOf(limitMinor, gap)
+            : undefined,
+        marginBps: acceptChoice === "margin" ? marginBps : undefined,
       }, version)
     if (kind === "unsnooze")
       return unsnoozeAlert(id, {
@@ -1607,8 +1698,10 @@ export function AlertActionDialog({
     results.forEach((r) => {
       if (r.status === "rejected") {
         const e = r.reason
-        // A conflict is expected under concurrency, not a fault.
-        const report = e instanceof ReconError && e.isConflict ? log.warn : log.error
+        // A conflict is expected under concurrency, and a refused transition
+        // (a gap still there) is an answer, not a fault.
+        const report =
+          e instanceof ReconError && (e.isConflict || e.isInvalidTransition) ? log.warn : log.error
         report("alert action failed", {
           kind,
           error:
@@ -1630,12 +1723,33 @@ export function AlertActionDialog({
       await onDone()
       return
     }
+    const stillFailing = results.filter(
+      (r) => r.status === "rejected" && r.reason instanceof ReconError && r.reason.isInvalidTransition
+    ).length
+    if (kind === "resolve" && stillFailing > 0) {
+      toast.warning(
+        stillFailing === 1 ? "The gap is still there" : `${stillFailing} alerts still have their gap`,
+        {
+          description:
+            "The rule ran again and still finds the break, so the alert stays open. Book the correction first, or accept the alert if the gap is known.",
+        }
+      )
+      if (ok > 0) {
+        toast.success(`${ok} alert${ok === 1 ? "" : "s"} ${verb}`)
+        await onDone()
+        return
+      }
+      setBusy(false)
+      return
+    }
     if (ok === 0) {
       const first = results.find((r) => r.status === "rejected") as
         PromiseRejectedResult | undefined
       toast.error(
         first?.reason instanceof ReconError
-          ? first.reason.message
+          ? first.reason.status === 503
+            ? "The ledgers could not be read to check the resolution. Nothing changed; try again."
+            : first.reason.message
           : `Failed to ${kind} ${n} alert${n === 1 ? "" : "s"}`
       )
       setBusy(false)
@@ -1688,10 +1802,87 @@ export function AlertActionDialog({
             </div>
           )}
           {kind === "accept" && (
+            <div className="space-y-2">
+              <Label className="text-sm">What stays accepted</Label>
+              <RadioGroup
+                value={acceptChoice}
+                onValueChange={(v) => setAcceptChoice(v as AcceptChoice)}
+                className="grid gap-1.5"
+                aria-label="What stays accepted"
+              >
+                {choices.map((c) => (
+                  <label
+                    key={c.value}
+                    className={cn(
+                      "flex cursor-pointer items-start gap-2.5 rounded-md border bg-background p-2.5 transition-colors",
+                      "hover:bg-muted/30 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30",
+                      acceptChoice === c.value && "border-primary bg-primary/5 ring-1 ring-primary/20"
+                    )}
+                  >
+                    <RadioGroupItem value={c.value} className="mt-0.5" aria-label={c.label} />
+                    <span>
+                      <span className="block text-sm font-medium">{c.label}</span>
+                      <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">{c.hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </RadioGroup>
+              {acceptChoice === "limit" && singleGap !== undefined && (
+                <div className="space-y-1">
+                  <Label htmlFor="recon-alert-accept-limit" className="text-sm">
+                    Limit{" "}
+                    <span className="font-normal text-muted-foreground">
+                      — {singleAsset ? singleAsset.split("/")[0] : "units"}, same side as the gap ({formatAmount(singleGap, singleAsset)})
+                    </span>
+                  </Label>
+                  <Input
+                    id="recon-alert-accept-limit"
+                    inputMode="decimal"
+                    value={limitText}
+                    onChange={(e) => setLimitText(e.target.value)}
+                    placeholder={formatAmount(singleGap, singleAsset).replace(/^−/, "").split(" ")[0]}
+                  />
+                  {limitText && !limitValid && (
+                    <p className="text-xs text-destructive-foreground">
+                      Enter an amount at least as large as the gap, with at most {(singleAsset ?? "").split("/")[1] ?? 0} decimals.
+                    </p>
+                  )}
+                </div>
+              )}
+              {acceptChoice === "margin" && (
+                <div className="space-y-1">
+                  <Label htmlFor="recon-alert-accept-margin" className="text-sm">
+                    Margin <span className="font-normal text-muted-foreground">— % of the gap, 100 at most</span>
+                  </Label>
+                  <Input
+                    id="recon-alert-accept-margin"
+                    inputMode="decimal"
+                    value={marginText}
+                    onChange={(e) => setMarginText(e.target.value)}
+                  />
+                  {!marginValid && (
+                    <p className="text-xs text-destructive-foreground">Enter a percentage between 0.01 and 100.</p>
+                  )}
+                </div>
+              )}
+              {ceilingPreview !== undefined && (
+                <p className="text-xs text-muted-foreground">
+                  Stays accepted while the gap is between 0 and {formatAmount(ceilingPreview, singleAsset)}.
+                </p>
+              )}
+              {n > 1 && acceptChoice !== "exact" && (
+                <p className="text-xs text-muted-foreground">Each alert uses its own gap.</p>
+              )}
+            </div>
+          )}
+          {askUntil && (
             <div className="space-y-1.5">
               <Label htmlFor="recon-alert-accept-until" className="text-sm">
                 Accepted until{" "}
-                <span className="font-normal text-muted-foreground">— 90 days at most</span>
+                <span className="font-normal text-muted-foreground">
+                  — 90 days at most
+                  {continuousTargets.length < n ? "; periodic alerts end with their period" : ""}
+                </span>
               </Label>
               <Input
                 id="recon-alert-accept-until"
@@ -1785,4 +1976,54 @@ function alertGap(alert: Alert): string | undefined {
   return evidence && typeof evidence === "object" && !Array.isArray(evidence)
     ? outcomeGap(evidence as unknown as Record<string, unknown>)
     : undefined
+}
+
+/**
+ * What an acceptance covers, as the server applies it: the gap accepted, the
+ * ceiling of an up-to acceptance, and when it ends. An acceptance past its
+ * date is shown as expired before the sweep reopens the alert.
+ */
+function AcceptanceTerms({ alert }: { alert: Alert }) {
+  const r = alert.resolution
+  if (!r) return null
+  const asset = assetOfFingerprint(alert.fingerprint)
+  const accepted = r.acceptedAmount ?? evidenceGap(r.evidenceSnapshot)
+  const ceiling = r.acceptLimit ?? accepted
+  const expired = acceptanceExpired(r.expiresAt)
+  const covers =
+    accepted === undefined
+      ? "The gap at the time of acceptance"
+      : r.acceptMode === "up_to"
+        ? `Any gap between 0 and ${formatAmount(ceiling, asset)}${
+            r.acceptMarginBps ? ` (the gap accepted, ${formatAmount(accepted, asset)}, plus ${r.acceptMarginBps / 100} %)` : r.acceptLimit ? " (a limit)" : ""
+          }`
+        : `Exactly ${formatAmount(accepted, asset)}`
+  return (
+    <Section title="Acceptance">
+      <div className="space-y-1.5 text-sm">
+        <p>
+          <span className="text-muted-foreground">Stays accepted for: </span>
+          {covers}
+        </p>
+        <p>
+          <span className="text-muted-foreground">Ends: </span>
+          {r.expiresAt ? (
+            <>
+              {new Date(r.expiresAt).toLocaleString()}
+              {expired && (
+                <span className="ml-2 rounded-sm bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-amber-foreground">
+                  Expired: the next failing run reopens it
+                </span>
+              )}
+            </>
+          ) : (
+            "with the period"
+          )}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          A failing run with a gap outside these terms, or after the end date, reopens the alert.
+        </p>
+      </div>
+    </Section>
+  )
 }

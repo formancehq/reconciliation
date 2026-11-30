@@ -301,9 +301,18 @@ function eventNarrative(event: AlertEvent): string | undefined {
   const refs = Array.isArray(nested?.transactionRefs)
     ? nested.transactionRefs.filter((v): v is string => typeof v === "string")
     : []
+  // A resolution the system wrote says why it closed the alert.
+  const kind = typeof nested?.kind === "string" ? nested.kind : undefined
+  const why =
+    kind === "not_reported"
+      ? "no longer reported by the rule"
+      : kind === "auto"
+        ? "the rule passed"
+        : undefined
   return (
     [
-      actor ? `by ${actor}` : undefined,
+      why,
+      actor && actor !== "system" ? `by ${actor}` : undefined,
       count !== undefined ? `occurrence ${count}` : undefined,
       refs.length > 0 ? `booking refs ${refs.join(", ")}` : undefined,
       note,

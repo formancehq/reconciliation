@@ -191,6 +191,18 @@ Limits on the prototype store:
 - The `If-Match` check happens before the write, not in the write.
 - The server-side retry of option B and an `accepted` count need the new storage behind the service.
 
+## The console on the prototype store
+
+The service still runs on the prototype store, so the console can only show what that store serves. On 2026-11-30 the prototype service gained the alert rules of `alertlife`, so that the console tells the truth:
+
+- **Acceptance window.** An evaluation drops the failures that an acceptance still covers (`alertlife.AcceptanceEnds`), so an accepted alert no longer reopens on the same gap. The gap is read from the outcome's evidence (`residual`, `excursion` or `spread`, `templates.GapAmount`). The prototype keeps no occurrence on the accepted alert for them.
+- **Accept** takes `mode`, `limit` and `marginBps`, checks `expiresAt` against the rule's period type, and stores the terms on the resolution (`acceptedAmount`, `acceptMode`, `acceptLimit`, `acceptMarginBps`). Invalid terms answer `400`.
+- **Resolve on a continuous rule** evaluates the rule first, without writing, and answers `409 INVALID_TRANSITION` while the gap is still there, or `503` when the sources cannot be read.
+- **`not_reported`.** A fingerprint that disappears from the result is resolved with this kind instead of `auto`.
+- **Console.** The accept form offers the four choices (exactly, up to this gap, up to a limit, up to the gap plus a margin), shows the resulting ceiling, and asks for an end date only on continuous alerts. Alert details show the terms under Acceptance, with an Expired marker. A refused resolution shows "The gap is still there". The user guide has a "What stays accepted" table and a "How alerts close by themselves" list.
+
+Not in the prototype: the expiry sweep (an expired acceptance reopens on the next failing run only) and the checked resolution's capture (the check writes nothing).
+
 ## UX pass (P1 and P2 of the UI review)
 
 | Area | Change |
