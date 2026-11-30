@@ -10,6 +10,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/controlstatetest"
 	"github.com/formancehq/reconciliation/internal/controlstate/ledgerstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/ledger"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
@@ -44,7 +45,10 @@ func newStore(t testing.TB, layout ledgerstate.Layout, enforcement commonpb.Char
 // TestIntegration_ControlStateContract runs the controlstate contract suite
 // against a real Ledger v3 on the generic layout.
 func TestIntegration_ControlStateContract(t *testing.T) {
-	store, _, _ := newStore(t, ledgerstate.Generic{NS: "cs"}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
+	store, _, _ := newStore(t, ledgerstate.Generic{NS: "cs", Project: map[string][]string{
+		"rule":  {"state", "enabled"},
+		"alert": {"status", "rule"},
+	}}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
 	controlstatetest.Run(t, func(*testing.T) controlstatetest.Store { return store })
 }
 
@@ -197,4 +201,56 @@ func TestIntegration_RejectedBatchFreesItsReferences(t *testing.T) {
 	})
 	require.Error(t, err, "replaying the rejected key returns its first outcome")
 	t.Logf("replay of the rejected key: %v", err)
+}
+
+// TestIntegration_ReconRuleDeletion deletes a rule on the reconciliation chart
+// in STRICT mode: the rule leaves the active list, its open alert is resolved
+// and its gauge counts no open alert, while its accounts stay.
+func TestIntegration_ReconRuleDeletion(t *testing.T) {
+	store, client, name := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
+	ctx := t.Context()
+	rid := uuid.NewString()
+	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds", "enabled": "true"}, uuid.NewString())
+	require.NoError(t, err)
+	_, seq := rulelife.Keys(rid)
+	snap, err := store.Load(ctx, seq)
+	require.NoError(t, err)
+	alert := controlstate.Key{Kind: ledgerstate.KindAlert, ID: ledgerstate.AlertID(rid, "2026-11", "9c4e1a7b3f20d5e8")}
+	_, err = store.Commit(ctx, controlstate.UnitOfWork{
+		IdempotencyKey: uuid.NewString(),
+		Expect:         []controlstate.Precondition{controlstate.Expect(snap.Get(seq)), controlstate.ExpectAbsent(alert)},
+		Put: []controlstate.Write{
+			{Key: seq, Fields: map[string]string{"state": "active", "last": "capture"}},
+			{Key: alert, Fields: map[string]string{"status": "open", "rule": rid, "period": "2026-11"}, Move: map[string]int64{"OPEN": 1}},
+		},
+	})
+	require.NoError(t, err)
+
+	_, err = rulelife.Delete(ctx, store, rid, controlstate.Absent, "2026-11-30T10:00:00Z", 3)
+	require.NoError(t, err)
+	n, err := rulelife.CloseAlerts(ctx, store, rid, "2026-11-30T10:00:00Z", 3)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+
+	active, err := store.List(ctx, ledgerstate.KindRule, map[string]string{"state": "active"})
+	require.NoError(t, err)
+	assert.Empty(t, active)
+	open, err := store.List(ctx, ledgerstate.KindAlert, map[string]string{"rule": rid, "status": "open"})
+	require.NoError(t, err)
+	assert.Empty(t, open)
+	_, err = store.List(ctx, ledgerstate.KindAlert, map[string]string{"evidence": "x"})
+	require.ErrorIs(t, err, controlstate.ErrInvalid, "a list filters on projected fields only")
+
+	acct, err := client.GetAccount(ctx, name, "pool:rule:"+rid)
+	require.NoError(t, err)
+	for _, v := range acct.GetVolumes() {
+		if v.GetAsset() == "OPEN" {
+			b, err := v.GetVolumes().GetBalance().ToBigInt()
+			require.NoError(t, err)
+			assert.Zero(t, b.Sign(), "the gauge counts no open alert")
+		}
+	}
+	rule, err := client.GetAccount(ctx, name, "rule:"+rid)
+	require.NoError(t, err)
+	assert.Equal(t, "deleted", commonpb.MetadataToMap(rule.GetMetadata())["state"], "the rule account stays, marked deleted")
 }

@@ -278,3 +278,13 @@ type ControlState interface {
 	// ErrInvalid otherwise.
 	Commit(ctx context.Context, uow UnitOfWork) (Versions, error)
 }
+
+// Lister lists the entities of one kind whose fields equal the given values,
+// so that an API can leave deleted rules or closed alerts out of a result
+// without loading every entity. An adapter answers only from the fields it
+// indexes (on Ledger v3, the fields its layout projects to account
+// metadata); a match on another field fails with ErrInvalid. The result
+// reflects every commit that returned before the call, in no given order.
+type Lister interface {
+	List(ctx context.Context, kind string, match map[string]string) ([]Entry, error)
+}

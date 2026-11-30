@@ -41,7 +41,10 @@ type Store struct {
 	outcomes map[string]outcome
 }
 
-var _ controlstate.ControlState = (*Store)(nil)
+var (
+	_ controlstate.ControlState = (*Store)(nil)
+	_ controlstate.Lister       = (*Store)(nil)
+)
 
 // New returns an empty store.
 func New() *Store {
@@ -166,6 +169,33 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key) ([]contro
 	for _, r := range s.records[subject] {
 		r.Fields = maps.Clone(r.Fields)
 		out = append(out, r)
+	}
+	return out, nil
+}
+
+// List implements controlstate.Lister. Every field can be matched: the
+// reference adapter indexes everything.
+func (s *Store) List(ctx context.Context, kind string, match map[string]string) ([]controlstate.Entry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []controlstate.Entry
+	for k, e := range s.entities {
+		if k.Kind != kind || e.version == controlstate.Absent {
+			continue
+		}
+		matches := true
+		for f, v := range match {
+			if e.fields[f] != v {
+				matches = false
+				break
+			}
+		}
+		if matches {
+			out = append(out, controlstate.Entry{Key: k, Version: e.version, Fields: maps.Clone(e.fields), Balances: nonEmpty(e.balances), Live: maps.Clone(e.live)})
+		}
 	}
 	return out, nil
 }

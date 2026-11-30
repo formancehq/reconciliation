@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/controlstate/tick"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -32,8 +33,12 @@ import (
 
 // Store is the adapter under test, plus the one observation the port does
 // not offer: the records committed about an entity.
+//
+// List must at least match the fields rulelife filters on: a rule's state and
+// enabled, an alert's rule and status.
 type Store interface {
 	controlstate.ControlState
+	controlstate.Lister
 	// Records returns the records committed about subject, oldest first.
 	Records(ctx context.Context, subject controlstate.Key) ([]controlstate.Record, error)
 }
@@ -67,6 +72,10 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"RuleChangeRetriesPastEvaluation", testRuleChangeRetriesPastEvaluation},
 		{"TwoSchedulersCommitATickOnce", testTwoSchedulersCommitATickOnce},
 		{"OlderTickStopsAfterANewerOne", testOlderTickStopsAfterANewerOne},
+		{"DeletedRuleLeavesTheActiveList", testDeletedRuleLeavesTheActiveList},
+		{"DeleteRequiresTheVersionRead", testDeleteRequiresTheVersionRead},
+		{"DeleteStopsEvaluations", testDeleteStopsEvaluations},
+		{"DeleteClosesTheRuleAlerts", testDeleteClosesTheRuleAlerts},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t, newStore(t)) })
 	}
@@ -691,4 +700,157 @@ func testOlderTickStopsAfterANewerOne(t *testing.T, s Store) {
 	assert.Equal(t, tick.AlreadyDone, got)
 	assert.Equal(t, 1, reads, "the late replica did not read the sources")
 	assert.Equal(t, controlstate.Version(2), load(t, s, seq).Version)
+}
+
+const deletedAt = "2026-11-30T10:00:00Z"
+
+// newRule creates an active rule and its sequence through rulelife.
+func newRule(t *testing.T, s Store) string {
+	t.Helper()
+	id := uuid.NewString()
+	_, err := rulelife.Create(t.Context(), s, id, map[string]string{"template": "balance_bounds", "enabled": "true"}, newIdemKey())
+	require.NoError(t, err)
+	return id
+}
+
+func ids(es []controlstate.Entry) []string {
+	out := make([]string, 0, len(es))
+	for _, e := range es {
+		out = append(out, e.Key.ID)
+	}
+	return out
+}
+
+// The ledger keeps a deleted rule's account and history. The API leaves it
+// out of a list with one exact match on the projected state, and the
+// scheduler, which lists enabled rules, no longer sees it.
+func testDeletedRuleLeavesTheActiveList(t *testing.T, s Store) {
+	kept, gone := newRule(t, s), newRule(t, s)
+	_, err := rulelife.Delete(t.Context(), s, gone, controlstate.Absent, deletedAt, 3)
+	require.NoError(t, err)
+
+	active, err := s.List(t.Context(), rulelife.KindRule, map[string]string{rulelife.FieldState: rulelife.StateActive})
+	require.NoError(t, err)
+	assert.Contains(t, ids(active), kept)
+	assert.NotContains(t, ids(active), gone, "a deleted rule leaves the default list")
+
+	enabled, err := s.List(t.Context(), rulelife.KindRule, map[string]string{rulelife.FieldEnabled: "true"})
+	require.NoError(t, err)
+	assert.NotContains(t, ids(enabled), gone, "the scheduler no longer sees it")
+
+	deleted, err := s.List(t.Context(), rulelife.KindRule, map[string]string{rulelife.FieldState: rulelife.StateDeleted})
+	require.NoError(t, err)
+	assert.Contains(t, ids(deleted), gone, "a deleted rule can still be listed on purpose")
+	assert.NotContains(t, ids(deleted), kept)
+
+	rule, _ := rulelife.Keys(gone)
+	e := load(t, s, rule)
+	assert.Equal(t, controlstate.Version(2), e.Version, "the rule account stays, one version later")
+	assert.Equal(t, "balance_bounds", e.Fields["template"], "with its definition")
+	assert.Equal(t, deletedAt, e.Fields[rulelife.FieldDeletedAt])
+}
+
+// A delete carries the rule version the caller read (If-Match), like any rule
+// change. A second delete finds nothing to delete.
+func testDeleteRequiresTheVersionRead(t *testing.T, s Store) {
+	id := newRule(t, s)
+	rule, _ := rulelife.Keys(id)
+	read := load(t, s, rule)
+	require.NoError(t, commitErr(t.Context(), s, replace(read, map[string]string{"template": "balance_bounds", "enabled": "false", rulelife.FieldState: rulelife.StateActive})))
+
+	_, err := rulelife.Delete(t.Context(), s, id, read.Version, deletedAt, 3)
+	require.ErrorIs(t, err, controlstate.ErrConflict, "the rule changed since it was read")
+	assert.False(t, rulelife.Deleted(load(t, s, rule)))
+
+	_, err = rulelife.Delete(t.Context(), s, id, load(t, s, rule).Version, deletedAt, 3)
+	require.NoError(t, err)
+	_, err = rulelife.Delete(t.Context(), s, id, controlstate.Absent, deletedAt, 3)
+	require.ErrorIs(t, err, rulelife.ErrNotFound)
+	_, err = rulelife.Delete(t.Context(), s, uuid.NewString(), controlstate.Absent, deletedAt, 3)
+	require.ErrorIs(t, err, rulelife.ErrNotFound)
+}
+
+// Race: an evaluation reads the rule, the rule is deleted, then the
+// evaluation commits. The deletion took the next version of the sequence, so
+// the capture fails; the scheduler's next tick finds the rule deleted and
+// writes nothing.
+func testDeleteStopsEvaluations(t *testing.T, s Store) {
+	id := newRule(t, s)
+	_, seq := rulelife.Keys(id)
+	planned := load(t, s, seq)
+
+	_, err := rulelife.Delete(t.Context(), s, id, controlstate.Absent, deletedAt, 3)
+	require.NoError(t, err)
+	require.ErrorIs(t, commitErr(t.Context(), s, evaluation(planned, "fail")), controlstate.ErrConflict, "a capture planned on the live rule cannot commit")
+
+	var (
+		mu    sync.Mutex
+		reads int
+	)
+	got, err := tick.Commit(t.Context(), s, seq, "2026-11-30T10:15:00Z", "replica-a", tickPlan("2026-11-30T10:15:00Z", &reads, &mu), 3)
+	require.NoError(t, err)
+	assert.Equal(t, tick.RuleDeleted, got)
+	assert.Zero(t, reads, "a deleted rule's sources are not read")
+
+	var actions []string
+	for _, r := range records(t, s, seq) {
+		actions = append(actions, r.Kind+":"+r.Fields["action"])
+	}
+	assert.Equal(t, []string{"activity:rule.created", "activity:rule.deleted"}, actions, "the deletion has its place in the rule's sequence")
+}
+
+func openAlert(t *testing.T, s Store, ruleID string, status string, move map[string]int64) controlstate.Key {
+	t.Helper()
+	k := controlstate.Key{Kind: rulelife.KindAlert, ID: ruleID + ":" + uuid.NewString()}
+	_, err := s.Commit(t.Context(), controlstate.UnitOfWork{
+		IdempotencyKey: newIdemKey(),
+		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(k)},
+		Put:            []controlstate.Write{{Key: k, Fields: map[string]string{rulelife.FieldStatus: status, rulelife.FieldRule: ruleID}, Move: move}},
+	})
+	require.NoError(t, err)
+	return k
+}
+
+// A deleted rule's open and acknowledged alerts are resolved with the
+// resolution rule_deleted: they leave the default alert list and the rule's
+// counts, and stay in its history. Accepted alerts and other rules' alerts
+// are left alone. The sweep can run again.
+func testDeleteClosesTheRuleAlerts(t *testing.T, s Store) {
+	id, other := newRule(t, s), newRule(t, s)
+	open := openAlert(t, s, id, "open", map[string]int64{"OPEN": 1})
+	acked := openAlert(t, s, id, "ack", map[string]int64{"ACK": 1})
+	accepted := openAlert(t, s, id, "accepted", map[string]int64{"ACCEPTED": 1})
+	otherOpen := openAlert(t, s, other, "open", map[string]int64{"OPEN": 1})
+	require.NoError(t, commitErr(t.Context(), s, controlstate.UnitOfWork{
+		IdempotencyKey: newIdemKey(),
+		Bumps:          []controlstate.Bump{{Key: open, Add: map[string]int64{"OCC": 3}}},
+	}))
+
+	_, err := rulelife.CloseAlerts(t.Context(), s, id, deletedAt, 3)
+	require.ErrorIs(t, err, controlstate.ErrInvalid, "a live rule's alerts are not swept")
+
+	_, err = rulelife.Delete(t.Context(), s, id, controlstate.Absent, deletedAt, 3)
+	require.NoError(t, err)
+	n, err := rulelife.CloseAlerts(t.Context(), s, id, deletedAt, 3)
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+
+	stillOpen, err := s.List(t.Context(), rulelife.KindAlert, map[string]string{rulelife.FieldRule: id, rulelife.FieldStatus: "open"})
+	require.NoError(t, err)
+	assert.Empty(t, stillOpen, "the deleted rule's alerts leave the open list")
+
+	for _, k := range []controlstate.Key{open, acked} {
+		e := load(t, s, k)
+		assert.Equal(t, rulelife.StatusResolved, e.Fields[rulelife.FieldStatus])
+		assert.Equal(t, rulelife.ResolutionRuleDeleted, e.Fields["resolution"])
+		assert.Zero(t, e.Balances["OPEN"]+e.Balances["ACK"], "the status unit went back to the gauge")
+		assert.Len(t, records(t, s, k), 1, "the resolution is in the alert's history")
+	}
+	assert.Equal(t, map[string]int64{"OCC": 3}, load(t, s, open).Balances, "occurrences stay")
+	assert.Equal(t, "accepted", load(t, s, accepted).Fields[rulelife.FieldStatus])
+	assert.Equal(t, "open", load(t, s, otherOpen).Fields[rulelife.FieldStatus], "another rule's alert is untouched")
+
+	n, err = rulelife.CloseAlerts(t.Context(), s, id, deletedAt, 3)
+	require.NoError(t, err)
+	assert.Zero(t, n, "a second sweep finds nothing")
 }

@@ -53,6 +53,7 @@ const (
 	assetRecord  = controlstate.RecordAsset
 
 	metaFields        = "cs_fields"
+	metaKey           = "cs_key"
 	metaSubject       = "cs_subject"
 	metaRecordKind    = "cs_record_kind"
 	metaRecordFields  = "cs_record_fields"
@@ -67,7 +68,10 @@ type Store struct {
 	layout Layout
 }
 
-var _ controlstate.ControlState = (*Store)(nil)
+var (
+	_ controlstate.ControlState = (*Store)(nil)
+	_ controlstate.Lister       = (*Store)(nil)
+)
 
 // New returns a store that keeps its state in ledgerName, on the given layout.
 func New(client *ledger.Client, ledgerName string, layout Layout) *Store {
@@ -174,6 +178,54 @@ func (s *Store) Load(ctx context.Context, keys ...controlstate.Key) (controlstat
 		return nil, fmt.Errorf("load: %w", err)
 	}
 	return snap, nil
+}
+
+// List implements controlstate.Lister with one ListAccounts call: the
+// kind's address prefix and an exact match on each projected field. It waits
+// for the ledger's projections first, so it sees every commit that returned.
+func (s *Store) List(ctx context.Context, kind string, match map[string]string) ([]controlstate.Entry, error) {
+	prefix, err := s.layout.Prefix(kind)
+	if err != nil {
+		return nil, err
+	}
+	filters := []*commonpb.QueryFilter{ledgerschema.FilterAddressPrefix(prefix)}
+	projected := s.layout.Projected(kind)
+	for _, f := range slices.Sorted(maps.Keys(match)) {
+		if !slices.Contains(projected, f) {
+			return nil, fmt.Errorf("%w: %s.%s is not projected, a list cannot filter on it", controlstate.ErrInvalid, kind, f)
+		}
+		filters = append(filters, ledgerschema.FilterMetadataString(f, match[f]))
+	}
+	if _, err := s.client.Service().Barrier(ctx, &servicepb.BarrierRequest{}); err != nil {
+		return nil, fmt.Errorf("barrier: %w", err)
+	}
+	var out []controlstate.Entry
+	err = s.client.QueryAccountsFunc(ctx, s.ledger, ledgerschema.FilterAll(filters...), func(acct *commonpb.Account) error {
+		raw := commonpb.MetadataToMap(acct.GetMetadata())[metaKey]
+		k, ok := parseKey(raw)
+		if !ok || k.Kind != kind {
+			return nil
+		}
+		e, err := entryOf(k, acct)
+		if err != nil {
+			return err
+		}
+		out = append(out, e)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", kind, err)
+	}
+	return out, nil
+}
+
+// parseKey reads Key.String(): the kind never contains a slash, the ID may.
+func parseKey(s string) (controlstate.Key, bool) {
+	kind, id, ok := strings.Cut(s, "/")
+	if !ok || kind == "" || id == "" {
+		return controlstate.Key{}, false
+	}
+	return controlstate.Key{Kind: kind, ID: id}, true
 }
 
 func entryOf(k controlstate.Key, acct *commonpb.Account) (controlstate.Entry, error) {
@@ -284,7 +336,8 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 		if err != nil {
 			return nil, fmt.Errorf("write %s: %w", p.Key, err)
 		}
-		acctMeta := map[string]string{metaFields: encoded}
+		// The key goes with the fields, so a list can name the entities it finds.
+		acctMeta := map[string]string{metaFields: encoded, metaKey: p.Key.String()}
 		// Every projected key is written, empty when the field is absent, so a
 		// list filter never matches a value the entity no longer has.
 		for _, f := range s.layout.Projected(p.Key.Kind) {

@@ -15,6 +15,7 @@ import (
 	"fmt"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 )
 
 // Field is the sequence field that holds the tick of its last scheduled
@@ -31,6 +32,9 @@ const (
 	// AlreadyDone means a capture for this tick, or a later one, was already
 	// committed, by another scheduler or an earlier attempt. Nothing was written.
 	AlreadyDone
+	// RuleDeleted means the rule was deleted: no capture is due. Nothing was
+	// written.
+	RuleDeleted
 )
 
 func (o Outcome) String() string {
@@ -39,6 +43,8 @@ func (o Outcome) String() string {
 		return "committed"
 	case AlreadyDone:
 		return "already done"
+	case RuleDeleted:
+		return "rule deleted"
 	}
 	return fmt.Sprintf("Outcome(%d)", int(o))
 }
@@ -66,6 +72,9 @@ func Commit(ctx context.Context, cs controlstate.ControlState, seq controlstate.
 			return 0, err
 		}
 		cur := snap.Get(seq)
+		if rulelife.Deleted(cur) {
+			return RuleDeleted, nil
+		}
 		if last := cur.Fields[Field]; last != "" && last >= tick {
 			return AlreadyDone, nil
 		}

@@ -10,6 +10,7 @@ This spike implements the control ledger layout of RFC 0022 (`9959818`) behind t
 | `internal/controlstate/memstate` | Implements `Move` and `Bump`, as the reference behavior. |
 | `internal/controlstate/controlstatetest` | Adds two contract tests: `StatusMoveGuardsTheStatus` and `BumpKeepsTheVersion`. |
 | `internal/controlstate/ledgerstate` | The new adapter: one account per entity, `[V 1]` under the reference `<entity>:v<n+1>`, status assets, a gauge per rule, indexed transaction metadata, and `Load` in one `ListAccounts`. `layout.go` holds the generic layout for the contract suite and the reconciliation chart (`Recon`, STRICT). |
+| `internal/controlstate/rulelife` | Rule creation and deletion on the port, and the sweep that resolves a deleted rule's alerts. See [Deleting a rule](#deleting-a-rule). |
 | `internal/controlstate/tokenstate` | The prototype adapter (one account per version), kept for comparison. |
 
 How the new adapter maps the port:
@@ -25,12 +26,14 @@ Fact checked against this Ledger: an index needs its field declared in the metad
 
 ## Tests
 
-- `TestIntegration_ControlStateContract`: 21 of 21 scenarios pass on Ledger `main`. They include the three reproduced races, the guard without a write, the status move and the bump. They also include the two rule-change scenarios of option B. In the first, a rule change claims the rule's sequence, so an evaluation planned on the old rule conflicts and re-plans. In the second, a rule change that loses the sequence to an evaluation retries with the same rule version, without a `409`. The last two check the scheduler rule of RFC 0022 Unresolved Question 8 (package `internal/controlstate/tick`): two replicas that run the same tick both read the sources, one capture commits and the other gets a conflict, re-reads the sequence, finds its tick in `lastTick` and stops, with no error and no second read; and a replica that wakes up after a newer tick was captured stops before reading anything. So the scheduler Lease only saves reads: correctness comes from the sequence.
+- `TestIntegration_ControlStateContract`: 25 of 25 scenarios pass on Ledger `main`. They include the three reproduced races, the guard without a write, the status move and the bump. They also include the two rule-change scenarios of option B. In the first, a rule change claims the rule's sequence, so an evaluation planned on the old rule conflicts and re-plans. In the second, a rule change that loses the sequence to an evaluation retries with the same rule version, without a `409`. The last two check the scheduler rule of RFC 0022 Unresolved Question 8 (package `internal/controlstate/tick`): two replicas that run the same tick both read the sources, one capture commits and the other gets a conflict, re-reads the sequence, finds its tick in `lastTick` and stops, with no error and no second read; and a replica that wakes up after a newer tick was captured stops before reading anything. So the scheduler Lease only saves reads: correctness comes from the sequence. The four deletion scenarios are described in [Deleting a rule](#deleting-a-rule).
 - `TestIntegration_ReconChart`: one alert's life on the reconciliation chart in STRICT mode. The test checks the gauge balances at each step (`V -4, OPEN -1, OCC -1`, then `V -5, ACK -1, OCC -2`) and the projected `status` metadata. It also checks that an address outside the chart is refused, and that the refusal is not a conflict.
 
 - `TestIntegration_RejectedBatchFreesItsReferences`: a batch the ledger rejects takes none of its transaction references. The batch writes a new rule A, then a stale write on rule B, in that order. B's reference conflict rejects the batch, and A's reference `rule:{a}:v1` stays free: no transaction holds it, and the same write re-planned under a new idempotency key commits at version 1. Replaying the rejected idempotency key returns the first outcome, the same conflict. So re-planning after a conflict never needs a new reference, only a new idempotency key.
 
-Run them with `RECON_LEDGER_ADDR=<ledger> go test -tags it -run 'TestIntegration_(ControlStateContract|ReconChart|RejectedBatchFreesItsReferences)' ./internal/controlstate/ledgerstate/`.
+- `TestIntegration_ReconRuleDeletion`: a rule with an open alert is deleted on the reconciliation chart in STRICT mode. The rule leaves the active list, the alert is resolved, the gauge counts no open alert, and the rule account stays, marked `deleted`.
+
+Run them with `RECON_LEDGER_ADDR=<ledger> go test -tags it -run 'TestIntegration_' ./internal/controlstate/ledgerstate/`.
 
 ## Benchmark
 
@@ -79,6 +82,32 @@ Reading the numbers:
 ## Rule changes: option B
 
 A rule change writes the rule and also claims the next version of the rule's sequence (`eval:rule:{id}`), in one transaction. Evaluations need no guard on the rule, so the hot path keeps one transaction per evaluation. The sequence becomes the rule's ordered, gapless audit trail: every capture sits after the configuration it used, and every change sits between two evaluations, with its actor and diff. The alternative, a TRANSIENT guard on the rule in every evaluation, would have added one transaction to each evaluation. The guard stays available for rare cases. RFC 0022 records the choice.
+
+## Deleting a rule
+
+The ledger deletes nothing, so a deleted rule keeps its accounts, captures and timeline. Package `internal/controlstate/rulelife` makes the deletion a rule change, like option B:
+
+1. **One unit of work** takes the next version of the rule and of its sequence. Both get `state=deleted`. The rule also gets `enabled=false` and `deletedAt`, and keeps its definition. The sequence records the `rule.deleted` activity, so the deletion has its place among the evaluations.
+2. **If-Match.** The caller passes the rule version it read. A rule that moved since then fails with `ErrConflict`, which the API answers with `409`. A sequence that moved alone, because an evaluation committed in between, is re-read and the deletion retried. Deleting a deleted or unknown rule returns `ErrNotFound`, which is `404`.
+3. **Evaluations stop.** An evaluation planned on the live rule expected the old sequence version, so its capture conflicts. The scheduler's next tick finds the sequence deleted: `tick.Commit` returns `RuleDeleted` before reading any source.
+4. **Alerts are resolved by a sweep.** `CloseAlerts` resolves the deleted rule's open and acknowledged alerts with the resolution `rule_deleted`, in batches of 100, and gives their `OPEN` or `ACK` unit back to the gauge. Accepted and resolved alerts stay as they are, and occurrences are kept. The number of alerts has no bound, so they cannot ride on the deletion itself. The sweep can run again at any time. Until it ends, the rule's gauge still counts the alerts, which is how a sweep that stopped half-way is found again.
+
+**Filtering in the API.** Two projected fields carry it, each an exact match on an indexed metadata key:
+
+| Read | Filter | Effect |
+|---|---|---|
+| List rules (default) | `state=active` | Deleted rules are left out. |
+| List rules, `?state=deleted` | `state=deleted` | Deleted rules only, for an audit view. |
+| Scheduler | `enabled=true` | A deleted rule is never scheduled. |
+| List alerts (default) | `status=open` | Swept alerts are left out. |
+| Alert history | `status=resolved` | Swept alerts appear with the resolution `rule_deleted`. |
+| Counts per rule | the gauge `pool:rule:{id}` | Zero open and acknowledged alerts after the sweep. |
+
+`controlstate.Lister` is the new port method behind these reads: `List(kind, match)` answers one `ListAccounts` with the kind's address prefix and one exact match per projected field. Matching a field the layout does not project fails with `ErrInvalid`, so a list never scans. Every write now also stores its key as the account metadata `cs_key`, so a list can name the entities it finds.
+
+Proposed API behavior, not built: `GET /rules/{id}` on a deleted rule answers `404` by default, and its captures and timeline stay readable by ID. The service still runs on the prototype store, so none of this is wired to the HTTP API yet.
+
+Contract scenarios: `DeletedRuleLeavesTheActiveList`, `DeleteRequiresTheVersionRead`, `DeleteStopsEvaluations` and `DeleteClosesTheRuleAlerts`, on `memstate` and on Ledger `main`.
 
 ## API and UI
 
@@ -159,6 +188,8 @@ Left as known risks:
 - `Load` has no explicit barrier. Address filters read the main store, so this is low risk.
 - The global `guard:a` and `guard:b` accounts are TRANSIENT and never persisted. The ledger applies serially anyway.
 - Metadata limits (16 KiB per value, 128 keys per entity per command) are not checked before the commit.
+- Nothing restarts an unfinished alert sweep after a crash yet. A startup job could list deleted rules whose gauge still counts open or acknowledged alerts.
+- `List` reads the whole match in one call, with no pagination, and waits on a `Barrier` first.
 
 ## Migrating to the key-value store
 

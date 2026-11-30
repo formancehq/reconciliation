@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
@@ -15,6 +16,9 @@ import (
 // and what the ledger must declare and index.
 type Layout interface {
 	Address(k controlstate.Key) (string, error)
+	// Prefix is the address prefix every entity of a kind starts with, and
+	// no entity of another kind does.
+	Prefix(kind string) (string, error)
 	Gauge(k controlstate.Key) (string, error)
 	// Reference is the transaction reference that takes version v of k.
 	Reference(k controlstate.Key, v controlstate.Version) string
@@ -47,8 +51,12 @@ func transient(name, pattern string) *commonpb.AccountType {
 
 // Generic is a layout for any key, used by the contract suite: the address
 // is <ns>:<kind>:<id segments>, each ":"-separated segment of the ID kept
-// readable, and one gauge serves the whole namespace.
-type Generic struct{ NS string }
+// readable, and one gauge serves the whole namespace. Project lists, per
+// kind, the fields projected and indexed for List.
+type Generic struct {
+	NS      string
+	Project map[string][]string
+}
 
 func (g Generic) Address(k controlstate.Key) (string, error) {
 	parts := []string{g.NS, segment(k.Kind)}
@@ -57,13 +65,19 @@ func (g Generic) Address(k controlstate.Key) (string, error) {
 	}
 	return strings.Join(parts, ":"), nil
 }
+func (g Generic) Prefix(kind string) (string, error) {
+	if kind == "" {
+		return "", fmt.Errorf("%w: empty kind", controlstate.ErrInvalid)
+	}
+	return g.NS + ":" + segment(kind) + ":", nil
+}
 func (g Generic) Gauge(controlstate.Key) (string, error) { return g.NS + ":pool", nil }
 func (g Generic) Reference(k controlstate.Key, v controlstate.Version) string {
 	addr, _ := g.Address(k)
 	return fmt.Sprintf("%s:v%d", addr, v)
 }
 func (g Generic) Guards() (string, string)                    { return g.NS + ":guard:a", g.NS + ":guard:b" }
-func (Generic) Projected(string) []string                     { return nil }
+func (g Generic) Projected(kind string) []string              { return g.Project[kind] }
 func (Generic) TxMetadata(controlstate.Key) map[string]string { return nil }
 func (g Generic) AccountTypes() map[string]*commonpb.AccountType {
 	a, b := g.Guards()
@@ -72,8 +86,19 @@ func (g Generic) AccountTypes() map[string]*commonpb.AccountType {
 		g.NS + "-guard-b": transient(g.NS+"-guard-b", b),
 	}
 }
-func (Generic) AccountIndexes() []string { return nil }
-func (Generic) TxIndexes() []string      { return nil }
+func (g Generic) AccountIndexes() []string {
+	var out []string
+	for _, fields := range g.Project {
+		for _, f := range fields {
+			if !slices.Contains(out, f) {
+				out = append(out, f)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+func (Generic) TxIndexes() []string { return nil }
 
 // Recon is the reconciliation chart of RFC 0022 (9959818):
 //
@@ -143,6 +168,18 @@ func (r Recon) Address(k controlstate.Key) (string, error) {
 	return "", err
 }
 
+func (Recon) Prefix(kind string) (string, error) {
+	switch kind {
+	case KindRule:
+		return "rule:", nil
+	case KindEval:
+		return "eval:rule:", nil
+	case KindAlert:
+		return "alert:rule:", nil
+	}
+	return "", fmt.Errorf("%w: kind %q is not in the reconciliation chart", controlstate.ErrInvalid, kind)
+}
+
 func (r Recon) Gauge(k controlstate.Key) (string, error) {
 	if _, err := r.Address(k); err != nil {
 		return "", err
@@ -160,7 +197,7 @@ func (Recon) Guards() (string, string) { return "guard:a", "guard:b" }
 func (Recon) Projected(kind string) []string {
 	switch kind {
 	case KindRule:
-		return []string{"template", "enabled"}
+		return []string{"template", "enabled", "state"}
 	case KindAlert:
 		return []string{"status", "rule", "period", "fingerprint"}
 	}
@@ -196,6 +233,6 @@ func (Recon) AccountTypes() map[string]*commonpb.AccountType {
 }
 
 func (Recon) AccountIndexes() []string {
-	return []string{"template", "enabled", "status", "rule", "period", "fingerprint"}
+	return []string{"template", "enabled", "state", "status", "rule", "period", "fingerprint"}
 }
 func (Recon) TxIndexes() []string { return []string{"rule", "cs_record_kind"} }
