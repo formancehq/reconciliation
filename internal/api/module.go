@@ -29,6 +29,9 @@ const (
 	// ErrConflict answers a write whose If-Match no longer matches the entity
 	// (RFC 0022, optimistic concurrency; RFC-0016 maps conflict to 409).
 	ErrConflict = "CONFLICT"
+	// ErrInvalidTransition answers an action the entity's state forbids, such
+	// as evaluating a rule that is turned off (RFC 0022: 409, never 422).
+	ErrInvalidTransition = "INVALID_TRANSITION"
 )
 
 func healthCheckModule() fx.Option {
@@ -105,6 +108,8 @@ func handleServiceErrors(w http.ResponseWriter, r *http.Request, err error) {
 		api.BadRequest(w, ErrValidation, err)
 	case errors.Is(err, store.ErrNotFound):
 		api.NotFound(w, err)
+	case errors.Is(err, service.ErrRuleDisabled):
+		api.WriteErrorResponse(w, http.StatusConflict, ErrInvalidTransition, err)
 	// V1 error classes
 	case errors.Is(err, templates.ErrInvalidSpec):
 		api.BadRequest(w, ErrValidation, err)

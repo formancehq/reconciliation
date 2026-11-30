@@ -948,3 +948,25 @@ func keysOf(m map[string]*models.Alert) []string {
 }
 
 var _ = fmt.Sprintf
+
+func TestEvaluateRule_DisabledRuleIsRefusedAndWritesNothing(t *testing.T) {
+	svc, fakeStore := newOrchestrationService(t, &orchestrationLedger{})
+	off := false
+	rule, err := svc.CreateRule(context.Background(), &CreateRuleRequest{
+		Name:         "off",
+		TemplateKind: models.TemplateBalanceEquation,
+		TemplateSpec: paritySpec(t, "sub", "control", `"q"`, nil),
+		Severity:     models.SeverityHigh,
+		Enabled:      &off,
+	})
+	if err != nil {
+		t.Fatalf("CreateRule: %v", err)
+	}
+	_, err = svc.EvaluateRule(context.Background(), rule.ID, EvaluateRuleRequest{})
+	if !errors.Is(err, ErrRuleDisabled) {
+		t.Fatalf("want ErrRuleDisabled, got %v", err)
+	}
+	if len(fakeStore.evaluations) != 0 || len(fakeStore.captures) != 0 {
+		t.Fatalf("a refused evaluation writes nothing")
+	}
+}

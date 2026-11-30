@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -153,6 +154,22 @@ func TestEvaluateRule_Nominal(t *testing.T) {
 	var got sharedapi.BaseResponse[evaluationResponse]
 	sharedapi.Decode(t, rec.Body, &got)
 	require.Equal(t, string(models.EvaluationPass), got.Data.Result)
+}
+
+func TestEvaluateRule_DisabledRuleConflicts(t *testing.T) {
+	t.Parallel()
+	b, mockSvc := newTestingBackend(t)
+	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, nil, ControlLedger(""), auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+
+	id := uuid.New()
+	mockSvc.EXPECT().EvaluateRule(gomock.Any(), id, gomock.Any()).Return(nil, fmt.Errorf("%w: turn rule %s on to evaluate it", service.ErrRuleDisabled, id))
+
+	r := httptest.NewRequest(http.MethodPost, "/rules/"+id.String()+"/evaluate", bytes.NewReader([]byte(`{}`)))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, r)
+
+	require.Equal(t, http.StatusConflict, rec.Code, "a rule turned off is a forbidden state, not a server error")
+	require.Contains(t, rec.Body.String(), ErrInvalidTransition)
 }
 
 func TestPreviewRule_Nominal(t *testing.T) {

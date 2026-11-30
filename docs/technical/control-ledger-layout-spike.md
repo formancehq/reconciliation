@@ -10,7 +10,7 @@ This spike implements the control ledger layout of RFC 0022 (`9959818`) behind t
 | `internal/controlstate/memstate` | Implements `Move` and `Bump`, as the reference behavior. |
 | `internal/controlstate/controlstatetest` | Adds two contract tests: `StatusMoveGuardsTheStatus` and `BumpKeepsTheVersion`. |
 | `internal/controlstate/ledgerstate` | The new adapter: one account per entity, `[V 1]` under the reference `<entity>:v<n+1>`, status assets, a gauge per rule, indexed transaction metadata, and `Load` in one `ListAccounts`. `layout.go` holds the generic layout for the contract suite and the reconciliation chart (`Recon`, STRICT). |
-| `internal/controlstate/rulelife` | Rule creation and deletion on the port, and the sweep that resolves a deleted rule's alerts. See [Deleting a rule](#deleting-a-rule). |
+| `internal/controlstate/rulelife` | Rule creation, turning a rule on and off, deletion, and the sweep that resolves a deleted rule's alerts. See [Deleting a rule](#deleting-a-rule) and [Turning a rule off](#turning-a-rule-off). |
 | `internal/controlstate/tokenstate` | The prototype adapter (one account per version), kept for comparison. |
 
 How the new adapter maps the port:
@@ -26,7 +26,7 @@ Fact checked against this Ledger: an index needs its field declared in the metad
 
 ## Tests
 
-- `TestIntegration_ControlStateContract`: 25 of 25 scenarios pass on Ledger `main`. They include the three reproduced races, the guard without a write, the status move and the bump. They also include the two rule-change scenarios of option B. In the first, a rule change claims the rule's sequence, so an evaluation planned on the old rule conflicts and re-plans. In the second, a rule change that loses the sequence to an evaluation retries with the same rule version, without a `409`. The last two check the scheduler rule of RFC 0022 Unresolved Question 8 (package `internal/controlstate/tick`): two replicas that run the same tick both read the sources, one capture commits and the other gets a conflict, re-reads the sequence, finds its tick in `lastTick` and stops, with no error and no second read; and a replica that wakes up after a newer tick was captured stops before reading anything. So the scheduler Lease only saves reads: correctness comes from the sequence. The four deletion scenarios are described in [Deleting a rule](#deleting-a-rule).
+- `TestIntegration_ControlStateContract`: 28 of 28 scenarios pass on Ledger `main`. They include the three reproduced races, the guard without a write, the status move and the bump. They also include the two rule-change scenarios of option B. In the first, a rule change claims the rule's sequence, so an evaluation planned on the old rule conflicts and re-plans. In the second, a rule change that loses the sequence to an evaluation retries with the same rule version, without a `409`. The last two check the scheduler rule of RFC 0022 Unresolved Question 8 (package `internal/controlstate/tick`): two replicas that run the same tick both read the sources, one capture commits and the other gets a conflict, re-reads the sequence, finds its tick in `lastTick` and stops, with no error and no second read; and a replica that wakes up after a newer tick was captured stops before reading anything. So the scheduler Lease only saves reads: correctness comes from the sequence. The four deletion scenarios and the three on/off scenarios are described in [Deleting a rule](#deleting-a-rule) and [Turning a rule off](#turning-a-rule-off).
 - `TestIntegration_ReconChart`: one alert's life on the reconciliation chart in STRICT mode. The test checks the gauge balances at each step (`V -4, OPEN -1, OCC -1`, then `V -5, ACK -1, OCC -2`) and the projected `status` metadata. It also checks that an address outside the chart is refused, and that the refusal is not a conflict.
 
 - `TestIntegration_RejectedBatchFreesItsReferences`: a batch the ledger rejects takes none of its transaction references. The batch writes a new rule A, then a stale write on rule B, in that order. B's reference conflict rejects the batch, and A's reference `rule:{a}:v1` stays free: no transaction holds it, and the same write re-planned under a new idempotency key commits at version 1. Replaying the rejected idempotency key returns the first outcome, the same conflict. So re-planning after a conflict never needs a new reference, only a new idempotency key.
@@ -98,7 +98,7 @@ The ledger deletes nothing, so a deleted rule keeps its accounts, captures and t
 |---|---|---|
 | List rules (default) | `state=active` | Deleted rules are left out. |
 | List rules, `?state=deleted` | `state=deleted` | Deleted rules only, for an audit view. |
-| Scheduler | `enabled=true` | A deleted rule is never scheduled. |
+| Scheduler | `enabled=true` | A deleted rule, or one that is off, is never scheduled. |
 | List alerts (default) | `status=open` | Swept alerts are left out. |
 | Alert history | `status=resolved` | Swept alerts appear with the resolution `rule_deleted`. |
 | Counts per rule | the gauge `pool:rule:{id}` | Zero open and acknowledged alerts after the sweep. |
@@ -108,6 +108,20 @@ The ledger deletes nothing, so a deleted rule keeps its accounts, captures and t
 Proposed API behavior, not built: `GET /rules/{id}` on a deleted rule answers `404` by default, and its captures and timeline stay readable by ID. The service still runs on the prototype store, so none of this is wired to the HTTP API yet.
 
 Contract scenarios: `DeletedRuleLeavesTheActiveList`, `DeleteRequiresTheVersionRead`, `DeleteStopsEvaluations` and `DeleteClosesTheRuleAlerts`, on `memstate` and on Ledger `main`.
+
+## Turning a rule off
+
+Before this change, turning a rule off on the new layout had a gap. The sequence did not carry the flag, so a scheduled tick that lost the sequence to the change re-read it, found nothing to stop it, re-planned and committed a capture for a rule that was off. The prototype API also answered `500` to Run now on a rule that is off.
+
+Now `rulelife.SetEnabled` is a rule change like the others:
+
+- **One write, with If-Match.** It sets `enabled` on the rule and on its sequence, claims the sequence (option B), and records `rule.disabled` or `rule.enabled`. Asking for the flag the rule already has writes nothing. A deleted rule cannot be turned on again: `ErrNotFound`.
+- **No evaluation while off.** `rulelife.Evaluable(seq)` is the check every evaluation runs on the sequence it loaded: `ErrDisabled` for a rule that is off, `ErrNotFound` for a deleted one. `tick.Commit` returns `RuleDisabled` before reading any source. An evaluation planned while the rule was on conflicts on the sequence, and its re-read finds the rule off.
+- **Run now is refused with `409`.** The prototype API maps `service.ErrRuleDisabled` to `409 INVALID_TRANSITION` on `POST /rules/{id}/evaluate`, instead of `500`. The console already disables Run now on a rule that is off.
+- **Alerts stay as they are.** Turning a rule off stops new evidence. It does not settle what was found: open alerts stay open and keep counting on the rule's gauge.
+- **Lists.** A rule that is off stays in the default list (`state=active`), where the console shows it as Off. The scheduler lists `enabled=true` only. `state=active` with `enabled=false` lists the rules that are off.
+
+Contract scenarios: `DisabledRuleLeavesTheSchedulerList`, `DisableStopsAScheduledTickInFlight` (the rule is turned off while the tick reads its sources: one read, no capture, `RuleDisabled`), and `SetEnabledRequiresTheVersionRead`, on `memstate` and on Ledger `main`.
 
 ## API and UI
 

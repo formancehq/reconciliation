@@ -1,4 +1,5 @@
-// Package rulelife creates and deletes rules on the controlstate port.
+// Package rulelife creates, turns on and off, and deletes rules on the
+// controlstate port.
 //
 // The ledger deletes nothing, so a deleted rule keeps its accounts, its
 // captures and its timeline. Deleting is a rule change (RFC 0022, option B):
@@ -6,6 +7,11 @@
 // sets their state to deleted. The sequence step is what stops evaluations:
 // one planned on the live rule expected the old sequence version and gets
 // ErrConflict, and a re-plan finds the sequence deleted and stops.
+//
+// Turning a rule off works the same way, with the enabled flag in place of
+// the state: the rule stays in the default list, leaves the scheduler's, and
+// an evaluation planned while it was on cannot commit. Evaluable is the check
+// every evaluation, scheduled or on demand, runs on the sequence it loaded.
 //
 // The state field is projected, so a list leaves deleted rules out with one
 // exact match (state=active) instead of loading them. Delete also sets
@@ -62,6 +68,9 @@ const (
 var (
 	// ErrNotFound means the rule does not exist or is already deleted.
 	ErrNotFound = errors.New("rulelife: rule not found")
+	// ErrDisabled means the rule is turned off: it is not evaluated, on a
+	// schedule or on demand.
+	ErrDisabled = errors.New("rulelife: rule is disabled")
 	// ErrExhausted means the rule's sequence kept moving for every attempt.
 	ErrExhausted = errors.New("rulelife: sequence kept changing")
 )
@@ -74,8 +83,28 @@ func Keys(ruleID string) (rule, seq controlstate.Key) {
 // Deleted reports whether a rule or a sequence entry is deleted.
 func Deleted(e controlstate.Entry) bool { return e.Fields[FieldState] == StateDeleted }
 
-// Create creates a rule and its sequence, both active. key is the
-// idempotency key, derived from the request.
+// Disabled reports whether a rule or a sequence entry is turned off. A
+// deleted rule is off too.
+func Disabled(e controlstate.Entry) bool { return e.Fields[FieldEnabled] == "false" }
+
+// Evaluable checks, on the sequence an evaluation loaded, that the rule may
+// be evaluated: it returns ErrNotFound for a deleted or unknown rule and
+// ErrDisabled for a rule turned off. The evaluation also expects that
+// sequence version, so a rule turned off after this check makes its commit
+// conflict.
+func Evaluable(seq controlstate.Entry) error {
+	switch {
+	case !seq.Exists() || Deleted(seq):
+		return ErrNotFound
+	case Disabled(seq):
+		return ErrDisabled
+	}
+	return nil
+}
+
+// Create creates a rule and its sequence, both active. A rule is on unless
+// fields set enabled to "false"; the sequence carries the same flag. key is
+// the idempotency key, derived from the request.
 func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fields map[string]string, key string) (controlstate.Versions, error) {
 	rule, seq := Keys(ruleID)
 	f := maps.Clone(fields)
@@ -83,12 +112,15 @@ func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fi
 		f = map[string]string{}
 	}
 	f[FieldState] = StateActive
+	if f[FieldEnabled] != "false" {
+		f[FieldEnabled] = "true"
+	}
 	return cs.Commit(ctx, controlstate.UnitOfWork{
 		IdempotencyKey: key,
 		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(rule), controlstate.ExpectAbsent(seq)},
 		Put: []controlstate.Write{
 			{Key: rule, Fields: f},
-			{Key: seq, Fields: map[string]string{FieldState: StateActive, "last": "rule.created"}},
+			{Key: seq, Fields: map[string]string{FieldState: StateActive, FieldEnabled: f[FieldEnabled], "last": "rule.created"}},
 		},
 		Records: []controlstate.Record{{Kind: "activity", Subject: seq, Fields: map[string]string{"action": "rule.created"}}},
 	})
@@ -101,6 +133,41 @@ func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fi
 // 409. A sequence that moved alone, because an evaluation committed in
 // between, is re-read and the deletion retried, up to maxAttempts.
 func Delete(ctx context.Context, cs controlstate.ControlState, ruleID string, ifMatch controlstate.Version, at string, maxAttempts int) (controlstate.Versions, error) {
+	return change(ctx, cs, ruleID, ifMatch, at, maxAttempts, "rule.deleted", func(rule, seq map[string]string) bool {
+		rule[FieldState] = StateDeleted
+		rule[FieldEnabled] = "false"
+		rule[FieldDeletedAt] = at
+		seq[FieldState] = StateDeleted
+		seq[FieldEnabled] = "false"
+		return true
+	})
+}
+
+// SetEnabled turns a rule on or off, with the same If-Match and retry rules
+// as Delete. The sequence carries the flag too, so a scheduled tick or an
+// evaluation planned while the rule was on conflicts, re-reads the sequence
+// and stops. Alerts are left as they are: turning a rule off stops new
+// evidence, it does not settle what was found. Setting the flag the rule
+// already has writes nothing and returns no versions.
+func SetEnabled(ctx context.Context, cs controlstate.ControlState, ruleID string, enabled bool, ifMatch controlstate.Version, at string, maxAttempts int) (controlstate.Versions, error) {
+	flag, action := "false", "rule.disabled"
+	if enabled {
+		flag, action = "true", "rule.enabled"
+	}
+	return change(ctx, cs, ruleID, ifMatch, at, maxAttempts, action, func(rule, seq map[string]string) bool {
+		if rule[FieldEnabled] == flag && seq[FieldEnabled] == flag {
+			return false
+		}
+		rule[FieldEnabled] = flag
+		seq[FieldEnabled] = flag
+		return true
+	})
+}
+
+// change commits a rule change (RFC 0022, option B): it writes the rule and
+// takes the next version of its sequence, which records the action. mutate
+// edits copies of both fields and returns false when nothing changes.
+func change(ctx context.Context, cs controlstate.ControlState, ruleID string, ifMatch controlstate.Version, at string, maxAttempts int, action string, mutate func(rule, seq map[string]string) bool) (controlstate.Versions, error) {
 	if ruleID == "" || at == "" {
 		return nil, fmt.Errorf("%w: rule id and time are required", controlstate.ErrInvalid)
 	}
@@ -117,24 +184,22 @@ func Delete(ctx context.Context, cs controlstate.ControlState, ruleID string, if
 		if ifMatch != controlstate.Absent && rule.Version != ifMatch {
 			return nil, fmt.Errorf("%w: rule %s is at v%d, the request read v%d", controlstate.ErrConflict, ruleID, rule.Version, ifMatch)
 		}
-
 		ruleFields := maps.Clone(rule.Fields)
-		ruleFields[FieldState] = StateDeleted
-		ruleFields[FieldEnabled] = "false"
-		ruleFields[FieldDeletedAt] = at
 		seqFields := maps.Clone(seq.Fields)
 		if seqFields == nil {
 			seqFields = map[string]string{}
 		}
-		seqFields[FieldState] = StateDeleted
-		seqFields["last"] = "rule.deleted"
+		if !mutate(ruleFields, seqFields) {
+			return nil, nil
+		}
+		seqFields["last"] = action
 
 		versions, err := cs.Commit(ctx, controlstate.UnitOfWork{
-			IdempotencyKey: fmt.Sprintf("rule-delete:%s:v%d:s%d", ruleID, rule.Version, seq.Version),
+			IdempotencyKey: fmt.Sprintf("%s:%s:v%d:s%d", action, ruleID, rule.Version, seq.Version),
 			Expect:         []controlstate.Precondition{controlstate.Expect(rule), controlstate.Expect(seq)},
 			Put:            []controlstate.Write{{Key: ruleKey, Fields: ruleFields}, {Key: seqKey, Fields: seqFields}},
 			Records: []controlstate.Record{{Kind: "activity", Subject: seqKey, Fields: map[string]string{
-				"action": "rule.deleted", "at": at, "ruleVersion": fmt.Sprint(rule.Version),
+				"action": action, "at": at, "ruleVersion": fmt.Sprint(rule.Version),
 			}}},
 		})
 		if errors.Is(err, controlstate.ErrConflict) {

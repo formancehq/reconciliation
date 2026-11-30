@@ -35,6 +35,9 @@ const (
 	// RuleDeleted means the rule was deleted: no capture is due. Nothing was
 	// written.
 	RuleDeleted
+	// RuleDisabled means the rule is turned off: no capture is due. Nothing
+	// was written.
+	RuleDisabled
 )
 
 func (o Outcome) String() string {
@@ -45,6 +48,8 @@ func (o Outcome) String() string {
 		return "already done"
 	case RuleDeleted:
 		return "rule deleted"
+	case RuleDisabled:
+		return "rule disabled"
 	}
 	return fmt.Sprintf("Outcome(%d)", int(o))
 }
@@ -72,8 +77,11 @@ func Commit(ctx context.Context, cs controlstate.ControlState, seq controlstate.
 			return 0, err
 		}
 		cur := snap.Get(seq)
-		if rulelife.Deleted(cur) {
+		switch err := rulelife.Evaluable(cur); {
+		case errors.Is(err, rulelife.ErrNotFound) && cur.Exists():
 			return RuleDeleted, nil
+		case errors.Is(err, rulelife.ErrDisabled):
+			return RuleDisabled, nil
 		}
 		if last := cur.Fields[Field]; last != "" && last >= tick {
 			return AlreadyDone, nil

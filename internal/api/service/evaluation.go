@@ -49,7 +49,7 @@ func (s *Service) EvaluateRule(ctx context.Context, ruleID uuid.UUID, req Evalua
 		return nil, err
 	}
 	if !rule.Enabled {
-		return nil, fmt.Errorf("rule %s is disabled", rule.ID)
+		return nil, fmt.Errorf("%w: turn rule %s on to evaluate it", ErrRuleDisabled, rule.ID)
 	}
 
 	// A rule whose template kind this binary does not know is an engine-health

@@ -76,6 +76,9 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"DeleteRequiresTheVersionRead", testDeleteRequiresTheVersionRead},
 		{"DeleteStopsEvaluations", testDeleteStopsEvaluations},
 		{"DeleteClosesTheRuleAlerts", testDeleteClosesTheRuleAlerts},
+		{"DisabledRuleLeavesTheSchedulerList", testDisabledRuleLeavesTheSchedulerList},
+		{"DisableStopsAScheduledTickInFlight", testDisableStopsAScheduledTickInFlight},
+		{"SetEnabledRequiresTheVersionRead", testSetEnabledRequiresTheVersionRead},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t, newStore(t)) })
 	}
@@ -853,4 +856,101 @@ func testDeleteClosesTheRuleAlerts(t *testing.T, s Store) {
 	n, err = rulelife.CloseAlerts(t.Context(), s, id, deletedAt, 3)
 	require.NoError(t, err)
 	assert.Zero(t, n, "a second sweep finds nothing")
+}
+
+// A rule turned off stays in the default list, where the console shows it as
+// off, but leaves the scheduler's list. Its alerts are left as they are.
+// Turning it on again brings it back, and both changes are in its sequence.
+func testDisabledRuleLeavesTheSchedulerList(t *testing.T, s Store) {
+	id := newRule(t, s)
+	alert := openAlert(t, s, id, "open", map[string]int64{"OPEN": 1})
+	_, err := rulelife.SetEnabled(t.Context(), s, id, false, controlstate.Absent, deletedAt, 3)
+	require.NoError(t, err)
+
+	active, err := s.List(t.Context(), rulelife.KindRule, map[string]string{rulelife.FieldState: rulelife.StateActive})
+	require.NoError(t, err)
+	assert.Contains(t, ids(active), id, "a rule turned off is still listed")
+	enabled, err := s.List(t.Context(), rulelife.KindRule, map[string]string{rulelife.FieldEnabled: "true"})
+	require.NoError(t, err)
+	assert.NotContains(t, ids(enabled), id, "the scheduler no longer sees it")
+	off, err := s.List(t.Context(), rulelife.KindRule, map[string]string{rulelife.FieldState: rulelife.StateActive, rulelife.FieldEnabled: "false"})
+	require.NoError(t, err)
+	assert.Contains(t, ids(off), id)
+
+	_, seq := rulelife.Keys(id)
+	require.ErrorIs(t, rulelife.Evaluable(load(t, s, seq)), rulelife.ErrDisabled, "Run now is refused too")
+	assert.Equal(t, "open", load(t, s, alert).Fields[rulelife.FieldStatus], "turning a rule off settles no alert")
+
+	_, err = rulelife.SetEnabled(t.Context(), s, id, true, controlstate.Absent, deletedAt, 3)
+	require.NoError(t, err)
+	require.NoError(t, rulelife.Evaluable(load(t, s, seq)))
+	enabled, err = s.List(t.Context(), rulelife.KindRule, map[string]string{rulelife.FieldEnabled: "true"})
+	require.NoError(t, err)
+	assert.Contains(t, ids(enabled), id)
+
+	var actions []string
+	for _, r := range records(t, s, seq) {
+		actions = append(actions, r.Fields["action"])
+	}
+	assert.Equal(t, []string{"rule.created", "rule.disabled", "rule.enabled"}, actions)
+}
+
+// Race: the scheduler lists the rule while it is on, reads its sources, and
+// the rule is turned off before the capture commits. The capture conflicts on
+// the sequence; the scheduler re-reads it, finds the rule off and stops,
+// without a second read and without a capture.
+func testDisableStopsAScheduledTickInFlight(t *testing.T, s Store) {
+	id := newRule(t, s)
+	_, seq := rulelife.Keys(id)
+	const tk = "2026-11-30T10:15:00Z"
+	var (
+		mu    sync.Mutex
+		reads int
+	)
+	base := tickPlan(tk, &reads, &mu)
+	plan := func(ctx context.Context, e controlstate.Entry) (controlstate.UnitOfWork, error) {
+		uow, err := base(ctx, e)
+		if reads == 1 { // the rule is turned off while the sources are read
+			_, offErr := rulelife.SetEnabled(ctx, s, id, false, controlstate.Absent, deletedAt, 3)
+			require.NoError(t, offErr)
+		}
+		return uow, err
+	}
+	got, err := tick.Commit(t.Context(), s, seq, tk, "replica-a", plan, 3)
+	require.NoError(t, err)
+	assert.Equal(t, tick.RuleDisabled, got)
+	assert.Equal(t, 1, reads, "the scheduler stops after the conflict, without reading again")
+	for _, r := range records(t, s, seq) {
+		assert.NotEqual(t, "capture", r.Kind, "no capture for a rule turned off")
+	}
+
+	got, err = tick.Commit(t.Context(), s, seq, "2026-11-30T10:20:00Z", "replica-a", base, 3)
+	require.NoError(t, err)
+	assert.Equal(t, tick.RuleDisabled, got, "later ticks stop before reading")
+	assert.Equal(t, 1, reads)
+}
+
+// Turning a rule on or off carries the version read, like any rule change.
+// Asking for the state it already has writes nothing. A deleted rule cannot
+// be turned on again.
+func testSetEnabledRequiresTheVersionRead(t *testing.T, s Store) {
+	id := newRule(t, s)
+	rule, _ := rulelife.Keys(id)
+	read := load(t, s, rule)
+
+	got, err := rulelife.SetEnabled(t.Context(), s, id, true, read.Version, deletedAt, 3)
+	require.NoError(t, err)
+	assert.Empty(t, got, "already on: nothing written")
+	assert.Equal(t, read.Version, load(t, s, rule).Version)
+
+	_, err = rulelife.SetEnabled(t.Context(), s, id, false, read.Version, deletedAt, 3)
+	require.NoError(t, err)
+	_, err = rulelife.SetEnabled(t.Context(), s, id, true, read.Version, deletedAt, 3)
+	require.ErrorIs(t, err, controlstate.ErrConflict, "the rule changed since it was read")
+	assert.True(t, rulelife.Disabled(load(t, s, rule)))
+
+	_, err = rulelife.Delete(t.Context(), s, id, controlstate.Absent, deletedAt, 3)
+	require.NoError(t, err)
+	_, err = rulelife.SetEnabled(t.Context(), s, id, true, controlstate.Absent, deletedAt, 3)
+	require.ErrorIs(t, err, rulelife.ErrNotFound, "a deleted rule cannot be turned on")
 }
