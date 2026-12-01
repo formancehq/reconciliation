@@ -890,6 +890,13 @@ func (c *Client) signingKeyRegistered(ctx context.Context, keyID string) (bool, 
 // idempotent. Note: the zero value of ChartEnforcementMode is STRICT — pass
 // AUDIT explicitly for a gradual rollout.
 func (c *Client) CreateLedger(ctx context.Context, name string, schema []*commonpb.SetMetadataFieldTypeCommand, accountTypes map[string]*commonpb.AccountType, enforcement commonpb.ChartEnforcementMode) error {
+	return c.CreateLedgerWithMetadata(ctx, name, schema, accountTypes, enforcement, nil)
+}
+
+// CreateLedgerWithMetadata is CreateLedger with ledger metadata written
+// atomically with the creation. An existing ledger is left as it is: its
+// metadata is not changed, so the caller reads it back to know who made it.
+func (c *Client) CreateLedgerWithMetadata(ctx context.Context, name string, schema []*commonpb.SetMetadataFieldTypeCommand, accountTypes map[string]*commonpb.AccountType, enforcement commonpb.ChartEnforcementMode, metadata map[string]*commonpb.MetadataValue) error {
 	_, err := c.Apply(ctx, &servicepb.Request{
 		Type: &servicepb.Request_CreateLedger{
 			CreateLedger: &servicepb.CreateLedgerRequest{
@@ -897,6 +904,7 @@ func (c *Client) CreateLedger(ctx context.Context, name string, schema []*common
 				InitialSchema:          schema,
 				AccountTypes:           accountTypes,
 				DefaultEnforcementMode: enforcement,
+				Metadata:               metadata,
 			},
 		},
 	})

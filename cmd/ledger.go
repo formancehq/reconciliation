@@ -245,10 +245,10 @@ func controlStoreModule(cmd *cobra.Command) fx.Option {
 	}
 }
 
-// provisionV3 creates the control ledger with the reconciliation chart in
-// STRICT mode when it is absent, then declares the chart and indexes the
-// store reads through. A ledger that exists in another mode is refused: the
-// chart is the second line of defense of the layout.
+// provisionV3 claims the control ledger (creates it in STRICT mode with the
+// Reconciliation marker, or checks an existing one carries the marker), then
+// declares the chart and indexes the store reads through. A ledger without
+// the marker, or not STRICT, is refused before anything is written to it.
 func provisionV3(ctx context.Context, client *ledger.Client, st *ledgerstate.Store, name string, logger v5log.Logger) error {
 	// Protocol and cluster policy first: an incompatible ledger fails here,
 	// with a clear message, before any write.
@@ -270,15 +270,10 @@ func provisionV3(ctx context.Context, client *ledger.Client, st *ledgerstate.Sto
 	}
 	logger.Infof("ledger %s, protocol %s; metadata limits %d B per value, %d B per entity; idempotency keys kept %s",
 		d.ServerVersion, d.ProtocolVersion, d.Limits.ValueBytes, d.Limits.EntityBytes, d.Limits.IdempotencyTTL)
-	if err := client.CreateLedger(ctx, name, nil, st.Layout().AccountTypes(), commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT); err != nil {
-		return fmt.Errorf("create control ledger %q: %w", name, err)
-	}
-	info, err := client.GetLedgerInfo(ctx, name)
-	if err != nil {
-		return err
-	}
-	if mode := info.GetDefaultEnforcementMode(); mode != commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT {
-		return fmt.Errorf("control ledger %q enforces its chart in mode %s, the v3 store needs STRICT: use another --%s", name, mode, controlLedgerV3Flag)
+	// Ownership before any write: a ledger Reconciliation did not create is
+	// refused, whatever its chart.
+	if err := st.Claim(ctx); err != nil {
+		return fmt.Errorf("%w (--%s)", err, controlLedgerV3Flag)
 	}
 	return st.Provision(ctx)
 }

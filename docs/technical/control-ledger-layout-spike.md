@@ -15,7 +15,7 @@ This spike implements the control ledger layout of RFC 0022 (`9959818`) behind t
 | `internal/controlstate/tokenstate` | The prototype adapter (one account per version), kept for comparison. |
 | `internal/api/service` (`port*.go`) | `PortService`, the API on the port: rules, evaluations, alerts, captures, timeline, transaction references, startup recovery. See [The service on the port](#the-service-on-the-port-s12). |
 | `internal/scheduler` | On the port, each due rule goes through `tick.Commit` for its cron instant, and every rule's expired acceptances are swept on every tick. |
-| `cmd` | `--control-store=v3` (the default) serves `PortService` on the control ledger `--ledger-control-v3-name` (`recon-control`), created STRICT with the reconciliation chart; `prototype` keeps the earlier store. |
+| `cmd` | `--control-store=v3` (the default) serves `PortService` on the control ledger `--ledger-control-v3-name` (`recon-control`), created STRICT with the reconciliation chart and the ownership marker (a ledger without it is refused); `prototype` keeps the earlier store. |
 
 How the new adapter maps the port:
 
@@ -399,6 +399,23 @@ On 2026-12-01 an audit of the Ledger gRPC API against the spike and Connectivity
 - **Stored Numscript** by default: same throughput, batches 36 % smaller.
 
 The contract suite has 32 scenarios (`ReceiptNamesTheRecords` added) and runs in each script mode.
+
+## Ownership of the control ledger
+
+Before this guard, startup created the control ledger when absent and only checked that it was STRICT. A `--ledger-control-v3-name` that named a business ledger in STRICT mode by mistake was adopted: Reconciliation declared its chart and indexes in it, then wrote to it.
+
+`ledgerstate.Store.Claim` now runs before any write:
+
+- It creates the ledger with the reconciliation chart in STRICT mode and the ledger metadata `reconciliation.control = rfc0022/v1`, in the same `CreateLedger` command.
+- It reads the ledger back and accepts it only when it is live, normal (not a mirror), STRICT and carries that marker.
+- A ledger without the marker fails startup with `ErrNotOwned` ("it was not created by Reconciliation and may hold other data; choose another name"). Nothing is written to it: no marker, no chart, no index.
+- A marker with another value names another layout version: it is refused, not adopted, until a migration handles it.
+
+Reconciliation never marks a ledger it did not create. An operator who knows a ledger is Reconciliation's (one created before this guard) can set the metadata through the Ledger API; that is a deliberate human act, not a code path. Two replicas starting together both try to create; the second gets `AlreadyExists` and reads the first one's marker.
+
+The guard covers a wrong name. It does not stop another service from writing into the control ledger: that needs per-ledger authorization (EN-2771, Ledger 3.1).
+
+Tests: `TestCheckOwner` (eight cases) and `TestIntegration_ClaimControlLedger` on Ledger `main` (creates and re-claims; refuses a foreign STRICT ledger with the same chart and leaves it untouched).
 
 ## Migrating to the key-value store
 
