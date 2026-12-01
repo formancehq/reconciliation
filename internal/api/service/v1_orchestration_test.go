@@ -801,7 +801,7 @@ func TestAckResolveAccept_StateTransitions(t *testing.T) {
 	resolved, err := svc.ResolveAlert(context.Background(), alert.ID, &ResolveAlertRequest{
 		By:              "ops@buildr.com",
 		Note:            "posted correction tx_abc",
-		TransactionRefs: []string{"tx_abc"},
+		TransactionRefs: TransactionRefs{RawTransactionRef("tx_abc")},
 	})
 	if err != nil {
 		t.Fatalf("ResolveAlert: %v", err)

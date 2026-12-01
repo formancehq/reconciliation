@@ -22,6 +22,7 @@ import (
 	"github.com/formancehq/go-libs/query"
 	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/reconciliation/internal/api/service"
+	"github.com/formancehq/reconciliation/internal/controlstate/tick"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/google/uuid"
@@ -154,8 +155,22 @@ func (s *Scheduler) drain() {
 	}
 }
 
+// TickService is the scheduling surface of the service on the controlstate
+// port (service.PortService). A scheduler whose service has it commits each
+// scheduled capture at most once per tick (tick.Commit), whatever the number
+// of replicas, and sweeps expired acceptances on every tick.
+type TickService interface {
+	ActiveRules(ctx context.Context) ([]service.ScheduledRule, error)
+	EvaluateScheduled(ctx context.Context, id uuid.UUID, at time.Time) (tick.Outcome, error)
+	ExpireAcceptances(ctx context.Context, id uuid.UUID) (int, error)
+}
+
 // tick fires every rule that came due in (last, now].
 func (s *Scheduler) tick(ctx context.Context, last, now time.Time) {
+	if ts, ok := s.svc.(TickService); ok {
+		s.tickPort(ctx, ts, last, now)
+		return
+	}
 	rules, err := s.listCronRules(ctx)
 	if err != nil {
 		s.logger.Errorf("scheduler: list rules: %s", err)
@@ -177,6 +192,46 @@ func (s *Scheduler) tick(ctx context.Context, last, now time.Time) {
 				s.fire(ctx, r)
 			}()
 		}
+	}
+}
+
+// tickPort is tick on the controlstate port. Each due rule is evaluated for
+// the cron instant it came due at, not for the wall clock, so two replicas
+// that run the same tick name the same one and only one capture lands. Every
+// rule that is not deleted, on or off, has its expired acceptances reopened.
+func (s *Scheduler) tickPort(ctx context.Context, ts TickService, last, now time.Time) {
+	rules, err := ts.ActiveRules(ctx)
+	if err != nil {
+		s.logger.Errorf("scheduler: list rules: %s", err)
+		return
+	}
+	for _, r := range rules {
+		s.inFlight.Add(1)
+		go func() {
+			defer s.inFlight.Done()
+			if n, err := ts.ExpireAcceptances(ctx, r.ID); err != nil {
+				s.logger.Errorf("scheduler: expire acceptances of rule %s: %s", r.ID, err)
+			} else if n > 0 {
+				s.logger.Infof("scheduler: rule %s: %d expired acceptances reopened", r.ID, n)
+			}
+			if !r.Enabled {
+				return
+			}
+			at, due, err := dueAt(r.Schedule, last, now)
+			if err != nil {
+				s.logger.Errorf("scheduler: rule %s has invalid cron %q: %s", r.ID, cronExpr(r.Schedule), err)
+				return
+			}
+			if !due {
+				return
+			}
+			out, err := ts.EvaluateScheduled(ctx, r.ID, at)
+			if err != nil {
+				s.logger.Errorf("scheduler: evaluate rule %s for %s: %s", r.ID, at.UTC().Format(time.RFC3339), err)
+				return
+			}
+			s.logger.Debugf("scheduler: rule %s tick %s: %s", r.ID, at.UTC().Format(time.RFC3339), out)
+		}()
 	}
 }
 
@@ -256,8 +311,16 @@ func cronExpr(sched *models.Schedule) string {
 // at or before `now` — i.e. it came due in (last, now]. Timezone: the schedule's
 // TZ when set, else UTC (deterministic; never the host's local zone).
 func dueInWindow(sched *models.Schedule, last, now time.Time) (bool, error) {
+	_, due, err := dueAt(sched, last, now)
+	return due, err
+}
+
+// dueAt returns the latest firing of a cron schedule in (last, now], and
+// whether there is one. Firings missed in between collapse into the latest:
+// a scheduler that slept does not replay them.
+func dueAt(sched *models.Schedule, last, now time.Time) (time.Time, bool, error) {
 	if sched == nil || sched.Kind != models.ScheduleCron || sched.Expr == "" {
-		return false, nil
+		return time.Time{}, false, nil
 	}
 	tz := sched.TZ
 	if tz == "" {
@@ -266,8 +329,17 @@ func dueInWindow(sched *models.Schedule, last, now time.Time) (bool, error) {
 	spec := fmt.Sprintf("CRON_TZ=%s %s", tz, sched.Expr)
 	schedule, err := cron.ParseStandard(spec)
 	if err != nil {
-		return false, fmt.Errorf("parse cron %q (tz %s): %w", sched.Expr, tz, err)
+		return time.Time{}, false, fmt.Errorf("parse cron %q (tz %s): %w", sched.Expr, tz, err)
 	}
 	next := schedule.Next(last)
-	return !next.After(now), nil
+	if next.After(now) {
+		return time.Time{}, false, nil
+	}
+	for {
+		after := schedule.Next(next)
+		if after.After(now) || after.IsZero() {
+			return next, true, nil
+		}
+		next = after
+	}
 }

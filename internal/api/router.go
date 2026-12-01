@@ -1,6 +1,7 @@
 package api
 
 import (
+	reconservice "github.com/formancehq/reconciliation/internal/api/service"
 	"net/http"
 	"os"
 
@@ -81,6 +82,17 @@ func newRouter(
 	r.Use(func(handler http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			handler.ServeHTTP(w, r.WithContext(v5log.ContextWithLogger(r.Context(), reqLogger)))
+		})
+	})
+	// If-Match reaches the service, which checks it inside the write on the
+	// controlstate port (RFC 0022). The handlers still check it first, which
+	// is all the prototype store does.
+	r.Use(func(handler http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if tag := r.Header.Get("If-Match"); tag != "" {
+				r = r.WithContext(reconservice.WithIfMatch(r.Context(), tag))
+			}
+			handler.ServeHTTP(w, r)
 		})
 	})
 	r.Get("/_healthcheck", healthController.Check)

@@ -1,0 +1,380 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"math/big"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
+	"github.com/formancehq/reconciliation/internal/controlstate/tick"
+	"github.com/formancehq/reconciliation/internal/engine"
+	"github.com/formancehq/reconciliation/internal/ledger"
+	"github.com/formancehq/reconciliation/internal/models"
+	"github.com/formancehq/reconciliation/internal/store"
+	"github.com/formancehq/reconciliation/internal/templates"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type portFixture struct {
+	t     *testing.T
+	svc   *PortService
+	cs    *memstate.Store
+	l     *orchestrationLedger
+	mu    sync.Mutex
+	clock time.Time
+	txs   map[string]CheckedTransaction
+}
+
+func newPortFixture(t *testing.T) *portFixture {
+	t.Helper()
+	f := &portFixture{
+		t:     t,
+		cs:    memstate.New(),
+		clock: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
+		txs:   map[string]CheckedTransaction{},
+		l: &orchestrationLedger{balances: map[string]map[string]*big.Int{
+			"sub": {"USD/2": big.NewInt(100)}, "control": {"USD/2": big.NewInt(50)},
+		}},
+	}
+	res := engine.Resolvers{Ledger: f.l}
+	eng, err := engine.New(res, engine.DefaultLimits)
+	require.NoError(t, err)
+	f.svc = NewPortService(f.cs, eng, templates.DefaultRegistry(), res, WithPortClock(f.now), WithTransactionChecker(f))
+	return f
+}
+
+func (f *portFixture) now() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clock = f.clock.Add(time.Second)
+	return f.clock
+}
+
+func (f *portFixture) advance(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clock = f.clock.Add(d)
+}
+
+// Transaction implements TransactionChecker on the fixture's transactions.
+func (f *portFixture) Transaction(_ context.Context, ref TransactionRef) (CheckedTransaction, error) {
+	tx, ok := f.txs[ref.String()]
+	if !ok {
+		return CheckedTransaction{}, ledger.ErrTransactionNotFound
+	}
+	return tx, nil
+}
+
+func (f *portFixture) rule(enabled bool) *models.Rule {
+	f.t.Helper()
+	r, err := f.svc.CreateRule(f.t.Context(), &CreateRuleRequest{
+		Name: "parity", TemplateKind: models.TemplateBalanceEquation, Enabled: &enabled,
+		TemplateSpec: paritySpec(f.t, "sub", "control", `{"$match":{"address":"a"}}`, nil), Severity: models.SeverityHigh,
+	})
+	require.NoError(f.t, err)
+	return r
+}
+
+func (f *portFixture) evaluate(id uuid.UUID) *models.Evaluation {
+	f.t.Helper()
+	ev, err := f.svc.EvaluateRule(f.t.Context(), id, EvaluateRuleRequest{})
+	require.NoError(f.t, err)
+	return ev
+}
+
+func (f *portFixture) onlyAlert(ruleID uuid.UUID) models.Alert {
+	f.t.Helper()
+	page, err := f.svc.ListAlerts(f.t.Context(), store.NewGetAlertsQuery(store.NewPaginatedQueryOptions(store.AlertsFilters{})))
+	require.NoError(f.t, err)
+	var out []models.Alert
+	for _, a := range page.Data {
+		if a.RuleID == ruleID {
+			out = append(out, a)
+		}
+	}
+	require.Len(f.t, out, 1)
+	return out[0]
+}
+
+func ifMatchCtx(ctx context.Context, v uint64) context.Context {
+	return WithIfMatch(ctx, `"`+strconv.FormatUint(v, 10)+`"`)
+}
+
+func TestPortRuleLifecycle(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	r := f.rule(true)
+	assert.Equal(t, uint64(1), r.StateVersion)
+
+	got, err := f.svc.GetRule(ctx, r.ID)
+	require.NoError(t, err)
+	assert.Equal(t, r.Revision, got.Revision)
+	assert.Nil(t, got.LastEvaluatedAt, "never evaluated")
+
+	name := "renamed"
+	err = f.svc.PatchRule(ifMatchCtx(ctx, 7), r.ID, store.RulePatch{Name: &name})
+	require.ErrorIs(t, err, ErrConflict, "a stale If-Match is refused in the write")
+	require.NoError(t, f.svc.PatchRule(ifMatchCtx(ctx, 1), r.ID, store.RulePatch{Name: &name}))
+	got, err = f.svc.GetRule(ctx, r.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "renamed", got.Name)
+	assert.Equal(t, uint64(2), got.StateVersion)
+	require.NoError(t, f.svc.PatchRule(ctx, r.ID, store.RulePatch{Name: &name}), "an edit that changes nothing")
+	got, _ = f.svc.GetRule(ctx, r.ID)
+	assert.Equal(t, uint64(2), got.StateVersion, "writes nothing")
+
+	off := false
+	require.NoError(t, f.svc.PatchRule(ctx, r.ID, store.RulePatch{Enabled: &off}))
+	_, err = f.svc.EvaluateRule(ctx, r.ID, EvaluateRuleRequest{})
+	require.ErrorIs(t, err, ErrRuleDisabled)
+
+	acts, err := f.svc.ListRuleActivities(ctx, r.ID, store.NewGetRuleActivitiesQuery(store.NewPaginatedQueryOptions(store.RuleActivitiesFilters{})))
+	require.NoError(t, err)
+	require.Len(t, acts.Data, 3)
+	assert.Equal(t, "rule.updated", acts.Data[0].Kind)
+	assert.Equal(t, "rule.created", acts.Data[2].Kind)
+	assert.Contains(t, string(acts.Data[2].Payload), `"snapshot"`)
+
+	list, err := f.svc.ListRules(ctx, store.NewGetRulesQuery(store.NewPaginatedQueryOptions(store.RulesFilters{})))
+	require.NoError(t, err)
+	require.Len(t, list.Data, 1)
+
+	require.NoError(t, f.svc.DeleteRule(ctx, r.ID))
+	_, err = f.svc.GetRule(ctx, r.ID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	list, err = f.svc.ListRules(ctx, store.NewGetRulesQuery(store.NewPaginatedQueryOptions(store.RulesFilters{})))
+	require.NoError(t, err)
+	assert.Empty(t, list.Data, "a deleted rule leaves the list")
+}
+
+func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	r := f.rule(true)
+
+	ev := f.evaluate(r.ID)
+	assert.Equal(t, models.EvaluationFail, ev.Result)
+	a := f.onlyAlert(r.ID)
+	assert.Equal(t, models.AlertOpen, a.Status)
+	assert.Equal(t, "asset:USD/2", a.Fingerprint)
+	assert.Equal(t, models.SeverityHigh, a.Severity)
+	assert.Equal(t, int64(1), a.OccurrenceCount)
+	assert.Equal(t, ev.ID, a.LastEvaluationID)
+	assert.Contains(t, string(a.Evidence), `"residual":"50"`)
+	version := a.StateVersion
+
+	counts, err := f.svc.AlertCountsByRule(ctx, []uuid.UUID{r.ID})
+	require.NoError(t, err)
+	assert.Equal(t, models.AlertCounts{Open: 1}, counts[r.ID])
+
+	ev2 := f.evaluate(r.ID)
+	a = f.onlyAlert(r.ID)
+	assert.Equal(t, int64(2), a.OccurrenceCount)
+	assert.Equal(t, version, a.StateVersion, "an occurrence keeps the version")
+	assert.Equal(t, ev2.ID, a.LastEvaluationID, "the live fields follow the latest run")
+
+	_, err = f.svc.AckAlert(ifMatchCtx(ctx, version+1), a.ID, &AckAlertRequest{By: "ops"})
+	require.ErrorIs(t, err, ErrConflict)
+	acked, err := f.svc.AckAlert(ifMatchCtx(ctx, version), a.ID, &AckAlertRequest{By: "ops", Note: "looking"})
+	require.NoError(t, err)
+	assert.Equal(t, models.AlertAcknowledged, acked.Status)
+	require.NotNil(t, acked.Ack)
+	assert.Equal(t, "looking", acked.Ack.Note)
+	_, err = f.svc.AckAlert(ctx, a.ID, &AckAlertRequest{By: "ops"})
+	require.ErrorIs(t, err, ErrInvalidTransition)
+
+	_, err = f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{By: "ops", Note: "fixed?"})
+	require.ErrorIs(t, err, ErrAlertStillFailing, "a continuous rule checks the resolution")
+
+	f.l.balances["control"]["USD/2"] = big.NewInt(100)
+	resolved, err := f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{By: "ops", Note: "booked the fix"})
+	require.NoError(t, err)
+	assert.Equal(t, models.AlertResolved, resolved.Status)
+	require.NotNil(t, resolved.Resolution)
+	assert.Equal(t, models.ResolutionFixedByBooking, resolved.Resolution.Kind)
+
+	caps, err := f.svc.ListCaptures(ctx, r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	require.NoError(t, err)
+	require.Len(t, caps.Data, 3, "the checked resolution lands with its capture")
+	assert.Equal(t, "resolve", caps.Data[0].Trigger)
+	assert.Equal(t, "pass", caps.Data[0].Verdict)
+	assert.Equal(t, ev.ID, caps.Data[2].EvaluationID)
+	assert.Equal(t, ev.CaptureTransactionID, caps.Data[2].TransactionID, "the evaluation names its capture without a read")
+	assert.Equal(t, r.Revision, caps.Data[2].RuleRevision)
+
+	events, err := f.svc.ListAlertEvents(ctx, a.ID, store.NewGetAlertEventsQuery(store.NewPaginatedQueryOptions(store.AlertEventsFilters{})))
+	require.NoError(t, err)
+	require.Len(t, events.Data, 3)
+	assert.Equal(t, models.AlertEventResolve, events.Data[0].Type)
+	assert.Equal(t, models.AlertEventAck, events.Data[1].Type)
+	assert.Equal(t, models.AlertEventFail, events.Data[2].Type)
+
+	acts, err := f.svc.ListRuleActivities(ctx, r.ID, store.NewGetRuleActivitiesQuery(store.NewPaginatedQueryOptions(store.RuleActivitiesFilters{})))
+	require.NoError(t, err)
+	var opened bool
+	for _, act := range acts.Data {
+		if act.Kind == "alert.opened" {
+			opened = true
+			assert.Equal(t, ev.ID.String(), act.CorrelationID, "grouped under its evaluation")
+			assert.Contains(t, string(act.Payload), a.ID.String())
+		}
+	}
+	assert.True(t, opened)
+
+	counts, err = f.svc.AlertCountsByRule(ctx, []uuid.UUID{r.ID})
+	require.NoError(t, err)
+	assert.Equal(t, models.AlertCounts{}, counts[r.ID])
+}
+
+func TestPortAcceptanceAndExpiry(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	r := f.rule(true)
+	f.evaluate(r.ID)
+	a := f.onlyAlert(r.ID)
+
+	expires := f.clock.Add(time.Hour)
+	_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo", Note: "known", ExpiresAt: &expires, Mode: "up_to", MarginBps: 1000})
+	require.NoError(t, err)
+	a = f.onlyAlert(r.ID)
+	require.NotNil(t, a.Resolution)
+	assert.Equal(t, models.ResolutionAcceptedByBusiness, a.Resolution.Kind)
+	assert.Equal(t, "50", a.Resolution.AcceptedAmount)
+	assert.Equal(t, "55", a.Resolution.AcceptLimit)
+	assert.Contains(t, string(a.Resolution.EvidenceSnapshot), `"residual":"50"`)
+
+	f.l.balances["control"]["USD/2"] = big.NewInt(47) // the gap grows within the margin
+	f.evaluate(r.ID)
+	assert.Equal(t, models.AlertResolved, f.onlyAlert(r.ID).Status, "stays accepted")
+
+	n, err := f.svc.ExpireAcceptances(ctx, r.ID)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	f.advance(2 * time.Hour)
+	n, err = f.svc.ExpireAcceptances(ctx, r.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	a = f.onlyAlert(r.ID)
+	assert.Equal(t, models.AlertOpen, a.Status, "reopened by the sweep, without a run")
+	assert.Equal(t, a.ID, f.onlyAlert(r.ID).ID, "the reopened alert keeps its API id")
+}
+
+func TestPortScheduledTickCommitsOnce(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	r := f.rule(true)
+	at := time.Date(2026, 12, 1, 10, 15, 0, 0, time.UTC)
+
+	out, err := f.svc.EvaluateScheduled(ctx, r.ID, at)
+	require.NoError(t, err)
+	assert.Equal(t, tick.Committed, out)
+	out, err = f.svc.EvaluateScheduled(ctx, r.ID, at)
+	require.NoError(t, err)
+	assert.Equal(t, tick.AlreadyDone, out, "a second replica of the same tick writes nothing")
+	caps, err := f.svc.ListCaptures(ctx, r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	require.NoError(t, err)
+	require.Len(t, caps.Data, 1)
+	assert.Equal(t, TriggerScheduled, caps.Data[0].Trigger)
+
+	require.NoError(t, f.svc.DeleteRule(ctx, r.ID))
+	out, err = f.svc.EvaluateScheduled(ctx, r.ID, at.Add(15*time.Minute))
+	require.NoError(t, err)
+	assert.Equal(t, tick.RuleDeleted, out)
+
+	rules, err := f.svc.ActiveRules(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, rules)
+}
+
+func TestPortDeleteClosesAlerts(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	r := f.rule(true)
+	f.evaluate(r.ID)
+	a := f.onlyAlert(r.ID)
+	require.NoError(t, f.svc.DeleteRule(ctx, r.ID))
+	got, err := f.svc.GetAlert(ctx, a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.AlertResolved, got.Status)
+	assert.Equal(t, models.ResolutionKind("rule_deleted"), got.Resolution.Kind)
+}
+
+func TestPortResolveChecksTransactionRefs(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	r := f.rule(true)
+	f.evaluate(r.ID)
+	a := f.onlyAlert(r.ID)
+	f.l.balances["control"]["USD/2"] = big.NewInt(100)
+	id := uint64(42)
+	f.txs["control#42"] = CheckedTransaction{ID: 42, InsertedAt: a.FirstSeenAt.Add(time.Minute)}
+	f.txs["control@fix-1"] = CheckedTransaction{ID: 43, InsertedAt: a.FirstSeenAt.Add(time.Minute), Reverted: true}
+	f.txs["control#7"] = CheckedTransaction{ID: 7, InsertedAt: a.FirstSeenAt.Add(-time.Hour)}
+	f.txs["other#42"] = CheckedTransaction{ID: 42, InsertedAt: a.FirstSeenAt.Add(time.Minute)}
+
+	resolve := func(refs string) error {
+		var req ResolveAlertRequest
+		require.NoError(t, json.Unmarshal([]byte(`{"by":"ops","note":"booked","transactionRefs":`+refs+`}`), &req))
+		_, err := f.svc.ResolveAlert(ctx, a.ID, &req)
+		return err
+	}
+	for name, refs := range map[string]string{
+		"a plain string":     `["tx_abc"]`,
+		"no ledger":          `[{"transactionID":42}]`,
+		"both id and ref":    `[{"ledger":"control","transactionID":42,"reference":"x"}]`,
+		"neither id nor ref": `[{"ledger":"control"}]`,
+	} {
+		require.ErrorIs(t, resolve(refs), ErrValidation, name)
+	}
+	for name, refs := range map[string]string{
+		"missing":      `[{"ledger":"control","transactionID":9}]`,
+		"reverted":     `[{"ledger":"control","reference":"fix-1"}]`,
+		"before alert": `[{"ledger":"control","transactionID":7}]`,
+		"other ledger": `[{"ledger":"other","transactionID":42}]`,
+		"one bad of 2": `[{"ledger":"control","transactionID":42},{"ledger":"control","transactionID":9}]`,
+	} {
+		require.ErrorIs(t, resolve(refs), ErrTransactionRefMismatch, name)
+	}
+	assert.Equal(t, models.AlertOpen, f.onlyAlert(r.ID).Status, "nothing was written")
+
+	ok := TransactionRefs{{Ledger: "control", TransactionID: &id}}
+	resolved, err := f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{By: "ops", Note: "booked", TransactionRefs: ok})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"control#42"}, resolved.Resolution.TransactionRefs)
+}
+
+func TestPortRecoverFinishesCutSweeps(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	deleted, accepted := f.rule(true), f.rule(true)
+	f.evaluate(deleted.ID)
+	f.evaluate(accepted.ID)
+	a := f.onlyAlert(accepted.ID)
+	expires := f.clock.Add(time.Hour)
+	_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo", Note: "known", ExpiresAt: &expires})
+	require.NoError(t, err)
+
+	// A crash between the deletion and its sweep: the rule is deleted, its
+	// alert is still open.
+	_, err = rulelife.Delete(ctx, f.cs, deleted.ID.String(), 0, stamp(f.now()), 3)
+	require.NoError(t, err)
+	assert.Equal(t, models.AlertOpen, f.onlyAlert(deleted.ID).Status)
+	f.advance(2 * time.Hour)
+
+	rec, err := f.svc.Recover(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, Recovery{DeletedRules: 1, AlertsClosed: 1, AcceptancesReopened: 1}, rec)
+	assert.Equal(t, models.AlertResolved, f.onlyAlert(deleted.ID).Status)
+	assert.Equal(t, models.AlertOpen, f.onlyAlert(accepted.ID).Status)
+
+	rec, err = f.svc.Recover(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, Recovery{}, rec, "a second start finds nothing left")
+}

@@ -1751,6 +1751,10 @@ components:
         error: { type: string }
         costUnits: { type: integer, format: int64 }
         createdAt: { type: string, format: date-time }
+        captureTransactionID:
+          type: integer
+          format: int64
+          description: The control-ledger transaction of the capture this evaluation wrote, from the commit's response. Absent on the prototype store.
     RulePreviewRequest:
       type: object
       description: The template and its spec, as a create or an edit sends them. Other rule fields are ignored.

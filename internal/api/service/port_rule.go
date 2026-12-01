@@ -1,0 +1,448 @@
+package service
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+
+	"github.com/formancehq/go-libs/bun/bunpaginate"
+	"github.com/formancehq/reconciliation/internal/contractversion"
+	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
+	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
+	"github.com/formancehq/reconciliation/internal/models"
+	"github.com/formancehq/reconciliation/internal/store"
+	"github.com/formancehq/reconciliation/internal/templates"
+	"github.com/google/uuid"
+)
+
+// Rule fields on the port. template, enabled and state are projected.
+const (
+	ruleName          = "name"
+	ruleTemplate      = "template"
+	ruleSpec          = "spec"
+	ruleSeverity      = "severity"
+	rulePeriodType    = "periodType"
+	ruleSchedule      = "schedule"
+	ruleNotifications = "notifications"
+	ruleLabels        = "labels"
+	ruleCreatedAt     = "createdAt"
+	ruleUpdatedAt     = "updatedAt"
+	ruleContract      = "contractVersion"
+	ruleRevisionField = "revision"
+)
+
+// ruleFields encodes a rule as the port's fields.
+func ruleFields(r *models.Rule) map[string]string {
+	f := map[string]string{
+		ruleName: r.Name, ruleTemplate: string(r.TemplateKind), ruleSpec: string(r.TemplateSpec),
+		ruleSeverity: string(r.Severity), rulePeriodType: string(r.PeriodType),
+		rulelife.FieldEnabled: strconv.FormatBool(r.Enabled),
+		ruleCreatedAt:         stamp(r.CreatedAt), ruleUpdatedAt: stamp(r.UpdatedAt),
+		ruleContract: strconv.Itoa(int(r.ContractVersion.Effective())), ruleRevisionField: r.Revision,
+	}
+	if r.Schedule != nil {
+		f[ruleSchedule] = encodeJSON(r.Schedule)
+	}
+	if len(r.Notifications) > 0 {
+		f[ruleNotifications] = encodeJSON(r.Notifications)
+	}
+	if len(r.Labels) > 0 {
+		f[ruleLabels] = encodeJSON(r.Labels)
+	}
+	return f
+}
+
+// ruleOf decodes a rule entry, and its sequence for the last evaluation.
+func ruleOf(id uuid.UUID, e, seq controlstate.Entry) (*models.Rule, error) {
+	f := e.Fields
+	r := &models.Rule{
+		ID: id, Name: f[ruleName], TemplateKind: models.TemplateKind(f[ruleTemplate]),
+		TemplateSpec: json.RawMessage(f[ruleSpec]), Enabled: f[rulelife.FieldEnabled] == "true",
+		Severity: models.Severity(f[ruleSeverity]), PeriodType: models.PeriodType(f[rulePeriodType]),
+		CreatedAt: parseStamp(f[ruleCreatedAt]), UpdatedAt: parseStamp(f[ruleUpdatedAt]),
+		Revision: f[ruleRevisionField], StateVersion: uint64(e.Version),
+	}
+	if v, err := strconv.Atoi(f[ruleContract]); err == nil {
+		r.ContractVersion = models.ContractVersion(v)
+	}
+	for field, dst := range map[string]any{ruleSchedule: &r.Schedule, ruleNotifications: &r.Notifications, ruleLabels: &r.Labels} {
+		if raw := f[field]; raw != "" {
+			if err := json.Unmarshal([]byte(raw), dst); err != nil {
+				return nil, fmt.Errorf("rule %s: %s: %w", id, field, err)
+			}
+		}
+	}
+	if at := seq.Fields["lastCaptureAt"]; at != "" {
+		t := parseStamp(at)
+		r.LastEvaluatedAt = &t
+		r.LastVerdict = seq.Fields["lastVerdict"]
+	}
+	return r, nil
+}
+
+// loadRule returns the rule, or store.ErrNotFound when it does not exist, is
+// deleted, or belongs to another contract than the request's.
+func (s *PortService) loadRule(ctx context.Context, id uuid.UUID) (*models.Rule, controlstate.Entry, error) {
+	ruleKey, seqKey := rulelife.Keys(id.String())
+	snap, err := s.cs.Load(ctx, ruleKey, seqKey)
+	if err != nil {
+		return nil, controlstate.Entry{}, err
+	}
+	e := snap.Get(ruleKey)
+	if !e.Exists() || rulelife.Deleted(e) {
+		return nil, e, fmt.Errorf("rule %s: %w", id, store.ErrNotFound)
+	}
+	r, err := ruleOf(id, e, snap.Get(seqKey))
+	if err != nil {
+		return nil, e, err
+	}
+	if err := requireContractVersion(ctx, r.ContractVersion); err != nil {
+		return nil, e, err
+	}
+	return r, e, nil
+}
+
+func ruleSnapshot(r *models.Rule) string {
+	return encodeJSON(map[string]any{
+		"id": r.ID, "name": r.Name, "templateKind": r.TemplateKind, "templateSpec": r.TemplateSpec,
+		"enabled": r.Enabled, "severity": r.Severity, "periodType": r.PeriodType, "schedule": r.Schedule,
+		"notifications": r.Notifications, "labels": r.Labels, "createdAt": r.CreatedAt, "updatedAt": r.UpdatedAt,
+	})
+}
+
+// CreateRule validates the rule as Service does and creates it with its
+// sequence in one unit of work.
+func (s *PortService) CreateRule(ctx context.Context, req *CreateRuleRequest) (*models.Rule, error) {
+	if req == nil {
+		return nil, fmt.Errorf("%w: request is nil", templates.ErrInvalidSpec)
+	}
+	if err := req.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %v", templates.ErrInvalidSpec, err)
+	}
+	version := createContractVersion(ctx)
+	ev, err := s.templates.Get(req.TemplateKind)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateTemplateContract(version, req.TemplateKind); err != nil {
+		return nil, fmt.Errorf("%w: %v", templates.ErrInvalidSpec, err)
+	}
+	if err := ev.Validate(req.TemplateSpec); err != nil {
+		return nil, err
+	}
+	if err := s.base.validateQueries(ctx, ev, req.TemplateSpec); err != nil {
+		return nil, err
+	}
+	now := s.now()
+	r := &models.Rule{
+		ID: uuid.New(), ContractVersion: version, Name: req.Name, TemplateKind: req.TemplateKind,
+		TemplateSpec: req.TemplateSpec, Enabled: req.Enabled == nil || *req.Enabled,
+		Severity: cmp.Or(req.Severity, models.SeverityMedium), PeriodType: cmp.Or(req.PeriodType, models.PeriodTypeContinuous),
+		Schedule: req.Schedule, Notifications: req.Notifications, Labels: req.Labels, CreatedAt: now, UpdatedAt: now,
+	}
+	r.Revision = ruleRevision(r)
+	versions, err := rulelife.CreateWith(ctx, s.cs, r.ID.String(), ruleFields(r), "rule.create:"+r.ID.String(), map[string]string{
+		"at": stamp(now), "revision": r.Revision, "snapshot": ruleSnapshot(r), "contractVersion": strconv.Itoa(int(version.Effective())),
+	})
+	if err != nil {
+		return nil, portErr(err)
+	}
+	ruleKey, _ := rulelife.Keys(r.ID.String())
+	r.StateVersion = uint64(versions[ruleKey])
+	return r, nil
+}
+
+// GetRule returns one rule, or store.ErrNotFound for a deleted one.
+func (s *PortService) GetRule(ctx context.Context, id uuid.UUID) (*models.Rule, error) {
+	r, _, err := s.loadRule(ctx, id)
+	return r, err
+}
+
+// ListRules lists the active rules (deleted ones are left out) with one
+// exact-match list, then loads their sequences for the last evaluation. The
+// filters of the prototype are applied to that set; the page is a window of
+// it, newest first.
+func (s *PortService) ListRules(ctx context.Context, q store.GetRulesQuery) (*bunpaginate.Cursor[models.Rule], error) {
+	conds, err := matchConditions(q.Options.QueryBuilder)
+	if err != nil {
+		return nil, err
+	}
+	match := map[string]string{rulelife.FieldState: rulelife.StateActive}
+	for k, v := range conds {
+		switch k {
+		case "enabled":
+			match[rulelife.FieldEnabled] = v
+		case "templateKind":
+			match[ruleTemplate] = v
+		case "id", "name", "lastVerdict":
+		default:
+			return nil, fmt.Errorf("%w: unknown rule filter key %q", store.ErrInvalidQuery, k)
+		}
+	}
+	entries, err := s.cs.List(ctx, rulelife.KindRule, match)
+	if err != nil {
+		return nil, portErr(err)
+	}
+	seqKeys := make([]controlstate.Key, 0, len(entries))
+	for _, e := range entries {
+		_, seq := rulelife.Keys(e.Key.ID)
+		seqKeys = append(seqKeys, seq)
+	}
+	seqs, err := s.cs.Load(ctx, seqKeys...)
+	if err != nil {
+		return nil, err
+	}
+	version, scoped := contractVersionOf(ctx)
+	rules := make([]models.Rule, 0, len(entries))
+	for _, e := range entries {
+		id, err := uuid.Parse(e.Key.ID)
+		if err != nil {
+			continue
+		}
+		_, seq := rulelife.Keys(e.Key.ID)
+		r, err := ruleOf(id, e, seqs.Get(seq))
+		if err != nil {
+			return nil, err
+		}
+		if scoped && r.ContractVersion.Effective() != version {
+			continue
+		}
+		if v, ok := conds["id"]; ok && v != r.ID.String() {
+			continue
+		}
+		if v, ok := conds["name"]; ok && v != r.Name {
+			continue
+		}
+		if v, ok := conds["lastVerdict"]; ok && v != r.LastVerdict {
+			continue
+		}
+		rules = append(rules, *r)
+	}
+	slices.SortFunc(rules, func(a, b models.Rule) int {
+		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), cmp.Compare(a.ID.String(), b.ID.String()))
+	})
+	return pageOf(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.RulesFilters]](q), rules), nil
+}
+
+// PatchRule edits a rule in one rule change (option B), with the request's
+// If-Match checked in the write. An edit that changes nothing writes nothing.
+func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.RulePatch) error {
+	current, _, err := s.loadRule(ctx, id)
+	if err != nil {
+		return err
+	}
+	next := *current
+	if patch.Name != nil {
+		next.Name = *patch.Name
+	}
+	if patch.TemplateKind != nil {
+		next.TemplateKind = *patch.TemplateKind
+	}
+	if patch.TemplateSpec != nil {
+		next.TemplateSpec = patch.TemplateSpec
+	}
+	if patch.Enabled != nil {
+		next.Enabled = *patch.Enabled
+	}
+	if patch.Severity != nil {
+		next.Severity = *patch.Severity
+	}
+	if patch.Schedule != nil {
+		next.Schedule = patch.Schedule
+	}
+	if patch.Notifications != nil {
+		next.Notifications = *patch.Notifications
+	}
+	if patch.Labels != nil {
+		next.Labels = *patch.Labels
+	}
+	if patch.TemplateKind != nil || patch.TemplateSpec != nil {
+		ev, err := s.templates.Get(next.TemplateKind)
+		if err != nil {
+			return err
+		}
+		if err := validateTemplateContract(current.ContractVersion, next.TemplateKind); err != nil {
+			return fmt.Errorf("%w: %v", templates.ErrInvalidSpec, err)
+		}
+		if err := ev.Validate(next.TemplateSpec); err != nil {
+			return err
+		}
+		if err := s.base.validateQueries(ctx, ev, next.TemplateSpec); err != nil {
+			return err
+		}
+	}
+	next.Revision = ruleRevision(&next)
+	if next.Revision == current.Revision {
+		return nil
+	}
+	now := s.now()
+	next.UpdatedAt = now
+	activity := map[string]string{
+		"revision": next.Revision, "previousRevision": current.Revision, "snapshot": ruleSnapshot(&next),
+		"contractVersion": strconv.Itoa(int(current.ContractVersion.Effective())),
+	}
+	if current.Enabled != next.Enabled && current.Revision == ruleRevision(&models.Rule{
+		Name: next.Name, TemplateKind: next.TemplateKind, TemplateSpec: next.TemplateSpec, Enabled: current.Enabled,
+		Severity: next.Severity, PeriodType: next.PeriodType, Schedule: next.Schedule, Notifications: next.Notifications, Labels: next.Labels,
+	}) {
+		activity["toggle"] = strconv.FormatBool(next.Enabled)
+	}
+	_, err = rulelife.Update(ctx, s.cs, id.String(), ruleFields(&next), ifMatch(ctx), stamp(now), s.attempts, activity)
+	return portErr(err)
+}
+
+// DeleteRule deletes the rule (a rule change), then resolves its open and
+// acknowledged alerts with the sweep. A sweep cut short is finished by the
+// startup recovery or the next deletion attempt.
+func (s *PortService) DeleteRule(ctx context.Context, id uuid.UUID) error {
+	if _, _, err := s.loadRule(ctx, id); err != nil {
+		return err
+	}
+	now := stamp(s.now())
+	if _, err := rulelife.Delete(ctx, s.cs, id.String(), ifMatch(ctx), now, s.attempts); err != nil {
+		return portErr(err)
+	}
+	if _, err := rulelife.CloseAlerts(ctx, s.cs, id.String(), now, s.attempts); err != nil {
+		return fmt.Errorf("rule %s deleted, its alerts are not all resolved yet: %w", id, err)
+	}
+	return nil
+}
+
+// gaugeReader is the optional capability of reading the rules' gauges
+// (ledgerstate.Store.Gauges).
+type gaugeReader interface {
+	Gauges(ctx context.Context, keys ...controlstate.Key) (map[controlstate.Key]map[string]int64, error)
+}
+
+// AlertCountsByRule reads each rule's live alert counts from its gauge, one
+// read for the page. An adapter without gauges counts by listing.
+func (s *PortService) AlertCountsByRule(ctx context.Context, ruleIDs []uuid.UUID) (map[uuid.UUID]models.AlertCounts, error) {
+	out := make(map[uuid.UUID]models.AlertCounts, len(ruleIDs))
+	if g, ok := s.cs.(gaugeReader); ok {
+		keys := make([]controlstate.Key, 0, len(ruleIDs))
+		for _, id := range ruleIDs {
+			k, _ := rulelife.Keys(id.String())
+			keys = append(keys, k)
+		}
+		counts, err := g.Gauges(ctx, keys...)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ruleIDs {
+			k, _ := rulelife.Keys(id.String())
+			c := counts[k]
+			out[id] = models.AlertCounts{Open: c[alertlife.AssetOpen], Acknowledged: c[alertlife.AssetAck]}
+		}
+		return out, nil
+	}
+	for _, id := range ruleIDs {
+		alerts, err := s.cs.List(ctx, rulelife.KindAlert, map[string]string{alertlife.FieldRule: id.String()})
+		if err != nil {
+			return nil, err
+		}
+		var c models.AlertCounts
+		for _, a := range alerts {
+			c.Open += a.Balances[alertlife.AssetOpen]
+			c.Acknowledged += a.Balances[alertlife.AssetAck]
+		}
+		out[id] = c
+	}
+	return out, nil
+}
+
+// PreviewRule writes nothing: it is the prototype's preview.
+func (s *PortService) PreviewRule(ctx context.Context, req *PreviewRuleRequest) (*RulePreview, error) {
+	return s.base.PreviewRule(ctx, req)
+}
+
+// pageOf slices a sorted set the way bunpaginate's offset pages do, so the
+// cursors round-trip through the HTTP layer unchanged.
+func pageOf[O, T any](q bunpaginate.OffsetPaginatedQuery[O], items []T) *bunpaginate.Cursor[T] {
+	total := uint64(len(items))
+	var data []T
+	hasMore := false
+	if q.Offset < total {
+		end := total
+		if q.PageSize > 0 && q.Offset+q.PageSize < total {
+			end, hasMore = q.Offset+q.PageSize, true
+		}
+		data = items[q.Offset:end]
+	}
+	var previous, next *bunpaginate.OffsetPaginatedQuery[O]
+	if q.Offset > 0 {
+		cp := q
+		cp.Offset -= min(cp.Offset, cp.PageSize)
+		previous = &cp
+	}
+	if hasMore {
+		cp := q
+		cp.Offset += cp.PageSize
+		next = &cp
+	}
+	if data == nil {
+		data = []T{}
+	}
+	return &bunpaginate.Cursor[T]{PageSize: int(q.PageSize), HasMore: hasMore, Previous: previous.EncodeAsCursor(), Next: next.EncodeAsCursor(), Data: data}
+}
+
+// contractVersionOf returns the request's contract version, when scoped.
+func contractVersionOf(ctx context.Context) (models.ContractVersion, bool) {
+	return contractversion.FromContext(ctx)
+}
+
+// matchConditions reads a list query made of exact matches joined by $and,
+// the only shape the port's lists answer, into field = value pairs.
+func matchConditions(qb any) (map[string]string, error) {
+	out := map[string]string{}
+	if qb == nil {
+		return out, nil
+	}
+	raw, err := json.Marshal(qb)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", store.ErrInvalidQuery, err)
+	}
+	if string(raw) == "null" || string(raw) == "{}" {
+		return out, nil
+	}
+	var walk func(json.RawMessage) error
+	walk = func(node json.RawMessage) error {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(node, &obj); err != nil || len(obj) != 1 {
+			return fmt.Errorf("%w: only $match and $and are supported", store.ErrInvalidQuery)
+		}
+		for op, body := range obj {
+			switch op {
+			case "$and":
+				var items []json.RawMessage
+				if err := json.Unmarshal(body, &items); err != nil {
+					return fmt.Errorf("%w: $and expects a list", store.ErrInvalidQuery)
+				}
+				for _, it := range items {
+					if err := walk(it); err != nil {
+						return err
+					}
+				}
+			case "$match":
+				var m map[string]any
+				if err := json.Unmarshal(body, &m); err != nil {
+					return fmt.Errorf("%w: $match expects an object", store.ErrInvalidQuery)
+				}
+				for k, v := range m {
+					out[k] = fmt.Sprint(v)
+				}
+			default:
+				return fmt.Errorf("%w: operator %s is not supported on this store", store.ErrInvalidQuery, op)
+			}
+		}
+		return nil
+	}
+	if err := walk(raw); err != nil {
+		return nil, err
+	}
+	return maps.Clone(out), nil
+}

@@ -173,6 +173,10 @@ type Alert struct {
 	Labels           map[string]string `bun:",type:jsonb"                    json:"labels,omitempty"`
 	CreatedAt        time.Time         `bun:"created_at,notnull,nullzero"    json:"createdAt"`
 	UpdatedAt        time.Time         `bun:"updated_at,notnull,nullzero"    json:"updatedAt"`
+	// StateVersion is the alert's version on the control ledger (its V
+	// balance, RFC 0022), which an occurrence does not change; the API serves
+	// it as the ETag. Zero on a store that has no versions.
+	StateVersion uint64 `bun:"-" json:"-"`
 }
 
 // AlertEventType discriminates the trigger of an event row. Reopen is not a

@@ -1,0 +1,489 @@
+package service
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/formancehq/go-libs/bun/bunpaginate"
+	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
+	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
+	"github.com/formancehq/reconciliation/internal/models"
+	"github.com/formancehq/reconciliation/internal/store"
+	"github.com/google/uuid"
+)
+
+// Alert fields the service keeps besides alertlife's, through Outcome.Extra
+// (data alerts), Run.Meta (meta-alerts) and Action.Extra (actions).
+const (
+	alertSeverity     = "severity"
+	alertLabels       = "labels"
+	alertContract     = "contractVersion"
+	alertEvaluation   = "evaluationId"
+	alertAckNote      = "ackNote"
+	alertActor        = "actor"
+	alertSnapshot     = "evidenceSnapshot"
+	alertTxRefs       = "transactionRefs"
+	alertSnoozeActor  = "snoozeActor"
+	alertResolveActor = "resolveActor"
+)
+
+// current returns a field of the alert's current episode: its live value
+// when an occurrence wrote it since the alert last opened, else its field.
+func current(e controlstate.Entry, k string) string {
+	if v, ok := e.Live[k]; ok && alertlife.LiveCurrent(e) {
+		return v
+	}
+	return e.Fields[k]
+}
+
+func actorOf(raw string) *models.Actor {
+	if raw == "" {
+		return nil
+	}
+	var a models.Actor
+	if json.Unmarshal([]byte(raw), &a) != nil {
+		return nil
+	}
+	return &a
+}
+
+// alertOf decodes an alert entry into the API's model.
+func alertOf(e controlstate.Entry) (*models.Alert, error) {
+	f := e.Fields
+	id, err := uuid.Parse(f[alertlife.FieldID])
+	if err != nil {
+		return nil, fmt.Errorf("alert %s has no API id", e.Key.ID)
+	}
+	ruleID, _ := uuid.Parse(f[alertlife.FieldRule])
+	a := &models.Alert{
+		ID: id, RuleID: ruleID, Fingerprint: f[alertlife.FieldFingerprint], PeriodID: f[alertlife.FieldPeriod],
+		Severity: models.Severity(f[alertSeverity]), OccurrenceCount: e.Balances[alertlife.AssetOcc],
+		FirstSeenAt:  parseStamp(cmp.Or(f[alertlife.FieldFirstSeenAt], f[alertlife.FieldOpenedAt])),
+		StateVersion: uint64(e.Version),
+	}
+	a.LastSeenAt = parseStamp(f[alertlife.FieldOpenedAt])
+	if seen := parseStamp(e.Live[alertlife.LiveLastSeenAt]); seen.After(a.LastSeenAt) {
+		a.LastSeenAt = seen
+	}
+	a.LastEvaluationID, _ = uuid.Parse(current(e, alertEvaluation))
+	if ev := current(e, alertlife.FieldEvidence); ev != "" && json.Valid([]byte(ev)) {
+		a.Evidence = json.RawMessage(ev)
+	}
+	if raw := f[alertLabels]; raw != "" {
+		_ = json.Unmarshal([]byte(raw), &a.Labels)
+	}
+	if v, err := strconv.Atoi(f[alertContract]); err == nil {
+		a.ContractVersion = models.ContractVersion(v)
+	}
+	switch f[alertlife.FieldStatus] {
+	case alertlife.StatusOpen:
+		a.Status = models.AlertOpen
+	case alertlife.StatusAck:
+		a.Status = models.AlertAcknowledged
+	default:
+		a.Status = models.AlertResolved
+	}
+	if by := f["ackBy"]; by != "" && a.Status == models.AlertAcknowledged {
+		a.Ack = &models.Ack{By: by, At: parseStamp(f["ackAt"]), Note: f[alertAckNote], Actor: actorOf(f[alertActor])}
+	}
+	switch f[alertlife.FieldStatus] {
+	case alertlife.StatusAccepted:
+		r := &models.Resolution{
+			Kind: models.ResolutionAcceptedByBusiness, By: f["acceptedBy"], At: parseStamp(f["acceptedAt"]), Note: f["note"],
+			AcceptedAmount: f[alertlife.FieldAcceptedAmount], AcceptMode: f[alertlife.FieldAcceptMode],
+			AcceptLimit: f[alertlife.FieldAcceptLimit], Actor: actorOf(f[alertResolveActor]),
+		}
+		if raw := f[alertSnapshot]; raw != "" && json.Valid([]byte(raw)) {
+			r.EvidenceSnapshot = json.RawMessage(raw)
+		}
+		if exp := f[alertlife.FieldExpiresAt]; exp != "" {
+			t := parseStamp(exp)
+			r.ExpiresAt = &t
+		}
+		r.AcceptMarginBps, _ = strconv.ParseInt(f[alertlife.FieldAcceptMarginBps], 10, 64)
+		a.Resolution = r
+	case alertlife.StatusResolved:
+		r := &models.Resolution{At: parseStamp(f[alertlife.FieldResolvedAt]), By: "system", Note: f["note"]}
+		switch f[alertlife.FieldResolution] {
+		case alertlife.ResolutionManual:
+			r.Kind, r.By, r.Actor = models.ResolutionFixedByBooking, f["resolvedBy"], actorOf(f[alertResolveActor])
+		case alertlife.ResolutionNotReported:
+			r.Kind = models.ResolutionNotReported
+		case alertlife.ResolutionAuto:
+			r.Kind = models.ResolutionAuto
+		default:
+			r.Kind = models.ResolutionKind(f[alertlife.FieldResolution])
+		}
+		if raw := f[alertTxRefs]; raw != "" {
+			_ = json.Unmarshal([]byte(raw), &r.TransactionRefs)
+		}
+		a.Resolution = r
+	}
+	if until := f[alertlife.FieldSnoozedUntil]; until != "" {
+		a.Snooze = &models.Snooze{
+			Until: parseStamp(until), By: f["snoozedBy"], At: parseStamp(f["snoozedAt"]), Note: f["snoozeNote"],
+			Actor: actorOf(f[alertSnoozeActor]),
+		}
+	}
+	a.CreatedAt = a.FirstSeenAt
+	a.UpdatedAt = a.LastSeenAt
+	for _, t := range []time.Time{parseStamp(f[alertlife.FieldResolvedAt]), parseStamp(f["ackAt"]), parseStamp(f["acceptedAt"]), parseStamp(f["snoozedAt"])} {
+		if t.After(a.UpdatedAt) {
+			a.UpdatedAt = t
+		}
+	}
+	return a, nil
+}
+
+// loadAlert finds an alert by its API id: one list on the projected id.
+func (s *PortService) loadAlert(ctx context.Context, id uuid.UUID) (controlstate.Entry, *models.Alert, error) {
+	found, err := s.cs.List(ctx, rulelife.KindAlert, map[string]string{alertlife.FieldID: id.String()})
+	if err != nil {
+		return controlstate.Entry{}, nil, portErr(err)
+	}
+	if len(found) != 1 {
+		return controlstate.Entry{}, nil, fmt.Errorf("alert %s: %w", id, store.ErrNotFound)
+	}
+	a, err := alertOf(found[0])
+	if err != nil {
+		return controlstate.Entry{}, nil, err
+	}
+	if err := requireContractVersion(ctx, a.ContractVersion); err != nil {
+		return controlstate.Entry{}, nil, err
+	}
+	return found[0], a, nil
+}
+
+// GetAlert returns one alert, or store.ErrNotFound.
+func (s *PortService) GetAlert(ctx context.Context, id uuid.UUID) (*models.Alert, error) {
+	_, a, err := s.loadAlert(ctx, id)
+	return a, err
+}
+
+// ListAlerts lists alerts with exact matches on the projected fields: id,
+// ruleID, periodID, fingerprint and status. RESOLVED reads the resolved and
+// the accepted alerts. severity is applied to that set. The page is a window
+// of it, most recently seen first.
+func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*bunpaginate.Cursor[models.Alert], error) {
+	conds, err := matchConditions(q.Options.QueryBuilder)
+	if err != nil {
+		return nil, err
+	}
+	match := map[string]string{}
+	statuses := []string{""}
+	for k, v := range conds {
+		switch k {
+		case "id":
+			match[alertlife.FieldID] = v
+		case "ruleID":
+			match[alertlife.FieldRule] = v
+		case "periodID":
+			match[alertlife.FieldPeriod] = v
+		case "fingerprint":
+			match[alertlife.FieldFingerprint] = v
+		case "status":
+			switch models.AlertStatus(v) {
+			case models.AlertOpen:
+				statuses = []string{alertlife.StatusOpen}
+			case models.AlertAcknowledged:
+				statuses = []string{alertlife.StatusAck}
+			case models.AlertResolved:
+				statuses = []string{alertlife.StatusResolved, alertlife.StatusAccepted}
+			default:
+				return nil, fmt.Errorf("%w: unknown alert status %q", store.ErrInvalidQuery, v)
+			}
+		case "severity":
+		default:
+			return nil, fmt.Errorf("%w: unknown alert filter key %q", store.ErrInvalidQuery, k)
+		}
+	}
+	version, scoped := contractVersionOf(ctx)
+	var alerts []models.Alert
+	for _, st := range statuses {
+		m := match
+		if st != "" {
+			m = map[string]string{alertlife.FieldStatus: st}
+			for k, v := range match {
+				m[k] = v
+			}
+		}
+		entries, err := s.cs.List(ctx, rulelife.KindAlert, m)
+		if err != nil {
+			return nil, portErr(err)
+		}
+		for _, e := range entries {
+			a, err := alertOf(e)
+			if err != nil {
+				continue // written before alerts carried an API id
+			}
+			if scoped && a.ContractVersion.Effective() != version {
+				continue
+			}
+			if v, ok := conds["severity"]; ok && string(a.Severity) != v {
+				continue
+			}
+			alerts = append(alerts, *a)
+		}
+	}
+	slices.SortFunc(alerts, func(a, b models.Alert) int {
+		return cmp.Or(b.LastSeenAt.Compare(a.LastSeenAt), cmp.Compare(a.ID.String(), b.ID.String()))
+	})
+	return pageOf(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.AlertsFilters]](q), alerts), nil
+}
+
+// ListAlertEvents returns the alert's activity records, newest first. An
+// occurrence is a bump, not a record: it shows as the occurrence count.
+func (s *PortService) ListAlertEvents(ctx context.Context, alertID uuid.UUID, q store.GetAlertEventsQuery) (*bunpaginate.Cursor[models.AlertEvent], error) {
+	e, _, err := s.loadAlert(ctx, alertID)
+	if err != nil {
+		return nil, err
+	}
+	var events []models.AlertEvent
+	cursor := ""
+	for {
+		page, next, err := s.cs.Records(ctx, e.Key, "activity", cursor, 0)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range page {
+			events = append(events, alertEventOf(alertID, r))
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	return pageOf(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.AlertEventsFilters]](q), events), nil
+}
+
+func apiStatus(s string) models.AlertStatus {
+	switch s {
+	case alertlife.StatusOpen:
+		return models.AlertOpen
+	case alertlife.StatusAck:
+		return models.AlertAcknowledged
+	case "":
+		return ""
+	}
+	return models.AlertResolved
+}
+
+func alertEventOf(alertID uuid.UUID, r controlstate.Recorded) models.AlertEvent {
+	f := r.Fields
+	typ := map[string]models.AlertEventType{
+		"alert.opened": models.AlertEventFail, "alert.reopened": models.AlertEventFail,
+		"alert.acknowledged": models.AlertEventAck, "alert.accepted": models.AlertEventAccept,
+		"alert.snoozed": models.AlertEventSnooze, "alert.unsnoozed": models.AlertEventUnsnooze,
+	}[f["action"]]
+	if f["action"] == "alert.resolved" {
+		typ = models.AlertEventPass
+		if f["actor"] != "" || f["resolution"] == alertlife.ResolutionManual {
+			typ = models.AlertEventResolve
+		}
+	}
+	ev := models.AlertEvent{
+		AlertID: alertID, Type: typ, NewStatus: apiStatus(f["toStatus"]), At: parseStamp(f["at"]),
+		Notify: true, TransactionID: strconv.FormatUint(r.Seq, 10),
+	}
+	ev.CreatedAt = ev.At
+	ev.ID, _ = uuid.Parse(f["event"])
+	if from := apiStatus(f["fromStatus"]); from != "" {
+		ev.PrevStatus = &from
+	}
+	if id, err := uuid.Parse(f["evaluation"]); err == nil {
+		ev.EvaluationID = &id
+	}
+	payload := map[string]any{}
+	for k, v := range f {
+		payload[k] = v
+	}
+	if f["actor"] != "" {
+		payload["by"] = f["actor"]
+	}
+	ev.Payload = json.RawMessage(encodeJSON(payload))
+	return ev
+}
+
+// action builds the alertlife action of a request on the alert entry.
+func (s *PortService) action(ctx context.Context, e controlstate.Entry, by, note string) alertlife.Action {
+	return alertlife.Action{Key: e.Key, IfMatch: ifMatch(ctx), Actor: by, Note: note, At: s.now(), Extra: map[string]string{}}
+}
+
+// actOn returns the alert as it stands after an action. It reads it back by
+// its exact address, from the main store, not through the id index: the
+// write it follows is already visible there.
+func (s *PortService) actOn(ctx context.Context, key controlstate.Key, err error) (*models.Alert, error) {
+	if err != nil {
+		return nil, portErr(err)
+	}
+	snap, err := s.cs.Load(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	return alertOf(snap.Get(key))
+}
+
+// AckAlert acknowledges an open alert, with If-Match in the write.
+func (s *PortService) AckAlert(ctx context.Context, id uuid.UUID, req *AckAlertRequest) (*models.Alert, error) {
+	if req == nil {
+		return nil, errors.New("ack: request is required")
+	}
+	by, actor, err := resolveActor(ctx, req.By)
+	if err != nil {
+		return nil, fmt.Errorf("ack: %w", err)
+	}
+	e, _, err := s.loadAlert(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	a := s.action(ctx, e, by, req.Note)
+	a.Extra[alertAckNote] = req.Note
+	if actor != nil {
+		a.Extra[alertActor] = encodeJSON(actor)
+	}
+	_, err = alertlife.Ack(ctx, s.cs, a)
+	return s.actOn(ctx, e.Key, err)
+}
+
+// ResolveAlert resolves an alert by hand. On a continuous rule that is on, an
+// evaluation checks it first and the resolution lands with its capture
+// (decision of 2026-10-12); a periodic rule, a rule turned off and the
+// meta-alerts are resolved without the check. Transaction references are
+// checked against the ledgers before anything is written.
+func (s *PortService) ResolveAlert(ctx context.Context, id uuid.UUID, req *ResolveAlertRequest) (*models.Alert, error) {
+	if req == nil {
+		return nil, errors.New("resolve: request is required")
+	}
+	if req.Note == "" {
+		return nil, fmt.Errorf("%w: resolve: a note is required", ErrValidation)
+	}
+	by, actor, err := resolveActor(ctx, req.By)
+	if err != nil {
+		return nil, fmt.Errorf("resolve: %w", err)
+	}
+	refs, err := ParseTransactionRefs(req.TransactionRefs)
+	if err != nil {
+		return nil, err
+	}
+	e, current, err := s.loadAlert(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	rule, _, err := s.loadRule(ctx, current.RuleID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	// Every reference is checked before anything is written.
+	if err := s.checkTransactionRefs(ctx, refs, current, rule); err != nil {
+		return nil, err
+	}
+	a := s.action(ctx, e, by, req.Note)
+	if len(refs) > 0 {
+		a.Extra[alertTxRefs] = encodeJSON(refs.Strings())
+	}
+	if actor != nil {
+		a.Extra[alertResolveActor] = encodeJSON(actor)
+	}
+	if rule == nil {
+		_, err = alertlife.Resolve(ctx, s.cs, a) // the rule is gone: nothing to evaluate
+		return s.actOn(ctx, e.Key, err)
+	}
+	if rule.PeriodType != models.PeriodTypeContinuous && rule.PeriodType != "" {
+		_, err = alertlife.Resolve(ctx, s.cs, a)
+		return s.actOn(ctx, e.Key, err)
+	}
+	run := s.run(rule, a.At, "resolve", "")
+	_, err = alertlife.ResolveCheckedRun(ctx, s.cs, a, withEvaluationID(s.evaluator(ctx, rule, nil), run.EvaluationID), s.attempts, run)
+	return s.actOn(ctx, e.Key, err)
+}
+
+// AcceptAlert accepts an alert as a business decision, with the terms of
+// alertlife.AcceptOptions, and keeps the evidence it was accepted on.
+func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *AcceptAlertRequest) (*models.Alert, error) {
+	if req == nil {
+		return nil, errors.New("accept: request is required")
+	}
+	if req.Note == "" {
+		return nil, fmt.Errorf("%w: accept: 'note' is required for business acceptance", ErrValidation)
+	}
+	if req.Mode != "" && req.Mode != alertlife.AcceptExact && req.Mode != alertlife.AcceptUpTo {
+		return nil, fmt.Errorf("%w: accept: mode must be %q or %q", ErrValidation, alertlife.AcceptExact, alertlife.AcceptUpTo)
+	}
+	by, actor, err := resolveActor(ctx, req.By)
+	if err != nil {
+		return nil, fmt.Errorf("accept: %w", err)
+	}
+	e, current, err := s.loadAlert(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	rule, _, err := s.loadRule(ctx, current.RuleID)
+	if err != nil {
+		return nil, err
+	}
+	a := s.action(ctx, e, by, req.Note)
+	if len(current.Evidence) > 0 {
+		a.Extra[alertSnapshot] = string(current.Evidence)
+	}
+	if actor != nil {
+		a.Extra[alertResolveActor] = encodeJSON(actor)
+	}
+	_, err = alertlife.Accept(ctx, s.cs, a, alertlife.AcceptOptions{
+		Continuous: rule.PeriodType == models.PeriodTypeContinuous || rule.PeriodType == "",
+		ExpiresAt:  req.ExpiresAt, UpTo: req.Mode == alertlife.AcceptUpTo, Limit: req.Limit, MarginBps: req.MarginBps,
+	})
+	return s.actOn(ctx, e.Key, err)
+}
+
+// SnoozeAlert mutes an alert's notifications until req.Until.
+func (s *PortService) SnoozeAlert(ctx context.Context, id uuid.UUID, req *SnoozeAlertRequest) (*models.Alert, error) {
+	if req == nil {
+		return nil, errors.New("snooze: request is required")
+	}
+	if req.Until.IsZero() || !req.Until.After(s.now()) {
+		return nil, fmt.Errorf("%w: snooze: 'until' must be in the future", ErrValidation)
+	}
+	by, actor, err := resolveActor(ctx, req.By)
+	if err != nil {
+		return nil, fmt.Errorf("snooze: %w", err)
+	}
+	e, _, err := s.loadAlert(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	a := s.action(ctx, e, by, req.Note)
+	if actor != nil {
+		a.Extra[alertSnoozeActor] = encodeJSON(actor)
+	}
+	_, err = alertlife.Snooze(ctx, s.cs, a, req.Until)
+	return s.actOn(ctx, e.Key, err)
+}
+
+// UnsnoozeAlert lifts a snooze; an alert that is not snoozed is returned as
+// it is.
+func (s *PortService) UnsnoozeAlert(ctx context.Context, id uuid.UUID, req *UnsnoozeAlertRequest) (*models.Alert, error) {
+	if req == nil {
+		return nil, errors.New("unsnooze: request is required")
+	}
+	by, actor, err := resolveActor(ctx, req.By)
+	if err != nil {
+		return nil, fmt.Errorf("unsnooze: %w", err)
+	}
+	e, _, err := s.loadAlert(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	a := s.action(ctx, e, by, "")
+	if actor != nil {
+		a.Extra[alertSnoozeActor] = encodeJSON(actor)
+	}
+	_, err = alertlife.Unsnooze(ctx, s.cs, a)
+	return s.actOn(ctx, e.Key, err)
+}

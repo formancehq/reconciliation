@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/formancehq/go-libs/api"
@@ -49,6 +50,9 @@ type alertResponse struct {
 // store: a hash of the lifecycle state. RFC 0022 makes it the integer version
 // of the alert account, which an occurrence bump (OCC) does not change either.
 func alertVersion(a *models.Alert) string {
+	if a.StateVersion > 0 {
+		return strconv.FormatUint(a.StateVersion, 10)
+	}
 	state, _ := json.Marshal(struct {
 		Status     models.AlertStatus `json:"status"`
 		Ack        *models.Ack        `json:"ack,omitempty"`

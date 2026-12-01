@@ -28,9 +28,12 @@ type AckAlertRequest struct {
 // otherwise the caller is recording a system-attributed auto-resolution. The
 // `accepted_by_business` path is a separate endpoint (AcceptAlert).
 type ResolveAlertRequest struct {
-	By              string   `json:"by"`
-	Note            string   `json:"note,omitempty"`
-	TransactionRefs []string `json:"transactionRefs,omitempty"`
+	By   string `json:"by"`
+	Note string `json:"note,omitempty"`
+	// TransactionRefs cite the bookings that fixed the gap: objects
+	// {ledger, transactionID | reference}. The prototype store also takes
+	// plain strings and keeps them unchecked.
+	TransactionRefs TransactionRefs `json:"transactionRefs,omitempty"`
 }
 
 // AcceptAlertRequest is the body of POST /alerts/{id}/accept. The note field
@@ -112,7 +115,7 @@ func (s *Service) ResolveAlert(ctx context.Context, id uuid.UUID, req *ResolveAl
 		By:              by,
 		At:              time.Now().UTC(),
 		Note:            req.Note,
-		TransactionRefs: req.TransactionRefs,
+		TransactionRefs: req.TransactionRefs.Strings(),
 		Actor:           actor,
 	}
 	return s.store.ResolveAlertManual(ctx, id, resolution)

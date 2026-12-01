@@ -22,19 +22,23 @@ type evaluationResponse struct {
 	CostUnits       int64           `json:"costUnits"`
 	CreatedAt       time.Time       `json:"createdAt"`
 	ContractVersion int             `json:"contractVersion,omitempty"`
+	// CaptureTransactionID is the control-ledger transaction of the capture
+	// this evaluation wrote; absent on the prototype store.
+	CaptureTransactionID uint64 `json:"captureTransactionID,omitempty"`
 }
 
 func renderEvaluation(ev *models.Evaluation) *evaluationResponse {
 	response := &evaluationResponse{
-		ID:        ev.ID.String(),
-		RuleID:    ev.RuleID.String(),
-		StartedAt: ev.StartedAt,
-		EndedAt:   ev.EndedAt,
-		Result:    string(ev.Result),
-		Evidence:  ev.Evidence,
-		Error:     ev.Error,
-		CostUnits: ev.CostUnits,
-		CreatedAt: ev.CreatedAt,
+		ID:                   ev.ID.String(),
+		RuleID:               ev.RuleID.String(),
+		CaptureTransactionID: ev.CaptureTransactionID,
+		StartedAt:            ev.StartedAt,
+		EndedAt:              ev.EndedAt,
+		Result:               string(ev.Result),
+		Evidence:             ev.Evidence,
+		Error:                ev.Error,
+		CostUnits:            ev.CostUnits,
+		CreatedAt:            ev.CreatedAt,
 	}
 	if ev.ContractVersion.Effective() == models.ContractVersionV2 {
 		response.ContractVersion = int(models.ContractVersionV2)

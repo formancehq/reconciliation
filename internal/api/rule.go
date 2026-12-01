@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/formancehq/go-libs/api"
@@ -31,6 +32,10 @@ type ruleResponse struct {
 	UpdatedAt       time.Time         `json:"updatedAt"`
 	ContractVersion int               `json:"contractVersion,omitempty"`
 	Revision        string            `json:"revision,omitempty"`
+	// Version is the rule's version on the control ledger, its ETag; send it
+	// back quoted in If-Match. Absent on the prototype store, whose ETag is
+	// the revision.
+	Version string `json:"version,omitempty"`
 	// Read-only liveness fields, stamped by each evaluation. Both absent means
 	// the rule has never run — which a caller must read as "unknown", not "green".
 	LastEvaluatedAt *time.Time `json:"lastEvaluatedAt,omitempty"`
@@ -62,6 +67,9 @@ func renderRule(r *models.Rule) *ruleResponse {
 		response.ContractVersion = int(models.ContractVersionV2)
 		response.Revision = r.Revision
 	}
+	if r.StateVersion > 0 {
+		response.Version = strconv.FormatUint(r.StateVersion, 10)
+	}
 	return response
 }
 
@@ -81,11 +89,14 @@ func createRuleHandler(b backend.Backend) http.HandlerFunc {
 	}
 }
 
-// ruleETag is the rule's entity tag: its revision, the content hash of its
-// configuration. RFC 0022 makes it the integer version of the control ledger
-// account; the prototype store has no such version, so the spike serves the
-// revision, which changes exactly when the configuration does.
+// ruleETag is the rule's entity tag: its version on the control ledger (RFC
+// 0022). The prototype store has no such version, so it serves the revision,
+// the content hash of the configuration, which changes exactly when the
+// configuration does.
 func ruleETag(rule *models.Rule) string {
+	if rule.StateVersion > 0 {
+		return `"` + strconv.FormatUint(rule.StateVersion, 10) + `"`
+	}
 	if rule.Revision == "" {
 		return ""
 	}

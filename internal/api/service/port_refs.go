@@ -1,0 +1,194 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/formancehq/reconciliation/internal/ledger"
+	"github.com/formancehq/reconciliation/internal/models"
+)
+
+// TransactionRef names a ledger transaction, by ID or by reference, as the
+// resolution of an alert cites it (decision of 2026-10-12).
+type TransactionRef struct {
+	Ledger        string  `json:"ledger"`
+	TransactionID *uint64 `json:"transactionID,omitempty"`
+	Reference     string  `json:"reference,omitempty"`
+	// raw is a reference sent as a plain string, as the prototype accepts.
+	raw string
+}
+
+// RawTransactionRef is a reference given as a plain string, which only the
+// prototype store accepts.
+func RawTransactionRef(s string) TransactionRef { return TransactionRef{raw: s} }
+
+// String is the reference as the alert's resolution lists it: ledger#id or
+// ledger@reference.
+func (r TransactionRef) String() string {
+	switch {
+	case r.raw != "":
+		return r.raw
+	case r.TransactionID != nil:
+		return r.Ledger + "#" + strconv.FormatUint(*r.TransactionID, 10)
+	}
+	return r.Ledger + "@" + r.Reference
+}
+
+// UnmarshalJSON accepts the object {ledger, transactionID | reference}, and a
+// plain string, which only the prototype store accepts.
+func (r *TransactionRef) UnmarshalJSON(b []byte) error {
+	if bytes.HasPrefix(bytes.TrimSpace(b), []byte(`"`)) {
+		*r = TransactionRef{}
+		return json.Unmarshal(b, &r.raw)
+	}
+	type plain TransactionRef
+	var p plain
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return err
+	}
+	*r = TransactionRef(p)
+	return nil
+}
+
+// MarshalJSON writes the object form, or the string a caller sent.
+func (r TransactionRef) MarshalJSON() ([]byte, error) {
+	if r.raw != "" {
+		return json.Marshal(r.raw)
+	}
+	type plain TransactionRef
+	return json.Marshal(plain(r))
+}
+
+// TransactionRefs is the list of a resolution request.
+type TransactionRefs []TransactionRef
+
+// Strings lists the references as the alert's resolution stores them.
+func (rs TransactionRefs) Strings() []string {
+	if len(rs) == 0 {
+		return nil
+	}
+	out := make([]string, len(rs))
+	for i, r := range rs {
+		out[i] = r.String()
+	}
+	return out
+}
+
+// ErrTransactionRefMismatch means a transaction reference does not back the
+// resolution: the transaction is missing, reverted, on a ledger the rule does
+// not read, or older than the alert. Nothing was written (409).
+var ErrTransactionRefMismatch = errors.New("transaction reference does not match")
+
+// ParseTransactionRefs checks the form of each reference: a ledger, and
+// exactly one of transactionID or reference. A malformed one is ErrValidation
+// (400).
+func ParseTransactionRefs(refs TransactionRefs) (TransactionRefs, error) {
+	for i, r := range refs {
+		switch {
+		case r.raw != "":
+			return nil, fmt.Errorf("%w: transactionRefs[%d]: %q must be an object {ledger, transactionID} or {ledger, reference}", ErrValidation, i, r.raw)
+		case r.Ledger == "":
+			return nil, fmt.Errorf("%w: transactionRefs[%d]: ledger is required", ErrValidation, i)
+		case (r.TransactionID == nil) == (r.Reference == ""):
+			return nil, fmt.Errorf("%w: transactionRefs[%d]: give exactly one of transactionID and reference", ErrValidation, i)
+		}
+	}
+	return refs, nil
+}
+
+// CheckedTransaction is what the check needs to know about a transaction.
+type CheckedTransaction struct {
+	ID         uint64
+	InsertedAt time.Time
+	Reverted   bool
+}
+
+// TransactionChecker reads a transaction on a data ledger. A missing one is
+// ledger.ErrTransactionNotFound.
+type TransactionChecker interface {
+	Transaction(ctx context.Context, ref TransactionRef) (CheckedTransaction, error)
+}
+
+// LedgerTransactions is the TransactionChecker on the Ledger client.
+type LedgerTransactions struct{ Client *ledger.Client }
+
+// Transaction implements TransactionChecker.
+func (l LedgerTransactions) Transaction(ctx context.Context, ref TransactionRef) (CheckedTransaction, error) {
+	var (
+		tx interface {
+			GetId() uint64
+			GetReverted() bool
+		}
+		at  uint64
+		err error
+	)
+	if ref.TransactionID != nil {
+		t, e := l.Client.GetTransaction(ctx, ref.Ledger, *ref.TransactionID)
+		tx, err = t, e
+		at = t.GetInsertedAt().GetData()
+	} else {
+		t, e := l.Client.GetTransactionByReference(ctx, ref.Ledger, ref.Reference)
+		tx, err = t, e
+		at = t.GetInsertedAt().GetData()
+	}
+	if err != nil {
+		return CheckedTransaction{}, err
+	}
+	return CheckedTransaction{ID: tx.GetId(), Reverted: tx.GetReverted(), InsertedAt: time.UnixMicro(int64(at)).UTC()}, nil
+}
+
+// checkTransactionRefs checks each reference before the resolution writes
+// anything: the transaction exists and is committed (not reverted), sits on
+// one of the rule's ledgers, and was committed after the alert's first
+// failure, since it is meant to fix it. rule is nil for a deleted rule, whose
+// ledgers are unknown: then only existence and time are checked.
+func (s *PortService) checkTransactionRefs(ctx context.Context, refs TransactionRefs, alert *models.Alert, rule *models.Rule) error {
+	if len(refs) == 0 {
+		return nil
+	}
+	if s.refs == nil {
+		return fmt.Errorf("%w: transaction references cannot be checked on this deployment", ErrResolutionNotChecked)
+	}
+	var ledgers []string
+	if rule != nil {
+		ev, err := s.templates.Get(rule.TemplateKind)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrResolutionNotChecked, err)
+		}
+		sources, err := ev.Queries(rule.TemplateSpec)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrResolutionNotChecked, err)
+		}
+		for _, src := range sources {
+			ledgers = append(ledgers, src.Ledger)
+		}
+	}
+	for i, r := range refs {
+		if rule != nil && !slices.Contains(ledgers, r.Ledger) {
+			return fmt.Errorf("%w: transactionRefs[%d]: ledger %q is not one of the rule's ledgers %v", ErrTransactionRefMismatch, i, r.Ledger, ledgers)
+		}
+		tx, err := s.refs.Transaction(ctx, r)
+		switch {
+		case errors.Is(err, ledger.ErrTransactionNotFound):
+			return fmt.Errorf("%w: transactionRefs[%d]: %s does not exist", ErrTransactionRefMismatch, i, r)
+		case errors.Is(err, ledger.ErrNoReferenceIndex):
+			return fmt.Errorf("%w: transactionRefs[%d]: ledger %q cannot find a transaction by reference (no reference index): cite its transactionID", ErrTransactionRefMismatch, i, r.Ledger)
+		case err != nil:
+			return fmt.Errorf("%w: transactionRefs[%d]: %v", ErrResolutionNotChecked, i, err)
+		case tx.Reverted:
+			return fmt.Errorf("%w: transactionRefs[%d]: %s is reverted", ErrTransactionRefMismatch, i, r)
+		case !alert.FirstSeenAt.IsZero() && tx.InsertedAt.Before(alert.FirstSeenAt):
+			return fmt.Errorf("%w: transactionRefs[%d]: %s was committed at %s, before the alert first failed at %s",
+				ErrTransactionRefMismatch, i, r, tx.InsertedAt.Format(time.RFC3339), alert.FirstSeenAt.Format(time.RFC3339))
+		}
+	}
+	return nil
+}

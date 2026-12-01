@@ -1,17 +1,28 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"os"
+	"strings"
 
 	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/reconciliation/internal/api"
+	"github.com/formancehq/reconciliation/internal/api/backend"
 	"github.com/formancehq/reconciliation/internal/api/service"
+	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/ledgerstate"
+	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledger"
 	"github.com/formancehq/reconciliation/internal/ledgerauth"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerschema"
 	"github.com/formancehq/reconciliation/internal/ledgerstore"
+	"github.com/formancehq/reconciliation/internal/scheduler"
+	"github.com/formancehq/reconciliation/internal/templates"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"go.uber.org/fx"
@@ -29,6 +40,8 @@ func addLedgerFlags(flags *pflag.FlagSet) {
 	flags.String(ledgerAuthKeyIDFlag, "", "Ed25519 signing key ID (JWT kid) for ledger request signing")
 	flags.String(ledgerAuthKeyFileFlag, "", "Path to the Ed25519 seed file for ledger request signing")
 	flags.String(ledgerAuthSubjectFlag, "reconciliation", "JWT subject for ledger request signing")
+	flags.StringSlice(ledgerAuthScopesFlag, ledgerauth.DefaultScopes, "Ledger scopes the signed JWT claims (least privilege by default; the ledger's key config must allow them)")
+	flags.Bool(ledgerAuthSuperuserFlag, false, "Claim superuser mode instead of scopes (the ledger must declare the key superuser); for local setups")
 	flags.String(ledgerTLSCAFlag, "", "PEM CA bundle to verify the ledger server certificate")
 	flags.String(ledgerTLSCertFlag, "", "PEM client certificate for mTLS to the ledger")
 	flags.String(ledgerTLSKeyFlag, "", "PEM client key for mTLS to the ledger")
@@ -38,7 +51,20 @@ func addLedgerFlags(flags *pflag.FlagSet) {
 	flags.String(auditSigningKeySeedFlag, "", "Ed25519 seed (base64 or hex) for signing control-ledger writes; empty generates one at boot and logs its seed")
 	flags.String(eventsSinkURLFlag, "", "HTTP webhook URL for the ledger events sink (alert transition delivery); empty disables the sink")
 	flags.String(eventsSinkSecretFlag, "", "Optional HMAC-SHA256 secret for the events sink X-Webhook-Signature header")
+	flags.String(controlStoreFlag, controlStoreV3, "Control state storage: v3 (RFC 0022 layout, one account per entity, STRICT chart) or prototype (the earlier store)")
+	flags.String(controlLedgerV3Flag, "recon-control", "Name of the control ledger of the v3 store; created STRICT with its chart when absent")
+	flags.String(controlScriptsFlag, "stored", "How the v3 store sends Numscript: stored (programs saved at a pinned version, run by reference: 36% smaller batches), vars (constant programs with variables) or inline")
 }
+
+const (
+	ledgerAuthScopesFlag    = "ledger-auth-scopes"
+	ledgerAuthSuperuserFlag = "ledger-auth-superuser"
+	controlStoreFlag        = "control-store"
+	controlScriptsFlag      = "control-scripts"
+	controlLedgerV3Flag     = "ledger-control-v3-name"
+	controlStoreV3          = "v3"
+	controlStoreProto       = "prototype"
+)
 
 // reconciliationEventsSinkName is the stable name of the webhook sink recon
 // provisions. Per-sink cursor/status key off the name, so it must be constant
@@ -69,6 +95,8 @@ func ledgerClientModule(cmd *cobra.Command) fx.Option {
 				AuthKeyID:     flagStr(cmd, ledgerAuthKeyIDFlag),
 				AuthKeyFile:   flagStr(cmd, ledgerAuthKeyFileFlag),
 				AuthSubject:   flagStr(cmd, ledgerAuthSubjectFlag),
+				AuthScopes:    flagStrings(cmd, ledgerAuthScopesFlag),
+				AuthSuperuser: flagBool(cmd, ledgerAuthSuperuserFlag),
 				TLS: ledgerauth.TLSConfig{
 					CAFile:             flagStr(cmd, ledgerTLSCAFlag),
 					CertFile:           flagStr(cmd, ledgerTLSCertFlag),
@@ -114,13 +142,7 @@ func ledgerClientModule(cmd *cobra.Command) fx.Option {
 			return client, nil
 		}),
 
-		fx.Provide(func(client *ledger.Client) service.Store {
-			return ledgerstore.New(client, flagStr(cmd, ledgerControlNameFlag))
-		}),
-
-		// Expose the control-ledger name to the HTTP layer so the audit handlers
-		// can scope the ledger's bucket-wide audit trail to recon's own entries.
-		fx.Supply(api.ControlLedger(flagStr(cmd, ledgerControlNameFlag))),
+		controlStoreModule(cmd),
 
 		// Provision the control-ledger (chart + metadata indexes + numscripts) at
 		// startup. Idempotent: a restart against an existing ledger is a no-op.
@@ -135,9 +157,11 @@ func ledgerClientModule(cmd *cobra.Command) fx.Option {
 						return fmt.Errorf("register audit signing key: %w", err)
 					}
 
-					prov := ledger.NewProvisioner(client, control, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
-					if err := prov.Provision(ctx); err != nil {
-						return err
+					if flagStr(cmd, controlStoreFlag) == controlStoreProto {
+						prov := ledger.NewProvisioner(client, control, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
+						if err := prov.Provision(ctx); err != nil {
+							return err
+						}
 					}
 
 					// Register the alert-transition delivery sink (RFC §4.4), when
@@ -162,6 +186,107 @@ func ledgerClientModule(cmd *cobra.Command) fx.Option {
 			})
 		}),
 	)
+}
+
+// controlStoreModule provides the service on the chosen control store: the
+// controlstate port on the RFC 0022 layout (v3), or the prototype store.
+func controlStoreModule(cmd *cobra.Command) fx.Option {
+	switch store := flagStr(cmd, controlStoreFlag); store {
+	case controlStoreProto:
+		return fx.Options(
+			fx.Provide(func(client *ledger.Client) service.Store {
+				return ledgerstore.New(client, flagStr(cmd, ledgerControlNameFlag))
+			}),
+			api.PrototypeServiceModule(),
+			// Expose the control-ledger name to the HTTP layer so the audit
+			// handlers can scope the bucket-wide audit trail to recon's entries.
+			fx.Supply(api.ControlLedger(flagStr(cmd, ledgerControlNameFlag))),
+		)
+	case controlStoreV3:
+		name := flagStr(cmd, controlLedgerV3Flag)
+		return fx.Options(
+			fx.Supply(api.ControlLedger(name)),
+			fx.Provide(func(client *ledger.Client) (*ledgerstate.Store, error) {
+				mode, err := ledgerstate.ParseScriptMode(flagStr(cmd, controlScriptsFlag))
+				if err != nil {
+					return nil, err
+				}
+				st := ledgerstate.New(client, name, ledgerstate.Recon{})
+				st.SetScriptMode(mode)
+				return st, nil
+			}),
+			fx.Provide(func(st *ledgerstate.Store, client *ledger.Client, eng *engine.Engine, reg *templates.Registry, res engine.Resolvers) backend.Service {
+				return service.NewPortService(st, eng, reg, res,
+					service.WithPortInstance(instanceName()),
+					service.WithTransactionChecker(service.LedgerTransactions{Client: client}))
+			}),
+			fx.Invoke(func(lc fx.Lifecycle, st *ledgerstate.Store, client *ledger.Client, svc backend.Service, logger v5log.Logger) {
+				lc.Append(fx.Hook{OnStart: func(ctx context.Context) error {
+					if err := provisionV3(ctx, client, st, name, logger); err != nil {
+						return err
+					}
+					logger.Infof("control store v3 on ledger %q (STRICT, RFC 0022 layout)", name)
+					// Finish the sweeps a crash cut short. A failure is logged,
+					// not fatal: the next start, deletion or tick runs them again.
+					if port, ok := svc.(*service.PortService); ok {
+						rec, err := port.Recover(ctx)
+						if err != nil {
+							logger.Errorf("startup recovery: %s", err)
+						} else {
+							logger.Infof("startup recovery: %d deleted rules finished (%d alerts closed), %d expired acceptances reopened", rec.DeletedRules, rec.AlertsClosed, rec.AcceptancesReopened)
+						}
+					}
+					return nil
+				}})
+			}),
+		)
+	default:
+		return fx.Error(fmt.Errorf("--%s must be %s or %s, got %q", controlStoreFlag, controlStoreV3, controlStoreProto, store))
+	}
+}
+
+// provisionV3 creates the control ledger with the reconciliation chart in
+// STRICT mode when it is absent, then declares the chart and indexes the
+// store reads through. A ledger that exists in another mode is refused: the
+// chart is the second line of defense of the layout.
+func provisionV3(ctx context.Context, client *ledger.Client, st *ledgerstate.Store, name string, logger v5log.Logger) error {
+	// Protocol and cluster policy first: an incompatible ledger fails here,
+	// with a clear message, before any write.
+	d, err := st.Discover(ctx)
+	if err != nil {
+		return err
+	}
+	// Every write below is a signed batch: a scope-checking ledger refuses a
+	// batch signed by a key it does not know. Registering is idempotent, and
+	// the ledgerClientModule hook doing it too may run after this one.
+	if err := client.RegisterConfiguredSigningKey(ctx); err != nil {
+		if status.Code(err) == codes.Unauthenticated && strings.Contains(err.Error(), "missing signature") {
+			// The ledger takes an unsigned registration only while it has no
+			// key at all (bootstrap). On a shared cluster the platform
+			// registers this key (RFC 0022, UQ5).
+			return fmt.Errorf("register audit signing key: the ledger already has signing keys, so it needs this public key registered by its operator: %w", err)
+		}
+		return fmt.Errorf("register audit signing key: %w", err)
+	}
+	logger.Infof("ledger %s, protocol %s; metadata limits %d B per value, %d B per entity; idempotency keys kept %s",
+		d.ServerVersion, d.ProtocolVersion, d.Limits.ValueBytes, d.Limits.EntityBytes, d.Limits.IdempotencyTTL)
+	if err := client.CreateLedger(ctx, name, nil, st.Layout().AccountTypes(), commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT); err != nil {
+		return fmt.Errorf("create control ledger %q: %w", name, err)
+	}
+	info, err := client.GetLedgerInfo(ctx, name)
+	if err != nil {
+		return err
+	}
+	if mode := info.GetDefaultEnforcementMode(); mode != commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT {
+		return fmt.Errorf("control ledger %q enforces its chart in mode %s, the v3 store needs STRICT: use another --%s", name, mode, controlLedgerV3Flag)
+	}
+	return st.Provision(ctx)
+}
+
+// instanceName names this replica in the scheduler's idempotency keys.
+func instanceName() string {
+	host, _ := os.Hostname()
+	return fmt.Sprintf("%s-%d", cmp.Or(host, "recon"), os.Getpid())
 }
 
 // auditSigningKey resolves the Ed25519 key recon signs control-ledger writes
@@ -189,7 +314,24 @@ func flagStr(cmd *cobra.Command, name string) string {
 	return v
 }
 
+func flagStrings(cmd *cobra.Command, name string) []string {
+	v, _ := cmd.Flags().GetStringSlice(name)
+	return v
+}
+
 func flagBool(cmd *cobra.Command, name string) bool {
 	v, _ := cmd.Flags().GetBool(name)
 	return v
+}
+
+var (
+	_ backend.Service         = (*service.PortService)(nil)
+	_ scheduler.TickService   = (*service.PortService)(nil)
+	_ ledgerstateStoreChecked = (*ledgerstate.Store)(nil)
+)
+
+// ledgerstateStoreChecked keeps the adapter's capabilities the service
+// detects at run time (the gauge read) visible at the wiring seam.
+type ledgerstateStoreChecked interface {
+	Gauges(ctx context.Context, keys ...controlstate.Key) (map[controlstate.Key]map[string]int64, error)
 }

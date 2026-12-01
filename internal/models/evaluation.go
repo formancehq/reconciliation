@@ -37,4 +37,7 @@ type Evaluation struct {
 	Error           string           `bun:",nullzero"                    json:"error,omitempty"`
 	CostUnits       int64            `bun:"cost_units,notnull"           json:"costUnits"`
 	CreatedAt       time.Time        `bun:"created_at,notnull,nullzero"  json:"createdAt"`
+	// CaptureTransactionID is the control-ledger transaction of the capture
+	// (RFC 0022), taken from the commit's response; 0 on the prototype store.
+	CaptureTransactionID uint64 `bun:"-" json:"-"`
 }

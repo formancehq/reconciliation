@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"github.com/formancehq/reconciliation/internal/controlstate"
 	"net/http"
 	"os"
 
@@ -35,7 +36,17 @@ const (
 	// ErrUnavailable answers a request that needs the monitored ledgers when
 	// they cannot be read, such as the check of a resolution.
 	ErrUnavailable = "SERVICE_UNAVAILABLE"
+	// ErrTransactionRefMismatch answers a resolution whose transaction
+	// reference is well formed but does not back it: missing, reverted, on
+	// another ledger, or older than the alert.
+	ErrTransactionRefMismatch = "TRANSACTION_REF_MISMATCH"
 )
+
+// PrototypeServiceModule serves the API with Service on the prototype store,
+// which the graph must provide as service.Store.
+func PrototypeServiceModule() fx.Option {
+	return fx.Provide(fx.Annotate(service.NewService, fx.As(new(backend.Service))))
+}
 
 func healthCheckModule() fx.Option {
 	return fx.Options(
@@ -81,7 +92,8 @@ func HTTPModule(serviceInfo api.ServiceInfo, moduleInfo ModuleInfo, bind string)
 			return v5log.NewDefaultLogger(os.Stdout, info.Debug, false, false)
 		}),
 
-		fx.Provide(fx.Annotate(service.NewService, fx.As(new(backend.Service)))),
+		// backend.Service comes from the storage wiring (cmd): the service on
+		// the controlstate port, or the prototype's on its store.
 		fx.Provide(backend.NewDefaultBackend),
 		fx.Provide(newRouter),
 	)
@@ -111,9 +123,15 @@ func handleServiceErrors(w http.ResponseWriter, r *http.Request, err error) {
 		api.BadRequest(w, ErrValidation, err)
 	case errors.Is(err, store.ErrNotFound):
 		api.NotFound(w, err)
-	case errors.Is(err, service.ErrRuleDisabled), errors.Is(err, service.ErrAlertStillFailing):
+	case errors.Is(err, service.ErrConflict):
+		api.WriteErrorResponse(w, http.StatusConflict, ErrConflict, err)
+	case errors.Is(err, service.ErrTransactionRefMismatch):
+		api.WriteErrorResponse(w, http.StatusConflict, ErrTransactionRefMismatch, err)
+	case errors.Is(err, service.ErrRuleDisabled), errors.Is(err, service.ErrAlertStillFailing), errors.Is(err, service.ErrInvalidTransition):
 		api.WriteErrorResponse(w, http.StatusConflict, ErrInvalidTransition, err)
-	case errors.Is(err, service.ErrResolutionNotChecked):
+	case errors.Is(err, service.ErrResolutionNotChecked), errors.Is(err, service.ErrUnavailable),
+		errors.Is(err, controlstate.ErrUnavailable): // a read that portErr did not wrap
+
 		api.WriteErrorResponse(w, http.StatusServiceUnavailable, ErrUnavailable, err)
 	// V1 error classes
 	case errors.Is(err, templates.ErrInvalidSpec):
