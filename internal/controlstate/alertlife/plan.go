@@ -528,6 +528,19 @@ func (p *planner) bump(e controlstate.Entry, o Outcome) {
 	// snooze or an acknowledgement keeps the unit or moves it: an ack makes the
 	// evaluation re-plan once, and both land.
 	p.uow.Bumps = append(p.uow.Bumps, controlstate.Bump{Key: e.Key, Add: map[string]int64{AssetOcc: 1}, Live: live, Hold: unitOf(status(e))})
+	// The occurrence's activity rides on the bump's own transaction: the event
+	// feed finds every occurrence there, whatever the capture lists.
+	activity := map[string]string{
+		"action": "alert.occurred", "at": p.at, "event": event, "fromVersion": fmt.Sprint(e.Version),
+		"fromStatus": status(e), "toStatus": status(e),
+	}
+	if o.Amount != "" {
+		activity["amount"] = o.Amount
+	}
+	if p.run.EvaluationID != "" {
+		activity["evaluation"] = p.run.EvaluationID
+	}
+	p.uow.Records = append(p.uow.Records, controlstate.Record{Kind: "activity", Subject: e.Key, Fields: activity})
 	p.observed = append(p.observed, fmt.Sprintf("%s@%d", e.Key, e.Version))
 }
 

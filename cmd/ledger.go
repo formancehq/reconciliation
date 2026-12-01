@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/formancehq/go-libs/v5/pkg/messaging/publish"
 	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/reconciliation/internal/api"
 	"github.com/formancehq/reconciliation/internal/api/backend"
@@ -239,6 +241,41 @@ func controlStoreModule(cmd *cobra.Command) fx.Option {
 					return nil
 				}})
 			}),
+			fx.Invoke(func(lc fx.Lifecycle, st *ledgerstate.Store, svc backend.Service, pub message.Publisher, logger v5log.Logger) {
+				port, ok := svc.(*service.PortService)
+				if !ok {
+					return
+				}
+				// Without a broker, go-libs publishes into an in-memory channel
+				// nobody reads: the relay would move its cursor past events
+				// no consumer saw. The events wait in the control ledger
+				// instead, and go out once a broker is configured.
+				if !brokerEnabled(cmd) {
+					logger.Infof("alert events: no broker configured, the relay is off; events wait in the control ledger")
+					return
+				}
+				relay := service.NewEventRelay(st, pub, port)
+				runCtx, cancel := context.WithCancel(context.Background())
+				done := make(chan struct{})
+				lc.Append(fx.Hook{
+					OnStart: func(context.Context) error {
+						go func() {
+							defer close(done)
+							relay.Run(runCtx, func(err error) { logger.Errorf("alert events relay: %s", err) })
+						}()
+						logger.Infof("alert events: relay on, topic %q", service.EventTopic)
+						return nil
+					},
+					OnStop: func(ctx context.Context) error {
+						cancel()
+						select {
+						case <-done:
+						case <-ctx.Done():
+						}
+						return nil
+					},
+				})
+			}),
 		)
 	default:
 		return fx.Error(fmt.Errorf("--%s must be %s or %s, got %q", controlStoreFlag, controlStoreV3, controlStoreProto, store))
@@ -276,6 +313,16 @@ func provisionV3(ctx context.Context, client *ledger.Client, st *ledgerstate.Sto
 		return fmt.Errorf("%w (--%s)", err, controlLedgerV3Flag)
 	}
 	return st.Provision(ctx)
+}
+
+// brokerEnabled reports whether a real broker is configured for publishing.
+func brokerEnabled(cmd *cobra.Command) bool {
+	for _, f := range []string{publish.PublisherHttpEnabledFlag, publish.PublisherNatsEnabledFlag, publish.PublisherKafkaEnabledFlag, publish.PublisherSnsEnabledFlag} {
+		if on, _ := cmd.Flags().GetBool(f); on {
+			return true
+		}
+	}
+	return false
 }
 
 // instanceName names this replica in the scheduler's idempotency keys.

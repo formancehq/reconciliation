@@ -107,6 +107,8 @@ func (Generic) TxIndexes() []string { return nil }
 //	eval:rule:{ruleId}                            key {eval, ruleId}
 //	alert:rule:{ruleId}:per:{period}:fp:{fpHash}  key {alert, ruleId:period:fpHash}
 //	guard:a, guard:b                              TRANSIENT
+//	pool:relay                                    gauge of the relay cursors, NORMAL
+//	relay:{name}                                  key {relay, name}: the event relay's cursor
 //
 // Every transaction carries the indexed transaction metadata rule.
 type Recon struct{}
@@ -115,6 +117,8 @@ const (
 	KindRule  = "rule"
 	KindEval  = "eval"
 	KindAlert = "alert"
+	// KindRelay is a cursor of the event relay. It belongs to no rule.
+	KindRelay = "relay"
 )
 
 // AlertID builds the key ID of an alert.
@@ -139,6 +143,7 @@ var (
 	reconUUID   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	reconPeriod = regexp.MustCompile(`^[0-9A-Za-z-]+$`)
 	reconFP     = regexp.MustCompile(`^([0-9a-f]{2})+$`)
+	reconName   = regexp.MustCompile(`^[a-z]+$`)
 )
 
 // Address validates each segment against the chart before the ledger sees it,
@@ -163,6 +168,11 @@ func (r Recon) Address(k controlstate.Key) (string, error) {
 			return invalid()
 		}
 		return fmt.Sprintf("alert:rule:%s:per:%s:fp:%s", p[0], p[1], p[2]), nil
+	case KindRelay:
+		if !reconName.MatchString(k.ID) {
+			return invalid()
+		}
+		return "relay:" + k.ID, nil
 	}
 	_, err := r.rule(k)
 	return "", err
@@ -176,6 +186,8 @@ func (Recon) Prefix(kind string) (string, error) {
 		return "eval:rule:", nil
 	case KindAlert:
 		return "alert:rule:", nil
+	case KindRelay:
+		return "relay:", nil
 	}
 	return "", fmt.Errorf("%w: kind %q is not in the reconciliation chart", controlstate.ErrInvalid, kind)
 }
@@ -183,6 +195,9 @@ func (Recon) Prefix(kind string) (string, error) {
 func (r Recon) Gauge(k controlstate.Key) (string, error) {
 	if _, err := r.Address(k); err != nil {
 		return "", err
+	}
+	if k.Kind == KindRelay {
+		return "pool:relay", nil
 	}
 	rule, _ := r.rule(k)
 	return "pool:rule:" + rule, nil
@@ -223,12 +238,14 @@ func (Recon) AccountTypes() map[string]*commonpb.AccountType {
 		"fp":     {Constraint: &commonpb.SegmentType_Bytes{Bytes: &commonpb.BytesConstraint{}}},
 	}
 	return map[string]*commonpb.AccountType{
-		"gauge":   normal("gauge", "pool:rule:{rule}", uuid),
-		"rule":    normal("rule", "rule:{rule}", uuid),
-		"eval":    normal("eval", "eval:rule:{rule}", uuid),
-		"alert":   normal("alert", "alert:rule:{rule}:per:{period}:fp:{fp}", alertSegs),
-		"guard-a": transient("guard-a", "guard:a"),
-		"guard-b": transient("guard-b", "guard:b"),
+		"gauge":       normal("gauge", "pool:rule:{rule}", uuid),
+		"rule":        normal("rule", "rule:{rule}", uuid),
+		"eval":        normal("eval", "eval:rule:{rule}", uuid),
+		"alert":       normal("alert", "alert:rule:{rule}:per:{period}:fp:{fp}", alertSegs),
+		"relay":       normal("relay", "relay:{name}", map[string]*commonpb.SegmentType{"name": {Constraint: &commonpb.SegmentType_Regex{Regex: `^[a-z]+$`}}}),
+		"relay-gauge": normal("relay-gauge", "pool:relay", nil),
+		"guard-a":     transient("guard-a", "guard:a"),
+		"guard-b":     transient("guard-b", "guard:b"),
 	}
 }
 

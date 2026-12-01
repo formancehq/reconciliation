@@ -138,3 +138,17 @@ func FilterReference(reference string) *commonpb.QueryFilter {
 		},
 	}
 }
+
+// FilterTransactionIDAbove matches the transactions whose ID is greater than
+// after. It ranges over the ledger's transaction IDs, which needs no index:
+// transactions only.
+func FilterTransactionIDAbove(after uint64) *commonpb.QueryFilter {
+	return &commonpb.QueryFilter{
+		Filter: &commonpb.QueryFilter_BuiltinUint{
+			BuiltinUint: &commonpb.BuiltinUintCondition{
+				Field: commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_ID,
+				Cond:  &commonpb.UintCondition{Min: &after, MinExclusive: true},
+			},
+		},
+	}
+}

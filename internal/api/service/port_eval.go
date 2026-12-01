@@ -116,6 +116,7 @@ func (s *PortService) EvaluateRule(ctx context.Context, id uuid.UUID, req Evalua
 	if err != nil {
 		return nil, portErr(err)
 	}
+	s.committed()
 	return evaluationOf(rule, run.EvaluationID, sum, last)
 }
 
@@ -174,6 +175,9 @@ func (s *PortService) EvaluateScheduled(ctx context.Context, id uuid.UUID, at ti
 	_, seqKey := rulelife.Keys(rule.ID.String())
 	out, err := tick.Commit(ctx, s.cs, seqKey, stampTick, s.instance,
 		alertlife.TickPlan(s.cs, run, withEvaluationID(s.evaluator(ctx, rule, nil), run.EvaluationID)), s.attempts)
+	if err == nil {
+		s.committed()
+	}
 	return out, portErr(err)
 }
 
@@ -181,6 +185,9 @@ func (s *PortService) EvaluateScheduled(ctx context.Context, id uuid.UUID, at ti
 // The scheduler runs it on every tick for every rule.
 func (s *PortService) ExpireAcceptances(ctx context.Context, id uuid.UUID) (int, error) {
 	n, err := alertlife.ExpireAcceptances(ctx, s.cs, id.String(), s.now(), s.attempts)
+	if n > 0 {
+		s.committed()
+	}
 	return n, portErr(err)
 }
 

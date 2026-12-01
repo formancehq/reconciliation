@@ -330,6 +330,26 @@ func TestOccurrenceCarriesAnEventID(t *testing.T) {
 	assert.Contains(t, last["transitions"], a.Live[alertlife.LiveLastEvent])
 }
 
+// An occurrence also records an activity with its event ID, on the alert, so
+// the event feed finds every occurrence, beyond the capture's bounded list.
+func TestOccurrenceRecordsItsEvent(t *testing.T) {
+	f := newFixture(t)
+	f.eval(fail("a", "-1"))
+	f.eval(fail("a", "-2"))
+	a := f.alert("a")
+	page, _, err := f.s.Records(t.Context(), a.Key, "activity", "", 10)
+	require.NoError(t, err)
+	require.Len(t, page, 2, "opened, then occurred")
+	got := page[0].Fields
+	assert.Equal(t, "alert.occurred", got["action"])
+	assert.Equal(t, a.Live[alertlife.LiveLastEvent], got["event"])
+	assert.Equal(t, alertlife.StatusOpen, got["fromStatus"])
+	assert.Equal(t, alertlife.StatusOpen, got["toStatus"])
+	assert.Equal(t, "1", got["fromVersion"], "an occurrence keeps the version")
+	assert.Equal(t, "-2", got["amount"])
+	assert.Equal(t, "alert.opened", page[1].Fields["action"])
+}
+
 // Race: a person accepts an alert while an evaluation that passes reads the
 // sources. The auto-resolution planned on the open alert conflicts; the
 // evaluation loads again, reads again and resolves the accepted alert.

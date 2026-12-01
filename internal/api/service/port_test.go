@@ -211,10 +211,14 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 
 	events, err := f.svc.ListAlertEvents(ctx, a.ID, store.NewGetAlertEventsQuery(store.NewPaginatedQueryOptions(store.AlertEventsFilters{})))
 	require.NoError(t, err)
-	require.Len(t, events.Data, 3)
+	require.Len(t, events.Data, 4, "resolve, ack, the occurrence, the open")
 	assert.Equal(t, models.AlertEventResolve, events.Data[0].Type)
 	assert.Equal(t, models.AlertEventAck, events.Data[1].Type)
-	assert.Equal(t, models.AlertEventFail, events.Data[2].Type)
+	assert.Equal(t, models.AlertEventFail, events.Data[2].Type, "a repeat failure, as in v2.5.0")
+	require.NotNil(t, events.Data[2].PrevStatus)
+	assert.Equal(t, models.AlertOpen, *events.Data[2].PrevStatus)
+	assert.Equal(t, models.AlertEventFail, events.Data[3].Type)
+	assert.Nil(t, events.Data[3].PrevStatus)
 
 	acts, err := f.svc.ListRuleActivities(ctx, r.ID, store.NewGetRuleActivitiesQuery(store.NewPaginatedQueryOptions(store.RuleActivitiesFilters{})))
 	require.NoError(t, err)

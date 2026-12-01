@@ -417,6 +417,22 @@ The guard covers a wrong name. It does not stop another service from writing int
 
 Tests: `TestCheckOwner` (eight cases) and `TestIntegration_ClaimControlLedger` on Ledger `main` (creates and re-claims; refuses a foreign STRICT ledger with the same chart and leaves it untouched).
 
+## Alert events
+
+On 2026-12-01 the service on the port started to publish alert events, as RFC 0022 (Events) describes. Before that, `PortService` published nothing: the messaging module was wired, but no transition reached the broker.
+
+- **One path, the relay.** `service.EventRelay` reads the control ledger's record feed after a cursor, publishes each alert transition, then moves the cursor. There is no publish inside the request: an evaluation or an action nudges the relay, which drains at once, and it also polls every 2 seconds.
+- **The feed.** `controlstate.Feeder.Feed(after, limit)` returns every record of every subject, oldest first. On the ledger it is one `ListTransactions` in reverse order (oldest first) on the transactions that carry a record, with a transaction ID range, which needs no index. A contract scenario checks it in each script mode.
+- **Occurrences.** An occurrence now records an `activity` (`alert.occurred`, with its event ID and amount) on its own bump transaction, at no extra transaction. The capture lists at most 50 transitions, so it could not be the source. The alert timeline shows occurrences too, as v2.5.0 did.
+- **The message.** The v2.5.0 types (`OPENED_ALERT`, `UPDATED_ALERT` for an occurrence, `ACKNOWLEDGED_ALERT`, `RESOLVED_ALERT`, `ACCEPTED_ALERT`, `REOPENED_ALERT`, `SNOOZED_ALERT`, `UNSNOOZED_ALERT`), app `reconciliation`, payload version `v3`, topic `reconciliation`. The payload holds the alert as it stands when published, its version (`alertVersion`), and the event. The message UUID and the idempotency key are the event ID stored with the transition.
+- **The cursor** is an entity of the control ledger, `relay:events` (new chart types `relay` and `relay-gauge`, added at provisioning), moved with compare-and-swap. A restore rewinds it with the records. Two relays that read the same page both publish it; the one that loses the cursor re-reads it and goes on.
+- **Delivery is at least once.** A broker failure, or a crash between publish and cursor, publishes the same events again with the same IDs. Webhooks deduplicates on the message UUID.
+- **No broker, no relay.** Without a broker flag (`--publisher-http-enabled`, NATS, Kafka or SNS), go-libs publishes into an in-memory channel nobody reads, so the relay stays off and the events wait in the control ledger. They go out, from the first one, once a broker is configured.
+
+Checked on 2026-12-01: `TestEventRelayPublishesEachAlertEventOnce` and `TestEventRelayRepublishesAfterABrokerFailure` on memory; `TestIntegration_EventRelayOnTheControlLedger` on Ledger `main`, STRICT chart (opened, two occurrences, acknowledged, resolved, in commit order; a second relay publishes nothing). End to end, the `:18081` server with the go-libs HTTP publisher posted the 8 transitions already in its control ledger to a local endpoint, then an `UPDATED_ALERT` within a second of an evaluation, and nothing again after a restart.
+
+Not done: one relay per Stack. Each replica that runs it publishes; the extra ones only duplicate messages, which Webhooks drops. The relay belongs with the scheduler replica (RFC 0022, One scheduler).
+
 ## Migrating to the key-value store
 
 The draft store of formancehq/ledger#2487 offers Get, Put and Delete inside `Apply`, with no compare-and-swap and no listing. A key-value adapter therefore keeps:

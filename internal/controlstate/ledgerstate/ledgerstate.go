@@ -388,10 +388,17 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 	for _, w := range uow.Put {
 		writes[w.Key] = w
 	}
-	// The first record about a written key rides on that key's transaction.
+	bumped := make(map[controlstate.Key]bool, len(uow.Bumps))
+	for _, b := range uow.Bumps {
+		bumped[b.Key] = true
+	}
+	// The first record about a written or bumped key rides on that key's
+	// transaction: an occurrence's event lands with its bump, at no extra
+	// transaction.
 	merged := map[controlstate.Key]int{}
 	for i, r := range uow.Records {
-		if _, ok := writes[r.Subject]; ok {
+		_, written := writes[r.Subject]
+		if written || bumped[r.Subject] {
 			if _, done := merged[r.Subject]; !done {
 				merged[r.Subject] = i
 			}
@@ -474,9 +481,18 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 		if !fits {
 			vars = nil
 		}
+		txMeta := s.txMeta(b.Key)
+		if _, written := writes[b.Key]; !written {
+			if i, ok := merged[b.Key]; ok {
+				if err := addRecord(txMeta, uow.Records[i]); err != nil {
+					return nil, nil, err
+				}
+				recIdx[i] = len(out)
+			}
+		}
 		payload := &servicepb.CreateTransactionPayload{
 			Reference: fmt.Sprintf("%s:%d", uowRef, extra),
-			Metadata:  commonpb.MetadataFromMap(s.txMeta(b.Key)),
+			Metadata:  commonpb.MetadataFromMap(txMeta),
 		}
 		s.setScript(payload, program, vars, script)
 		extra++
@@ -708,6 +724,43 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, kind, cur
 	// The ledger lists newest first; sort anyway, the port promises it.
 	slices.SortFunc(out, func(a, b controlstate.Recorded) int { return cmp.Compare(b.Seq, a.Seq) })
 	return out, next, nil
+}
+
+// Feed implements controlstate.Feeder: the transactions that carry a record,
+// after the given transaction ID, oldest first, with the subject each one
+// names. A transaction ID range needs no index.
+func (s *Store) Feed(ctx context.Context, after uint64, limit int) ([]controlstate.Recorded, error) {
+	if limit <= 0 {
+		limit = DefaultPageSize
+	}
+	filter := ledgerschema.FilterAll(
+		ledgerschema.FilterMetadataExists(metaRecordKind, false),
+		ledgerschema.FilterTransactionIDAbove(after),
+	)
+	txs, err := s.client.ListTransactionsOldestFirst(ctx, s.ledger, filter, limit)
+	if err != nil {
+		return nil, mapReadError(err)
+	}
+	out := make([]controlstate.Recorded, 0, len(txs))
+	for _, tx := range txs {
+		md := commonpb.MetadataToMap(tx.GetMetadata())
+		k, ok := md[metaRecordKind]
+		if !ok || tx.GetId() <= after {
+			continue
+		}
+		kind, id, ok := strings.Cut(md[metaSubject], "/")
+		if !ok {
+			return nil, fmt.Errorf("record in transaction %d: subject %q is not kind/id", tx.GetId(), md[metaSubject])
+		}
+		r := controlstate.Recorded{Record: controlstate.Record{Kind: k, Subject: controlstate.Key{Kind: kind, ID: id}}, Seq: tx.GetId()}
+		if err := json.Unmarshal([]byte(md[metaRecordFields]), &r.Fields); err != nil {
+			return nil, fmt.Errorf("record fields in transaction %d: %w", tx.GetId(), err)
+		}
+		out = append(out, r)
+	}
+	// The port promises the order whatever the ledger returns.
+	slices.SortFunc(out, func(a, b controlstate.Recorded) int { return cmp.Compare(a.Seq, b.Seq) })
+	return out, nil
 }
 
 // Gauges reads the gauges of the given entities in one ListAccounts call and

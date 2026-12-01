@@ -41,6 +41,16 @@ type PortService struct {
 	instance       string
 	now            func() time.Time
 	refs           TransactionChecker
+	// onCommit, when set, is told that alert events may wait in the feed:
+	// the event relay drains at once instead of at its next poll.
+	onCommit func()
+}
+
+// committed tells the event relay, if any, that a unit of work landed.
+func (s *PortService) committed() {
+	if s.onCommit != nil {
+		s.onCommit()
+	}
 }
 
 // PortOption customises a PortService.

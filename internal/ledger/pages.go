@@ -57,6 +57,30 @@ func (c *Client) ListTransactionsPage(ctx context.Context, ledgerName string, fi
 	return txs, nextCursorFromTrailer(stream.Trailer()), nil
 }
 
+// ListTransactionsOldestFirst returns the first page of the transactions
+// that match filter, oldest first. Ledger v3 lists newest first by default;
+// this asks for the reverse order.
+func (c *Client) ListTransactionsOldestFirst(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter, size int) ([]*commonpb.Transaction, error) {
+	stream, err := c.service.ListTransactions(ctx, &servicepb.ListTransactionsRequest{
+		Ledger:  ledgerName,
+		Options: &commonpb.ListOptions{Filter: filter, PageSize: pageSize(size), Reverse: true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list transactions on %s: %w", ledgerName, err)
+	}
+	var txs []*commonpb.Transaction
+	for {
+		tx, rerr := stream.Recv()
+		if errors.Is(rerr, io.EOF) {
+			return txs, nil
+		}
+		if rerr != nil {
+			return nil, fmt.Errorf("recv transaction on %s: %w", ledgerName, rerr)
+		}
+		txs = append(txs, tx)
+	}
+}
+
 func pageSize(size int) uint32 {
 	if size <= 0 || size > 1000 {
 		return queryPageSize

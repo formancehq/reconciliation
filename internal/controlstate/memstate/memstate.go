@@ -215,6 +215,32 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, kind, cur
 	return out, "", nil
 }
 
+// Feed implements controlstate.Feeder.
+func (s *Store) Feed(ctx context.Context, after uint64, limit int) ([]controlstate.Recorded, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = DefaultPageSize
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []controlstate.Recorded
+	for _, rs := range s.records {
+		for _, r := range rs {
+			if r.Seq > after {
+				r.Fields = maps.Clone(r.Fields)
+				out = append(out, r)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b controlstate.Recorded) int { return cmp.Compare(a.Seq, b.Seq) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 // List implements controlstate.Lister. Every field can be matched: the
 // reference adapter indexes everything.
 func (s *Store) List(ctx context.Context, kind string, match map[string]string) ([]controlstate.Entry, error) {

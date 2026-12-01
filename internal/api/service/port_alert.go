@@ -278,7 +278,7 @@ func apiStatus(s string) models.AlertStatus {
 func alertEventOf(alertID uuid.UUID, r controlstate.Recorded) models.AlertEvent {
 	f := r.Fields
 	typ := map[string]models.AlertEventType{
-		"alert.opened": models.AlertEventFail, "alert.reopened": models.AlertEventFail,
+		"alert.opened": models.AlertEventFail, "alert.reopened": models.AlertEventFail, "alert.occurred": models.AlertEventFail,
 		"alert.acknowledged": models.AlertEventAck, "alert.accepted": models.AlertEventAccept,
 		"alert.snoozed": models.AlertEventSnooze, "alert.unsnoozed": models.AlertEventUnsnooze,
 	}[f["action"]]
@@ -323,6 +323,7 @@ func (s *PortService) actOn(ctx context.Context, key controlstate.Key, err error
 	if err != nil {
 		return nil, portErr(err)
 	}
+	s.committed()
 	snap, err := s.cs.Load(ctx, key)
 	if err != nil {
 		return nil, err

@@ -78,6 +78,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"RecordsPageNewestFirst", testRecordsPageNewestFirst},
 		{"BumpHoldGuardsTheStatus", testBumpHoldGuardsTheStatus},
 		{"ReceiptNamesTheRecords", testReceiptNamesTheRecords},
+		{"FeedReadsRecordsInCommitOrder", testFeedReadsRecordsInCommitOrder},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t, newStore(t)) })
 	}
@@ -1107,4 +1108,71 @@ func testReceiptNamesTheRecords(t *testing.T, s Store) {
 	require.NoError(t, err)
 	assert.True(t, again.Replayed)
 	assert.Equal(t, r.Records, again.Records)
+}
+
+// testFeedReadsRecordsInCommitOrder: the feed returns every record, of every
+// subject, oldest first, after a sequence, with its subject. A record about a
+// bumped key lands with the bump (the occurrence's event), and the receipt
+// names it like any other. The store may be shared, so the scenario keeps
+// only its own subjects.
+func testFeedReadsRecordsInCommitOrder(t *testing.T, s Store) {
+	ctx := t.Context()
+	rule := newKey("rule")
+	alert := newKey("alert")
+	first, err := controlstate.CommitReceipt(ctx, s, controlstate.UnitOfWork{
+		IdempotencyKey: newIdemKey(),
+		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(rule), controlstate.ExpectAbsent(alert)},
+		Put: []controlstate.Write{
+			{Key: rule, Fields: map[string]string{"n": "1"}},
+			{Key: alert, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"OPEN": 1}},
+		},
+		Records: []controlstate.Record{{Kind: "activity", Subject: alert, Fields: map[string]string{"event": "opened"}}},
+	})
+	require.NoError(t, err)
+	require.Len(t, first.Records, 1)
+	second, err := controlstate.CommitReceipt(ctx, s, controlstate.UnitOfWork{
+		IdempotencyKey: newIdemKey(),
+		Bumps:          []controlstate.Bump{{Key: alert, Add: map[string]int64{"OCC": 1}, Hold: "OPEN"}},
+		Records: []controlstate.Record{
+			{Kind: "capture", Subject: rule, Fields: map[string]string{"event": "capture"}},
+			{Kind: "activity", Subject: alert, Fields: map[string]string{"event": "occurred"}},
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, second.Records, 2)
+	assert.Equal(t, controlstate.Version(1), load(t, s, alert).Version, "the record on a bump writes no version")
+
+	mine := func(after uint64, limit int) []controlstate.Recorded {
+		t.Helper()
+		var out []controlstate.Recorded
+		for {
+			page, err := s.Feed(ctx, after, limit)
+			require.NoError(t, err)
+			if len(page) == 0 {
+				return out
+			}
+			for i, r := range page {
+				if i > 0 {
+					require.Greater(t, r.Seq, page[i-1].Seq, "oldest first")
+				}
+				require.Greater(t, r.Seq, after)
+				if r.Subject == rule || r.Subject == alert {
+					out = append(out, r)
+				}
+			}
+			after = page[len(page)-1].Seq
+		}
+	}
+	got := mine(first.Records[0]-1, 1)
+	require.Len(t, got, 3)
+	assert.Equal(t, "opened", got[0].Fields["event"])
+	assert.Equal(t, alert, got[0].Subject)
+	assert.Equal(t, first.Records[0], got[0].Seq)
+	events := map[string]controlstate.Recorded{got[1].Fields["event"]: got[1], got[2].Fields["event"]: got[2]}
+	assert.Equal(t, rule, events["capture"].Subject)
+	assert.Equal(t, "capture", events["capture"].Kind)
+	assert.Equal(t, alert, events["occurred"].Subject)
+	assert.Equal(t, second.Records[0], events["capture"].Seq)
+	assert.Equal(t, second.Records[1], events["occurred"].Seq)
+	assert.Empty(t, mine(max(second.Records[0], second.Records[1]), 10), "nothing after the last record")
 }
