@@ -88,6 +88,18 @@ A `metadata[<key>]` filter needs the target ledger to have declared that key's t
 > fan-out, is recorded in the [ADR-004 amendment](../prd/adr-004-multi-source-comparisons.md).
 
 
+## Assets and precision
+
+Reconciliation compares amounts exactly, the way the Ledger keeps them. Checked against Ledger `main` `cb226484d`.
+
+- **An asset is its code and its precision.** The Ledger stores every volume under (asset base, precision, color) and formats the asset as `USD/2`, or `USD` for precision 0 (`domain.FormatAsset`). Reconciliation validates asset codes with the same grammar (`engine.ValidAssetCode`, mirroring `github.com/formancehq/invariants` v0.11.0): base `[A-Z][A-Z0-9]{0,16}`, optional precision 1 to 255 without a leading zero.
+- **Amounts are integers in minor units.** `150` of `USD/2` is $1.50. Every balance, tolerance, bound and gap of a minor-unit template is such an integer, compared with `math/big`. Nothing is converted to a float or rounded in a verdict.
+- **Compared assets are identical.** `balance_equation`, `source_consensus` and `coverage_ratio_bounds` require every source to declare the same asset string: `USD/2` against `USD/4`, or `USD` against `USD/2`, is refused at rule creation. A wildcard source cannot be mixed with named assets, and under a wildcard each asset string gives its own outcome, so `USD/2` and `USD/4` are never summed. Only `exchange_rate_bounds` compares two different assets, by design, and it reads each precision from its asset to convert minor units to major units exactly.
+- **No rescaling.** Reconciliation never asks the Ledger to merge precisions (`use_max_precision` stays off): a rule declares the precision it reconciles.
+- **Colors are summed.** A Ledger color is a sub-bucket of the same asset. Reconciliation asks for `collapse_colors`, so an account's balance in `USD/2` includes all its colors.
+- **A malformed amount stops the evaluation.** An aggregated volume whose input or output is not a canonical big integer, or which has no asset, makes the read fail (`ERROR`, meta-alert `evaluation.failed`). It is never read as zero.
+- **Metadata sources** (`account_metadata`) sum integer metadata values that the source declares to be minor units of its asset. A missing or non-integer value is an error, not zero.
+
 ## Catalog
 
 Every template is aggregate-only and uses the shared named-source shape below.
@@ -287,7 +299,7 @@ rounded display value.
 - `min`, `max`, and `target` are positive plain-decimal strings, with no sign or exponent and at
   most 18 fractional digits.
 - Explicit bounds require both values and `min <= max`.
-- Target mode requires `toleranceBps` from 0 through 10,000. Its exact inclusive bounds are
+- Target mode requires `toleranceBps` from 0 through 9,999 (10,000 would make the minimum 0). Its exact inclusive bounds are
   `target × (10,000 ± toleranceBps) / 10,000`.
 - A value exactly on either bound passes.
 - Signs are preserved. Two negative balances yield a positive ratio; opposite signs yield a
@@ -456,7 +468,7 @@ express a bound on a single balance.
   "bounds": {
     "USD/2": { "min": "100000", "max": "5000000" },
     "EUR/2": { "min": "50000" },
-    "JPY/0": { "max": "0" }
+    "JPY": { "max": "0" }
   }
 }
 ```

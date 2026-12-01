@@ -1398,7 +1398,10 @@ func (c *Client) AggregateVolumes(ctx context.Context, ledgerName string, filter
 			continue
 		}
 
-		balance := new(big.Int).Sub(bigOrZero(v.GetInput()), bigOrZero(v.GetOutput()))
+		balance, err := volumeBalance(v)
+		if err != nil {
+			return nil, fmt.Errorf("aggregate volumes on %s: %w", ledgerName, err)
+		}
 		if out[v.GetAsset()] == nil {
 			out[v.GetAsset()] = new(big.Int)
 		}
@@ -1450,7 +1453,10 @@ func (c *Client) AggregateVolumesGrouped(
 				continue
 			}
 
-			balance := new(big.Int).Sub(bigOrZero(v.GetInput()), bigOrZero(v.GetOutput()))
+			balance, err := volumeBalance(v)
+			if err != nil {
+				return nil, fmt.Errorf("aggregate volumes by prefix on %s: %w", ledgerName, err)
+			}
 			if byAsset[v.GetAsset()] == nil {
 				byAsset[v.GetAsset()] = new(big.Int)
 			}
@@ -1477,14 +1483,21 @@ func (c *Client) GetAccount(ctx context.Context, ledgerName, address string) (*c
 	return acct, nil
 }
 
-// bigOrZero converts a Ledger big integer, reading a missing or malformed
-// value as zero.
-func bigOrZero(v interface{ ToBigInt() (*big.Int, error) }) *big.Int {
-	if v == nil {
-		return new(big.Int)
+// volumeBalance is the exact balance (input − output) of one aggregated
+// volume. An absent input or output is zero, as the Ledger encodes it. A
+// malformed one, or a volume without an asset, is an error: read as zero, it
+// would silently change a reconciliation verdict.
+func volumeBalance(v *commonpb.AggregatedVolume) (*big.Int, error) {
+	if v.GetAsset() == "" {
+		return nil, errors.New("aggregated volume without an asset")
 	}
-	if b, err := v.ToBigInt(); err == nil && b != nil {
-		return b
+	in, err := v.GetInput().ToBigInt()
+	if err != nil {
+		return nil, fmt.Errorf("input of %s: %w", v.GetAsset(), err)
 	}
-	return new(big.Int)
+	out, err := v.GetOutput().ToBigInt()
+	if err != nil {
+		return nil, fmt.Errorf("output of %s: %w", v.GetAsset(), err)
+	}
+	return new(big.Int).Sub(in, out), nil
 }

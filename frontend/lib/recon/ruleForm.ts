@@ -668,11 +668,12 @@ export function validateRuleForm(draft: RuleFormDraft): RuleFormIssue[] {
         )
       if (
         !/^\d+$/.test(draft.rate.toleranceBps) ||
-        Number(draft.rate.toleranceBps) > 10_000
+        Number(draft.rate.toleranceBps) > 9_999
       )
         add(
           `${prefix}.toleranceBps`,
-          "Basis-point tolerance must be an integer from 0 through 10,000."
+          // 10,000 would make the minimum 0, so a missing source would pass.
+          "Basis-point tolerance must be an integer from 0 through 9,999."
         )
     }
   }
