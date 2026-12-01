@@ -90,12 +90,12 @@ type Ack struct {
 
 // Snooze is a time-boxed, operator-initiated mute of an alert's notifications.
 // While Until is in the future the alert keeps failing, keeps its status, and
-// keeps counting against period-green — only its webhook notifications are
-// suppressed (see Storage.recordAlertEvent and
-// docs/technical/notification-suppression.md). The CURRENT snooze lives on the
-// Alert row; every snooze/unsnooze action is also logged as an AlertEvent.
-// Unlike Ack, a snooze auto-expires: the first failing evaluation at or after
-// Until clears it and notifies once.
+// keeps counting against period-green. Reconciliation records the snooze and
+// publishes SNOOZED_ALERT / UNSNOOZED_ALERT; the consumer of the events holds
+// the alert's notifications until Until. Unlike Ack, a snooze ends by itself
+// at Until (it stays on the alert, with a past Until, until the next change).
+// Every transition that closes the alert clears it, so a reopened alert is
+// never muted by an earlier snooze.
 type Snooze struct {
 	Until time.Time `json:"until"`
 	By    string    `json:"by"`

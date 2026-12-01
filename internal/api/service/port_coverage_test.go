@@ -339,3 +339,70 @@ func TestPortListFiltersAndPages(t *testing.T) {
 	}
 	assert.Len(t, seen, 3, "the pages cover every rule once")
 }
+
+// A snooze survives what keeps the alert open (an occurrence, an
+// acknowledgement) and is cleared by every transition that closes it, so a
+// closed alert shows no snooze and a reopened one is not muted.
+func TestPortClosingAnAlertClearsItsSnooze(t *testing.T) {
+	snoozed := func(t *testing.T) (*portFixture, models.Alert) {
+		f := newPortFixture(t)
+		a := f.openAlert()
+		_, err := f.svc.SnoozeAlert(t.Context(), a.ID, &SnoozeAlertRequest{By: "ops", Until: f.clock.Add(time.Hour), Note: "weekend"})
+		require.NoError(t, err)
+		return f, a
+	}
+	fix := func(f *portFixture) { f.l.balances["control"]["USD/2"] = big.NewInt(100) }
+	for name, close := range map[string]func(t *testing.T, f *portFixture, a models.Alert){
+		"a checked resolution": func(t *testing.T, f *portFixture, a models.Alert) {
+			fix(f)
+			_, err := f.svc.ResolveAlert(t.Context(), a.ID, &ResolveAlertRequest{By: "ops", Note: "booked"})
+			require.NoError(t, err)
+		},
+		"a resolution without a check (rule off)": func(t *testing.T, f *portFixture, a models.Alert) {
+			off := false
+			require.NoError(t, f.svc.PatchRule(t.Context(), a.RuleID, store.RulePatch{Enabled: &off}))
+			_, err := f.svc.ResolveAlert(t.Context(), a.ID, &ResolveAlertRequest{By: "ops", Note: "closed"})
+			require.NoError(t, err)
+		},
+		"an evaluation that passes": func(t *testing.T, f *portFixture, a models.Alert) {
+			fix(f)
+			f.evaluate(a.RuleID)
+		},
+		"an acceptance": func(t *testing.T, f *portFixture, a models.Alert) {
+			_, err := f.svc.AcceptAlert(t.Context(), a.ID, &AcceptAlertRequest{By: "cfo", Note: "known", ExpiresAt: new(f.clock.Add(time.Hour))})
+			require.NoError(t, err)
+		},
+		"a rule deletion": func(t *testing.T, f *portFixture, a models.Alert) {
+			require.NoError(t, f.svc.DeleteRule(t.Context(), a.RuleID))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, a := snoozed(t)
+			ctx := t.Context()
+			f.evaluate(a.RuleID)
+			_, err := f.svc.AckAlert(ctx, a.ID, &AckAlertRequest{By: "ops"})
+			require.NoError(t, err)
+			got, err := f.svc.GetAlert(ctx, a.ID)
+			require.NoError(t, err)
+			require.NotNil(t, got.Snooze, "an occurrence and an acknowledgement keep the snooze")
+
+			close(t, f, a)
+			got, err = f.svc.GetAlert(ctx, a.ID)
+			require.NoError(t, err)
+			assert.Equal(t, models.AlertResolved, got.Status)
+			assert.Nil(t, got.Snooze, "closing the alert clears its snooze")
+		})
+	}
+
+	t.Run("a reopened alert is not muted", func(t *testing.T) {
+		f, a := snoozed(t)
+		fix(f)
+		f.evaluate(a.RuleID)
+		f.l.balances["control"]["USD/2"] = big.NewInt(50)
+		f.evaluate(a.RuleID)
+		got, err := f.svc.GetAlert(t.Context(), a.ID)
+		require.NoError(t, err)
+		assert.Equal(t, models.AlertOpen, got.Status)
+		assert.Nil(t, got.Snooze, "inside the old window, yet unmuted")
+	})
+}

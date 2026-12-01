@@ -60,6 +60,18 @@ const (
 	ResolutionRuleDeleted = "rule_deleted"
 )
 
+// SnoozeFields are the fields a snooze writes on an alert. Every transition
+// that closes an alert deletes them in the same write, so a closed alert
+// shows no snooze and a reopened one is never muted by an old one.
+var SnoozeFields = []string{"snoozedUntil", "snoozedBy", "snoozedAt", "snoozeNote", "snoozeActor"}
+
+// ClearSnooze deletes the snooze fields from an alert's fields.
+func ClearSnooze(fields map[string]string) {
+	for _, k := range SnoozeFields {
+		delete(fields, k)
+	}
+}
+
 // Status units an alert can hold, as the evaluation planner moves them.
 const (
 	AssetOpen = "OPEN"
@@ -353,6 +365,7 @@ func resolveBatch(ruleID, at string, batch []controlstate.Entry) controlstate.Un
 		if fields == nil {
 			fields = map[string]string{}
 		}
+		ClearSnooze(fields)
 		fields[FieldStatus] = StatusResolved
 		fields["resolution"] = ResolutionRuleDeleted
 		fields["resolvedAt"] = at

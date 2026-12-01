@@ -68,6 +68,7 @@ func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (contr
 		if err != nil {
 			return nil, err
 		}
+		rulelife.ClearSnooze(f)
 		f[FieldStatus] = StatusResolved
 		f[FieldResolution] = "manual"
 		f[FieldResolvedAt] = a.At.UTC().Format(time.RFC3339Nano)
@@ -223,6 +224,7 @@ func Accept(ctx context.Context, cs controlstate.ControlState, a Action, opts Ac
 		if err != nil {
 			return nil, err
 		}
+		rulelife.ClearSnooze(f)
 		f[FieldStatus] = StatusAccepted
 		f["acceptedBy"], f["acceptedAt"], f["note"] = a.Actor, a.At.UTC().Format(time.RFC3339Nano), a.Note
 		// The amount accepted is the latest one the alert saw.
@@ -315,7 +317,8 @@ func act(ctx context.Context, cs controlstate.ControlState, a Action, transition
 // Snooze mutes an alert's notifications until the given time, without
 // changing its status: an open or acknowledged alert keeps failing and keeps
 // counting. It takes a version, so an action that read the alert before the
-// snooze conflicts.
+// snooze conflicts. A snooze ends at its time, by Unsnooze, or when the alert
+// closes (rulelife.SnoozeFields); a reopened alert starts unmuted.
 func Snooze(ctx context.Context, cs controlstate.ControlState, a Action, until time.Time) (controlstate.Versions, error) {
 	if !until.After(a.At) {
 		return nil, fmt.Errorf("%w: a snooze must end in the future", controlstate.ErrInvalid)
@@ -344,9 +347,7 @@ func Unsnooze(ctx context.Context, cs controlstate.ControlState, a Action) (cont
 		return nil, nil
 	}
 	return act(ctx, cs, a, "alert.unsnoozed", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
-		for _, k := range []string{FieldSnoozedUntil, "snoozedBy", "snoozedAt", "snoozeNote"} {
-			delete(f, k)
-		}
+		rulelife.ClearSnooze(f)
 		return nil, nil
 	})
 }

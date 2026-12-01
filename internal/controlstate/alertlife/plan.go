@@ -686,6 +686,7 @@ func (p *planner) pass(e controlstate.Entry, resolution string, sum *Summary) {
 		return
 	}
 	f := maps.Clone(e.Fields)
+	rulelife.ClearSnooze(f)
 	f[FieldStatus] = StatusResolved
 	f[FieldResolution] = resolution
 	f[FieldResolvedAt] = p.at
