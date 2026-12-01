@@ -44,10 +44,10 @@ func TestCoverageExcursion(t *testing.T) {
 	}
 	outcome := func(cash, liabilities int64) Outcome {
 		resolved := map[string]resolvedV2Source{
-			"cash":        {Spec: V2NamedSource{ID: "cash", Asset: "USD/2"}, Balance: big.NewInt(cash)},
-			"liabilities": {Spec: V2NamedSource{ID: "liabilities", Asset: "USD/2"}, Balance: big.NewInt(liabilities)},
+			"cash":        {Spec: V2NamedSource{ID: "cash", Asset: "USD/2"}, Balance: big.NewInt(cash), Present: true},
+			"liabilities": {Spec: V2NamedSource{ID: "liabilities", Asset: "USD/2"}, Balance: big.NewInt(liabilities), Present: true},
 		}
-		return coverageRatioOutcome(spec, "USD/2", resolved, big.NewRat(1, 1), big.NewRat(5, 4), "")
+		return coverageRatioOutcome(spec, "USD/2", resolved, big.NewRat(1, 1), big.NewRat(5, 4))
 	}
 	short := outcome(90_00, 100_00) // ratio 0.9, min 1: short of 10.00
 	require.False(t, short.Passed)

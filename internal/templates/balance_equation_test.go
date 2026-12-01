@@ -70,7 +70,7 @@ func TestBalanceEquation_Validate(t *testing.T) {
 	}
 }
 
-func TestBalanceEquation_ExactBigIntCELMatchesDirect(t *testing.T) {
+func TestBalanceEquation_ExactBigInt(t *testing.T) {
 	t.Parallel()
 	const qA = `{"$match":{"address":"a"}}`
 	const qB = `{"$match":{"address":"b"}}`
@@ -111,22 +111,6 @@ func TestBalanceEquation_ExactBigIntCELMatchesDirect(t *testing.T) {
 	}
 	if _, found := outcomes[0].Evidence["leftSource"]; found {
 		t.Fatal("V2 evidence must not contain left/right fields")
-	}
-
-	expression, err := tmpl.Explain(raw)
-	if err != nil {
-		t.Fatalf("Explain: %v", err)
-	}
-	compiled, err := eng.Compile(expression)
-	if err != nil {
-		t.Fatalf("Compile exact expression: %v\n%s", err, expression)
-	}
-	celOut, err := eng.Evaluate(context.Background(), compiled, engine.EvalInput{PIT: time.Now()})
-	if err != nil {
-		t.Fatalf("CEL Evaluate: %v", err)
-	}
-	if celOut.Passed != outcomes[0].Passed {
-		t.Fatalf("CEL verdict %v != direct verdict %v", celOut.Passed, outcomes[0].Passed)
 	}
 }
 

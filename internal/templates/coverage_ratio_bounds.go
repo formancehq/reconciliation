@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"strconv"
-	"strings"
+	"slices"
 
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/models"
@@ -74,7 +73,7 @@ func validateCoverageTerms(terms []BalanceEquationTerm, field string, byID map[s
 			return fmt.Errorf("%w: Source %q is assigned more than once (fields: %s, %s.source)", ErrInvalidSpec, term.Source, previous, path)
 		}
 		if term.Coefficient == 0 || term.Coefficient == math.MinInt64 {
-			return fmt.Errorf("%w: coefficient must be a non-zero CEL int (field: %s.coefficient)", ErrInvalidSpec, path)
+			return fmt.Errorf("%w: coefficient must be a non-zero integer (field: %s.coefficient)", ErrInvalidSpec, path)
 		}
 		seen[term.Source] = path + ".source"
 	}
@@ -87,37 +86,6 @@ func (*CoverageRatioBounds) Queries(raw json.RawMessage) ([]SourceSpec, error) {
 		return nil, err
 	}
 	return v2Queries(spec.Sources), nil
-}
-
-func (t *CoverageRatioBounds) Explain(raw json.RawMessage) (string, error) {
-	var spec CoverageRatioBoundsSpec
-	if err := unmarshalSpec(raw, &spec); err != nil {
-		return "", err
-	}
-	minimum, maximum, err := spec.Ratio.bounds()
-	if err != nil {
-		return "", err
-	}
-	byID := make(map[string]V2NamedSource, len(spec.Sources))
-	for _, source := range spec.Sources {
-		byID[source.ID] = source
-	}
-	numeratorBalances, numeratorCoefficients := coverageCELTerms(spec.NumeratorTerms, byID)
-	denominatorBalances, denominatorCoefficients := coverageCELTerms(spec.DenominatorTerms, byID)
-	return fmt.Sprintf("coverageRatioWithin([%s], [%s], [%s], [%s], %s, %s)",
-		strings.Join(numeratorBalances, ", "), strings.Join(numeratorCoefficients, ", "),
-		strings.Join(denominatorBalances, ", "), strings.Join(denominatorCoefficients, ", "),
-		celString(ratDecimal(minimum)), celString(ratDecimal(maximum))), nil
-}
-
-func coverageCELTerms(terms []BalanceEquationTerm, byID map[string]V2NamedSource) ([]string, []string) {
-	balances := make([]string, 0, len(terms))
-	coefficients := make([]string, 0, len(terms))
-	for _, term := range terms {
-		balances = append(balances, byID[term.Source].exactBalanceCEL())
-		coefficients = append(coefficients, strconv.FormatInt(term.Coefficient, 10))
-	}
-	return balances, coefficients
 }
 
 func (t *CoverageRatioBounds) Evaluate(ctx context.Context, raw json.RawMessage, eng *engine.Engine, resolvers engine.Resolvers, _ engine.EvalInput) ([]Outcome, error) {
@@ -134,12 +102,7 @@ func (t *CoverageRatioBounds) Evaluate(ctx context.Context, raw json.RawMessage,
 	}
 	return evaluatePerAsset(ctx, spec.Sources, resolvers, eng.MaxAccountsScanned(),
 		func(asset string, resolved map[string]resolvedV2Source) (Outcome, error) {
-			// Rendered per asset so a wildcard rule's outcomes do not all carry
-			// the same "*" expression.
-			perAsset := spec
-			perAsset.Sources = sourcesForAsset(spec.Sources, asset)
-			expression, _ := t.Explain(mustSpecJSON(&perAsset))
-			return coverageRatioOutcome(&spec, asset, resolved, minimum, maximum, expression), nil
+			return coverageRatioOutcome(&spec, asset, resolved, minimum, maximum), nil
 		})
 }
 
@@ -150,7 +113,6 @@ func coverageRatioOutcome(
 	asset string,
 	resolved map[string]resolvedV2Source,
 	minimum, maximum *big.Rat,
-	expression string,
 ) Outcome {
 	numeratorTotal, numeratorEvidence := coveragePortfolio(spec.NumeratorTerms, resolved)
 	denominatorTotal, denominatorEvidence := coveragePortfolio(spec.DenominatorTerms, resolved)
@@ -170,11 +132,24 @@ func coverageRatioOutcome(
 			"min": ratDecimal(minimum),
 			"max": ratDecimal(maximum),
 		},
-		"compiledCEL": expression,
 	}
 	fingerprint := fingerprintFor("asset", asset)
-	if denominatorTotal.Sign() == 0 {
+	// A source that reports nothing fails the control, as in source_consensus:
+	// read as zero, a missing liability would raise the ratio and could make
+	// the rule pass.
+	if missing := missingCoverageSources(spec, resolved); len(missing) > 0 {
+		evidence["missingSources"] = missing
+		evidence["undefinedReason"] = "source_missing"
+		return Outcome{Fingerprint: fingerprint, Passed: false, Evidence: evidence}
+	}
+	switch denominatorTotal.Sign() {
+	case 0:
 		evidence["undefinedReason"] = "denominator_total_zero"
+		return Outcome{Fingerprint: fingerprint, Passed: false, Evidence: evidence}
+	case -1:
+		// Coverage of a negative amount has no meaning: two overdrawn sides
+		// would otherwise pass, and the gap would change sign.
+		evidence["undefinedReason"] = "denominator_total_negative"
 		return Outcome{Fingerprint: fingerprint, Passed: false, Evidence: evidence}
 	}
 	observed := new(big.Rat).SetFrac(numeratorTotal, denominatorTotal)
@@ -185,8 +160,11 @@ func coverageRatioOutcome(
 	passed := observed.Cmp(minimum) >= 0 && observed.Cmp(maximum) <= 0
 	// The gap, in minor units of the asset: how far the numerator is from the
 	// value that would put the ratio on the bound it crossed, rounded away
-	// from zero so that moving the numerator by it is always enough. Negative
-	// below the minimum ("short of coverage by"), positive above the maximum.
+	// from zero so that moving the numerator by it always reaches that bound.
+	// In a band narrower than one unit of the numerator it can overshoot the
+	// other bound: no integer numerator fits. The denominator is positive
+	// here, so the gap is negative below the minimum ("short of coverage
+	// by") and positive above the maximum.
 	excursion := new(big.Int)
 	if !passed {
 		bound := minimum
@@ -230,4 +208,19 @@ func coveragePortfolio(terms []BalanceEquationTerm, resolved map[string]resolved
 		evidence = append(evidence, sourceEvidence)
 	}
 	return total, evidence
+}
+
+// missingCoverageSources lists, sorted, the sources of either portfolio that
+// report nothing for the asset.
+func missingCoverageSources(spec *CoverageRatioBoundsSpec, resolved map[string]resolvedV2Source) []string {
+	var missing []string
+	for _, terms := range [][]BalanceEquationTerm{spec.NumeratorTerms, spec.DenominatorTerms} {
+		for _, term := range terms {
+			if !resolved[term.Source].Present && !slices.Contains(missing, term.Source) {
+				missing = append(missing, term.Source)
+			}
+		}
+	}
+	slices.Sort(missing)
+	return missing
 }

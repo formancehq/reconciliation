@@ -213,6 +213,16 @@ On 2026-12-01 the spike brought `coverage_ratio_bounds` and `exchange_rate_bound
 - **Checked** on Ledger `main` with live balances: a coverage rule short by 2,955.00 USD and a rate rule 68 bps above its band; the rate alert accepted up to 100 bps stays accepted on the next run.
 - **Not done.** Their evidence still carries `compiledCEL`, like every template until S5 (ADR-006). Bounds stay exact decimal strings, or a target with a tolerance in basis points, as in the prototype.
 
+## CEL removed (ADR-006)
+
+On 2026-12-01 the spike removed CEL, as ADR-006 decided for S5:
+
+- `internal/engine` keeps only the resolvers, the evaluation limits, `EvalInput` and the metadata sum. The CEL environment, `Compile`, `Evaluate`, the builtins and the CEL value types are gone (about 1,000 lines).
+- Templates lose `Explain` and every expression renderer. Outcome evidence no longer carries `compiledCEL`, and rules no longer store `compiled_cel`. A spec the template accepts is never rejected by a second parser.
+- The tests that compared each template with its CEL form are removed; the direct assertions they held stay.
+- `github.com/google/cel-go` and its indirect dependencies leave `go.mod`.
+- The console hides a `compiledCEL` key in captures recorded before the removal. A rule's revision hash no longer includes the formula, so a rule saved before the removal shows a new revision on its next change.
+
 ## UX pass (P1 and P2 of the UI review)
 
 | Area | Change |

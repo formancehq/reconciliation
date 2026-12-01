@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math/big"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/formancehq/reconciliation/internal/engine"
@@ -39,23 +38,6 @@ func hasMeaningfulJSON(raw json.RawMessage) bool {
 	return strings.TrimSpace(string(raw)) != "null"
 }
 
-// celString safely quotes an arbitrary Go string as a CEL string literal.
-// strconv.Quote escapes per Go's rules, which is a strict superset of CEL's
-// double-quoted string escapes — so the result is always a valid CEL string.
-func celString(s string) string {
-	return strconv.Quote(s)
-}
-
-// celJSON returns the given json.RawMessage embedded as a CEL string literal.
-// Empty/nil queries are emitted as `"{}"` so the LedgerSet resolver receives
-// a parseable empty object rather than an empty string.
-func celJSON(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return celString("{}")
-	}
-	return celString(string(raw))
-}
-
 // fingerprintFor builds a deterministic fingerprint string from a sequence of
 // (axis, value) pairs. The axes are joined by '|' in input order — so callers
 // MUST pass axes in the canonical order for the template (e.g. always
@@ -75,8 +57,8 @@ func fingerprintFor(pairs ...string) string {
 }
 
 // sortedKeys returns the keys of a map[string]V in lexicographic order. Used
-// to keep CEL-string generation and Outcome iteration order deterministic so
-// fingerprints and rule.compiled_cel are stable across runs.
+// to keep Outcome iteration order deterministic so fingerprints are stable
+// across runs.
 func sortedKeys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
@@ -126,16 +108,4 @@ func unmarshalSpec(raw json.RawMessage, into any) error {
 		return fmt.Errorf("%w: %v", ErrInvalidSpec, err)
 	}
 	return nil
-}
-
-// mustSpecJSON re-marshals a typed spec so a template can reuse its own Explain
-// on a derived copy (e.g. one narrowed to a single asset). The value came from
-// json.Unmarshal, so it round-trips; a failure would be a programming error and
-// yields an empty spec, which Explain reports rather than hides.
-func mustSpecJSON(spec any) json.RawMessage {
-	raw, err := json.Marshal(spec)
-	if err != nil {
-		return json.RawMessage("{}")
-	}
-	return raw
 }

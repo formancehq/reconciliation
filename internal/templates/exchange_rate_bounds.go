@@ -79,18 +79,6 @@ func (*ExchangeRateBounds) Queries(raw json.RawMessage) ([]SourceSpec, error) {
 	return v2Queries(spec.Sources), nil
 }
 
-func (t *ExchangeRateBounds) Explain(raw json.RawMessage) (string, error) {
-	var spec ExchangeRateBoundsSpec
-	if err := unmarshalSpec(raw, &spec); err != nil {
-		return "", err
-	}
-	min, max, err := spec.Rate.bounds()
-	if err != nil {
-		return "", err
-	}
-	return buildExchangeRateExpression(&spec, min, max), nil
-}
-
 func (t *ExchangeRateBounds) Evaluate(ctx context.Context, raw json.RawMessage, eng *engine.Engine, resolvers engine.Resolvers, _ engine.EvalInput) ([]Outcome, error) {
 	var spec ExchangeRateBoundsSpec
 	if err := unmarshalSpec(raw, &spec); err != nil {
@@ -109,7 +97,6 @@ func (t *ExchangeRateBounds) Evaluate(ctx context.Context, raw json.RawMessage, 
 	}
 	base := resolved[spec.BaseSource]
 	quote := resolved[spec.QuoteSource]
-	expression := buildExchangeRateExpression(&spec, minRate, maxRate)
 	evidence := map[string]any{
 		"schemaVersion": 2,
 		"operation":     "exchange_rate_bounds",
@@ -119,9 +106,18 @@ func (t *ExchangeRateBounds) Evaluate(ctx context.Context, raw json.RawMessage, 
 			"min": ratDecimal(minRate),
 			"max": ratDecimal(maxRate),
 		},
-		"compiledCEL": expression,
 	}
 	fingerprint := fingerprintFor("baseSource", base.Spec.ID, "quoteSource", quote.Spec.ID)
+	// A source that reports nothing fails the control: reading it as zero
+	// would turn a broken selector into a rate.
+	switch {
+	case !base.Present:
+		evidence["undefinedReason"] = "base_source_missing"
+		return []Outcome{{Fingerprint: fingerprint, Passed: false, Evidence: evidence}}, nil
+	case !quote.Present:
+		evidence["undefinedReason"] = "quote_source_missing"
+		return []Outcome{{Fingerprint: fingerprint, Passed: false, Evidence: evidence}}, nil
+	}
 	if base.Balance.Sign() == 0 {
 		evidence["undefinedReason"] = "base_balance_zero"
 		return []Outcome{{Fingerprint: fingerprint, Passed: false, Evidence: evidence}}, nil
@@ -151,8 +147,11 @@ func (r RateConstraint) bounds() (*big.Rat, *big.Rat, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		if *r.ToleranceBps < 0 || *r.ToleranceBps > 10_000 {
-			return nil, nil, fmt.Errorf("%w: rate.toleranceBps must be between 0 and 10000", ErrInvalidSpec)
+		// Below 10000: a tolerance of 100 % would make the minimum 0, so a
+		// missing or zero quote or numerator would pass, and the gap to that
+		// bound would have no basis points.
+		if *r.ToleranceBps < 0 || *r.ToleranceBps >= 10_000 {
+			return nil, nil, fmt.Errorf("%w: rate.toleranceBps must be between 0 and 9999", ErrInvalidSpec)
 		}
 		minFactor := big.NewRat(int64(10_000-*r.ToleranceBps), 10_000)
 		maxFactor := big.NewRat(int64(10_000+*r.ToleranceBps), 10_000)
@@ -213,18 +212,6 @@ func ratDecimal(value *big.Rat) string {
 	return text
 }
 
-func buildExchangeRateExpression(spec *ExchangeRateBoundsSpec, minRate, maxRate *big.Rat) string {
-	byID := make(map[string]V2NamedSource, len(spec.Sources))
-	for _, source := range spec.Sources {
-		byID[source.ID] = source
-	}
-	base := byID[spec.BaseSource]
-	quote := byID[spec.QuoteSource]
-	return fmt.Sprintf("exchangeRateWithin(%s, %s, %s, %s)",
-		base.exactBalanceCEL(), quote.exactBalanceCEL(),
-		celString(ratDecimal(minRate)), celString(ratDecimal(maxRate)))
-}
-
 // rateExcursionBps is the gap of an observed rate, in basis points of the
 // bound it crossed, rounded away from zero: negative below the band,
 // positive above it, 0 inside.
@@ -234,6 +221,9 @@ func rateExcursionBps(observed, minRate, maxRate *big.Rat) *big.Int {
 	case observed.Cmp(maxRate) > 0:
 		bound = maxRate
 	case observed.Cmp(minRate) >= 0:
+		return new(big.Int)
+	}
+	if bound.Sign() == 0 { // validation keeps bounds positive; never divide by zero
 		return new(big.Int)
 	}
 	rel := new(big.Rat).Quo(new(big.Rat).Sub(observed, bound), bound)

@@ -34,10 +34,9 @@ func (v ContractVersion) Effective() ContractVersion {
 	return v
 }
 
-// TemplateKind identifies a typed catalog entry that compiles deterministically
-// to an internal CEL expression. Contract-version validation controls which
-// entries are available through V1 and V2; the kernel remains internal.
-// See ADR-001 for the rationale.
+// TemplateKind identifies a typed catalog entry, evaluated in Go (ADR-006).
+// Contract-version validation controls which entries are available through V1
+// and V2.
 type TemplateKind string
 
 const (
@@ -157,8 +156,6 @@ type Schedule struct {
 }
 
 // Rule is the customer-facing entity: a template + spec + schedule + delivery.
-// The compiled CEL is persisted for explainability and to support post-GA raw
-// expression mode without recompiling on every load.
 type Rule struct {
 	bun.BaseModel `bun:"reconciliations.rule" json:"-"`
 
@@ -168,7 +165,6 @@ type Rule struct {
 	Name            string            `bun:",notnull"               json:"name"`
 	TemplateKind    TemplateKind      `bun:"template_kind,notnull"  json:"templateKind"`
 	TemplateSpec    json.RawMessage   `bun:"template_spec,type:jsonb,notnull" json:"templateSpec"`
-	CompiledCEL     string            `bun:"compiled_cel,notnull"   json:"compiledCEL,omitempty"`
 	Enabled         bool              `bun:",notnull"               json:"enabled"`
 	Severity        Severity          `bun:",notnull"               json:"severity"`
 	PeriodType      PeriodType        `bun:",notnull"               json:"periodType"`

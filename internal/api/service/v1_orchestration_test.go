@@ -93,9 +93,6 @@ func (f *fakeV1Store) PatchRule(_ context.Context, id uuid.UUID, p store.RulePat
 	if p.Name != nil {
 		r.Name = *p.Name
 	}
-	if p.CompiledCEL != nil {
-		r.CompiledCEL = *p.CompiledCEL
-	}
 	if p.Enabled != nil {
 		r.Enabled = *p.Enabled
 	}
@@ -493,18 +490,6 @@ func mustCreateRule(t *testing.T, svc *Service, spec json.RawMessage) *models.Ru
 }
 
 // --- tests ------------------------------------------------------------------
-
-func TestCreateRule_PersistsCompiledCEL(t *testing.T) {
-	svc, store := newOrchestrationService(t, &orchestrationLedger{})
-	rule := mustCreateRule(t, svc, paritySpec(t, "sub", "control", `"q"`, nil))
-	if rule.CompiledCEL == "" {
-		t.Fatalf("expected compiled_cel to be populated")
-	}
-	saved, _ := store.GetRule(context.Background(), rule.ID)
-	if saved.CompiledCEL != rule.CompiledCEL {
-		t.Errorf("compiled_cel not persisted")
-	}
-}
 
 func TestCreateRule_RejectsUnknownTemplate(t *testing.T) {
 	svc, _ := newOrchestrationService(t, &orchestrationLedger{})

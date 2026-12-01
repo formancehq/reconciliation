@@ -208,10 +208,6 @@ func applyRulePatch(rule *models.Rule, patch store.RulePatch) {
 		rule.TemplateSpec = patch.TemplateSpec
 	}
 
-	if patch.CompiledCEL != nil {
-		rule.CompiledCEL = *patch.CompiledCEL
-	}
-
 	if patch.Enabled != nil {
 		rule.Enabled = *patch.Enabled
 	}

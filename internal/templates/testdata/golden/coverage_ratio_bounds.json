@@ -573,6 +573,309 @@
       "reads": {},
       "invalid": true,
       "expect": []
+    },
+    {
+      "name": "missing_denominator_source",
+      "description": "Audit 2026-12-01: a liability source that reports nothing must fail the control. Read as zero it would give 1,100 / 1,000 = 1.1 and pass, while the real liabilities are higher.",
+      "spec": {
+        "sources": [
+          {
+            "id": "cash",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "cash:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "customers",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "customers:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "merchants",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "merchants:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "numeratorTerms": [
+          {
+            "source": "cash",
+            "coefficient": 1
+          }
+        ],
+        "denominatorTerms": [
+          {
+            "source": "customers",
+            "coefficient": 1
+          },
+          {
+            "source": "merchants",
+            "coefficient": 1
+          }
+        ],
+        "ratio": {
+          "target": "1.10",
+          "toleranceBps": 500
+        }
+      },
+      "reads": {
+        "cash": {
+          "balances": {
+            "USD/2": "110000"
+          }
+        },
+        "customers": {
+          "balances": {
+            "USD/2": "100000"
+          }
+        }
+      },
+      "expect": [
+        {
+          "asset": "USD/2",
+          "passed": false,
+          "undefinedReason": "source_missing",
+          "missingSources": [
+            "merchants"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "missing_negative_numerator_term",
+      "description": "A missing encumbered reserve (coefficient -1) would raise the ratio: it fails the control too.",
+      "spec": {
+        "sources": [
+          {
+            "id": "cash",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "cash:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "encumbered",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "encumbered:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "liabilities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "liabilities:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "numeratorTerms": [
+          {
+            "source": "cash",
+            "coefficient": 1
+          },
+          {
+            "source": "encumbered",
+            "coefficient": -1
+          }
+        ],
+        "denominatorTerms": [
+          {
+            "source": "liabilities",
+            "coefficient": 1
+          }
+        ],
+        "ratio": {
+          "min": "1",
+          "max": "1.25"
+        }
+      },
+      "reads": {
+        "cash": {
+          "balances": {
+            "USD/2": "1100000"
+          }
+        },
+        "liabilities": {
+          "balances": {
+            "USD/2": "1000000"
+          }
+        }
+      },
+      "expect": [
+        {
+          "asset": "USD/2",
+          "passed": false,
+          "undefinedReason": "source_missing",
+          "missingSources": [
+            "encumbered"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "negative_denominator",
+      "description": "Overdrawn cash against negative liabilities has a positive ratio but no coverage meaning: it fails as undefined.",
+      "spec": {
+        "sources": [
+          {
+            "id": "cash",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "cash:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "securities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "securities:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "liabilities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "liabilities:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "numeratorTerms": [
+          {
+            "source": "cash",
+            "coefficient": 1
+          },
+          {
+            "source": "securities",
+            "coefficient": 1
+          }
+        ],
+        "denominatorTerms": [
+          {
+            "source": "liabilities",
+            "coefficient": 1
+          }
+        ],
+        "ratio": {
+          "min": "1",
+          "max": "1.25"
+        }
+      },
+      "reads": {
+        "cash": {
+          "balances": {
+            "USD/2": "-110000"
+          }
+        },
+        "securities": {
+          "balances": {
+            "USD/2": "0"
+          }
+        },
+        "liabilities": {
+          "balances": {
+            "USD/2": "-100000"
+          }
+        }
+      },
+      "expect": [
+        {
+          "asset": "USD/2",
+          "passed": false,
+          "undefinedReason": "denominator_total_negative"
+        }
+      ]
+    },
+    {
+      "name": "full_tolerance_refused",
+      "description": "toleranceBps 10000 would make the minimum 0, so a missing numerator would pass: refused.",
+      "spec": {
+        "sources": [
+          {
+            "id": "cash",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "cash:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "securities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "securities:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "liabilities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "liabilities:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "numeratorTerms": [
+          {
+            "source": "cash",
+            "coefficient": 1
+          },
+          {
+            "source": "securities",
+            "coefficient": 1
+          }
+        ],
+        "denominatorTerms": [
+          {
+            "source": "liabilities",
+            "coefficient": 1
+          }
+        ],
+        "ratio": {
+          "target": "1.25",
+          "toleranceBps": 10000
+        }
+      },
+      "reads": {},
+      "invalid": true,
+      "expect": []
     }
   ]
 }

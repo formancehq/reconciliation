@@ -1,12 +1,12 @@
 // Package templates is the versioned public-API surface for rules. Each Evaluator
-// owns a typed spec, a validator, a representative compiler (for the
-// rule.compiled_cel explainability field), and an end-to-end evaluation flow
-// that produces one Outcome per fingerprint axis (typically per-asset).
+// owns a typed spec, a validator and an end-to-end evaluation flow in Go that
+// produces one Outcome per fingerprint axis (typically per-asset). There is no
+// CEL (ADR-006): the Console renders the formula from the spec.
 //
 // Every template uses the named-source model (ADR-004): stable source IDs, one
 // declared asset each — or the "*" wildcard to fan out per asset. The positional
 // V1 shapes were retired once balance_bounds gave account_threshold a target;
-// see the ADR-004 amendment. Raw CEL remains internal-only; see ADR-001.
+// see the ADR-004 amendment.
 package templates
 
 import (
@@ -56,15 +56,8 @@ type Evaluator interface {
 	// unmarshal. Called after Validate, so the spec is otherwise well-formed.
 	Queries(spec json.RawMessage) ([]SourceSpec, error)
 
-	// Explain returns a representative CEL string for the rule.compiled_cel
-	// column. This is NOT necessarily the exact expression run at evaluation
-	// time — for templates that fan out per asset/account, Explain returns
-	// the canonical shape for a single fingerprint. Used by fctl + the
-	// future `rules explain` endpoint.
-	Explain(spec json.RawMessage) (string, error)
-
-	// Evaluate runs the full template flow against live resolvers via the
-	// kernel. Returns one Outcome per fingerprint. Resolver / kernel errors
+	// Evaluate runs the full template flow against live resolvers. Returns
+	// one Outcome per fingerprint. Resolver errors
 	// are returned as a single non-nil error — the caller raises an
 	// engine.error meta-incident in that case.
 	Evaluate(

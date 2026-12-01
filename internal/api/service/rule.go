@@ -59,7 +59,8 @@ func (s *Service) validateQueries(ctx context.Context, ev templates.Evaluator, s
 }
 
 // CreateRuleRequest is what the API hands to the service. The service validates,
-// derives compiled_cel via the template's Explain, and persists.
+// and persists. A spec the template accepts is never rejected by a second
+// parser (ADR-006).
 type CreateRuleRequest struct {
 	Name         string              `json:"name"`
 	TemplateKind models.TemplateKind `json:"templateKind"`
@@ -107,8 +108,7 @@ func (r *CreateRuleRequest) Validate() error {
 	return nil
 }
 
-// CreateRule validates the spec via the relevant template, derives the
-// representative compiled_cel for explainability, and persists the row.
+// CreateRule validates the spec via the relevant template and persists the row.
 func (s *Service) CreateRule(ctx context.Context, req *CreateRuleRequest) (*models.Rule, error) {
 	if req == nil {
 		return nil, fmt.Errorf("%w: request is nil", templates.ErrInvalidSpec)
@@ -134,18 +134,6 @@ func (s *Service) CreateRule(ctx context.Context, req *CreateRuleRequest) (*mode
 	if err := s.validateQueries(ctx, ev, req.TemplateSpec); err != nil {
 		return nil, err
 	}
-	compiled, err := ev.Explain(req.TemplateSpec)
-	if err != nil {
-		return nil, fmt.Errorf("template Explain: %w", err)
-	}
-	// Sanity-check the representative CEL parses against the kernel. This
-	// catches drift between the template's renderer and the kernel's grammar
-	// at create time, not at 3 AM.
-	if s.engine != nil {
-		if _, err := s.engine.Compile(compiled); err != nil {
-			return nil, fmt.Errorf("template compiled_cel did not parse: %w", err)
-		}
-	}
 
 	enabled := true
 	if req.Enabled != nil {
@@ -166,7 +154,6 @@ func (s *Service) CreateRule(ctx context.Context, req *CreateRuleRequest) (*mode
 		Name:            req.Name,
 		TemplateKind:    req.TemplateKind,
 		TemplateSpec:    req.TemplateSpec,
-		CompiledCEL:     compiled,
 		Enabled:         enabled,
 		Severity:        severity,
 		PeriodType:      periodType,
@@ -196,14 +183,14 @@ func (s *Service) ListRules(ctx context.Context, q store.GetRulesQuery) (*bunpag
 }
 
 // PatchRule applies a partial update. If templateKind or templateSpec changes,
-// the new spec is validated and the compiled_cel is rederived.
+// the new spec is validated by its template.
 func (s *Service) PatchRule(ctx context.Context, id uuid.UUID, patch store.RulePatch) error {
 	rule, err := s.getRuleForContract(ctx, id)
 	if err != nil {
 		return err
 	}
 	// If the caller is changing the template surface, re-validate against the
-	// registry and rederive compiled_cel so explanations stay accurate.
+	// registry.
 	if patch.TemplateKind != nil || patch.TemplateSpec != nil {
 		if s.templates == nil {
 			return errors.New("service: templates registry not configured")
@@ -229,16 +216,6 @@ func (s *Service) PatchRule(ctx context.Context, id uuid.UUID, patch store.RuleP
 		if err := s.validateQueries(ctx, ev, spec); err != nil {
 			return err
 		}
-		compiled, err := ev.Explain(spec)
-		if err != nil {
-			return fmt.Errorf("template Explain: %w", err)
-		}
-		if s.engine != nil {
-			if _, err := s.engine.Compile(compiled); err != nil {
-				return fmt.Errorf("compiled_cel did not parse: %w", err)
-			}
-		}
-		patch.CompiledCEL = &compiled
 	}
 	return s.store.PatchRule(ctx, id, patch)
 }

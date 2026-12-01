@@ -24,7 +24,6 @@ func TestRuleMetadataRoundTrip(t *testing.T) {
 		Name:          "trust-invariant",
 		TemplateKind:  models.TemplateBalanceEquation,
 		TemplateSpec:  json.RawMessage(`{"tolerance":"0"}`),
-		CompiledCEL:   "sum(x) == 0",
 		Enabled:       true,
 		Severity:      models.SeverityHigh,
 		PeriodType:    models.PeriodTypeContinuous,
@@ -47,7 +46,6 @@ func TestRuleMetadataRoundTrip(t *testing.T) {
 	require.Equal(t, orig.Name, got.Name)
 	require.Equal(t, orig.TemplateKind, got.TemplateKind)
 	require.JSONEq(t, string(orig.TemplateSpec), string(got.TemplateSpec))
-	require.Equal(t, orig.CompiledCEL, got.CompiledCEL)
 	require.Equal(t, orig.Enabled, got.Enabled)
 	require.Equal(t, orig.Severity, got.Severity)
 	require.Equal(t, orig.PeriodType, got.PeriodType)
@@ -82,7 +80,6 @@ func TestRuleMetadataMinimal(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, md, schema.MetaSchedule)
 	require.NotContains(t, md, schema.MetaNotifications)
-	require.NotContains(t, md, schema.MetaCompiledCEL)
 
 	got, err := ruleFromAccount(&commonpb.Account{Address: schema.RuleAccount(id.String()), Metadata: md})
 	require.NoError(t, err)

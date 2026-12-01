@@ -110,19 +110,6 @@ func (s SourceSpec) resolve(ctx context.Context, resolvers engine.Resolvers, lim
 	return resolvers.Ledger.AggregateBalance(ctx, s.Ledger, s.Query)
 }
 
-// celTerm renders the kernel expression that reads this source's amount for
-// assetExpr (already a CEL expression, e.g. `"USD/2"` or `<asset>`). Mirrors the
-// kernel builtins (ledgerSet/balance, metadataInt) so the rendered form
-// type-checks against the kernel and cross-checks the direct computation. A
-// metadata source's amount is labelled by the declared asset, but its key is
-// independent of that asset, so assetExpr is unused for that kind.
-func (s SourceSpec) celTerm(assetExpr string) string {
-	if s.kind() == SourceAccountMetadata {
-		return fmt.Sprintf("metadataInt(ledgerSet(%s, %s), %s)", celString(s.Ledger), celJSON(s.Query), celString(s.MetadataKey))
-	}
-	return fmt.Sprintf("balance(ledgerSet(%s, %s), %s)", celString(s.Ledger), celJSON(s.Query), assetExpr)
-}
-
 // resolveAccounts fans the source out into one balance map per matched account,
 // read live. limit is the evaluation's accounts budget — the resolver errors
 // rather than silently truncating past it.

@@ -1,9 +1,8 @@
 # Template Catalog
 
-Templates are the public rule surface — raw CEL is internal-only (see
-[ADR-001](../prd/adr-001-cel-kernel.md)). Each template is a typed spec, a validator, an explainer
-(for the persisted `compiled_cel`), and an end-to-end evaluator that produces one `Outcome` per
-fingerprint axis.
+Templates are the public rule surface. They are typed Go, with no expression language behind them
+(see [ADR-006](../prd/adr-006-templates-without-cel.md)). Each template is a typed spec, a
+validator, and an end-to-end evaluator that produces one `Outcome` per fingerprint axis.
 
 > Status: six templates, all ✅ implemented, all on the named-source model. The three positional V1
 > templates were retired — see the note under Catalog.
@@ -15,32 +14,27 @@ fingerprint axis.
 ```mermaid
 flowchart LR
     Spec[Typed Spec] --> Validate
-    Spec --> Explain[Explain → representative CEL]
-    Explain --> Compile[Compile / type-check]
-    Compile --> Persist[Saved to rule.compiled_cel]
     Spec --> Evaluate
     Evaluate --> Scout["Scout via resolvers (ledgers, live)"]
     Scout --> Universe["Determine fingerprint axis<br/>(asset universe)"]
     Universe --> Loop[For each axis value]
     Loop --> Math[Exact typed arithmetic]
-    Loop --> RenderCEL[Render per-axis compiledCEL]
     Math --> Outcome[Outcome: fingerprint + passed + evidence]
-    RenderCEL --> Outcome
     Loop --> Outcomes[List of Outcome]
 ```
 
 Every template:
 
-1. **Validates** the spec at rule-create time. Failures return `ErrInvalidSpec` (→ HTTP 400).
-2. **Explains** itself — produces a representative CEL string for `rule.compiled_cel`. Not executed at runtime.
-3. **Scouts** the asset universe at evaluation time (queries resolvers).
-4. **Evaluates** with exact typed arithmetic and renders the equivalent per-outcome `compiledCEL`.
-5. **Returns `[]Outcome`** — one per asset, with fingerprint, pass/fail, and evidence.
+1. **Validates** the spec in Go at rule-create and rule-patch time. Failures return `ErrInvalidSpec` (→ HTTP 400).
+2. **Scouts** the asset universe at evaluation time (queries resolvers).
+3. **Evaluates** with exact typed arithmetic.
+4. **Returns `[]Outcome`** — one per asset, with fingerprint, pass/fail, and evidence.
 
-A golden **kernel/template consistency guard** checks rendered CEL against the authoritative direct
-math, catching future semantic drift without repeating live reads in production evaluation.
+Golden cases in [testdata/golden](../../internal/templates/testdata/golden) describe the expected
+verdicts independently of the code, and [golden_test.go](../../internal/templates/golden_test.go)
+runs them against the templates.
 
-Balance reads are centralised in a shared **Source** primitive ([source.go](../../internal/templates/source.go)): a ledger account-set descriptor (`ledger` + `query`) that knows how to resolve to per-asset balances and render its `balance(ledgerSet…)` CEL term. Every shipped template composes its sources through it, so there is one code path for "read a balance source".
+Balance reads are centralised in a shared **Source** primitive ([source.go](../../internal/templates/source.go)): a ledger account-set descriptor (`ledger` + `query`) that knows how to resolve to per-asset balances. Every shipped template composes its sources through it, so there is one code path for "read a balance source".
 
 Every template uses **named aggregate sources**. Every source has a
 stable `id` and one declared `asset`; operations refer to IDs rather than positional left/right
@@ -229,8 +223,7 @@ The following rule expresses `receivable + cash = obligation`:
   ],
   "residual": "50",
   "absoluteResidual": "50",
-  "tolerance": "0",
-  "compiledCEL": "balanceEquation(...)"
+  "tolerance": "0"
 }
 ```
 
@@ -333,8 +326,7 @@ rounded display value.
   "effectiveBounds": {
     "min": "1.09725",
     "max": "1.10275"
-  },
-  "compiledCEL": "exchangeRateWithin(...)"
+  }
 }
 ```
 
@@ -345,10 +337,11 @@ V2 evidence is deliberately separate from V1: it carries `schemaVersion: 2`, an 
 discriminator, and named sources; it never emits `leftSource`, `leftBalance`, `rightSource`, or
 `rightBalance`.
 
-V2's CEL financial built-ins use exact `big.Int` / `big.Rat` arithmetic. The rule and evidence retain
-`compiledCEL` as the canonical explanation and cross-check surface; no binary floating point is used.
+V2 templates use exact `big.Int` / `big.Rat` arithmetic; no binary floating point is used.
 
 ---
+
+**Missing sources and limits.** A base or quote source that reports nothing for its asset fails the control (`undefinedReason: base_source_missing` or `quote_source_missing`) instead of reading as zero. Bounds are strictly positive, and `toleranceBps` is at most 9999: a tolerance of 100 % would make the minimum 0, so a missing quote would pass. Two short positions (both balances negative) keep the rate of their absolute values; a negative rate is below any band.
 
 **Gap.** The evidence carries `excursionBps`: how far the observed rate is outside the band, in basis points of the bound it crossed, rounded away from zero; negative below the band, positive above, `"0"` inside. A base balance of zero leaves the rate undefined (`undefinedReason: base_balance_zero`) and reports no gap. An alert's acceptance compares this value (spike `control-ledger-layout`, golden cases in `testdata/golden/exchange_rate_bounds.json`).
 
@@ -387,7 +380,7 @@ based on the widest disagreement across every source.
 **Fingerprint** — `asset:<asset>`
 
 Evidence includes the ordered source snapshots, `minimumSource`, `minimumBalance`, `maximumSource`,
-`maximumBalance`, `spread`, `tolerance`, `missingSources`, and `compiledCEL`.
+`maximumBalance`, `spread`, `tolerance`, and `missingSources`.
 
 ### 4. `coverage_ratio_bounds`
 
@@ -433,14 +426,16 @@ For example, liquid cash plus eligible securities can be compared with customer 
 **Fingerprint** — `asset:<asset>`
 
 Evidence contains numerator and denominator portfolio totals, every signed contribution, the exact
-reduced `observedRatio` numerator/denominator, effective bounds, and `compiledCEL`.
+reduced `observedRatio` numerator/denominator, and effective bounds.
 
 This remains separate from `exchange_rate_bounds`: FX compares two differently denominated sources
 with asset-precision conversion, while coverage compares two same-asset portfolios. It also remains
 separate from `balance_equation`: a ratio bound is scale-invariant and cannot be represented by one
 fixed residual tolerance.
 
-**Gap.** The evidence carries `excursion`: how far the numerator total is from the value that puts the ratio on the bound it crossed, in minor units of the asset, rounded away from zero so that moving the numerator by it is enough; negative below the minimum (short of coverage), positive above the maximum, `"0"` inside. A denominator of zero leaves the ratio undefined (`undefinedReason: denominator_total_zero`) and reports no gap. An alert's acceptance compares this value (golden cases in `testdata/golden/coverage_ratio_bounds.json`).
+**Missing sources and limits.** A source of either portfolio that reports nothing for the asset fails the control (`undefinedReason: source_missing`, with `missingSources`): read as zero, a missing liability or a missing encumbered reserve would raise the ratio and could make the rule pass. A negative denominator total fails as `denominator_total_negative`: coverage of a negative amount has no meaning. Bounds are strictly positive, and `toleranceBps` is at most 9999.
+
+**Gap.** The evidence carries `excursion`: how far the numerator total is from the value that puts the ratio on the bound it crossed, in minor units of the asset, rounded away from zero so that moving the numerator by it reaches the crossed bound; negative below the minimum (short of coverage), positive above the maximum, `"0"` inside. In a band narrower than one unit of the numerator, no integer numerator fits, and the move can overshoot the other bound. A denominator of zero leaves the ratio undefined (`undefinedReason: denominator_total_zero`) and reports no gap. An alert's acceptance compares this value (golden cases in `testdata/golden/coverage_ratio_bounds.json`).
 
 ### 5. `balance_bounds`
 
@@ -497,15 +492,10 @@ order.
 Evidence carries `asset`, the shared `source` object (`id`, `kind`, `asset`, `balance`, `present`),
 `effectiveBounds` (only the sides the spec declared — an unbounded side is an absent key, never a
 null), `excursion` (signed distance outside the limits: negative below the floor, positive above the
-ceiling, `"0"` inside), `breachedBound` (`min`/`max`, **present only on a failing outcome**), and
-`compiledCEL`.
+ceiling, `"0"` inside), and `breachedBound` (`min`/`max`, **present only on a failing outcome**).
 
 It remains separate from `balance_equation` because that is the *equality* statement across sources
-and this is the *range* statement on one balance. Unlike the other V2 templates its `compiledCEL`
-renders plain comparison operators rather than a dedicated `…Within` builtin: those exist because
-exact rational arithmetic cannot be written with CEL operators, whereas an inclusive integer bound
-can — so the predicate stays executable against today's kernel, adds nothing to it, and stays
-recognisable to anyone migrating an `account_threshold` rule.
+and this is the *range* statement on one balance.
 
 ### 6. `stale_holds`
 
@@ -554,8 +544,8 @@ evaluation clock is materialised into an integer cutoff and appended to the rule
 - The scan and the evidence scale with the number of **stale** holds, not the number of holds.
 - The deadline key must be queryable — a `datetime` or integer metadata key with a ready accounts
   index. `Queries` returns the *augmented* query, so an unindexed key is rejected at **rule create**.
-- The kernel stays time-free. There is no `now()` builtin: the clock enters as a literal, so the
-  persisted `compiledCEL` is an exact, re-runnable record of the predicate that evaluation applied.
+- There is no `now()` input: the clock enters as a literal, so the query that evidence records as
+  `effectiveQuery` is an exact record of the predicate that evaluation applied.
 
 **Validation**
 
@@ -602,7 +592,7 @@ narrows it to one desk or book — so separate sets are separate rules, with sep
 Evidence describes the scan, never the holds: `mode`, `evaluatedAt` (the evaluation PIT),
 `deadlineOnOrBefore` (and `deadlineAfter` for a band), `holdsMatched`, `holdsBudget`,
 `holdsReleased`, `holdsRejected`, `holdsFlagged`, `amountFlagged`, `oldestDeadline`, `ledger`,
-`asset`, `compiledCEL`, and `effectiveQuery`.
+`asset`, and `effectiveQuery`.
 
 The counts **partition** what the ledger returned:
 
@@ -664,15 +654,15 @@ supported way to get one alert instead of many.
 
 ## Carve-outs (❌ not implemented)
 
-The following templates are part of the spec roadmap but require kernel work that isn't shipped yet:
+The following templates are part of the spec roadmap but require work that isn't shipped yet:
 
-| Template | Needed kernel work |
+| Template | Needed work |
 |---|---|
-| `account_inactivity`            | `ledgerPostings(...)` source + `lastActivity(source)` builtin + `now()` |
-| `posting_rate`                  | `postings(source).count` builtin |
-| `metadata_invariant`            | `accounts(source).all(a, has(a.metadata.X))` |
+| `account_inactivity`            | A postings source, plus the last activity of each account compared with the evaluation clock |
+| `posting_rate`                  | A posting count per source |
+| `metadata_invariant`            | A check that every account of a source carries a given metadata key |
 | `cross_account_ratio`           | Per-account iteration + multi-source comparison |
-| `lettering_match` ⏳ *(working name)* | Not a kernel change: a cut per ledger at the business cut-off, a flow join on an indexed transaction key read with filtered `ListTransactions`, stock ageing of open holds rewound to the cut, an async job, and object storage for the detail — see [transaction-level-reconciliation.md](./transaction-level-reconciliation.md) and [ADR-005](../prd/adr-005-transaction-level-reconciliation.md). Supplies the alignment key and missing-row semantics whose absence retired per-account fan-out. |
+| `lettering_match` ⏳ *(working name)* | Not an engine change: a cut per ledger at the business cut-off, a flow join on an indexed transaction key read with filtered `ListTransactions`, stock ageing of open holds rewound to the cut, an async job, and object storage for the detail — see [transaction-level-reconciliation.md](./transaction-level-reconciliation.md) and [ADR-005](../prd/adr-005-transaction-level-reconciliation.md). Supplies the alignment key and missing-row semantics whose absence retired per-account fan-out. |
 
 See [PRD §6.2](../prd/README.md#62-v11-fast-follow-catalog) for the V1.1 catalog plan.
 
@@ -691,21 +681,18 @@ func (*MyTemplate) Validate(spec json.RawMessage) error {
     // Parse + check required fields. Return ErrInvalidSpec on failure.
 }
 
-func (*MyTemplate) Explain(spec json.RawMessage) (string, error) {
-    // Return a representative CEL string for rule.compiled_cel.
+func (*MyTemplate) Queries(spec json.RawMessage) ([]SourceSpec, error) {
+    // Return the (ledger, query) sources the spec reads, so the service can
+    // validate each query against its ledger at rule-create time.
 }
 
 func (*MyTemplate) Evaluate(ctx, spec, eng, resolvers, in) ([]Outcome, error) {
-    // 1. Scout asset/account universe via resolvers.
-    // 2. For each fingerprint axis value:
-    //    a. Render per-axis CEL string.
-    //    b. eng.Compile(expr).
-    //    c. eng.Evaluate(compiled, in).
-    //    d. (Optional) cross-check direct math vs kernel result.
+    // 1. Scout asset/account universe via resolvers, capped by eng.MaxAccountsScanned().
+    // 2. For each fingerprint axis value, compute the verdict with exact typed arithmetic.
     // 3. Return one Outcome per axis value.
 }
 ```
 
 Register it in `templates.DefaultRegistry()` ([internal/templates/template.go](../../internal/templates/template.go)) and add its `TemplateKind` constant in [internal/models/rule.go](../../internal/models/rule.go).
 
-The test pattern is well-established: [harness_test.go](../../internal/templates/harness_test.go) holds the shared fakes and the `mustJSON` helper, and any per-template file — [balance_equation_test.go](../../internal/templates/balance_equation_test.go), say — shows the round-trip shape (validation table tests, rendered CEL cross-checked against the direct math, fingerprint and evidence assertions). [queries_test.go](../../internal/templates/queries_test.go) exercises `Queries()` for every registered template, so a new one is covered there the moment it is registered.
+The test pattern is well-established: [harness_test.go](../../internal/templates/harness_test.go) holds the shared fakes and the `mustJSON` helper, and any per-template file — [balance_equation_test.go](../../internal/templates/balance_equation_test.go), say — shows the round-trip shape (validation table tests, exact-arithmetic cases, fingerprint and evidence assertions). [queries_test.go](../../internal/templates/queries_test.go) exercises `Queries()` for every registered template, so a new one is covered there the moment it is registered.

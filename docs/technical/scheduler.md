@@ -80,12 +80,10 @@ warning that names the risk to the capture would never print, leaving an
 operator with fx's generic timeout message instead.
 
 The grace is a *shutdown* budget, not a bound on how long an evaluation may run.
-There is no evaluation-level wall clock to match it to: `engine.Limits
-.MaxWallClock` guards only `Engine.Evaluate`, the CEL kernel path, and since
-[ADR-003](../prd/adr-003-checkpoint-anchor-and-crosscheck.md) removed the
-kernel/template cross-check no shipped template calls it — templates compute
-directly and read through `resolvers.Ledger` on the caller's context. An
-evaluation is therefore untimed end to end, which is worth fixing separately.
+There is no evaluation-level wall clock to match it to: the templates do not
+apply `engine.Limits.MaxWallClock`. They compute in Go and read through
+`resolvers.Ledger` on the caller's context. An evaluation is therefore untimed
+end to end, which is worth fixing separately.
 
 > This is about **shutdown**, not throughput. A tick still fans out one goroutine
 > per due rule with no concurrency limit, so N rules sharing a midnight cron start

@@ -25,7 +25,6 @@ sequenceDiagram
     participant U   as Operator (API / fctl)
     participant Svc as Service.CreateRule
     participant Reg as templates.Registry
-    participant Eng as engine.Engine
     participant L   as Ledger (_recon)
 
     U->>Svc: POST /rules { templateKind, templateSpec, … }
@@ -35,8 +34,7 @@ sequenceDiagram
         Reg-->>Svc: ErrInvalidSpec
         Svc-->>U: 400 VALIDATION
     end
-    Svc->>Reg: evaluator.Explain(spec) → representative CEL
-    Svc->>Eng: Compile(compiledCEL)  (sanity-check it parses)
+    Svc->>Reg: evaluator.Queries(spec) → validate each query against its ledger
     Svc->>L: SaveAccountMetadata(rule:{id}, typed metadata)
     L-->>Svc: applied
     Svc-->>U: 201 Created { rule }
@@ -47,8 +45,8 @@ sequenceDiagram
 - The rule is a typed-metadata account `rule:{id}` on `_recon` — no relational row.
 - The route-scoped registry applies its version predicate before lists and
   point operations; an ID used through the wrong version returns `404`.
-- `Explain()` returns one representative CEL string for `compiled_cel` (explainability); real
-  evaluation re-renders the per-asset CEL at run time.
+- The template validates the spec in Go. Nothing parses or stores an expression
+  ([ADR-006](../prd/adr-006-templates-without-cel.md)).
 
 ---
 
@@ -69,7 +67,7 @@ sequenceDiagram
         Reg->>Data: AggregateVolumes/ListAccounts(query) (live)
         Data-->>Reg: declared-asset balance + presence
     end
-    Note over Reg: exact big.Int/big.Rat financial built-ins;<br/>render compiledCEL into evidence
+    Note over Reg: exact big.Int/big.Rat arithmetic;<br/>typed evidence per outcome
     Reg-->>Svc: []Outcome  (one per fingerprint axis)
     Svc->>L: RecordCapture — mint 1 CAPTURE (snapshot in tx metadata)
     loop For each failing outcome
@@ -86,13 +84,11 @@ sequenceDiagram
 - **Live reads, no checkpoint** (ADR-003). Each `ledgerSet` source is one `AggregateVolumes` — an
   internally consistent server-side snapshot, so a **single-ledger** universe is skew-free for free.
   **Cross-ledger** rules read each side separately; the transient skew is absorbed by the template's
-  `tolerance`. Typed templates use authoritative **`big.Int` / `big.Rat` math** and retain an exact
-  `compiledCEL`; equivalent financial built-ins support explainability and cross-checking without
-  binary floating point.
+  `tolerance`. Typed templates use **`big.Int` / `big.Rat` math**, without binary floating point.
 - **V2 evidence is self-describing.** Equation outcomes retain every named source balance,
   coefficient and contribution plus the residual. Exchange-rate outcomes retain the base/quote
-  snapshots, exact numerator/denominator and effective bounds. Both carry `schemaVersion: 2` and
-  `compiledCEL`; neither uses V1 left/right evidence keys.
+  snapshots, exact numerator/denominator and effective bounds. Both carry `schemaVersion: 2`;
+  neither uses V1 left/right evidence keys.
 - **A capture per evaluation** (ADR-003). `RecordCapture` mints one `CAPTURE` into
   `capture:rule:{id}:per:{p}`; the observed snapshot (`verdict`, `trigger`, `evidence`, …) rides the
   `COMMITTED_TRANSACTION` metadata — the durable, append-only "what reconciled and when", covering
@@ -108,7 +104,7 @@ sequenceDiagram
   The run result is also returned; the break `evidence` is additionally durable on `alert:item`. The
   capture and every alert write run sequentially and each is individually idempotent per (rule,
   period, evaluation) — there is no cross-store transaction to roll back.
-- Resolver / kernel errors short-circuit and raise an `engine.error` meta-alert (§6).
+- Resolver / template errors short-circuit and raise an `engine.error` meta-alert (§6).
 - A plan that would open more new alerts than the service permits is withheld in full and raises an
   `alert.cap` meta-alert (§6b).
 
@@ -213,18 +209,17 @@ consumer/semantic-event work (RFC §4.4).
 
 ```mermaid
 flowchart TB
-    Eval[Engine.Evaluate] -- runtime error --> Translate[ErrEvaluate wrap]
-    Translate --> Svc[Service.EvaluateRule]
+    Eval[Evaluator.Evaluate] -- error --> Svc[Service.EvaluateRule]
     Svc --> MetaAlr["Open engine.error meta-alert<br/>fingerprint: engine.error<br/>label kind: engine.error"]
     MetaAlr -.distinct channel.- Notif[Notifications]
 ```
 
-A kernel/resolver failure (resolver timeout, CEL builtin throw, budget exceeded) is not a
+A template/resolver failure (resolver timeout, accounts budget exceeded, unknown template kind) is not a
 *financial* alert, so it opens a synthetic `engine.error` meta-alert (same alert infrastructure, a
 distinct `engine.error` fingerprint + `kind: engine.error` label) instead of a data alert. The
 evaluation returns `ERROR` and records an immutable error capture before the
-meta-alert is opened. Translation lives in
-[engine/errors.go](../../internal/engine/errors.go).
+meta-alert is opened. See `EvaluateRule` in
+[service/evaluation.go](../../internal/api/service/evaluation.go).
 
 ---
 
@@ -281,7 +276,7 @@ Templates can bound their own reads further — `stale_holds` takes a per-rule `
 ```mermaid
 flowchart LR
     Tick[Evaluate @ T] --> Read["Each ledgerSet source →<br/>AggregateVolumes (live, per source)"]
-    Read --> Math["Exact big.Int / big.Rat<br/>financial built-ins"]
+    Read --> Math["Exact big.Int / big.Rat<br/>arithmetic"]
     Math --> Cap["Record capture on _recon<br/>(immutable snapshot in tx metadata)"]
 ```
 

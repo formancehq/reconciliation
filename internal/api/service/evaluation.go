@@ -37,7 +37,7 @@ const (
 // opens/updates/auto-resolves alerts per fingerprint. Returns the persisted
 // evaluation.
 //
-// On engine error (resolver timeout, CEL builtin throw, budget exceeded), an
+// On engine error (resolver failure or timeout, budget exceeded), an
 // `engine.error` meta-alert is opened — not data alerts — and the
 // evaluation is persisted with result=ERROR. This keeps engine-health noise off
 // the financial-alert channel.

@@ -72,10 +72,6 @@ func ruleToMetadata(r *models.Rule) (map[string]*commonpb.MetadataValue, error) 
 		schema.MetaRevision:        strVal(r.Revision),
 	}
 
-	if r.CompiledCEL != "" {
-		md[schema.MetaCompiledCEL] = strVal(r.CompiledCEL)
-	}
-
 	if r.Schedule != nil {
 		b, err := json.Marshal(r.Schedule)
 		if err != nil {
@@ -132,7 +128,6 @@ func ruleFromAccount(acct *commonpb.Account) (*models.Rule, error) {
 		Name:            getStr(md, schema.MetaName),
 		TemplateKind:    models.TemplateKind(getStr(md, schema.MetaTemplateKind)),
 		TemplateSpec:    json.RawMessage(getStr(md, schema.MetaSpec)),
-		CompiledCEL:     getStr(md, schema.MetaCompiledCEL),
 		Enabled:         getBool(md, schema.MetaEnabled),
 		Severity:        models.Severity(getStr(md, schema.MetaSeverity)),
 		PeriodType:      models.PeriodType(getStr(md, schema.MetaPeriodType)),

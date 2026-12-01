@@ -118,7 +118,7 @@ metadata; signal C is not implementable.
    (plus a `$gt` lower bound in `approaching` mode).
    The ledger returns **only** the holds past (or approaching) their deadline.
 4. `ListAccounts` on that query — budgeted by `MaxAccountsScanned`
-   (50 000 default, [budget.go:33](../../internal/engine/budget.go#L33)).
+   (50 000 default, [budget.go:18](../../internal/engine/budget.go#L18)).
 5. Drop accounts whose balance for `asset` is **zero** — a released hold leaves a zeroed volume but
    keeps its account row and metadata (an `EPHEMERAL` volume eviction does not delete the account),
    so it still matches an expiry-based filter. Balance is *not* filterable in the query, so this
@@ -126,28 +126,28 @@ metadata; signal C is not implementable.
 6. Classify each survivor against its own deadline (expiry if present, else created + `maxAge`) and
    emit one outcome per stale hold.
 
-### 4.3 We do **not** need a `now()` CEL builtin
+### 4.3 We do **not** need a `now()` input
 
-The brief anticipated exposing `evalCtx.pit` to CEL. The pushdown design makes that unnecessary —
-and the absence is better:
+The brief anticipated exposing the evaluation instant to the predicate. The pushdown design makes
+that unnecessary, and the absence is better:
 
-- The clock enters as a **materialized integer literal** at render time, so the persisted
-  `compiledCEL` is an exact, re-runnable record of the predicate *that evaluation* applied. A
-  `now()` builtin would silently re-clock on replay: the same stored expression would mean something
-  different tomorrow, which is precisely what an audit trail must not do.
-- The kernel stays **pure and deterministic** — the property ADR-001 sells. No impure builtin, no
-  new declaration, no new cross-check surface.
-- The rendered CEL is honest and executable with today's vocabulary:
+- The clock enters as a **materialized integer literal** in the ledger query, so the query that
+  evidence records as `effectiveQuery` is an exact record of the predicate *that evaluation*
+  applied. A `now()` input would re-clock on replay: the same stored query would mean something
+  different tomorrow, which is what an audit trail must not do.
+- The template stays **deterministic** for a given evaluation instant and ledger state.
+- The query is in this module's own query dialect, so it drops straight back into a rule:
 
-  ```
-  balance(ledgerSet("holds",
-    "{\"$and\":[{\"$match\":{\"address\":\"holds:*\"}},
-                {\"$lte\":{\"metadata[hold_expires_at]\":1756809600000000}}]}"), "USD/2") == 0
+  ```json
+  {"$and":[{"$match":{"address":"holds:*"}},
+           {"$lte":{"metadata[hold_expires_at]":1756809600000000}}]}
   ```
 
-  *"No funds sit in a hold whose deadline has passed."* This is also what evidence carries as
-  `effectiveQuery`, so the set behind an alert is recoverable from the alert. **Net engine work: zero new builtins**, plus the ~10-line
-  account-timestamp plumbing only if the signal-B fallback is in scope.
+  *"No funds sit in a hold whose deadline has passed."* Because evidence carries it, the set behind
+  an alert is recoverable from the alert. Re-running it later is not a replay: Ledger v3 has no
+  point-in-time read (ADR-003), so the cutoff stays frozen while balances stay live. **Net engine
+  work: none**, plus the ~10-line account-timestamp plumbing only if the signal-B fallback is in
+  scope.
 
 ### 4.4 Advance warning — a band, not a second threshold
 
@@ -173,7 +173,7 @@ no duplicate live alerts, no change to the alert contract.
 **One outcome per asset**, fingerprint `asset:<asset>`. Evidence is the scan, not the holds:
 `holdsMatched`, `holdsBudget`, `holdsReleased`, `holdsRejected`, `holdsFlagged`, `amountFlagged`,
 `oldestDeadline`, `evaluatedAt`, `deadlineOnOrBefore` (and `deadlineAfter` for a band), `ledger`,
-`asset`, `compiledCEL`, and `effectiveQuery`.
+`asset`, and `effectiveQuery`.
 
 The counts partition the matched set — `matched = released + rejected + flagged` — so they add up
 rather than leaving a reader to wonder where rows went. `holdsRejected` counts holds the ledger
@@ -470,7 +470,7 @@ were correctly ignored.
 | Web UI | `StaleHoldsEditor` in [TemplateEditors.tsx](../../frontend/components/reconcile/templates/TemplateEditors.tsx), `StaleHoldsEvidence` in [EvidenceView.tsx](../../frontend/components/reconcile/EvidenceView.tsx) |
 | Demo | `holds:*` book in `seed-data.sh`, the warn/stale rule pair in `seed-demo.mjs` |
 
-**No new CEL builtin was added** (§4.3), and no PIT-read capability was assumed anywhere.
+**No `now()` input was added** (§4.3), and no PIT-read capability was assumed anywhere.
 
 ### Revised after the client's answer (2026-09-07)
 
@@ -487,8 +487,8 @@ alone rather than standing in for an alert cap.
 
 - **The signal-B fallback** (age from the ledger's own `first_usage` / `insertion_date`, for a client
   with no deadline metadata) is designed (§3) but not built. It needs those fields plumbed through
-  `engine.Account`, costs a full scan of the hold universe, and cannot render its age predicate in
-  CEL — so it should only be built if Q2 comes back negative.
+  `engine.Account`, costs a full scan of the hold universe, and cannot push its age predicate down
+  into the ledger query — so it should only be built if Q2 comes back negative.
 - **`warnWithin` vs the evaluation interval** is documented, not enforced. `Validate` sees only
   `templateSpec`; the check belongs in the service layer, where `schedule` is visible.
 

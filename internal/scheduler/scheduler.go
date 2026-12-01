@@ -71,10 +71,9 @@ const filterKeyEnabled = "enabled"
 //
 // It is a shutdown budget, not a bound derived from how long an evaluation may
 // take: there is no evaluation-level wall clock to match. engine.Limits
-// .MaxWallClock guards only Engine.Evaluate — the CEL kernel path — and since
-// ADR-003 removed the kernel/template cross-check no shipped template calls it;
-// templates compute directly and read through resolvers.Ledger on the caller's
-// context. Past the grace the work context is cancelled, because the process is
+// .MaxWallClock is not applied by the templates, which compute in Go and read
+// through resolvers.Ledger on the caller's context (ADR-006 removed the CEL
+// kernel). Past the grace the work context is cancelled, because the process is
 // going down either way and an unbounded wait would hang shutdown.
 const defaultShutdownGrace = 10 * time.Second
 

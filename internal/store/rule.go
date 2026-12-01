@@ -11,7 +11,6 @@ type RulePatch struct {
 	Name          *string
 	TemplateKind  *models.TemplateKind
 	TemplateSpec  []byte
-	CompiledCEL   *string
 	Enabled       *bool
 	Severity      *models.Severity
 	Schedule      *models.Schedule

@@ -135,45 +135,6 @@ func TestBalanceBounds_InclusiveAndOneSided(t *testing.T) {
 	}
 }
 
-// The rendered predicate must be executable against today's kernel and name the
-// concrete asset — including under a wildcard source.
-func TestBalanceBounds_CompiledCEL(t *testing.T) {
-	t.Parallel()
-
-	spec := boundsSpec(t, AssetWildcard, map[string]BalanceBound{
-		"USD/2": {Min: "100", Max: "500"},
-		"EUR/2": {Max: "9"},
-	})
-	outcomes := evaluateBounds(t, spec, map[string]*big.Int{"USD/2": big.NewInt(300)})
-
-	eng, _ := newTestEngine(t, &fakeLedger{})
-	for _, outcome := range outcomes {
-		cel, _ := outcome.Evidence["compiledCEL"].(string)
-		if strings.Contains(cel, `"*"`) {
-			t.Errorf("%s renders the wildcard: %s", outcome.Fingerprint, cel)
-		}
-		if _, err := eng.Compile(cel); err != nil {
-			t.Errorf("%s does not compile against the kernel: %v\n%s", outcome.Fingerprint, err, cel)
-		}
-	}
-	usd := findOutcome(outcomes, "asset:USD/2")
-	if cel, _ := usd.Evidence["compiledCEL"].(string); !strings.Contains(cel, ">= 100") || !strings.Contains(cel, "<= 500") {
-		t.Errorf("both sides should be rendered: %s", cel)
-	}
-	eur := findOutcome(outcomes, "asset:EUR/2")
-	if cel, _ := eur.Evidence["compiledCEL"].(string); strings.Contains(cel, ">=") {
-		t.Errorf("an unbounded side must be omitted, not rendered: %s", cel)
-	}
-
-	expression, err := NewBalanceBounds().Explain(spec)
-	if err != nil {
-		t.Fatalf("Explain: %v", err)
-	}
-	if _, err := eng.Compile(expression); err != nil {
-		t.Errorf("Explain output does not compile: %v\n%s", err, expression)
-	}
-}
-
 func TestBalanceBounds_Validate(t *testing.T) {
 	t.Parallel()
 

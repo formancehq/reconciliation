@@ -159,21 +159,6 @@ func (t *BalanceBounds) Queries(raw json.RawMessage) ([]SourceSpec, error) {
 	return []SourceSpec{spec.Source.sourceSpec()}, nil
 }
 
-// Explain renders the canonical shape for a single asset — the first the rule
-// declares. Per-outcome expressions carry each asset's own limits.
-func (t *BalanceBounds) Explain(raw json.RawMessage) (string, error) {
-	var spec BalanceBoundsSpec
-	if err := unmarshalSpec(raw, &spec); err != nil {
-		return "", err
-	}
-	bounds, err := spec.resolveBounds()
-	if err != nil {
-		return "", err
-	}
-	asset := sortedKeys(bounds)[0]
-	return buildBalanceBoundsExpression(spec.Source, asset, bounds[asset]), nil
-}
-
 func (t *BalanceBounds) Evaluate(
 	ctx context.Context,
 	raw json.RawMessage,
@@ -219,7 +204,6 @@ func (t *BalanceBounds) Evaluate(
 			"source":          source.evidence(),
 			"effectiveBounds": bound.evidence(),
 			"excursion":       bound.excursion(balance).String(),
-			"compiledCEL":     buildBalanceBoundsExpression(spec.Source, asset, bound),
 		}
 		if !passed {
 			evidence["breachedBound"] = breached
@@ -273,27 +257,6 @@ func (b resolvedBound) evidence() map[string]any {
 		out["max"] = b.Max.String()
 	}
 	return out
-}
-
-// buildBalanceBoundsExpression renders the kernel form for one asset.
-//
-// Unlike the other V2 templates this uses plain comparison operators rather than
-// a dedicated `…Within` builtin. Those builtins exist because exact rational
-// arithmetic cannot be written with CEL operators; an inclusive integer bound
-// can, so the rendered predicate stays executable against today's kernel and
-// adds no surface to it (ADR-001 keeps the kernel deliberately small). It is the
-// same form account_threshold renders, which also keeps a migrated rule's
-// compiled_cel recognisable.
-func buildBalanceBoundsExpression(source V2NamedSource, asset string, bound resolvedBound) string {
-	term := source.forAsset(asset).sourceSpec().celTerm(celString(asset))
-	parts := make([]string, 0, 2)
-	if bound.Min != nil {
-		parts = append(parts, fmt.Sprintf("%s >= %s", term, bound.Min))
-	}
-	if bound.Max != nil {
-		parts = append(parts, fmt.Sprintf("%s <= %s", term, bound.Max))
-	}
-	return strings.Join(parts, " && ")
 }
 
 // parseSignedInteger parses one optional bound. An empty string is unbounded on

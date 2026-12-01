@@ -197,7 +197,7 @@ export function ExchangeRateEvidence({
       summary="quote major units per base major unit"
       passed={passed}
       verdict={
-        evidence.undefinedReason === "base_balance_zero"
+        evidence.undefinedReason
           ? "Failed control: the quote-per-base rate is undefined."
           : `${passed ? "Pass" : "Fail"}: the exact quote-per-base rate ${passed ? "is" : "is not"} inside the inclusive bounds.`
       }
@@ -207,9 +207,13 @@ export function ExchangeRateEvidence({
         <SnapshotCard role="Base source" source={evidence.base} />
         <SnapshotCard role="Quote source" source={evidence.quote} />
       </div>
-      {evidence.undefinedReason === "base_balance_zero" ? (
+      {evidence.undefinedReason ? (
         <ControlFailure>
-          Observed rate is undefined because the base source balance is zero.
+          {evidence.undefinedReason === "base_source_missing"
+            ? "The base source reports nothing for its asset. A missing source fails the control instead of reading as zero."
+            : evidence.undefinedReason === "quote_source_missing"
+              ? "The quote source reports nothing for its asset. A missing source fails the control instead of reading as zero."
+              : "Observed rate is undefined because the base source balance is zero."}
         </ControlFailure>
       ) : (
         <MetricGrid
@@ -292,7 +296,7 @@ export function CoverageRatioEvidence({
       summary={evidence.asset}
       passed={passed}
       verdict={
-        evidence.undefinedReason === "denominator_total_zero"
+        evidence.undefinedReason
           ? "Failed control: the coverage ratio is undefined."
           : `${passed ? "Pass" : "Fail"}: the exact portfolio ratio ${passed ? "is" : "is not"} inside the inclusive bounds.`
       }
@@ -312,10 +316,13 @@ export function CoverageRatioEvidence({
           compact={compact}
         />
       </div>
-      {evidence.undefinedReason === "denominator_total_zero" ? (
+      {evidence.undefinedReason ? (
         <ControlFailure>
-          Observed ratio is undefined because the denominator portfolio totals
-          zero.
+          {evidence.undefinedReason === "source_missing"
+            ? `These sources report nothing for ${evidence.asset}: ${(evidence.missingSources ?? []).join(", ")}. A missing source fails the control instead of reading as zero, because a missing liability would raise the ratio.`
+            : evidence.undefinedReason === "denominator_total_negative"
+              ? "The denominator portfolio is negative, so the ratio has no coverage meaning."
+              : "Observed ratio is undefined because the denominator portfolio totals zero."}
         </ControlFailure>
       ) : (
         <MetricGrid

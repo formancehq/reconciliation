@@ -1609,7 +1609,7 @@ components:
             contribution: { $ref: '#/components/schemas/SignedIntegerString' }
     BalanceEquationEvidence:
       type: object
-      required: [schemaVersion, operation, asset, sources, residual, absoluteResidual, tolerance, compiledCEL]
+      required: [schemaVersion, operation, asset, sources, residual, absoluteResidual, tolerance]
       properties:
         schemaVersion: { type: integer, format: int32, enum: [2] }
         operation: { type: string, enum: [balance_equation] }
@@ -1622,7 +1622,6 @@ components:
         residual: { $ref: '#/components/schemas/SignedIntegerString' }
         absoluteResidual: { $ref: '#/components/schemas/UnsignedIntegerString' }
         tolerance: { $ref: '#/components/schemas/UnsignedIntegerString' }
-        compiledCEL: { type: string }
     RationalRate:
       type: object
       required: [numerator, denominator]
@@ -1638,7 +1637,7 @@ components:
     ExchangeRateBoundsEvidence:
       type: object
       description: "`observedRate` is omitted and `undefinedReason` is set only when the base balance is zero."
-      required: [schemaVersion, operation, base, quote, effectiveBounds, compiledCEL]
+      required: [schemaVersion, operation, base, quote, effectiveBounds]
       properties:
         schemaVersion: { type: integer, format: int32, enum: [2] }
         operation: { type: string, enum: [exchange_rate_bounds] }
@@ -1646,11 +1645,16 @@ components:
         quote: { $ref: '#/components/schemas/EvidenceSource' }
         observedRate: { $ref: '#/components/schemas/RationalRate' }
         effectiveBounds: { $ref: '#/components/schemas/EffectiveRateBounds' }
-        undefinedReason: { type: string, enum: [base_balance_zero] }
-        compiledCEL: { type: string }
+        excursionBps:
+          allOf: [{ $ref: '#/components/schemas/SignedIntegerString' }]
+          description: The gap, in basis points of the bound crossed, rounded away from zero; negative below the band, positive above, "0" inside. Omitted when the rate is undefined.
+        undefinedReason:
+          type: string
+          enum: [base_balance_zero, base_source_missing, quote_source_missing]
+          description: Why the rate is undefined and the control fails. A source that reports nothing fails the control instead of reading as zero.
     SourceConsensusEvidence:
       type: object
-      required: [schemaVersion, operation, asset, sources, minimumSource, minimumBalance, maximumSource, maximumBalance, spread, tolerance, missingSources, compiledCEL]
+      required: [schemaVersion, operation, asset, sources, minimumSource, minimumBalance, maximumSource, maximumBalance, spread, tolerance, missingSources]
       properties:
         schemaVersion: { type: integer, format: int32, enum: [2] }
         operation: { type: string, enum: [source_consensus] }
@@ -1669,7 +1673,6 @@ components:
         missingSources:
           type: array
           items: { $ref: '#/components/schemas/SourceID' }
-        compiledCEL: { type: string }
     CoveragePortfolio:
       type: object
       required: [sources, total]
@@ -1683,7 +1686,7 @@ components:
     CoverageRatioBoundsEvidence:
       type: object
       description: "`observedRatio` is omitted and `undefinedReason` is set only when the denominator portfolio totals zero."
-      required: [schemaVersion, operation, asset, numerator, denominator, effectiveBounds, compiledCEL]
+      required: [schemaVersion, operation, asset, numerator, denominator, effectiveBounds]
       properties:
         schemaVersion: { type: integer, format: int32, enum: [2] }
         operation: { type: string, enum: [coverage_ratio_bounds] }
@@ -1692,8 +1695,17 @@ components:
         denominator: { $ref: '#/components/schemas/CoveragePortfolio' }
         observedRatio: { $ref: '#/components/schemas/RationalRate' }
         effectiveBounds: { $ref: '#/components/schemas/EffectiveRateBounds' }
-        undefinedReason: { type: string, enum: [denominator_total_zero] }
-        compiledCEL: { type: string }
+        excursion:
+          allOf: [{ $ref: '#/components/schemas/SignedIntegerString' }]
+          description: The gap in minor units of the asset, the numerator's distance to the bound crossed, rounded away from zero so that moving the numerator by it reaches the bound; "0" inside. Omitted when the ratio is undefined.
+        undefinedReason:
+          type: string
+          enum: [denominator_total_zero, denominator_total_negative, source_missing]
+          description: Why the ratio is undefined and the control fails. A source that reports nothing fails the control, because a missing liability would raise the ratio.
+        missingSources:
+          type: array
+          description: The sources that report nothing, when `undefinedReason` is `source_missing`.
+          items: { $ref: '#/components/schemas/SourceID' }
     Evidence:
       oneOf:
         - $ref: '#/components/schemas/BalanceEquationEvidence'

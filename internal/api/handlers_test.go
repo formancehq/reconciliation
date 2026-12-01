@@ -44,7 +44,6 @@ func TestCreateRule_Nominal(t *testing.T) {
 		Name:         req.Name,
 		TemplateKind: req.TemplateKind,
 		TemplateSpec: req.TemplateSpec,
-		CompiledCEL:  `abs(...) <= 0`,
 		Enabled:      true,
 		Severity:     req.Severity,
 		PeriodType:   models.PeriodTypeMonthly,

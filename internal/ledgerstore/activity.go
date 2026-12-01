@@ -28,14 +28,13 @@ func ruleRevision(r *models.Rule) (string, error) {
 		Name          string              `json:"name"`
 		TemplateKind  models.TemplateKind `json:"templateKind"`
 		TemplateSpec  json.RawMessage     `json:"templateSpec"`
-		CompiledCEL   string              `json:"compiledCEL"`
 		Enabled       bool                `json:"enabled"`
 		Severity      models.Severity     `json:"severity"`
 		PeriodType    models.PeriodType   `json:"periodType"`
 		Schedule      *models.Schedule    `json:"schedule,omitempty"`
 		Notifications []string            `json:"notifications,omitempty"`
 		Labels        map[string]string   `json:"labels,omitempty"`
-	}{r.Name, r.TemplateKind, spec, r.CompiledCEL, r.Enabled, r.Severity, r.PeriodType, r.Schedule, r.Notifications, r.Labels}
+	}{r.Name, r.TemplateKind, spec, r.Enabled, r.Severity, r.PeriodType, r.Schedule, r.Notifications, r.Labels}
 	b, err := json.Marshal(config)
 	if err != nil {
 		return "", err

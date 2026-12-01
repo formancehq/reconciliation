@@ -4,8 +4,8 @@ Where the pieces live and how they fit together, **after the ledger-native migra
 Reconciliation is now **Postgres-free and stateless**: all its state lives on a Ledger v3
 control ledger (default name `reconciliation`; `_recon` in design shorthand), it reads the ledgers
 it reconciles **live**, and it records each evaluation as an immutable **capture** transaction. For
-the *why* behind the kernel, see
-[ADR-001](../prd/adr-001-cel-kernel.md); for the read/consistency model,
+why templates are typed Go, see
+[ADR-006](../prd/adr-006-templates-without-cel.md); for the read/consistency model,
 [ADR-003](../prd/adr-003-checkpoint-anchor-and-crosscheck.md) (which supersedes the checkpoint model
 of [ADR-002](../archive/adr-002-pit-consistency.md)); for the storage/event design, the
 [ledger-native storage RFC](../archive/rfc-ledger-native-storage.md); and for V2 multi-source
@@ -30,8 +30,8 @@ internal/
 │                    library, and the query translator (recon query → ledger filter)
 ├── ledgerstore/     LedgerStore — the sole service.Store, backed by the control-ledger `_recon`
 ├── ledgerresolver/  Adapter: ledger.Reader (live) → engine.LedgerResolver
-├── engine/          Internal CEL kernel
-│   └── types.go / source.go / resolvers.go / builtins.go / engine.go / budget.go / errors.go
+├── engine/          Shared evaluation dependencies: resolvers, limits, evaluation input
+│   └── types.go / resolvers.go / engine.go / budget.go / asset.go / metadata.go
 ├── templates/       Versioned template catalogs: V1 binary controls + V2 named-source controls
 └── api/
     ├── service/     Rule / Evaluation / Alert orchestration; live reads + a capture per evaluation
@@ -65,27 +65,22 @@ flowchart TB
 | **HTTP** | OpenAPI-typed surface; auth scopes; cursor pagination | handlers in [`internal/api/`](../../internal/api/), routes in [`router.go`](../../internal/api/router.go) |
 | **Service** | Validation, evaluation orchestration, **capture recording**, alert dedup + lifecycle | `Service` (rule.go / evaluation.go / alert.go) |
 | **Templates** | Versioned typed specs; per-fingerprint outcomes; V1 integer and V2 exact integer/rational semantics | `Evaluator`, `Outcome`, versioned registries |
-| **Engine** | CEL type-check plus exact financial built-ins backed by `big.Int` / `big.Rat`; budget/resolver dispatch | `Engine`, `Source`, `Resolvers`, `Limits` |
+| **Engine** | Resolvers and evaluation limits shared by every template; asset-code validation; metadata sum helper | `Engine`, `EvalInput`, `Resolvers`, `Limits` |
 | **Resolvers** | Ledger reads **live** (strictly ledger↔ledger) | `ledgerresolver.Resolver` (over `ledger.Reader`) |
 | **Storage** | Rules + alert lifecycle + immutable evaluation **captures** and combined activity history as Numscript batches + typed metadata on the control ledger | `LedgerStore`, `ledger.Client`, `ledgerschema` |
 
 ---
 
-## The kernel — typed financial evaluation
+## Typed financial evaluation
 
-A `Source` is an opaque CEL value naming a backend dataset (`ledgerSet(ledger, query)`)
-over builtins (`balance`, `balances`, `sum`, `abs`). At **rule-create** time the engine
-type-checks the rule's CEL against a *declarations-only* env — no resolver is exercised. Built-in
-**templates evaluate in typed Go** over a single live read per source (ADR-003); they render the
-equivalent CEL into `evidence.compiledCEL` for explainability but do **not** run it. No test checks
-that the two agree: the cross-check was removed in `13b03574`, and [ADR-006](../prd/adr-006-templates-without-cel.md)
-drops the rendered CEL in v3. `engine.Evaluate` (the CEL runtime) is reserved for
-the post-GA raw-CEL power mode.
+Templates are typed Go ([ADR-006](../prd/adr-006-templates-without-cel.md)). At **rule-create**
+and **rule-patch** time the template validates its spec in Go. Each template evaluates over a single
+live read per source (ADR-003). Nothing parses, stores or evaluates an expression. The `Engine`
+carries the resolvers and the limits: `MaxAccountsScanned` caps how many accounts one evaluation
+may fetch, and `MaxWallClock` is the intended bound of one evaluation, which the caller applies
+through its context.
 
-V2 retains `compiledCEL`, but introduces purpose-built financial built-ins whose implementations use
-exact `big.Int` / `big.Rat` arithmetic. The typed template evaluator's direct math is authoritative;
-the equivalent built-ins keep compiled CEL exact for explainability and cross-checking.
-`balance_equation` evaluates a signed integer-coefficient sum; `source_consensus` evaluates the
+V2 templates use exact `big.Int` / `big.Rat` arithmetic. `balance_equation` evaluates a signed integer-coefficient sum; `source_consensus` evaluates the
 symmetric max-minus-min spread; `exchange_rate_bounds` compares a quote/base ratio after accounting
 for both asset precisions; and `coverage_ratio_bounds` compares two signed portfolio totals. The
 ratio operations use exact rational arithmetic. No V2 path converts ledger values or decimal bounds
@@ -109,10 +104,10 @@ What that costs, what it provably does not, and what the selector would take are
 flowchart LR
     Tmpl["Template: direct big.Int math"] --> Reads["resolve sources (live)"]
     Reads --> LR["ledger source → AggregateVolumes (live)"]
-    Tmpl --> Evidence["render compiledCEL into evidence"]
+    Tmpl --> Evidence["typed evidence per outcome"]
 ```
 
-See [engine/engine.go](../../internal/engine/engine.go), [engine/builtins.go](../../internal/engine/builtins.go),
+See [engine/engine.go](../../internal/engine/engine.go)
 and the adapter [ledgerresolver/resolver.go](../../internal/ledgerresolver/resolver.go).
 
 ## Contract-version isolation
@@ -141,7 +136,7 @@ recon; they are not part of this chart. The complete executable mapping is docum
 
 | Account | Type | Role |
 |---|---|---|
-| `rule:{id}` | NORMAL | the rule — typed metadata (spec, periodType, compiled CEL, notifications, labels) |
+| `rule:{id}` | NORMAL | the rule — typed metadata (spec, periodType, notifications, labels) |
 | `alert:item:rule:{id}:per:{p}:fp:{h}` | NORMAL | **canonical alert record** — metadata (`status` mirror, severity, evidence, resolution, ack, snooze, **`last_transition`**, labels) + `OCC` balance = occurrence count |
 | `alert:st:{state}:rule:{id}:per:{p}:fp:{h}` | **EPHEMERAL** | the `ALERT` **marker** — source-of-truth for status; `state ∈ {open, ack}` |
 | `alert:pool:rule:{id}` | NORMAL | mint source for `ALERT`+`OCC` (overdraft) and free gauges |
@@ -248,8 +243,8 @@ control-ledger name (sink filtering is by event type, not ledger — RFC §4.4).
 
 ## Concurrency & consistency
 
-- **Engine** is concurrency-safe; a single instance is injected at startup. Each `Evaluate`
-  builds a fresh per-eval CEL env — no shared state. Budget uses `atomic.Int64`.
+- **Engine** is concurrency-safe; a single instance is injected at startup. It holds only the
+  resolvers and the limits, and evaluations share no mutable state.
 - **Alert dedup / transitions** rely on **ledger CAS** (the marker bare-source guard) +
   deterministic idempotency keys — *not* an application lock or a DB unique constraint. A losing
   concurrent transition fails its guard (see **F22**: a raw `FailedPrecondition` where Postgres
@@ -268,7 +263,6 @@ control-ledger name (sink filtering is by event type, not ledger — RFC §4.4).
 
 | Library | Why |
 |---|---|
-| `github.com/google/cel-go` | Kernel evaluator ([ADR-001](../prd/adr-001-cel-kernel.md) §6). |
 | `google.golang.org/grpc` + `internal/ledgerpb` | Ledger v3 gRPC transport (control-ledger + data-ledger reads). |
 | `github.com/go-jose/go-jose/v4` | Ed25519 request signing for the secure ledger transport (F2). |
 

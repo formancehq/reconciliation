@@ -119,7 +119,10 @@ export function outcomeGap(evidence: Record<string, unknown>): string | undefine
       return balance !== undefined ? `Balance ${formatAmount(balance, asset)}, within bounds` : undefined
     }
     case "coverage_ratio_bounds": {
-      if (text(evidence.undefinedReason)) return "Ratio undefined: no denominator"
+      const why = text(evidence.undefinedReason)
+      if (why === "source_missing") return "A source reports nothing"
+      if (why === "denominator_total_negative") return "Ratio undefined: negative denominator"
+      if (why) return "Ratio undefined: no denominator"
       const excursion = text(evidence.excursion)
       if (excursion === undefined || excursion === "0") return "Ratio within bounds"
       return excursion.startsWith("-")
@@ -127,7 +130,10 @@ export function outcomeGap(evidence: Record<string, unknown>): string | undefine
         : `Over coverage by ${formatAmount(excursion, asset)}`
     }
     case "exchange_rate_bounds": {
-      if (text(evidence.undefinedReason)) return "Rate undefined: no base balance"
+      const why = text(evidence.undefinedReason)
+      if (why === "base_source_missing") return "The base source reports nothing"
+      if (why === "quote_source_missing") return "The quote source reports nothing"
+      if (why) return "Rate undefined: no base balance"
       const bps = text(evidence.excursionBps)
       if (bps === undefined || bps === "0") return "Rate within the band"
       return `${bps.startsWith("-") ? "Below" : "Above"} the band by ${formatBps(bps)}`

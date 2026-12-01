@@ -32,11 +32,9 @@ import (
 //     approaching) their deadline, so the read scales with the number of
 //     *stale* holds rather than the number of holds.
 //
-//  2. The kernel stays time-free. The clock enters as a literal, never as a
-//     `now()` builtin, so the `compiledCEL` recorded in evidence is an exact,
-//     re-runnable record of the predicate this evaluation applied — a builtin
-//     reading the wall clock would silently re-clock on replay. The rendered
-//     CEL uses only ledgerSet/balance.
+//  2. The evaluation stays time-free. The clock enters the query as a
+//     literal cutoff, so the query recorded in evidence is an exact,
+//     re-runnable record of what this evaluation applied.
 //
 // The outcome is one aggregate per asset: a count, a total, and the query that
 // found them. It names no individual hold, deliberately. A rule selects the set
@@ -223,22 +221,6 @@ func (t *StaleHolds) Queries(raw json.RawMessage) ([]SourceSpec, error) {
 	return []SourceSpec{{Ledger: spec.Source.Ledger, Query: query}}, nil
 }
 
-// Explain renders the representative CEL. The deadline cutoff is materialised
-// per evaluation, so the persisted compiled_cel shows the shape with an
-// epoch-zero cutoff; each evaluation's evidence.compiledCEL carries the real
-// instant it used.
-func (t *StaleHolds) Explain(raw json.RawMessage) (string, error) {
-	spec, err := parseStaleHoldsSpec(raw)
-	if err != nil {
-		return "", err
-	}
-	query, err := spec.effectiveQuery(spec.explainWindow())
-	if err != nil {
-		return "", err
-	}
-	return staleHoldsCEL(spec.Source.Ledger, query, spec.Source.Asset), nil
-}
-
 func (t *StaleHolds) Evaluate(
 	ctx context.Context,
 	raw json.RawMessage,
@@ -393,7 +375,6 @@ func (spec *StaleHoldsSpec) summaryEvidence(scan scanSummary, query json.RawMess
 		"holdsFlagged":       scan.flagged,
 		"amountFlagged":      scan.total.String(),
 		"effectiveQuery":     string(query),
-		"compiledCEL":        staleHoldsCEL(spec.Source.Ledger, query, spec.Source.Asset),
 	}
 	if scan.window.after != nil {
 		evidence["deadlineAfter"] = scan.window.after.Format(time.RFC3339)
@@ -445,9 +426,9 @@ func (spec *StaleHoldsSpec) window(now time.Time) (deadlineWindow, error) {
 	return deadlineWindow{until: now}, nil
 }
 
-// explainWindow is the deterministic placeholder window used by Explain and
-// Queries, which have no evaluation clock. Anchored at epoch zero so the
-// rendered CEL and the create-time probe are stable across calls.
+// explainWindow is the deterministic placeholder window used by Queries, which
+// has no evaluation clock. Anchored at epoch zero so the create-time probe is
+// stable across calls.
 func (spec *StaleHoldsSpec) explainWindow() deadlineWindow {
 	epoch := time.Unix(0, 0).UTC()
 	window, err := spec.window(epoch)
@@ -598,11 +579,11 @@ func rangeClauses(key string, window deadlineWindow, encoding InstantEncoding) [
 
 func comparisonClause(op, key string, value int64) json.RawMessage {
 	return json.RawMessage(fmt.Sprintf(`{%s:{%s:%s}}`,
-		celString(op), celString("metadata["+key+"]"), strconv.FormatInt(value, 10)))
+		jsonString(op), jsonString("metadata["+key+"]"), strconv.FormatInt(value, 10)))
 }
 
 func existsClause(key string, present bool) json.RawMessage {
-	return json.RawMessage(fmt.Sprintf(`{"$exists":{%s:%t}}`, celString("metadata["+key+"]"), present))
+	return json.RawMessage(fmt.Sprintf(`{"$exists":{%s:%t}}`, jsonString("metadata["+key+"]"), present))
 }
 
 // andQuery joins query fragments under `$and`, dropping empty ones. A single
@@ -625,7 +606,7 @@ func andQuery(parts ...json.RawMessage) json.RawMessage {
 }
 
 // compactJSON strips insignificant whitespace so a spec's own formatting can't
-// make the rendered query — and therefore the persisted CEL — unstable.
+// make the rendered query unstable.
 func compactJSON(raw json.RawMessage) (json.RawMessage, error) {
 	if !hasMeaningfulJSON(raw) {
 		return nil, nil
@@ -635,13 +616,6 @@ func compactJSON(raw json.RawMessage) (json.RawMessage, error) {
 		return nil, err
 	}
 	return json.RawMessage(out.Bytes()), nil
-}
-
-// staleHoldsCEL renders the kernel form of the check: no funds remain in the
-// holds the query selected. The deadline lives inside the query as a literal
-// cutoff, so the expression is complete and re-runnable as written.
-func staleHoldsCEL(ledger string, query json.RawMessage, asset string) string {
-	return fmt.Sprintf("balance(ledgerSet(%s, %s), %s) == 0", celString(ledger), celJSON(query), celString(asset))
 }
 
 // parseStaleHoldsSpec unmarshals, defaults and validates a spec in one step —
@@ -672,4 +646,11 @@ func parsePositiveDuration(value, field string) (time.Duration, error) {
 		return 0, fmt.Errorf("%w: %s must be positive (got %q)", ErrInvalidSpec, field, value)
 	}
 	return parsed, nil
+}
+
+// jsonString encodes s as a JSON string literal, for the query filters this
+// template builds.
+func jsonString(s string) string {
+	b, _ := json.Marshal(s) // a string always encodes
+	return string(b)
 }

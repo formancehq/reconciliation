@@ -78,8 +78,7 @@ const (
 	MetaEnabled         = "enabled"
 	MetaSchedule        = "schedule" // JSON
 	MetaPeriodType      = "period_type"
-	MetaSpec            = "spec" // JSON
-	MetaCompiledCEL     = "compiled_cel"
+	MetaSpec            = "spec"          // JSON
 	MetaNotifications   = "notifications" // JSON array
 	MetaContractVersion = "contract_version"
 	MetaCreatedAt       = "created_at"
@@ -203,7 +202,7 @@ func MetadataSchema() []*commonpb.SetMetadataFieldTypeCommand {
 		{MetaEvidence, str}, {MetaResolution, str}, {MetaAck, str}, {MetaSnooze, str},
 		// rule
 		{MetaName, str}, {MetaTemplateKind, str}, {MetaEnabled, b}, {MetaSchedule, str},
-		{MetaPeriodType, str}, {MetaSpec, str}, {MetaCompiledCEL, str}, {MetaNotifications, str}, {MetaContractVersion, str},
+		{MetaPeriodType, str}, {MetaSpec, str}, {MetaNotifications, str}, {MetaContractVersion, str},
 		{MetaCreatedAt, dt}, {MetaUpdatedAt, dt}, {MetaRevision, str},
 		{MetaLastEvaluatedAt, dt}, {MetaLastVerdict, str},
 	}

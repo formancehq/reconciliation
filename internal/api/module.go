@@ -120,8 +120,6 @@ func handleServiceErrors(w http.ResponseWriter, r *http.Request, err error) {
 		api.BadRequest(w, ErrValidation, err)
 	case errors.Is(err, templates.ErrUnknownTemplate):
 		api.BadRequest(w, ErrValidation, err)
-	case errors.Is(err, engine.ErrCompile):
-		api.BadRequest(w, ErrValidation, err)
 	default:
 		api.InternalServerError(w, r, err)
 	}

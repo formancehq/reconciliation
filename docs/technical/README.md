@@ -8,7 +8,7 @@ project; use the topical docs as reference once you have the shape.
 
 | Document | What it covers |
 |---|---|
-| [architecture.md](./architecture.md) | How the CEL kernel, templates, the ledger-native store (`_recon`), and the service layer fit together — plus the account model + transition workflow. |
+| [architecture.md](./architecture.md) | How the typed templates, the evaluation engine, the ledger-native store (`_recon`), and the service layer fit together — plus the account model + transition workflow. |
 | [ledger-v3-storage.md](./ledger-v3-storage.md) | Exact Ledger v3 account types, assets, Numscript programs, indexes, queries, provisioning, and timeline persistence. |
 | [api.md](./api.md) | The API surface, rule/evaluation/alert contracts, and the events sink. |
 | [workflows.md](./workflows.md) | Lifecycle flows: versioned rule create → live evaluation + capture → alert → resolve / accept, plus reopen, engine-error, and event delivery. |
@@ -18,7 +18,7 @@ project; use the topical docs as reference once you have the shape.
 | [audit-verification.md](./audit-verification.md) | How an external auditor verifies the signed record of reconciliation's control-ledger writes from the public key alone, with [verify-audit.mjs](./verify-audit.mjs). |
 | [audit-chain-v3.md](./audit-chain-v3.md) | ⏳ Planned. Reviews the abandoned Postgres audit journal (PR #94) against the Ledger V3-native architecture — what the ledger subsumes, what stays reconciliation's (external Ed25519 attestation + `/verify` + closures), and the proposed workstreams. |
 | [color-of-money.md](./color-of-money.md) | Why every balance this module reads is the sum across Ledger `(account, asset, color)` buckets, which controls that makes inexpressible, and what a bucket-aware source would take. |
-| [stale-holds.md](./stale-holds.md) | The `stale_holds` time-based control: where an age signal can come from now that ledger reads are live-only, why the clock stays out of the kernel, and the hold-modelling assumptions the template rests on. |
+| [stale-holds.md](./stale-holds.md) | The `stale_holds` time-based control: where an age signal can come from now that ledger reads are live-only, why the clock enters as a literal cutoff in the ledger query, and the hold-modelling assumptions the template rests on. |
 | [transaction-level-reconciliation.md](./transaction-level-reconciliation.md) | ⏳ Planned. How transaction-level (lettering) reconciliation works, per PSP payment reference, and what each read costs. Decisions: [ADR-005](../prd/adr-005-transaction-level-reconciliation.md). |
 | [transaction-level-results.md](./transaction-level-results.md) | ⏳ Planned. **Source of truth for the result files** of a transaction-level rule (`lettering/1`), with queries and a worked day. |
 | [lettering-duckdb.md](./lettering-duckdb.md) | 🚧 Internal tool. `tools/lettering-duckdb`: the DuckDB checks and queries over the result files, and how to extend them. |

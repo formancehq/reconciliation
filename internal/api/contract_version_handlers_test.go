@@ -85,7 +85,6 @@ func TestV2CreateRouteScopesRequestAndRendersVersion(t *testing.T) {
 			Name:            req.Name,
 			TemplateKind:    req.TemplateKind,
 			TemplateSpec:    req.TemplateSpec,
-			CompiledCEL:     "balanceEquation(...) ",
 		}, nil
 	})
 

@@ -33,23 +33,11 @@ func (s V2NamedSource) wildcard() bool { return s.Asset == AssetWildcard }
 
 // forAsset resolves a wildcard source to one concrete denomination.
 //
-// Everything an outcome shows a human is about a single asset — its evidence,
-// and above all its rendered compiledCEL, which is supposed to be an exact
-// record of the predicate that ran. Rendering the spec's sources verbatim under
-// a wildcard would put "*" in all of them and give every asset's outcome the
-// same expression, which records nothing.
+// Everything an outcome shows a human is about a single asset: its evidence
+// must name the concrete denomination, not "*".
 func (s V2NamedSource) forAsset(asset string) V2NamedSource {
 	s.Asset = asset
 	return s
-}
-
-// sourcesForAsset resolves a whole source list to one denomination.
-func sourcesForAsset(sources []V2NamedSource, asset string) []V2NamedSource {
-	out := make([]V2NamedSource, len(sources))
-	for i, source := range sources {
-		out[i] = source.forAsset(asset)
-	}
-	return out
 }
 
 var v2SourceIDPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
@@ -78,11 +66,6 @@ func (s V2NamedSource) sourceSpec() SourceSpec {
 }
 
 func (s V2NamedSource) effectiveKind() SourceKind { return s.sourceSpec().kind() }
-
-func (s V2NamedSource) exactBalanceCEL() string {
-	return fmt.Sprintf("exactBalance(ledgerSet(%s, %s), %s, %s)",
-		celString(s.Ledger), celJSON(s.Query), celString(s.Asset), celString(s.MetadataKey))
-}
 
 func (s V2NamedSource) displayLabel() string {
 	if s.Label != "" {

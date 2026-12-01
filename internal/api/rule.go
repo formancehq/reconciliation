@@ -186,8 +186,7 @@ func patchRuleHandler(b backend.Backend) http.HandlerFunc {
 			handleServiceErrors(w, r, err)
 			return
 		}
-		// Re-fetch so the caller gets the full post-patch document including
-		// the rederived compiled_cel.
+		// Re-fetch so the caller gets the full post-patch document.
 		rule, err := b.GetService().GetRule(r.Context(), id)
 		if err != nil {
 			handleServiceErrors(w, r, err)

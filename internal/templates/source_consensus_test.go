@@ -37,7 +37,7 @@ func TestSourceConsensus_Validate(t *testing.T) {
 	}
 }
 
-func TestSourceConsensus_ExactSpreadMatchesCEL(t *testing.T) {
+func TestSourceConsensus_ExactSpread(t *testing.T) {
 	t.Parallel()
 	const (
 		qA = `{"$match":{"address":"a"}}`
@@ -72,7 +72,6 @@ func TestSourceConsensus_ExactSpreadMatchesCEL(t *testing.T) {
 	if evidence["spread"] != "6" || evidence["minimumSource"] != "book" || evidence["maximumSource"] != "bank" {
 		t.Fatalf("evidence = %+v", evidence)
 	}
-	assertTemplateCELMatches(t, tmpl, raw, eng, outcomes[0].Passed)
 }
 
 func TestSourceConsensus_MissingSourceFails(t *testing.T) {
@@ -103,7 +102,6 @@ func TestSourceConsensus_MissingSourceFails(t *testing.T) {
 	if len(missing) != 1 || missing[0] != "bank" {
 		t.Fatalf("missingSources = %v", missing)
 	}
-	assertTemplateCELMatches(t, tmpl, raw, eng, outcomes[0].Passed)
 }
 
 func TestSourceConsensus_EmptyMetadataQueryIsMissing(t *testing.T) {
@@ -132,7 +130,6 @@ func TestSourceConsensus_EmptyMetadataQueryIsMissing(t *testing.T) {
 	if len(missing) != 1 || missing[0] != "bank" {
 		t.Fatalf("missingSources = %v, want [bank]", missing)
 	}
-	assertTemplateCELMatches(t, NewSourceConsensus(), mustJSON(t, spec), eng, outcomes[0].Passed)
 }
 
 func TestSourceConsensus_MissingSourceStillResolvesLaterInvalidSource(t *testing.T) {
@@ -154,17 +151,6 @@ func TestSourceConsensus_MissingSourceStillResolvesLaterInvalidSource(t *testing
 	tmpl := NewSourceConsensus()
 	if _, err := tmpl.Evaluate(context.Background(), raw, eng, resolvers, engine.EvalInput{}); err == nil {
 		t.Fatal("direct evaluation must reject later invalid metadata")
-	}
-	expression, err := tmpl.Explain(raw)
-	if err != nil {
-		t.Fatalf("Explain: %v", err)
-	}
-	compiled, err := eng.Compile(expression)
-	if err != nil {
-		t.Fatalf("Compile: %v", err)
-	}
-	if _, err := eng.Evaluate(context.Background(), compiled, engine.EvalInput{}); err == nil {
-		t.Fatal("CEL evaluation must reject later invalid metadata")
 	}
 }
 
@@ -190,18 +176,6 @@ func TestV2MetadataSourcesShareEvaluationAccountBudget(t *testing.T) {
 	_, err = NewSourceConsensus().Evaluate(context.Background(), mustJSON(t, spec), eng, resolvers, engine.EvalInput{})
 	if err == nil || !strings.Contains(err.Error(), "budget") {
 		t.Fatalf("expected cumulative evaluation budget error, got %v", err)
-	}
-	expression, err := NewSourceConsensus().Explain(mustJSON(t, spec))
-	if err != nil {
-		t.Fatalf("Explain: %v", err)
-	}
-	compiled, err := eng.Compile(expression)
-	if err != nil {
-		t.Fatalf("Compile: %v", err)
-	}
-	_, err = eng.Evaluate(context.Background(), compiled, engine.EvalInput{})
-	if err == nil || !strings.Contains(err.Error(), "budget") {
-		t.Fatalf("expected cumulative CEL evaluation budget error, got %v", err)
 	}
 }
 
@@ -242,24 +216,5 @@ func requireValidSpec(t *testing.T, evaluator Evaluator, spec any) {
 	t.Helper()
 	if err := evaluator.Validate(mustJSON(t, spec)); err != nil {
 		t.Fatalf("valid spec rejected: %v", err)
-	}
-}
-
-func assertTemplateCELMatches(t *testing.T, evaluator Evaluator, raw []byte, eng *engine.Engine, direct bool) {
-	t.Helper()
-	expression, err := evaluator.Explain(raw)
-	if err != nil {
-		t.Fatalf("Explain: %v", err)
-	}
-	compiled, err := eng.Compile(expression)
-	if err != nil {
-		t.Fatalf("Compile %q: %v", expression, err)
-	}
-	result, err := eng.Evaluate(context.Background(), compiled, engine.EvalInput{})
-	if err != nil {
-		t.Fatalf("Evaluate CEL %q: %v", expression, err)
-	}
-	if result.Passed != direct {
-		t.Fatalf("CEL verdict %v != direct verdict %v", result.Passed, direct)
 	}
 }

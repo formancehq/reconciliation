@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
-	"strings"
 
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/models"
@@ -47,23 +46,6 @@ func (*SourceConsensus) Queries(raw json.RawMessage) ([]SourceSpec, error) {
 	return v2Queries(spec.Sources), nil
 }
 
-func (*SourceConsensus) Explain(raw json.RawMessage) (string, error) {
-	var spec SourceConsensusSpec
-	if err := unmarshalSpec(raw, &spec); err != nil {
-		return "", err
-	}
-	return buildSourceConsensusExpression(spec.Sources, spec.Tolerance), nil
-}
-
-// buildSourceConsensusExpression renders the kernel form for one source list.
-func buildSourceConsensusExpression(sources []V2NamedSource, tolerance string) string {
-	balances := make([]string, 0, len(sources))
-	for _, source := range sources {
-		balances = append(balances, source.exactBalanceCEL())
-	}
-	return fmt.Sprintf("sourceConsensus([%s], %s)", strings.Join(balances, ", "), celString(tolerance))
-}
-
 func (t *SourceConsensus) Evaluate(ctx context.Context, raw json.RawMessage, eng *engine.Engine, resolvers engine.Resolvers, _ engine.EvalInput) ([]Outcome, error) {
 	var spec SourceConsensusSpec
 	if err := unmarshalSpec(raw, &spec); err != nil {
@@ -79,10 +61,7 @@ func (t *SourceConsensus) Evaluate(ctx context.Context, raw json.RawMessage, eng
 
 	return evaluatePerAsset(ctx, spec.Sources, resolvers, eng.MaxAccountsScanned(),
 		func(asset string, resolvedSources map[string]resolvedV2Source) (Outcome, error) {
-			// Rendered per asset so a wildcard rule's outcomes do not all carry
-			// the same "*" expression.
-			expression := buildSourceConsensusExpression(sourcesForAsset(spec.Sources, asset), spec.Tolerance)
-			return sourceConsensusOutcome(&spec, asset, resolvedSources, tolerance, expression), nil
+			return sourceConsensusOutcome(&spec, asset, resolvedSources, tolerance), nil
 		})
 }
 
@@ -93,7 +72,6 @@ func sourceConsensusOutcome(
 	asset string,
 	resolvedSources map[string]resolvedV2Source,
 	tolerance *big.Int,
-	expression string,
 ) Outcome {
 	sourceEvidence := make([]map[string]any, 0, len(spec.Sources))
 	missing := make([]string, 0)
@@ -130,7 +108,6 @@ func sourceConsensusOutcome(
 			"spread":         spread.String(),
 			"tolerance":      tolerance.String(),
 			"missingSources": missing,
-			"compiledCEL":    expression,
 		},
 	}
 }

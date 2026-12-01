@@ -1,10 +1,7 @@
 package engine
 
 import (
-	"context"
-	"math/big"
 	"testing"
-	"time"
 )
 
 func TestSumAccountMetadataInt(t *testing.T) {
@@ -75,36 +72,3 @@ func TestValidAssetCode(t *testing.T) {
 // the kernel: it reads an integer metadata field off the matched accounts and
 // sums it, so a mirror account carrying a synced balance reconciles against a
 // hardcoded expectation.
-func TestEvaluate_MetadataInt(t *testing.T) {
-	l := &fakeLedger{accounts: map[string][]Account{
-		"treasury|q": {{Address: "mirror:stripe", Metadata: map[string]string{"ext_balance": "35000"}}},
-	}}
-	eng := newTestEngine(t, l)
-	c, err := eng.Compile(`metadataInt(ledgerSet("treasury","q"), "ext_balance") == 35000`)
-	if err != nil {
-		t.Fatalf("Compile: %v", err)
-	}
-	out, err := eng.Evaluate(context.Background(), c, EvalInput{PIT: time.Now()})
-	if err != nil {
-		t.Fatalf("Evaluate: %v", err)
-	}
-	if !out.Passed {
-		t.Fatalf("expected pass, got fail (result=%v)", out.Result)
-	}
-}
-
-func TestEvaluate_MetadataInt_MissingKey_Errors(t *testing.T) {
-	l := &fakeLedger{accounts: map[string][]Account{
-		"treasury|q": {{Address: "mirror:stripe", Metadata: map[string]string{"other": "1"}}},
-	}}
-	eng := newTestEngine(t, l)
-	c, err := eng.Compile(`metadataInt(ledgerSet("treasury","q"), "ext_balance") == 0`)
-	if err != nil {
-		t.Fatalf("Compile: %v", err)
-	}
-	if _, err := eng.Evaluate(context.Background(), c, EvalInput{PIT: time.Now()}); err == nil {
-		t.Fatal("expected ErrEvaluate on missing metadata key, got nil")
-	}
-}
-
-var _ = big.NewInt

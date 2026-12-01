@@ -7,8 +7,6 @@ import (
 	"math"
 	"math/big"
 	"regexp"
-	"strconv"
-	"strings"
 
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/models"
@@ -57,7 +55,7 @@ func (t *BalanceEquation) Validate(raw json.RawMessage) error {
 			return fmt.Errorf("%w: Source %q is referenced more than once (fields: terms[%d].source, terms[%d].source)", ErrInvalidSpec, term.Source, previous, i)
 		}
 		if term.Coefficient == 0 || term.Coefficient == math.MinInt64 {
-			return fmt.Errorf("%w: coefficient must be a non-zero CEL int (field: terms[%d].coefficient)", ErrInvalidSpec, i)
+			return fmt.Errorf("%w: coefficient must be a non-zero integer (field: terms[%d].coefficient)", ErrInvalidSpec, i)
 		}
 		seen[term.Source] = i
 	}
@@ -81,14 +79,6 @@ func (*BalanceEquation) Queries(raw json.RawMessage) ([]SourceSpec, error) {
 	return v2Queries(spec.Sources), nil
 }
 
-func (t *BalanceEquation) Explain(raw json.RawMessage) (string, error) {
-	var spec BalanceEquationSpec
-	if err := unmarshalSpec(raw, &spec); err != nil {
-		return "", err
-	}
-	return buildBalanceEquationExpression(&spec), nil
-}
-
 func (t *BalanceEquation) Evaluate(ctx context.Context, raw json.RawMessage, eng *engine.Engine, resolvers engine.Resolvers, _ engine.EvalInput) ([]Outcome, error) {
 	var spec BalanceEquationSpec
 	if err := unmarshalSpec(raw, &spec); err != nil {
@@ -107,12 +97,6 @@ func (t *BalanceEquation) Evaluate(ctx context.Context, raw json.RawMessage, eng
 	// per-asset tolerance map always did.
 	return evaluatePerAsset(ctx, spec.Sources, resolvers, eng.MaxAccountsScanned(),
 		func(asset string, resolved map[string]resolvedV2Source) (Outcome, error) {
-			// Rendered per asset: under a wildcard the spec's own sources all read
-			// "*", which would give every outcome the same meaningless expression.
-			perAsset := spec
-			perAsset.Sources = sourcesForAsset(spec.Sources, asset)
-			expression := buildBalanceEquationExpression(&perAsset)
-
 			residual := new(big.Int)
 			sourceEvidence := make([]map[string]any, 0, len(spec.Terms))
 			for _, term := range spec.Terms {
@@ -136,7 +120,6 @@ func (t *BalanceEquation) Evaluate(ctx context.Context, raw json.RawMessage, eng
 					"residual":         residual.String(),
 					"absoluteResidual": absResidual.String(),
 					"tolerance":        tolerance.String(),
-					"compiledCEL":      expression,
 				},
 			}, nil
 		})
@@ -154,20 +137,4 @@ func parseNonNegativeInteger(value, field string) (*big.Int, error) {
 		return nil, fmt.Errorf("%w: %s is not a valid integer", ErrInvalidSpec, field)
 	}
 	return n, nil
-}
-
-func buildBalanceEquationExpression(spec *BalanceEquationSpec) string {
-	byID := make(map[string]V2NamedSource, len(spec.Sources))
-	for _, source := range spec.Sources {
-		byID[source.ID] = source
-	}
-	balances := make([]string, 0, len(spec.Terms))
-	coefficients := make([]string, 0, len(spec.Terms))
-	for _, term := range spec.Terms {
-		source := byID[term.Source]
-		balances = append(balances, source.exactBalanceCEL())
-		coefficients = append(coefficients, strconv.FormatInt(term.Coefficient, 10))
-	}
-	return fmt.Sprintf("balanceEquation([%s], [%s], %s)",
-		strings.Join(balances, ", "), strings.Join(coefficients, ", "), celString(spec.Tolerance))
 }

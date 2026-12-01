@@ -66,9 +66,9 @@ only the versioned route, typed template catalog, and evidence contracts differ.
 }
 ```
 
-The `201` rule contains `contractVersion: 2` and its exact `compiledCEL`. Evaluation evidence uses
+The `201` rule contains `contractVersion: 2`. Evaluation evidence uses
 `schemaVersion: 2`, `operation: "balance_equation"`, named source values/contributions, residual,
-absolute residual, tolerance, and `compiledCEL`.
+absolute residual, and tolerance.
 
 ### Create exchange-rate bounds
 
@@ -91,7 +91,7 @@ absolute residual, tolerance, and `compiledCEL`.
 ```
 
 The observed rate means quote major units per base major unit. Bounds are inclusive and evaluated by
-exact CEL financial built-ins backed by `big.Int` / `big.Rat`; JSON decimal strings are never
+exact `big.Int` / `big.Rat` arithmetic; JSON decimal strings are never
 converted to binary floating point. A zero base produces a normal failed outcome with
 `undefinedReason: "base_balance_zero"`.
 
@@ -238,7 +238,7 @@ The `next` and `previous` cursors carry the filter, so later pages stay filtered
 }
 ```
 
-Returns `201` + the rule with `id` and the derived `compiledCEL` for explainability. Validation failures return `400 VALIDATION` (e.g. unknown `templateKind`, invalid spec).
+Returns `201` + the rule with `id`. Validation failures return `400 VALIDATION` (e.g. unknown `templateKind`, invalid spec).
 
 `periodType` (`continuous` *(default)* · `daily` · `weekly` · `monthly`) sets **how long a reconciliation period is**: it scopes each failing fingerprint into a period, so a March break and an April break are distinct, independently-closable cases and resolving April never rewrites March. `continuous` keeps a single ongoing case per fingerprint (live monitoring). It is not how often the rule runs — that is `schedule`, and the two are independent: an hourly `schedule` with a `monthly` `periodType` is normal. The period type determines the `periodID` an alert is filed under: `monthly` yields `2026-07`. See [alert-period-model.md](./alert-period-model.md).
 

@@ -144,7 +144,7 @@ export function summarizeQuery(query: Query): string {
 // ── Evidence ─────────────────────────────────────────────────────────────────
 /** Evidence keys that are noise in a key/value list (shown elsewhere / verbose). */
 const EVIDENCE_SKIP = new Set([
-  "compiledCEL",
+  "compiledCEL", // in captures recorded before ADR-006 removed CEL
   "fingerprint",
   "passed",
   "evaluationId",

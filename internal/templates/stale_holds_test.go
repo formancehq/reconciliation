@@ -460,32 +460,6 @@ func TestStaleHolds_QueryPushdown(t *testing.T) {
 	})
 }
 
-// Explain is persisted as rule.compiled_cel and compiled at rule create, so it
-// must type-check against the kernel. It must also be deterministic — the
-// cutoff is a fixed placeholder, not the wall clock.
-func TestStaleHolds_ExplainCompilesAndIsStable(t *testing.T) {
-	t.Parallel()
-
-	spec := holdSpec(t, func(s *StaleHoldsSpec) {
-		s.Deadline = HoldDeadlineSpec{
-			ExpiryKey: "hold_expires_at", CreatedKey: "hold_created_at",
-			Encoding: EncodingDatetime, MaxAge: "48h",
-		}
-	})
-	expression, err := NewStaleHolds().Explain(spec)
-	if err != nil {
-		t.Fatalf("Explain: %v", err)
-	}
-	eng, _ := newTestEngine(t, &holdLedger{})
-	if _, err := eng.Compile(expression); err != nil {
-		t.Fatalf("Explain output does not compile: %v\nexpr: %s", err, expression)
-	}
-	again, _ := NewStaleHolds().Explain(spec)
-	if again != expression {
-		t.Errorf("Explain is not deterministic:\n%s\n%s", expression, again)
-	}
-}
-
 // The create-time query probe must see the deadline clause, or an unindexed
 // deadline key would only surface as an evaluation error.
 func TestStaleHolds_QueriesIncludeTheDeadlineClause(t *testing.T) {

@@ -302,6 +302,245 @@
       "reads": {},
       "invalid": true,
       "expect": []
+    },
+    {
+      "name": "quote_missing",
+      "description": "A quote source that reports nothing fails the control rather than reading as a rate of 0.",
+      "spec": {
+        "sources": [
+          {
+            "id": "eur",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "eur:"
+              }
+            },
+            "asset": "EUR/2"
+          },
+          {
+            "id": "usd",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "usd:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "baseSource": "eur",
+        "quoteSource": "usd",
+        "rate": {
+          "target": "1.08",
+          "toleranceBps": 25
+        }
+      },
+      "reads": {
+        "eur": {
+          "balances": {
+            "EUR/2": "100000"
+          }
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "baseSource:eur|quoteSource:usd",
+          "passed": false,
+          "undefinedReason": "quote_source_missing"
+        }
+      ]
+    },
+    {
+      "name": "base_missing",
+      "description": "A missing base is reported as missing, not as a zero balance.",
+      "spec": {
+        "sources": [
+          {
+            "id": "eur",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "eur:"
+              }
+            },
+            "asset": "EUR/2"
+          },
+          {
+            "id": "usd",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "usd:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "baseSource": "eur",
+        "quoteSource": "usd",
+        "rate": {
+          "target": "1.08",
+          "toleranceBps": 25
+        }
+      },
+      "reads": {
+        "usd": {
+          "balances": {
+            "USD/2": "108000"
+          }
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "baseSource:eur|quoteSource:usd",
+          "passed": false,
+          "undefinedReason": "base_source_missing"
+        }
+      ]
+    },
+    {
+      "name": "short_positions",
+      "description": "-108 USD for -100 EUR is a rate of 1.08: two short positions keep the rate of their absolute values.",
+      "spec": {
+        "sources": [
+          {
+            "id": "eur",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "eur:"
+              }
+            },
+            "asset": "EUR/2"
+          },
+          {
+            "id": "usd",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "usd:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "baseSource": "eur",
+        "quoteSource": "usd",
+        "rate": {
+          "target": "1.08",
+          "toleranceBps": 25
+        }
+      },
+      "reads": {
+        "eur": {
+          "balances": {
+            "EUR/2": "-10000"
+          }
+        },
+        "usd": {
+          "balances": {
+            "USD/2": "-10800"
+          }
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "baseSource:eur|quoteSource:usd",
+          "passed": true,
+          "excursionBps": "0"
+        }
+      ]
+    },
+    {
+      "name": "opposite_signs",
+      "description": "A negative rate is below any band: the gap is measured against the minimum.",
+      "spec": {
+        "sources": [
+          {
+            "id": "eur",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "eur:"
+              }
+            },
+            "asset": "EUR/2"
+          },
+          {
+            "id": "usd",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "usd:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "baseSource": "eur",
+        "quoteSource": "usd",
+        "rate": {
+          "target": "1.08",
+          "toleranceBps": 25
+        }
+      },
+      "reads": {
+        "eur": {
+          "balances": {
+            "EUR/2": "10000"
+          }
+        },
+        "usd": {
+          "balances": {
+            "USD/2": "-10800"
+          }
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "baseSource:eur|quoteSource:usd",
+          "passed": false,
+          "excursionBps": "-20026"
+        }
+      ]
+    },
+    {
+      "name": "full_tolerance_refused",
+      "description": "Audit 2026-12-01: toleranceBps 10000 made the minimum 0, so a negative rate divided by zero in the gap and a missing quote passed. Refused.",
+      "spec": {
+        "sources": [
+          {
+            "id": "eur",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "eur:"
+              }
+            },
+            "asset": "EUR/2"
+          },
+          {
+            "id": "usd",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "usd:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "baseSource": "eur",
+        "quoteSource": "usd",
+        "rate": {
+          "target": "1.08",
+          "toleranceBps": 10000
+        }
+      },
+      "reads": {},
+      "invalid": true,
+      "expect": []
     }
   ]
 }

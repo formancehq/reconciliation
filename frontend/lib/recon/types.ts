@@ -269,7 +269,6 @@ export interface BalanceEquationEvidence {
   absoluteResidual: string
   tolerance: string
   /** Legacy: CEL leaves v3 (ADR-006). Ignored by the UI. */
-  compiledCEL?: string
 }
 
 export interface Rational {
@@ -291,9 +290,8 @@ export interface ExchangeRateBoundsEvidence {
   /** The gap in basis points of the bound crossed, signed; "0" inside the band. */
   excursionBps?: string
   effectiveBounds: EffectiveRateBounds
-  undefinedReason?: "base_balance_zero"
+  undefinedReason?: "base_balance_zero" | "base_source_missing" | "quote_source_missing"
   /** Legacy: CEL leaves v3 (ADR-006). Ignored by the UI. */
-  compiledCEL?: string
 }
 
 export interface SourceConsensusEvidence {
@@ -309,7 +307,6 @@ export interface SourceConsensusEvidence {
   tolerance: string
   missingSources: string[]
   /** Legacy: CEL leaves v3 (ADR-006). Ignored by the UI. */
-  compiledCEL?: string
 }
 
 export interface CoveragePortfolio {
@@ -327,9 +324,10 @@ export interface CoverageRatioBoundsEvidence {
   /** The numerator's gap to the bound crossed, in minor units, signed; "0" inside. */
   excursion?: string
   effectiveBounds: EffectiveRateBounds
-  undefinedReason?: "denominator_total_zero"
+  undefinedReason?: "denominator_total_zero" | "denominator_total_negative" | "source_missing"
+  /** The sources that report nothing, when undefinedReason is source_missing. */
+  missingSources?: string[]
   /** Legacy: CEL leaves v3 (ADR-006). Ignored by the UI. */
-  compiledCEL?: string
 }
 
 /**
@@ -369,7 +367,6 @@ export interface StaleHoldsEvidence {
    */
   effectiveQuery: string
   /** Legacy: CEL leaves v3 (ADR-006). Ignored by the UI. */
-  compiledCEL?: string
 }
 
 export interface BalanceBoundsEvidence {
@@ -384,7 +381,6 @@ export interface BalanceBoundsEvidence {
   /** Present only on a failing outcome. */
   breachedBound?: "min" | "max"
   /** Legacy: CEL leaves v3 (ADR-006). Ignored by the UI. */
-  compiledCEL?: string
 }
 
 export type Evidence =
