@@ -191,11 +191,20 @@ func TestPortAlertActionValidation(t *testing.T) {
 	ctx := t.Context()
 	a := f.openAlert()
 	for name, call := range map[string]func() error{
-		"accept without a body":   func() error { _, err := f.svc.AcceptAlert(ctx, a.ID, nil); return err },
-		"accept without a note":   func() error { _, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo"}); return err },
-		"accept with a bad mode":  func() error { _, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo", Note: "n", Mode: "most"}); return err },
-		"accept without expiry":   func() error { _, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo", Note: "n"}); return err },
-		"accept with a bad limit": func() error { _, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo", Note: "n", ExpiresAt: new(f.clock.Add(time.Hour)), Limit: "1.5"}); return err },
+		"accept without a body": func() error { _, err := f.svc.AcceptAlert(ctx, a.ID, nil); return err },
+		"accept without a note": func() error { _, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo"}); return err },
+		"accept with a bad mode": func() error {
+			_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo", Note: "n", Mode: "most"})
+			return err
+		},
+		"accept without expiry": func() error {
+			_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo", Note: "n"})
+			return err
+		},
+		"accept with a bad limit": func() error {
+			_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo", Note: "n", ExpiresAt: new(f.clock.Add(time.Hour)), Limit: "1.5"})
+			return err
+		},
 		"resolve without a note":  func() error { _, err := f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{By: "ops"}); return err },
 		"resolve without a body":  func() error { _, err := f.svc.ResolveAlert(ctx, a.ID, nil); return err },
 		"ack without a body":      func() error { _, err := f.svc.AckAlert(ctx, a.ID, nil); return err },

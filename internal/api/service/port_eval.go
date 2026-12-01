@@ -68,7 +68,7 @@ func (s *PortService) run(rule *models.Rule, at time.Time, trigger, tickStamp st
 	evaluation := uuid.Must(uuid.NewV7()).String()
 	run := alertlife.Run{
 		RuleID: rule.ID.String(), Period: rule.PeriodType.PeriodID(at), At: at, Trigger: trigger, Tick: tickStamp,
-		MaxTransitions: s.maxTransitions, EvaluationID: evaluation,
+		MaxTransitions: alertlife.DefaultMaxTransitions, EvaluationID: evaluation,
 		Capture: map[string]string{
 			"templateKind": string(rule.TemplateKind), "ruleRevision": rule.Revision,
 			"contractVersion": strconv.Itoa(int(rule.ContractVersion.Effective())), "pit": stamp(at),

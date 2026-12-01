@@ -814,19 +814,6 @@ func (s *Store) Gauges(ctx context.Context, keys ...controlstate.Key) (map[contr
 	return out, nil
 }
 
-// VersionOf parses the V balance of an account, for callers that read the
-// ledger directly.
-func VersionOf(acct *commonpb.Account) controlstate.Version {
-	for _, v := range acct.GetVolumes() {
-		if v.GetAsset() == assetVersion && v.GetColor() == "" {
-			if b, err := balanceOf(v.GetVolumes()); err == nil && b.IsUint64() {
-				return controlstate.Version(b.Uint64())
-			}
-		}
-	}
-	return controlstate.Absent
-}
-
 // balanceOf reads the balance the Ledger returns, or input minus output.
 func balanceOf(v *commonpb.VolumesWithBalance) (*big.Int, error) {
 	if v == nil {

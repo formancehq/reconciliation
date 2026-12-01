@@ -37,6 +37,3 @@ func (l *latencies) pct(p float64) time.Duration {
 	slices.Sort(s)
 	return s[min(len(s)-1, int(float64(len(s))*p))]
 }
-func (l *latencies) String() string {
-	return fmt.Sprintf("n=%d p50=%s p95=%s p99=%s", len(l.d), l.pct(.5).Round(10*time.Microsecond), l.pct(.95).Round(10*time.Microsecond), l.pct(.99).Round(10*time.Microsecond))
-}

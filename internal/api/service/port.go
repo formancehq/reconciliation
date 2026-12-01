@@ -37,11 +37,10 @@ type PortService struct {
 	templates *templates.Registry
 	resolvers engine.Resolvers
 
-	maxTransitions int
-	attempts       int
-	instance       string
-	now            func() time.Time
-	refs           TransactionChecker
+	attempts int
+	instance string
+	now      func() time.Time
+	refs     TransactionChecker
 	// onCommit, when set, is told that alert events may wait in the feed:
 	// the event relay drains at once instead of at its next poll.
 	onCommit func()
@@ -57,10 +56,6 @@ func (s *PortService) committed() {
 // PortOption customises a PortService.
 type PortOption func(*PortService)
 
-// WithPortMaxTransitions bounds the alert transitions of one evaluation
-// (alertlife.DefaultMaxTransitions by default).
-func WithPortMaxTransitions(n int) PortOption { return func(s *PortService) { s.maxTransitions = n } }
-
 // WithPortInstance names this replica in the scheduler's idempotency keys.
 func WithPortInstance(name string) PortOption { return func(s *PortService) { s.instance = name } }
 
@@ -75,15 +70,14 @@ func WithTransactionChecker(c TransactionChecker) PortOption {
 // NewPortService returns the service on the given adapter.
 func NewPortService(cs controlstate.Store, eng *engine.Engine, reg *templates.Registry, res engine.Resolvers, opts ...PortOption) *PortService {
 	s := &PortService{
-		cs:             cs,
-		base:           NewService(eng, reg, res),
-		engine:         eng,
-		templates:      reg,
-		resolvers:      res,
-		maxTransitions: alertlife.DefaultMaxTransitions,
-		attempts:       5,
-		instance:       "recon",
-		now:            func() time.Time { return time.Now().UTC() },
+		cs:        cs,
+		base:      NewService(eng, reg, res),
+		engine:    eng,
+		templates: reg,
+		resolvers: res,
+		attempts:  5,
+		instance:  "recon",
+		now:       func() time.Time { return time.Now().UTC() },
 	}
 	for _, opt := range opts {
 		opt(s)
