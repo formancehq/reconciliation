@@ -433,6 +433,16 @@ Checked on 2026-12-01: `TestEventRelayPublishesEachAlertEventOnce` and `TestEven
 
 Not done: one relay per Stack. Each replica that runs it publishes; the extra ones only duplicate messages, which Webhooks drops. The relay belongs with the scheduler replica (RFC 0022, One scheduler).
 
+## Closing a period: decision of 2026-12-01
+
+A closing run just before the cut-off was built and tested, then set aside: reads are live, so any run before the cut-off leaves the last minutes uncovered, and the Ledger cannot read at a date (`AggregateVolumes` takes only `checkpoint_id`, Ledger `main` `d1f02f137`). Decision:
+
+- **`v3.0.0`: no closing run.** A period is attested by its last capture before the cut-off, which records its read time ("read at T", not "as of the cut-off").
+- **Phase 4: a monthly close on a query checkpoint** taken at each month's cut-off, shared by every monthly rule and read for its closing capture. Every ledger is read at the same point, so a cross-ledger rule closes without tolerance. Daily and weekly periods keep their last capture. To check with the Ledger team: whether the Ledger's own checkpoint schedule can take it.
+- No read at the cut-off sees a transaction dated before it but committed after it: late bookings belong to the period status, in phase 4.
+
+The closing-run code (scheduler, `EvaluateClosing`, tests) is kept on the local branch `parked/closing-run` (`0b9d5b44`), not pushed. RFC 0022 records the decision.
+
 ## Migrating to the key-value store
 
 The draft store of formancehq/ledger#2487 offers Get, Put and Delete inside `Apply`, with no compare-and-swap and no listing. A key-value adapter therefore keeps:
