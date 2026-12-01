@@ -11,6 +11,7 @@ import type {
   Severity,
   Verdict,
 } from "./common"
+import { formatAmount } from "./display.ts"
 
 /** Any valid `@workspace/ui` Badge variant we use. */
 export type BadgeVariant =
@@ -179,7 +180,9 @@ export function evidenceEntries(
 ): Array<{ key: string; value: string }> {
   if (!evidence || typeof evidence !== "object" || Array.isArray(evidence))
     return []
-  return Object.entries(evidence as Record<string, unknown>)
+  const record = evidence as Record<string, unknown>
+  const amounts = summarisedAmountKeys(record)
+  return Object.entries(record)
     .filter(([key]) => !EVIDENCE_SKIP.has(key))
     .map(([key, value]) => ({
       key,
@@ -188,11 +191,31 @@ export function evidenceEntries(
           ? "Yes: too large to keep in full, top-level values shown"
           : key === "evidenceBytes"
             ? `${String(value)} bytes`
-            : typeof value === "object"
-              ? JSON.stringify(value)
-              : String(value),
+            : amounts.has(key) && typeof value === "string"
+              ? `${formatAmount(value, record.asset as string)} (${value} in minor units)`
+              : typeof value === "object"
+                ? JSON.stringify(value)
+                : String(value),
     }))
     .sort((a, b) => truncationRank(a.key) - truncationRank(b.key))
+}
+
+/**
+ * The amount fields of a summarised evidence, by operation: integers in the
+ * asset's minor units, shown in the asset's unit like the typed views do. A
+ * ratio template's tolerance is in basis points, so only the operations whose
+ * fields are all amounts are listed. A full evidence renders through its typed
+ * view and is left as it is here.
+ */
+const SUMMARY_AMOUNT_KEYS: Record<string, string[]> = {
+  balance_equation: ["residual", "absoluteResidual", "tolerance"],
+  source_consensus: ["spread", "minimumBalance", "maximumBalance", "tolerance"],
+  balance_bounds: ["excursion"],
+}
+
+function summarisedAmountKeys(record: Record<string, unknown>): Set<string> {
+  if (record.evidenceTruncated !== true || typeof record.asset !== "string") return new Set()
+  return new Set(SUMMARY_AMOUNT_KEYS[String(record.operation)] ?? [])
 }
 
 /** Puts the truncation notice first, so a cut list never drops it. */
