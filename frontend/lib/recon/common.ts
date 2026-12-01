@@ -58,7 +58,7 @@ export type ResolutionKind = "auto" | "fixed_by_booking" | "accepted_by_business
 
 export type Verdict = "pass" | "fail" | "error";
 
-export type Trigger = "scheduled" | "manual";
+export type Trigger = "scheduled" | "manual" | "resolve";
 
 export type EvaluationResult = "PASS" | "FAIL" | "ERROR";
 
@@ -313,7 +313,8 @@ export interface AckAlertRequest {
 export interface ResolveAlertRequest {
   by: string;
   note?: string;
-  transactionRefs?: string[];
+  /** Objects {ledger, transactionID | reference} on the v3 store; plain strings only on the prototype. */
+  transactionRefs?: (import("./transactionRefs").TransactionRef | string)[];
 }
 
 /** Business acceptance — note is required. */

@@ -220,3 +220,10 @@ export function evidenceGroups(evidence: unknown): EvidenceGroup[] {
   }
   return []
 }
+
+/** The label of what ran an evaluation: a schedule, a person, or the check of a resolution. */
+export function triggerLabel(trigger: string | undefined): string {
+  if (trigger === "manual") return "Manual"
+  if (trigger === "resolve") return "Resolution check"
+  return "Scheduled"
+}

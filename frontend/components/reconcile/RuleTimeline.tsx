@@ -1,5 +1,6 @@
 "use client"
 
+import { triggerLabel } from "@/lib/recon/format"
 import { Fragment, useState } from "react"
 import {
   AlertCircle,
@@ -323,7 +324,7 @@ function RunGroupCard({
           {details ? <ResultBadge result={details.result} /> : <span className="text-xs font-medium">Evaluation activity</span>}
           {details?.trigger && (
             <span className="text-xs text-muted-foreground">
-              {details.trigger === "manual" ? "Manual" : "Scheduled"}
+              {triggerLabel(details.trigger)}
             </span>
           )}
           {details?.periodID && (
@@ -666,8 +667,9 @@ function shortRevision(revision: string): string {
   return prefix ? `${prefix}:${short}` : short
 }
 
+/** The last 8 characters: evaluation IDs are UUIDv7, whose first ones are a timestamp shared by every run of a day. */
 function shortID(value: string): string {
-  return value.length > 12 ? value.slice(0, 8) : value
+  return value.length > 12 ? value.slice(-8) : value
 }
 
 function formatDuration(value: number | undefined): string {

@@ -194,7 +194,7 @@ function AlertEventRow({
         )}
         {event.evaluationID && (
           <span title={event.evaluationID}>
-            evaluation {event.evaluationID.slice(0, 8)}
+            evaluation {event.evaluationID.slice(-8)}
           </span>
         )}
         {!event.notify && (

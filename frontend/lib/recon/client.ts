@@ -67,7 +67,7 @@ export class ReconError extends Error {
   /** True when the entity changed since the caller read it (If-Match stale). */
   /** The entity changed since it was read (If-Match no longer matches). */
   get isConflict(): boolean {
-    return this.status === 409 && this.errorCode !== "INVALID_TRANSITION"
+    return this.status === 409 && this.errorCode === "CONFLICT"
   }
 
   /**

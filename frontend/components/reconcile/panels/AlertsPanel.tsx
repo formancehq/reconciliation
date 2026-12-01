@@ -118,6 +118,8 @@ import {
 import { ReconFilterMenu } from "../ReconFilterMenu"
 import { EvidenceView, isEvidence } from "../EvidenceView"
 import { AlertEventsTimeline } from "../AlertEventsTimeline"
+import { parseTransactionRefs } from "@/lib/recon/transactionRefs"
+import { triggerLabel } from "@/lib/recon/format"
 
 const log = createLogger("Recon")
 
@@ -1325,7 +1327,7 @@ export function EvaluationHistory({
                   />
                 )}
                 <span>
-                  {latest.capture.trigger === "manual" ? "Manual" : "Scheduled"}
+                  {triggerLabel(latest.capture.trigger)}
                 </span>
                 <span title={formatDateTime(latest.capture.capturedAt)}>
                   {formatRelative(latest.capture.capturedAt)}
@@ -1349,7 +1351,7 @@ export function EvaluationHistory({
                 className="ml-auto font-mono"
                 title={alert.lastEvaluationID}
               >
-                eval {alert.lastEvaluationID.slice(0, 8)}
+                eval {alert.lastEvaluationID.slice(-8)}
               </span>
             )}
           </div>
@@ -1406,7 +1408,7 @@ export function EvaluationHistory({
                       />
                     )}
                     <span>
-                      {capture.trigger === "manual" ? "Manual" : "Scheduled"}
+                      {triggerLabel(capture.trigger)}
                     </span>
                     <span
                       className="ml-auto"
@@ -1599,7 +1601,9 @@ export function AlertActionDialog({
   const [marginText, setMarginText] = useState("10")
   const [busy, setBusy] = useState(false)
 
-  const noteRequired = kind === "accept"
+  // A resolution, like an acceptance, needs a note (RFC 0022): it is the
+  // audit trail of a person closing a break by hand.
+  const noteRequired = kind === "accept" || kind === "resolve"
   // A continuous alert's acceptance ends at a date; a periodic one ends with
   // its period, and the server refuses a date for it.
   const continuousTargets = targets.filter((t) => (t.periodID ?? "continuous") === "continuous")
@@ -1654,10 +1658,7 @@ export function AlertActionDialog({
         note: note.trim() || undefined,
       }, version)
     if (kind === "resolve") {
-      const transactionRefs = refs
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
+      const transactionRefs = parseTransactionRefs(refs)
       return resolveAlert(id, {
         by: by.trim(),
         note: note.trim() || undefined,
@@ -1797,14 +1798,14 @@ export function AlertActionDialog({
               <Label htmlFor="recon-alert-transaction-refs" className="text-sm">
                 Booking transaction refs{" "}
                 <span className="font-normal text-muted-foreground">
-                  — comma-separated; sets “fixed by booking”
+                  — comma-separated, ledger#id or ledger@reference; each is checked before the alert closes
                 </span>
               </Label>
               <Input
                 id="recon-alert-transaction-refs"
                 value={refs}
                 onChange={(e) => setRefs(e.target.value)}
-                placeholder="txn_123, txn_124"
+                placeholder="payments#1042, payments@fix-2026-12-01"
               />
             </div>
           )}
@@ -1939,9 +1940,11 @@ export function AlertActionDialog({
               onChange={(e) => setNote(e.target.value)}
               rows={3}
               placeholder={
-                noteRequired
+                kind === "accept"
                   ? "Why is this break acceptable?"
-                  : "Context for the audit trail…"
+                  : kind === "resolve"
+                    ? "What fixed the break?"
+                    : "Context for the audit trail…"
               }
             />
           </div>

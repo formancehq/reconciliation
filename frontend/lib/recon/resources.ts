@@ -103,7 +103,7 @@ export async function patchRuleEnabled(
   rule: Rule,
   enabled: boolean
 ): Promise<Rule> {
-  return reconClient.patchRule(rule.id, { enabled }, rule.revision)
+  return reconClient.patchRule(rule.id, { enabled }, ruleETag(rule))
 }
 
 export async function deleteRule(
@@ -149,4 +149,9 @@ export function unsnoozeAlert(
   version?: string
 ): Promise<Alert> {
   return reconClient.unsnoozeAlert(alertId, body, version)
+}
+
+/** The tag a rule write sends as If-Match: the control ledger version, or the revision on the prototype store. */
+export function ruleETag(rule: { version?: string; revision: string }): string {
+  return rule.version ?? rule.revision
 }

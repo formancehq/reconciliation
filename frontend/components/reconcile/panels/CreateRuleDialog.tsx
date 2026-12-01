@@ -51,6 +51,7 @@ import {
   type Severity,
   type TemplateKind,
 } from "@/lib/recon"
+import { ruleETag } from "@/lib/recon/resources"
 import { useChartStore } from "@/stores/chartStore"
 import { NamedSourcesEditor } from "../NamedSourcesEditor"
 import {
@@ -194,7 +195,7 @@ function CreateRuleDialogOpen({
               severity: request.severity,
               schedule: request.schedule,
               enabled: request.enabled,
-            }, editRule.revision)
+            }, ruleETag(editRule))
           : await reconClient.createRule(request)
       toast.success(
         isEdit
