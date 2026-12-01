@@ -63,19 +63,22 @@ const (
 
 // Store is a controlstate.ControlState on one ledger.
 type Store struct {
-	client *ledger.Client
-	ledger string
-	layout Layout
+	client  *ledger.Client
+	ledger  string
+	layout  Layout
+	limits  Limits // DefaultLimits until Discover reads the cluster's
+	scripts ScriptMode
 }
 
-var (
-	_ controlstate.ControlState = (*Store)(nil)
-	_ controlstate.Lister       = (*Store)(nil)
-)
+var _ controlstate.Store = (*Store)(nil)
+
+// DefaultPageSize is the page size of ListPage and Records when the caller
+// sets none.
+const DefaultPageSize = 100
 
 // New returns a store that keeps its state in ledgerName, on the given layout.
 func New(client *ledger.Client, ledgerName string, layout Layout) *Store {
-	return &Store{client: client, ledger: ledgerName, layout: layout}
+	return &Store{client: client, ledger: ledgerName, layout: layout, limits: DefaultLimits}
 }
 
 // Layout returns the store's account layout.
@@ -109,7 +112,7 @@ func (s *Store) Provision(ctx context.Context) error {
 		}
 		return nil
 	}
-	if err := declare(commonpb.TargetType_TARGET_TYPE_TRANSACTION, info.GetMetadataSchema().GetTransactionFields(), append([]string{metaSubject}, s.layout.TxIndexes()...)); err != nil {
+	if err := declare(commonpb.TargetType_TARGET_TYPE_TRANSACTION, info.GetMetadataSchema().GetTransactionFields(), s.txIndexes()); err != nil {
 		return err
 	}
 	if err := declare(commonpb.TargetType_TARGET_TYPE_ACCOUNT, info.GetMetadataSchema().GetAccountFields(), s.layout.AccountIndexes()); err != nil {
@@ -119,8 +122,8 @@ func (s *Store) Provision(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list indexes: %w", err)
 	}
-	want := []*commonpb.IndexID{commonpb.TxMetadataIndexID(metaSubject)}
-	for _, k := range s.layout.TxIndexes() {
+	var want []*commonpb.IndexID
+	for _, k := range s.txIndexes() {
 		want = append(want, commonpb.TxMetadataIndexID(k))
 	}
 	for _, k := range s.layout.AccountIndexes() {
@@ -134,7 +137,22 @@ func (s *Store) Provision(ctx context.Context) error {
 			return fmt.Errorf("create index %v: %w", idx, err)
 		}
 	}
+	if s.scripts == ScriptsStored {
+		return s.saveScripts(ctx)
+	}
 	return nil
+}
+
+// txIndexes are the indexed transaction metadata: the record subject and
+// kind, which Records reads through, and the layout's own.
+func (s *Store) txIndexes() []string {
+	out := []string{metaSubject, metaRecordKind}
+	for _, k := range s.layout.TxIndexes() {
+		if !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // Load implements controlstate.ControlState with one ListAccounts call on an
@@ -175,15 +193,66 @@ func (s *Store) Load(ctx context.Context, keys ...controlstate.Key) (controlstat
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("load: %w", err)
+		return nil, mapReadError(fmt.Errorf("load: %w", err))
 	}
 	return snap, nil
 }
 
-// List implements controlstate.Lister with one ListAccounts call: the
-// kind's address prefix and an exact match on each projected field. It waits
-// for the ledger's projections first, so it sees every commit that returned.
+// List implements controlstate.Lister: the kind's address prefix and an
+// exact match on each projected field, every page. It sees every commit that
+// returned: Ledger v3 reads are linearizable by default, and a read through the
+// metadata index waits until the index has caught up with the main store
+// (query.AlignmentOwed, ledger main 547874fe3). No Barrier is needed: it would
+// be one more Raft proposal (about 14.5 ms, the cost of a write) per read, and
+// it needs the ledger:ReadOps scope.
 func (s *Store) List(ctx context.Context, kind string, match map[string]string) ([]controlstate.Entry, error) {
+	filter, err := s.listFilter(ctx, kind, match)
+	if err != nil {
+		return nil, err
+	}
+	var out []controlstate.Entry
+	err = s.client.QueryAccountsFunc(ctx, s.ledger, filter, func(acct *commonpb.Account) error {
+		e, ok, err := entryOfListed(kind, acct)
+		if ok {
+			out = append(out, e)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, mapReadError(fmt.Errorf("list %s: %w", kind, err))
+	}
+	return out, nil
+}
+
+// ListPage implements controlstate.Lister with one ListAccounts call, in
+// address order. The cursor is the ledger's.
+func (s *Store) ListPage(ctx context.Context, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Entry, string, error) {
+	filter, err := s.listFilter(ctx, kind, match)
+	if err != nil {
+		return nil, "", err
+	}
+	if limit <= 0 {
+		limit = DefaultPageSize
+	}
+	accounts, next, err := s.client.ListAccountsPage(ctx, s.ledger, filter, cursor, limit)
+	if err != nil {
+		return nil, "", mapReadError(fmt.Errorf("list %s: %w", kind, err))
+	}
+	out := make([]controlstate.Entry, 0, len(accounts))
+	for _, acct := range accounts {
+		e, ok, err := entryOfListed(kind, acct)
+		if err != nil {
+			return nil, "", fmt.Errorf("list %s: %w", kind, err)
+		}
+		if ok {
+			out = append(out, e)
+		}
+	}
+	return out, next, nil
+}
+
+// listFilter builds the filter of a list.
+func (s *Store) listFilter(ctx context.Context, kind string, match map[string]string) (*commonpb.QueryFilter, error) {
 	prefix, err := s.layout.Prefix(kind)
 	if err != nil {
 		return nil, err
@@ -196,27 +265,18 @@ func (s *Store) List(ctx context.Context, kind string, match map[string]string) 
 		}
 		filters = append(filters, ledgerschema.FilterMetadataString(f, match[f]))
 	}
-	if _, err := s.client.Service().Barrier(ctx, &servicepb.BarrierRequest{}); err != nil {
-		return nil, fmt.Errorf("barrier: %w", err)
+	return ledgerschema.FilterAll(filters...), nil
+}
+
+// entryOfListed reads a listed account; ok is false for an account that is
+// not an entity of kind.
+func entryOfListed(kind string, acct *commonpb.Account) (controlstate.Entry, bool, error) {
+	k, ok := parseKey(commonpb.MetadataToMap(acct.GetMetadata())[metaKey])
+	if !ok || k.Kind != kind {
+		return controlstate.Entry{}, false, nil
 	}
-	var out []controlstate.Entry
-	err = s.client.QueryAccountsFunc(ctx, s.ledger, ledgerschema.FilterAll(filters...), func(acct *commonpb.Account) error {
-		raw := commonpb.MetadataToMap(acct.GetMetadata())[metaKey]
-		k, ok := parseKey(raw)
-		if !ok || k.Kind != kind {
-			return nil
-		}
-		e, err := entryOf(k, acct)
-		if err != nil {
-			return err
-		}
-		out = append(out, e)
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list %s: %w", kind, err)
-	}
-	return out, nil
+	e, err := entryOf(k, acct)
+	return e, err == nil, err
 }
 
 // parseKey reads Key.String(): the kind never contains a slash, the ID may.
@@ -270,18 +330,41 @@ func entryOf(k controlstate.Key, acct *commonpb.Account) (controlstate.Entry, er
 
 // Commit implements controlstate.ControlState.
 func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+	r, err := s.CommitReceipt(ctx, uow)
+	return r.Versions, err
+}
+
+// CommitReceipt implements controlstate.ReceiptCommitter: the transaction IDs
+// come from the Apply response, and Replayed from its ledger-apply-replayed
+// trailer.
+func (s *Store) CommitReceipt(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	if err := uow.Validate(); err != nil {
-		return nil, err
+		return controlstate.Receipt{}, err
 	}
-	sum := sha256.Sum256([]byte(uow.IdempotencyKey))
-	requests, err := s.requests(uow, idempotencyPrefix+hex.EncodeToString(sum[:]))
+	// Ledger idempotency keys are global to the cluster, not per ledger
+	// (docs/technical/architecture/subsystems/admission/idempotency.md, ledger
+	// main 547874fe3): the control ledger's name goes into the hash, so two
+	// control ledgers on one cluster never share a key.
+	sum := sha256.Sum256([]byte(s.ledger + "\x00" + uow.IdempotencyKey))
+	requests, recIdx, err := s.requests(uow, idempotencyPrefix+hex.EncodeToString(sum[:]))
 	if err != nil {
-		return nil, err
+		return controlstate.Receipt{}, err
 	}
-	if _, err := s.client.ApplyIdempotent(ctx, idempotencyPrefix+hex.EncodeToString(sum[:]), requests...); err != nil {
-		return nil, mapError(err)
+	if err := checkLimits(s.limits, requests); err != nil {
+		return controlstate.Receipt{}, err
 	}
-	return uow.Versions(), nil
+	resp, replayed, err := s.client.ApplyIdempotentReplay(ctx, idempotencyPrefix+hex.EncodeToString(sum[:]), requests...)
+	if err != nil {
+		return controlstate.Receipt{}, mapError(err)
+	}
+	r := controlstate.Receipt{Versions: uow.Versions(), Replayed: replayed}
+	// One log per request, in order (ledger main 547874fe3, ApplyResponse.logs).
+	if logs := resp.GetLogs(); len(logs) == len(requests) {
+		for _, j := range recIdx {
+			r.Records = append(r.Records, logs[j].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetId())
+		}
+	}
+	return r, nil
 }
 
 func byKey(a, b controlstate.Key) int {
@@ -296,8 +379,11 @@ func byKey(a, b controlstate.Key) int {
 // A replay inside the ledger's idempotency window returns the first outcome;
 // a replay after it hits the reference and fails with ErrConflict instead of
 // adding the counter or the record twice.
-func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*servicepb.Request, error) {
+//
+// It also returns, for each record, the index of the request that carries it.
+func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*servicepb.Request, []int, error) {
 	extra := 0
+	recIdx := make([]int, len(uow.Records))
 	writes := make(map[controlstate.Key]controlstate.Write, len(uow.Put))
 	for _, w := range uow.Put {
 		writes[w.Key] = w
@@ -316,25 +402,26 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 	for _, p := range slices.SortedFunc(slices.Values(uow.Expect), func(a, b controlstate.Precondition) int { return byKey(a.Key, b.Key) }) {
 		addr, err := s.layout.Address(p.Key)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		gauge, err := s.layout.Gauge(p.Key)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		txMeta := s.txMeta(p.Key)
 		w, written := writes[p.Key]
 		if !written {
 			guardA, guardB := s.layout.Guards()
-			out = append(out, s.apply(&servicepb.CreateTransactionPayload{
-				Script:   &commonpb.Script{Plain: guardScript(addr, guardA, guardB, uint64(p.Version))},
-				Metadata: commonpb.MetadataFromMap(txMeta),
-			}))
+			payload := &servicepb.CreateTransactionPayload{Metadata: commonpb.MetadataFromMap(txMeta)}
+			s.setScript(payload, "cs_guard", map[string]string{
+				"entity": addr, "guard_a": guardA, "guard_b": guardB, "n": fmt.Sprintf("%s %d", assetVersion, p.Version),
+			}, guardScript(addr, guardA, guardB, uint64(p.Version)))
+			out = append(out, s.apply(payload))
 			continue
 		}
 		encoded, err := encode(w.Fields)
 		if err != nil {
-			return nil, fmt.Errorf("write %s: %w", p.Key, err)
+			return nil, nil, fmt.Errorf("write %s: %w", p.Key, err)
 		}
 		// The key goes with the fields, so a list can name the entities it finds.
 		acctMeta := map[string]string{metaFields: encoded, metaKey: p.Key.String()}
@@ -345,35 +432,53 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 		}
 		if i, ok := merged[p.Key]; ok {
 			if err := addRecord(txMeta, uow.Records[i]); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
+			recIdx[i] = len(out)
 		}
-		out = append(out, s.apply(&servicepb.CreateTransactionPayload{
-			Script:          &commonpb.Script{Plain: writeScript(addr, gauge, w.Move)},
+		payload := &servicepb.CreateTransactionPayload{
 			Reference:       s.layout.Reference(p.Key, p.Version+1),
 			Metadata:        commonpb.MetadataFromMap(txMeta),
 			AccountMetadata: map[string]*commonpb.MetadataMap{addr: {Values: commonpb.MetadataFromMap(acctMeta)}},
-		}))
+		}
+		vars, fits := writeVars(addr, gauge, w.Move)
+		if !fits {
+			vars = nil
+		}
+		s.setScript(payload, "cs_write", vars, writeScript(addr, gauge, w.Move))
+		out = append(out, s.apply(payload))
 	}
 
 	for _, b := range slices.SortedFunc(slices.Values(uow.Bumps), func(a, b controlstate.Bump) int { return byKey(a.Key, b.Key) }) {
 		addr, err := s.layout.Address(b.Key)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		gauge, err := s.layout.Gauge(b.Key)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		live := make(map[string]string, len(b.Live))
 		for k, v := range b.Live {
 			live[liveMetaPrefix+k] = v
 		}
+		script := bumpScript(addr, gauge, b.Add)
+		program := "cs_bump"
+		vars, fits := bumpVars(addr, gauge, b.Add)
+		if b.Hold != "" {
+			guardA, _ := s.layout.Guards()
+			script = holdScript(addr, guardA, b.Hold) + script
+			program = "cs_bump_hold"
+			vars["guard"], vars["hold"] = guardA, b.Hold+" 1"
+		}
+		if !fits {
+			vars = nil
+		}
 		payload := &servicepb.CreateTransactionPayload{
-			Script:    &commonpb.Script{Plain: bumpScript(addr, gauge, b.Add)},
 			Reference: fmt.Sprintf("%s:%d", uowRef, extra),
 			Metadata:  commonpb.MetadataFromMap(s.txMeta(b.Key)),
 		}
+		s.setScript(payload, program, vars, script)
 		extra++
 		if len(live) > 0 {
 			payload.AccountMetadata = map[string]*commonpb.MetadataMap{addr: {Values: commonpb.MetadataFromMap(live)}}
@@ -387,20 +492,22 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 		}
 		gauge, err := s.layout.Gauge(r.Subject)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		txMeta := s.txMeta(r.Subject)
 		if err := addRecord(txMeta, r); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		out = append(out, s.apply(&servicepb.CreateTransactionPayload{
-			Script:    &commonpb.Script{Plain: send(assetRecord, 1, gauge+" allowing unbounded overdraft", gauge)},
+		recIdx[i] = len(out)
+		payload := &servicepb.CreateTransactionPayload{
 			Reference: fmt.Sprintf("%s:%d", uowRef, extra),
 			Metadata:  commonpb.MetadataFromMap(txMeta),
-		}))
+		}
+		s.setScript(payload, "cs_record", map[string]string{"gauge": gauge}, send(assetRecord, 1, gauge+" allowing unbounded overdraft", gauge))
+		out = append(out, s.apply(payload))
 		extra++
 	}
-	return out, nil
+	return out, recIdx, nil
 }
 
 func (s *Store) txMeta(k controlstate.Key) map[string]string {
@@ -457,6 +564,13 @@ func bumpScript(entity, gauge string, add map[string]int64) string {
 	return b.String()
 }
 
+// holdScript proves that the entity holds a unit of asset without changing
+// its balance: the unit goes to a TRANSIENT account and back. An entity
+// without the unit fails on insufficient funds.
+func holdScript(entity, guard, asset string) string {
+	return send(asset, 1, entity, guard) + send(asset, 1, guard, entity)
+}
+
 // guardScript proves that the entity's V balance is exactly n without
 // changing it. guardA and guardB are TRANSIENT accounts.
 func guardScript(entity, guardA, guardB string, n uint64) string {
@@ -476,71 +590,173 @@ func encode(fields map[string]string) (string, error) {
 // a version or create already taken, a status unit no longer held, or a
 // guard that found a later version. Any other refusal, such as an address
 // outside the chart, is returned as it is: retrying would not help.
-var conflictReasons = map[string]bool{
-	"TRANSACTION_REFERENCE_CONFLICT": true,
-	"INSUFFICIENT_FUNDS":             true,
-	"TRANSIENT_ACCOUNT_NON_ZERO":     true,
+// Ledger ErrorInfo reasons, by what they mean for a unit of work (ledger main
+// 547874fe3, common.proto ErrorReason; Connectivity's classifier,
+// internal/application/engine/classify.go, as a reference). A reason that is
+// in no list is a rejection: it is deterministic until proven otherwise.
+var (
+	// conflictReasons: the state moved since it was loaded. Re-load and
+	// re-plan under a new key.
+	conflictReasons = map[string]bool{
+		"TRANSACTION_REFERENCE_CONFLICT": true, // a version taken by another writer
+		"INSUFFICIENT_FUNDS":             true, // a status unit no longer held
+		"TRANSIENT_ACCOUNT_NON_ZERO":     true, // a guard without a write saw a later version
+	}
+	// unavailableReasons: transient. Retry the same unit with the same key.
+	unavailableReasons = map[string]bool{
+		"MAINTENANCE_MODE":          true,
+		"STALE_PROPOSAL":            true,
+		"STALE_INPUTS_RESOLUTION":   true,
+		"PRELOAD_UNAVAILABLE":       true,
+		"CLUSTER_UNHEALTHY":         true,
+		"WRITES_BLOCKED_DISK_FULL":  true,
+		"WRITES_BLOCKED_CLOCK_SKEW": true,
+		"INDEX_BUILDING":            true,
+		"STALE_CLUSTER_POLICY":      true,
+		"IDEMPOTENCY_CHECK_FAILED":  true,
+		"STORAGE_OPERATION_FAILED":  true,
+		"CHECKPOINT_NOT_READY":      true,
+	}
+)
+
+// transientCodes are gRPC codes that, without a reason, say nothing about the
+// unit of work itself.
+var transientCodes = map[codes.Code]bool{
+	codes.Unavailable: true, codes.DeadlineExceeded: true, codes.ResourceExhausted: true,
+	codes.Aborted: true, codes.Canceled: true,
 }
 
-// mapError turns ledger refusals into port errors.
-func mapError(err error) error {
-	st, ok := status.FromError(err)
-	if !ok {
-		return err
-	}
-	reason := ""
+// reasonOf returns the ledger ErrorInfo reason of a gRPC error, "" when it
+// carries none.
+func reasonOf(st *status.Status) string {
 	for _, d := range st.Details() {
-		if info, ok := d.(*errdetails.ErrorInfo); ok {
-			reason = info.GetReason()
+		if info, ok := d.(*errdetails.ErrorInfo); ok && info.GetDomain() == "ledger" {
+			return info.GetReason()
 		}
 	}
+	return ""
+}
+
+// mapError classifies a refused commit for the port.
+func mapError(err error) error {
+	st, ok := status.FromError(err) // unwraps to the gRPC status
+	if !ok || err == nil {
+		return err
+	}
+	reason := reasonOf(st)
 	switch {
 	case reason == "IDEMPOTENCY_KEY_CONFLICT",
-		st.Code() == codes.AlreadyExists && strings.Contains(st.Message(), "idempotency key"):
+		reason == "" && st.Code() == codes.AlreadyExists && strings.Contains(st.Message(), "idempotency key"):
 		return fmt.Errorf("%w: %s", controlstate.ErrKeyReused, st.Message())
 	case conflictReasons[reason],
 		reason == "NUMSCRIPT_EXECUTION_ERROR" && strings.Contains(strings.ToLower(st.Message()), "insufficient"):
 		return fmt.Errorf("%w: %s", controlstate.ErrConflict, st.Message())
+	case unavailableReasons[reason], reason == "" && transientCodes[st.Code()]:
+		return fmt.Errorf("%w (%s): %s", controlstate.ErrUnavailable, cmp.Or(reason, st.Code().String()), st.Message())
 	case reason == "" && (st.Code() == codes.FailedPrecondition || st.Code() == codes.AlreadyExists):
-		// No ErrorInfo: keep the previous mapping.
+		// No ErrorInfo, from a ledger that predates it: keep the earlier mapping.
 		return fmt.Errorf("%w: %s", controlstate.ErrConflict, st.Message())
 	default:
-		return fmt.Errorf("ledger refused the unit of work (%s): %w", reason, err)
+		return fmt.Errorf("%w (%s): %s", controlstate.ErrRejected, cmp.Or(reason, st.Code().String()), st.Message())
 	}
 }
 
-// Records returns the records committed about subject, oldest first, through
-// the indexed transaction metadata cs_subject. It waits for the ledger's
-// projections first. It serves the contract suite and diagnostics.
-func (s *Store) Records(ctx context.Context, subject controlstate.Key) ([]controlstate.Record, error) {
-	if _, err := s.client.Service().Barrier(ctx, &servicepb.BarrierRequest{}); err != nil {
-		return nil, fmt.Errorf("barrier: %w", err)
+// mapReadError marks a transient read failure as ErrUnavailable; any other
+// error is returned as it is.
+func mapReadError(err error) error {
+	if err == nil {
+		return nil
 	}
-	type item struct {
-		id uint64
-		r  controlstate.Record
+	st, ok := status.FromError(err) // unwraps to the gRPC status
+	if ok && (unavailableReasons[reasonOf(st)] || transientCodes[st.Code()]) {
+		return fmt.Errorf("%w: %w", controlstate.ErrUnavailable, err)
 	}
-	var items []item
-	err := s.client.ListTransactionsFunc(ctx, s.ledger, ledgerschema.FilterMetadataString(metaSubject, subject.String()), func(tx *commonpb.Transaction) error {
+	return err
+}
+
+// Records implements controlstate.RecordReader with one ListTransactions
+// call on the indexed transaction metadata cs_subject (and cs_record_kind),
+// newest first. Seq is the transaction ID. Like List, it relies on the
+// ledger's linearizable, index-aligned reads.
+func (s *Store) Records(ctx context.Context, subject controlstate.Key, kind, cursor string, limit int) ([]controlstate.Recorded, string, error) {
+	if limit <= 0 {
+		limit = DefaultPageSize
+	}
+	filter := ledgerschema.FilterMetadataString(metaSubject, subject.String())
+	if kind != "" {
+		filter = ledgerschema.FilterAll(filter, ledgerschema.FilterMetadataString(metaRecordKind, kind))
+	} else {
+		filter = ledgerschema.FilterAll(filter, ledgerschema.FilterMetadataExists(metaRecordKind, false))
+	}
+	txs, next, err := s.client.ListTransactionsPage(ctx, s.ledger, filter, cursor, limit)
+	if err != nil {
+		return nil, "", mapReadError(err)
+	}
+	out := make([]controlstate.Recorded, 0, len(txs))
+	for _, tx := range txs {
 		md := commonpb.MetadataToMap(tx.GetMetadata())
-		kind, ok := md[metaRecordKind]
+		k, ok := md[metaRecordKind]
 		if !ok {
-			return nil
+			continue
 		}
-		r := controlstate.Record{Kind: kind, Subject: subject}
+		r := controlstate.Recorded{Record: controlstate.Record{Kind: k, Subject: subject}, Seq: tx.GetId()}
 		if err := json.Unmarshal([]byte(md[metaRecordFields]), &r.Fields); err != nil {
-			return fmt.Errorf("record fields: %w", err)
+			return nil, "", fmt.Errorf("record fields: %w", err)
 		}
-		items = append(items, item{id: tx.GetId(), r: r})
+		out = append(out, r)
+	}
+	// The ledger lists newest first; sort anyway, the port promises it.
+	slices.SortFunc(out, func(a, b controlstate.Recorded) int { return cmp.Compare(b.Seq, a.Seq) })
+	return out, next, nil
+}
+
+// Gauges reads the gauges of the given entities in one ListAccounts call and
+// returns, per entity, the count of each asset on its gauge: the gauge's
+// balance, negated. With the reconciliation layout, the gauge of a rule counts
+// its open (OPEN), acknowledged (ACK) and accepted (ACCEPTED) alerts. An
+// entity whose gauge was never posted to is absent from the result.
+func (s *Store) Gauges(ctx context.Context, keys ...controlstate.Key) (map[controlstate.Key]map[string]int64, error) {
+	out := map[controlstate.Key]map[string]int64{}
+	byGauge := map[string][]controlstate.Key{}
+	var filters []*commonpb.QueryFilter
+	for _, k := range keys {
+		g, err := s.layout.Gauge(k)
+		if err != nil {
+			return nil, err
+		}
+		if _, seen := byGauge[g]; !seen {
+			filters = append(filters, ledgerschema.FilterAddressExact(g))
+		}
+		byGauge[g] = append(byGauge[g], k)
+	}
+	if len(filters) == 0 {
+		return out, nil
+	}
+	filter := filters[0]
+	if len(filters) > 1 {
+		filter = ledgerschema.FilterAny(filters...)
+	}
+	err := s.client.QueryAccountsFunc(ctx, s.ledger, filter, func(acct *commonpb.Account) error {
+		counts := map[string]int64{}
+		for _, v := range acct.GetVolumes() {
+			if v.GetColor() != "" {
+				continue
+			}
+			b, err := balanceOf(v.GetVolumes())
+			if err != nil {
+				return err
+			}
+			if b.Sign() < 0 && b.IsInt64() {
+				counts[v.GetAsset()] = -b.Int64()
+			}
+		}
+		for _, k := range byGauge[acct.GetAddress()] {
+			out[k] = counts
+		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
-	}
-	slices.SortFunc(items, func(a, b item) int { return cmp.Compare(a.id, b.id) })
-	out := make([]controlstate.Record, 0, len(items))
-	for _, it := range items {
-		out = append(out, it.r)
+		return nil, fmt.Errorf("gauges: %w", err)
 	}
 	return out, nil
 }

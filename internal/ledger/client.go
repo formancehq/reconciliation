@@ -132,21 +132,39 @@ func (c *Client) Service() servicepb.BucketServiceClient {
 
 // Apply sends a batch of requests to the ledger in a single atomic batch.
 func (c *Client) Apply(ctx context.Context, requests ...*servicepb.Request) (*servicepb.ApplyResponse, error) {
-	return c.applyIdempotent(ctx, "", requests...)
+	return c.applyIdempotent(ctx, "", requests)
 }
 
 // ApplyIdempotent sends requests as one atomic batch under an idempotency key:
 // the ledger replays the first outcome for the same key and content, and
 // rejects the same key with a different content (AlreadyExists).
 func (c *Client) ApplyIdempotent(ctx context.Context, key string, requests ...*servicepb.Request) (*servicepb.ApplyResponse, error) {
-	return c.applyIdempotent(ctx, key, requests...)
+	return c.applyIdempotent(ctx, key, requests)
 }
 
 // applyIdempotent sends an atomic batch under an idempotency key. A repeated
 // batch with the same key is deduplicated by the ledger (it returns the cached
 // outcome instead of applying twice) — the at-least-once safety net for
 // crash-replays. An empty key disables dedup.
-func (c *Client) applyIdempotent(ctx context.Context, key string, requests ...*servicepb.Request) (*servicepb.ApplyResponse, error) {
+// ApplyIdempotentReplay is ApplyIdempotent that also reports whether the
+// ledger replayed the outcome of an earlier commit under the same key (its
+// ledger-apply-replayed trailer) instead of applying the batch.
+func (c *Client) ApplyIdempotentReplay(ctx context.Context, key string, requests ...*servicepb.Request) (*servicepb.ApplyResponse, bool, error) {
+	var trailer metadata.MD
+	resp, err := c.applyIdempotent(ctx, key, requests, grpc.Trailer(&trailer))
+	replayed := false
+	if v := trailer.Get(applyReplayedTrailer); len(v) > 0 {
+		replayed = v[0] == "true"
+	}
+	return resp, replayed, err
+}
+
+// applyReplayedTrailer is the trailer the ledger sets on every successful
+// Apply: "true" when it replayed an earlier outcome (ledger main 547874fe3,
+// internal/adapter/grpc/server_bucket.go).
+const applyReplayedTrailer = "ledger-apply-replayed"
+
+func (c *Client) applyIdempotent(ctx context.Context, key string, requests []*servicepb.Request, opts ...grpc.CallOption) (*servicepb.ApplyResponse, error) {
 	batch := &servicepb.ApplyBatch{Requests: requests, IdempotencyKey: key}
 
 	// When a signing key is configured, commit as a SignedApplyBatch: serialize
@@ -174,12 +192,12 @@ func (c *Client) applyIdempotent(ctx context.Context, key string, requests ...*s
 					Payload:   payload,
 				},
 			},
-		})
+		}, opts...)
 	}
 
 	return c.service.Apply(ctx, &servicepb.ApplyRequest{
 		Variant: &servicepb.ApplyRequest_Unsigned{Unsigned: batch},
-	})
+	}, opts...)
 }
 
 // RegisterSigningKey registers the public half of an Ed25519 key with the ledger
@@ -1152,7 +1170,7 @@ func (c *Client) CreateTransaction(ctx context.Context, in CreateTransactionInpu
 		}
 	}
 
-	_, err := c.applyIdempotent(ctx, in.IdempotencyKey, reqs...)
+	_, err := c.applyIdempotent(ctx, in.IdempotencyKey, reqs)
 
 	return err
 }

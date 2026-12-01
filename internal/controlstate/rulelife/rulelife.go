@@ -106,6 +106,12 @@ func Evaluable(seq controlstate.Entry) error {
 // fields set enabled to "false"; the sequence carries the same flag. key is
 // the idempotency key, derived from the request.
 func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fields map[string]string, key string) (controlstate.Versions, error) {
+	return CreateWith(ctx, cs, ruleID, fields, key, nil)
+}
+
+// CreateWith is Create with extra fields on the rule.created activity, such
+// as the rule's revision and a snapshot of it.
+func CreateWith(ctx context.Context, cs controlstate.ControlState, ruleID string, fields map[string]string, key string, activity map[string]string) (controlstate.Versions, error) {
 	rule, seq := Keys(ruleID)
 	f := maps.Clone(fields)
 	if f == nil {
@@ -122,7 +128,7 @@ func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fi
 			{Key: rule, Fields: f},
 			{Key: seq, Fields: map[string]string{FieldState: StateActive, FieldEnabled: f[FieldEnabled], "last": "rule.created"}},
 		},
-		Records: []controlstate.Record{{Kind: "activity", Subject: seq, Fields: map[string]string{"action": "rule.created"}}},
+		Records: []controlstate.Record{{Kind: "activity", Subject: seq, Fields: activityFields(activity, map[string]string{"action": "rule.created"})}},
 	})
 }
 
@@ -164,10 +170,43 @@ func SetEnabled(ctx context.Context, cs controlstate.ControlState, ruleID string
 	})
 }
 
+// Update replaces a rule's definition with fields, with the same If-Match and
+// retry rules as Delete. The state and deletedAt fields are this package's and
+// stay as they are; enabled is taken from fields when set, so one write can
+// edit a rule and turn it on or off. activity is added to the activity record,
+// for example the new revision. A definition equal to the current one writes
+// nothing and returns no versions.
+func Update(ctx context.Context, cs controlstate.ControlState, ruleID string, fields map[string]string, ifMatch controlstate.Version, at string, maxAttempts int, activity map[string]string) (controlstate.Versions, error) {
+	return changeWith(ctx, cs, ruleID, ifMatch, at, maxAttempts, "rule.updated", activity, func(rule, seq map[string]string) bool {
+		next := maps.Clone(fields)
+		if next == nil {
+			next = map[string]string{}
+		}
+		next[FieldState] = rule[FieldState]
+		if v, ok := rule[FieldDeletedAt]; ok {
+			next[FieldDeletedAt] = v
+		}
+		if next[FieldEnabled] != "false" && next[FieldEnabled] != "true" {
+			next[FieldEnabled] = rule[FieldEnabled]
+		}
+		if maps.Equal(next, rule) {
+			return false
+		}
+		clear(rule)
+		maps.Copy(rule, next)
+		seq[FieldEnabled] = next[FieldEnabled]
+		return true
+	})
+}
+
 // change commits a rule change (RFC 0022, option B): it writes the rule and
 // takes the next version of its sequence, which records the action. mutate
 // edits copies of both fields and returns false when nothing changes.
 func change(ctx context.Context, cs controlstate.ControlState, ruleID string, ifMatch controlstate.Version, at string, maxAttempts int, action string, mutate func(rule, seq map[string]string) bool) (controlstate.Versions, error) {
+	return changeWith(ctx, cs, ruleID, ifMatch, at, maxAttempts, action, nil, mutate)
+}
+
+func changeWith(ctx context.Context, cs controlstate.ControlState, ruleID string, ifMatch controlstate.Version, at string, maxAttempts int, action string, activity map[string]string, mutate func(rule, seq map[string]string) bool) (controlstate.Versions, error) {
 	if ruleID == "" || at == "" {
 		return nil, fmt.Errorf("%w: rule id and time are required", controlstate.ErrInvalid)
 	}
@@ -198,9 +237,9 @@ func change(ctx context.Context, cs controlstate.ControlState, ruleID string, if
 			IdempotencyKey: fmt.Sprintf("%s:%s:v%d:s%d", action, ruleID, rule.Version, seq.Version),
 			Expect:         []controlstate.Precondition{controlstate.Expect(rule), controlstate.Expect(seq)},
 			Put:            []controlstate.Write{{Key: ruleKey, Fields: ruleFields}, {Key: seqKey, Fields: seqFields}},
-			Records: []controlstate.Record{{Kind: "activity", Subject: seqKey, Fields: map[string]string{
+			Records: []controlstate.Record{{Kind: "activity", Subject: seqKey, Fields: activityFields(activity, map[string]string{
 				"action": action, "at": at, "ruleVersion": fmt.Sprint(rule.Version),
-			}}},
+			})}},
 		})
 		if errors.Is(err, controlstate.ErrConflict) {
 			continue // the rule or the sequence moved: the next load tells which
@@ -208,6 +247,15 @@ func change(ctx context.Context, cs controlstate.ControlState, ruleID string, if
 		return versions, err
 	}
 	return nil, ErrExhausted
+}
+
+func activityFields(extra, own map[string]string) map[string]string {
+	out := maps.Clone(extra)
+	if out == nil {
+		out = map[string]string{}
+	}
+	maps.Copy(out, own)
+	return out
 }
 
 // BatchSize is the number of alerts CloseAlerts resolves per unit of work.
@@ -236,32 +284,53 @@ func CloseAlerts(ctx context.Context, s Store, ruleID, at string, maxAttempts in
 	}
 	closed := 0
 	for range maxAttempts {
-		alerts, err := s.List(ctx, KindAlert, map[string]string{FieldRule: ruleID})
-		if err != nil {
-			return closed, err
-		}
-		alerts = slices.DeleteFunc(alerts, func(e controlstate.Entry) bool { return e.Balances[AssetOpen] == 0 && e.Balances[AssetAck] == 0 })
-		if len(alerts) == 0 {
-			return closed, nil
-		}
-		slices.SortFunc(alerts, func(a, b controlstate.Entry) int { return cmp.Compare(a.Key.ID, b.Key.ID) })
 		conflict := false
-		for batch := range slices.Chunk(alerts, BatchSize) {
-			_, err := s.Commit(ctx, resolveBatch(ruleID, at, batch))
+		err := Sweep(ctx, s, KindAlert, map[string]string{FieldRule: ruleID}, func(page []controlstate.Entry) error {
+			live := slices.DeleteFunc(page, func(e controlstate.Entry) bool { return e.Balances[AssetOpen] == 0 && e.Balances[AssetAck] == 0 })
+			if len(live) == 0 {
+				return nil
+			}
+			slices.SortFunc(live, func(a, b controlstate.Entry) int { return cmp.Compare(a.Key.ID, b.Key.ID) })
+			_, err := s.Commit(ctx, resolveBatch(ruleID, at, live))
 			switch {
 			case err == nil:
-				closed += len(batch)
+				closed += len(live)
 			case errors.Is(err, controlstate.ErrConflict):
-				conflict = true // an alert moved: list again
+				conflict = true // an alert moved: walk the list again
 			default:
-				return closed, err
+				return err
 			}
+			return nil
+		})
+		if err != nil {
+			return closed, err
 		}
 		if !conflict {
 			return closed, nil
 		}
 	}
 	return closed, ErrExhausted
+}
+
+// Sweep walks a list one page of BatchSize entries at a time, so a sweep
+// holds one page in memory whatever the number of matches. fn may commit:
+// the ledger lists in address order and the cursor resumes after the last
+// address read, so an entry fn moved is not read twice in one walk.
+func Sweep(ctx context.Context, s controlstate.Lister, kind string, match map[string]string, fn func(page []controlstate.Entry) error) error {
+	cursor := ""
+	for {
+		page, next, err := s.ListPage(ctx, kind, match, cursor, BatchSize)
+		if err != nil {
+			return err
+		}
+		if err := fn(page); err != nil {
+			return err
+		}
+		if next == "" {
+			return nil
+		}
+		cursor = next
+	}
 }
 
 func resolveBatch(ruleID, at string, batch []controlstate.Entry) controlstate.UnitOfWork {

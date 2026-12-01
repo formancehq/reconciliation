@@ -31,6 +31,11 @@ type Config struct {
 	AuthKeyID   string
 	AuthKeyFile string
 	AuthSubject string
+	// AuthScopes are the scopes every token claims; empty means
+	// DefaultScopes. AuthSuperuser claims superuser mode instead, which the
+	// ledger grants only to a key it declares superuser.
+	AuthScopes    []string
+	AuthSuperuser bool
 
 	// AllowInsecure explicitly permits a plaintext connection with no TLS.
 	// Without it, Build refuses such a transport (F2). Intended for local/dev.
@@ -80,7 +85,14 @@ func (c Config) transportCredentials() (credentials.TransportCredentials, error)
 func (c Config) signingDialOptions() ([]grpc.DialOption, error) {
 	switch {
 	case c.AuthKeyID != "" && c.AuthKeyFile != "":
-		tp, err := NewTokenProviderFromFile(c.AuthKeyID, c.AuthKeyFile, c.AuthSubject)
+		var opts []TokenOption
+		if len(c.AuthScopes) > 0 {
+			opts = append(opts, WithScopes(c.AuthScopes))
+		}
+		if c.AuthSuperuser {
+			opts = append(opts, WithSuperuser())
+		}
+		tp, err := NewTokenProviderFromFile(c.AuthKeyID, c.AuthKeyFile, c.AuthSubject, opts...)
 		if err != nil {
 			return nil, fmt.Errorf("load ledger auth key: %w", err)
 		}

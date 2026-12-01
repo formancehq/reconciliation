@@ -11,6 +11,8 @@ package tick
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -93,7 +95,11 @@ func Commit(ctx context.Context, cs controlstate.ControlState, seq controlstate.
 		if err := checkPlan(uow, cur, tick); err != nil {
 			return 0, err
 		}
-		uow.IdempotencyKey = fmt.Sprintf("tick:%s:%s:%s:v%d", seq.ID, tick, instance, cur.Version)
+		// The plan's own key goes in too: it hashes every version the plan read,
+		// so a re-plan after a conflict that left the sequence alone (a bump
+		// whose hold failed) never reuses the rejected key.
+		sum := sha256.Sum256([]byte(uow.IdempotencyKey))
+		uow.IdempotencyKey = fmt.Sprintf("tick:%s:%s:%s:v%d:%s", seq.ID, tick, instance, cur.Version, hex.EncodeToString(sum[:8]))
 		_, err = cs.Commit(ctx, uow)
 		switch {
 		case err == nil:

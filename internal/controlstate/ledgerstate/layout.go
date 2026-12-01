@@ -199,7 +199,7 @@ func (Recon) Projected(kind string) []string {
 	case KindRule:
 		return []string{"template", "enabled", "state"}
 	case KindAlert:
-		return []string{"status", "rule", "period", "fingerprint"}
+		return []string{"id", "status", "rule", "period", "fingerprint"}
 	}
 	return nil
 }
@@ -233,6 +233,6 @@ func (Recon) AccountTypes() map[string]*commonpb.AccountType {
 }
 
 func (Recon) AccountIndexes() []string {
-	return []string{"template", "enabled", "state", "status", "rule", "period", "fingerprint"}
+	return []string{"template", "enabled", "state", "id", "status", "rule", "period", "fingerprint"}
 }
 func (Recon) TxIndexes() []string { return []string{"rule", "cs_record_kind"} }

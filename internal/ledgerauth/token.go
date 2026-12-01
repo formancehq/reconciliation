@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,17 +21,63 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 )
 
+// Ledger v3 granular scopes, as the ledger names them (ledger main 547874fe3,
+// internal/adapter/auth/scopes.go). Each RPC, and each request inside an
+// Apply, requires one (internal/adapter/auth/request_scope.go).
+const (
+	ScopeReadLedger       = "ledger:ReadLedger"       // GetLedger, ListLedgers, ListLogs
+	ScopeWriteLedger      = "ledger:WriteLedger"      // CreateLedger, CreateIndex, SaveNumscript
+	ScopeReadTransaction  = "ledger:ReadTransaction"  // GetTransaction, ListTransactions
+	ScopeWriteTransaction = "ledger:WriteTransaction" // create_transaction, with its account metadata
+	ScopeReadAccount      = "ledger:ReadAccount"      // GetAccount, ListAccounts, AggregateVolumes
+	ScopeWriteMetadata    = "ledger:WriteMetadata"    // SetMetadataFieldType, AddAccountType
+	ScopeReadAudit        = "ledger:ReadAudit"        // ListAuditEntries, GetAuditEntry
+	ScopeReadOps          = "ledger:ReadOps"          // GetLog, ListSigningKeys, GetEventsSinks
+	ScopeWriteOps         = "ledger:WriteOps"         // RegisterSigningKey, AddEventsSink
+)
+
+// RuntimeScopes are what the service needs once provisioned: it writes the
+// control ledger only through create_transaction, reads it and the monitored
+// ledgers, and serves the audit trail.
+var RuntimeScopes = []string{ScopeReadLedger, ScopeReadTransaction, ScopeWriteTransaction, ScopeReadAccount, ScopeReadAudit, ScopeReadOps}
+
+// ProvisioningScopes are what startup adds: the control ledger, its chart,
+// metadata schema and indexes, the signing key and the events sink.
+var ProvisioningScopes = []string{ScopeWriteLedger, ScopeWriteMetadata, ScopeWriteOps}
+
+// DefaultScopes is the least privilege of a service that provisions itself.
+var DefaultScopes = append(append([]string{}, RuntimeScopes...), ProvisioningScopes...)
+
 // TokenProvider generates JWT bearer tokens signed with an Ed25519 private key.
 // The tokens are passed via gRPC metadata to authenticate with the ledger.
-// Emitted tokens carry the god=true claim, bypassing scope checks server-side.
+//
+// A token claims granular scopes (DefaultScopes unless WithScopes), which the
+// ledger checks against what its key may claim. Superuser mode, which skips
+// every check, is an explicit opt-in (WithSuperuser). The former god=true
+// claim is gone: Ledger v3 ignores it, so a scope-checking ledger refused
+// every call (PermissionDenied).
 type TokenProvider struct {
-	signer  jose.Signer
-	subject string
-	ttl     time.Duration
+	signer    jose.Signer
+	subject   string
+	ttl       time.Duration
+	scopes    []string
+	superuser bool
 }
 
+// TokenOption customises a TokenProvider.
+type TokenOption func(*TokenProvider)
+
+// WithScopes sets the scopes every token claims.
+func WithScopes(scopes []string) TokenOption {
+	return func(tp *TokenProvider) { tp.scopes = slices.Clone(scopes) }
+}
+
+// WithSuperuser makes every token claim superuser mode. The ledger accepts it
+// only from a key declared superuser.
+func WithSuperuser() TokenOption { return func(tp *TokenProvider) { tp.superuser = true } }
+
 // NewTokenProvider creates a token provider from a key ID, Ed25519 private key, and subject.
-func NewTokenProvider(keyID string, privateKey ed25519.PrivateKey, subject string) (*TokenProvider, error) {
+func NewTokenProvider(keyID string, privateKey ed25519.PrivateKey, subject string, opts ...TokenOption) (*TokenProvider, error) {
 	sig, err := jose.NewSigner(
 		jose.SigningKey{Algorithm: jose.EdDSA, Key: privateKey},
 		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", keyID),
@@ -39,16 +86,21 @@ func NewTokenProvider(keyID string, privateKey ed25519.PrivateKey, subject strin
 		return nil, fmt.Errorf("create JWT signer: %w", err)
 	}
 
-	return &TokenProvider{
+	tp := &TokenProvider{
 		signer:  sig,
 		subject: subject,
 		ttl:     5 * time.Minute,
-	}, nil
+		scopes:  slices.Clone(DefaultScopes),
+	}
+	for _, opt := range opts {
+		opt(tp)
+	}
+	return tp, nil
 }
 
 // NewTokenProviderFromFile loads an Ed25519 private key from a seed file.
 // Accepts either a raw 32-byte seed or a 64-character hex-encoded seed.
-func NewTokenProviderFromFile(keyID, path, subject string) (*TokenProvider, error) {
+func NewTokenProviderFromFile(keyID, path, subject string, opts ...TokenOption) (*TokenProvider, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read key file: %w", err)
@@ -59,15 +111,18 @@ func NewTokenProviderFromFile(keyID, path, subject string) (*TokenProvider, erro
 		return nil, err
 	}
 
-	return NewTokenProvider(keyID, ed25519.NewKeyFromSeed(seed), subject)
+	return NewTokenProvider(keyID, ed25519.NewKeyFromSeed(seed), subject, opts...)
 }
 
-// godClaim adds the `god` claim to JWTs, bypassing server-side scope checks.
-type godClaim struct {
-	God bool `json:"god"`
+// scopeClaims are the ledger's claims: scope, space-separated (OAuth 2.0), and
+// superuser when opted in.
+type scopeClaims struct {
+	Scope     string `json:"scope,omitempty"`
+	Superuser bool   `json:"superuser,omitempty"`
 }
 
-// Token generates a fresh JWT signed with EdDSA (Ed25519), with god=true claim.
+// Token generates a fresh JWT signed with EdDSA (Ed25519), claiming the
+// provider's scopes.
 func (tp *TokenProvider) Token() (string, error) {
 	now := time.Now()
 
@@ -77,7 +132,7 @@ func (tp *TokenProvider) Token() (string, error) {
 		Expiry:   jwt.NewNumericDate(now.Add(tp.ttl)),
 	}
 
-	return jwt.Signed(tp.signer).Claims(std).Claims(godClaim{God: true}).Serialize()
+	return jwt.Signed(tp.signer).Claims(std).Claims(scopeClaims{Scope: strings.Join(tp.scopes, " "), Superuser: tp.superuser}).Serialize()
 }
 
 // GetRequestMetadata implements grpc.PerRPCCredentials.

@@ -19,6 +19,7 @@ package controlstatetest
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -31,17 +32,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Store is the adapter under test, plus the one observation the port does
-// not offer: the records committed about an entity.
+// Store is the adapter under test.
 //
 // List must at least match the fields rulelife filters on: a rule's state and
 // enabled, an alert's rule and status.
-type Store interface {
-	controlstate.ControlState
-	controlstate.Lister
-	// Records returns the records committed about subject, oldest first.
-	Records(ctx context.Context, subject controlstate.Key) ([]controlstate.Record, error)
-}
+type Store = controlstate.Store
 
 // Run runs the contract. newStore is called once per subtest. It may return
 // a shared store: every subtest uses its own random keys.
@@ -79,6 +74,10 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"DisabledRuleLeavesTheSchedulerList", testDisabledRuleLeavesTheSchedulerList},
 		{"DisableStopsAScheduledTickInFlight", testDisableStopsAScheduledTickInFlight},
 		{"SetEnabledRequiresTheVersionRead", testSetEnabledRequiresTheVersionRead},
+		{"ListPageWalksEveryMatchOnce", testListPageWalksEveryMatchOnce},
+		{"RecordsPageNewestFirst", testRecordsPageNewestFirst},
+		{"BumpHoldGuardsTheStatus", testBumpHoldGuardsTheStatus},
+		{"ReceiptNamesTheRecords", testReceiptNamesTheRecords},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t, newStore(t)) })
 	}
@@ -103,11 +102,24 @@ func commitErr(ctx context.Context, s Store, uow controlstate.UnitOfWork) error 
 	return err
 }
 
+// records reads every record about subject, oldest first.
 func records(t *testing.T, s Store, subject controlstate.Key) []controlstate.Record {
 	t.Helper()
-	rs, err := s.Records(t.Context(), subject)
-	require.NoError(t, err)
-	return rs
+	var out []controlstate.Record
+	cursor := ""
+	for {
+		page, next, err := s.Records(t.Context(), subject, "", cursor, 0)
+		require.NoError(t, err)
+		for _, r := range page {
+			out = append(out, r.Record)
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	slices.Reverse(out)
+	return out
 }
 
 // create commits a new entity and returns it at version 1.
@@ -953,4 +965,146 @@ func testSetEnabledRequiresTheVersionRead(t *testing.T, s Store) {
 	require.NoError(t, err)
 	_, err = rulelife.SetEnabled(t.Context(), s, id, true, controlstate.Absent, deletedAt, 3)
 	require.ErrorIs(t, err, rulelife.ErrNotFound, "a deleted rule cannot be turned on")
+}
+
+// testListPageWalksEveryMatchOnce: a list read page by page returns every
+// match exactly once, and only matches.
+func testListPageWalksEveryMatchOnce(t *testing.T, s Store) {
+	ctx := t.Context()
+	want := map[string]bool{}
+	for range 5 {
+		id := uuid.NewString()
+		_, err := rulelife.Create(ctx, s, id, nil, newIdemKey())
+		require.NoError(t, err)
+		want[id] = true
+	}
+	off := uuid.NewString()
+	_, err := rulelife.Create(ctx, s, off, map[string]string{rulelife.FieldEnabled: "false"}, newIdemKey())
+	require.NoError(t, err)
+
+	got := map[string]bool{}
+	cursor, pages := "", 0
+	for {
+		// The store may be shared with other scenarios: their rules show up too.
+		page, next, err := s.ListPage(ctx, rulelife.KindRule, map[string]string{rulelife.FieldEnabled: "true"}, cursor, 2)
+		require.NoError(t, err)
+		require.LessOrEqual(t, len(page), 2)
+		pages++
+		for _, e := range page {
+			require.False(t, got[e.Key.ID], "listed twice: %s", e.Key.ID)
+			got[e.Key.ID] = true
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	for id := range want {
+		assert.True(t, got[id], "rule %s missing from the pages", id)
+	}
+	assert.False(t, got[off], "a rule that does not match is listed")
+	assert.GreaterOrEqual(t, pages, 3)
+}
+
+// testRecordsPageNewestFirst: records come back newest first, one kind at a
+// time when asked, and a cursor resumes after the last record read.
+func testRecordsPageNewestFirst(t *testing.T, s Store) {
+	ctx := t.Context()
+	rule := newKey("rule")
+	e := create(t, s, rule, map[string]string{"n": "0"})
+	for i := 1; i <= 3; i++ {
+		u := replace(e, map[string]string{"n": strconv.Itoa(i)})
+		u.Records = []controlstate.Record{
+			{Kind: "capture", Subject: rule, Fields: map[string]string{"n": strconv.Itoa(i)}},
+			{Kind: "activity", Subject: rule, Fields: map[string]string{"n": strconv.Itoa(i)}},
+		}
+		require.NoError(t, commitErr(ctx, s, u))
+		e = load(t, s, rule)
+	}
+	page, next, err := s.Records(ctx, rule, "capture", "", 2)
+	require.NoError(t, err)
+	require.Len(t, page, 2)
+	assert.Equal(t, "3", page[0].Fields["n"])
+	assert.Equal(t, "2", page[1].Fields["n"])
+	assert.Greater(t, page[0].Seq, page[1].Seq)
+	require.NotEmpty(t, next)
+	page, next, err = s.Records(ctx, rule, "capture", next, 2)
+	require.NoError(t, err)
+	require.Len(t, page, 1)
+	assert.Equal(t, "1", page[0].Fields["n"])
+	assert.Empty(t, next)
+	all, _, err := s.Records(ctx, rule, "", "", 10)
+	require.NoError(t, err)
+	assert.Len(t, all, 6)
+}
+
+// testBumpHoldGuardsTheStatus: an occurrence that holds the alert's status
+// unit lands while the alert keeps it, also across a write that keeps it, and
+// fails with ErrConflict once a resolution gave it back. The failed unit of
+// work writes nothing, not even its record.
+func testBumpHoldGuardsTheStatus(t *testing.T, s Store) {
+	ctx := t.Context()
+	k := newKey("alert")
+	require.NoError(t, commitErr(ctx, s, controlstate.UnitOfWork{
+		IdempotencyKey: newIdemKey(),
+		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(k)},
+		Put:            []controlstate.Write{{Key: k, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"OPEN": 1}}},
+	}))
+	occurrence := func() controlstate.UnitOfWork {
+		return controlstate.UnitOfWork{
+			IdempotencyKey: newIdemKey(),
+			Bumps:          []controlstate.Bump{{Key: k, Add: map[string]int64{"OCC": 1}, Hold: "OPEN"}},
+			Records:        []controlstate.Record{{Kind: "capture", Subject: k, Fields: map[string]string{"verdict": "fail"}}},
+		}
+	}
+	require.NoError(t, commitErr(ctx, s, occurrence()))
+	opened := load(t, s, k)
+	require.NoError(t, commitErr(ctx, s, replace(opened, map[string]string{"status": "open", "snoozed": "true"})))
+	require.NoError(t, commitErr(ctx, s, occurrence()), "a write that keeps the unit keeps the occurrence valid")
+
+	snoozed := load(t, s, k)
+	require.NoError(t, commitErr(ctx, s, controlstate.UnitOfWork{
+		IdempotencyKey: newIdemKey(),
+		Expect:         []controlstate.Precondition{controlstate.Expect(snoozed)},
+		Put:            []controlstate.Write{{Key: k, Fields: map[string]string{"status": "resolved"}, Move: map[string]int64{"OPEN": -1}}},
+	}))
+	err := commitErr(ctx, s, occurrence())
+	require.ErrorIs(t, err, controlstate.ErrConflict, "the resolution took the unit")
+	got := load(t, s, k)
+	assert.Equal(t, int64(2), got.Balances["OCC"], "the failed occurrence added nothing")
+	assert.Zero(t, got.Balances["OPEN"])
+	assert.Len(t, records(t, s, k), 2, "nor recorded anything")
+}
+
+// testReceiptNamesTheRecords: a receipt gives the position of each record, as
+// Records reads it back, without a read; a replay says it is one and gives
+// the same positions.
+func testReceiptNamesTheRecords(t *testing.T, s Store) {
+	ctx := t.Context()
+	rule := newKey("rule")
+	other := newKey("rule")
+	uow := controlstate.UnitOfWork{
+		IdempotencyKey: newIdemKey(),
+		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(rule)},
+		Put:            []controlstate.Write{{Key: rule, Fields: map[string]string{"n": "1"}}},
+		Records: []controlstate.Record{
+			{Kind: "activity", Subject: rule, Fields: map[string]string{"on": "write"}},
+			{Kind: "capture", Subject: other, Fields: map[string]string{"on": "own"}},
+		},
+	}
+	r, err := controlstate.CommitReceipt(ctx, s, uow)
+	require.NoError(t, err)
+	assert.False(t, r.Replayed)
+	assert.Equal(t, controlstate.Versions{rule: 1}, r.Versions)
+	require.Len(t, r.Records, 2)
+	for i, subject := range []controlstate.Key{rule, other} {
+		page, _, err := s.Records(ctx, subject, "", "", 10)
+		require.NoError(t, err)
+		require.Len(t, page, 1)
+		assert.Equal(t, page[0].Seq, r.Records[i], "record %d", i)
+	}
+	again, err := controlstate.CommitReceipt(ctx, s, uow)
+	require.NoError(t, err)
+	assert.True(t, again.Replayed)
+	assert.Equal(t, r.Records, again.Records)
 }

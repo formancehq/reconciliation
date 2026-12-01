@@ -46,13 +46,22 @@ func newStore(t testing.TB, layout ledgerstate.Layout, enforcement commonpb.Char
 }
 
 // TestIntegration_ControlStateContract runs the controlstate contract suite
-// against a real Ledger v3 on the generic layout.
+// against a real Ledger v3 on the generic layout, in each script mode: the
+// programs must post exactly what the inline scripts post.
 func TestIntegration_ControlStateContract(t *testing.T) {
-	store, _, _ := newStore(t, ledgerstate.Generic{NS: "cs", Project: map[string][]string{
-		"rule":  {"state", "enabled"},
-		"alert": {"status", "rule"},
-	}}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
-	controlstatetest.Run(t, func(*testing.T) controlstatetest.Store { return store })
+	for _, mode := range []string{"inline", "vars", "stored"} {
+		t.Run(mode, func(t *testing.T) {
+			m, err := ledgerstate.ParseScriptMode(mode)
+			require.NoError(t, err)
+			store, _, _ := newStore(t, ledgerstate.Generic{NS: "cs", Project: map[string][]string{
+				"rule":  {"state", "enabled"},
+				"alert": {"status", "rule"},
+			}}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
+			store.SetScriptMode(m)
+			require.NoError(t, store.Provision(t.Context()))
+			controlstatetest.Run(t, func(*testing.T) controlstatetest.Store { return store })
+		})
+	}
 }
 
 // TestIntegration_ReconChart runs one alert's life on the reconciliation chart
@@ -374,4 +383,16 @@ func TestIntegration_ReconCheckedResolveAndExpiry(t *testing.T) {
 	b := load("b")
 	assert.Equal(t, alertlife.StatusOpen, b.Fields[alertlife.FieldStatus])
 	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 2}, b.Balances, "the checked resolution was a real evaluation: b failed once more")
+}
+
+// TestIntegration_Discover reads the protocol and the cluster policy before
+// anything else.
+func TestIntegration_Discover(t *testing.T) {
+	store, _, _ := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
+	d, err := store.Discover(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "40", d.ProtocolVersion)
+	assert.Positive(t, d.Limits.ValueBytes)
+	assert.Positive(t, d.Limits.EntriesPerEntity)
+	t.Logf("ledger %s: %+v", d.ServerVersion, d.Limits)
 }

@@ -44,25 +44,40 @@ func TestTokenProvider_Token(t *testing.T) {
 	assert.Equal(t, "JWT", parsed.Headers[0].ExtraHeaders["typ"])
 }
 
-func TestTokenProvider_TokenIncludesGodClaim(t *testing.T) {
+func claimsOf(t *testing.T, pub ed25519.PublicKey, tp *TokenProvider) map[string]any {
+	t.Helper()
+	token, err := tp.Token()
+	require.NoError(t, err)
+	parsed, err := jwt.ParseSigned(token, []jose.SignatureAlgorithm{jose.EdDSA})
+	require.NoError(t, err)
+	var raw map[string]any
+	require.NoError(t, parsed.Claims(pub, &raw))
+	return raw
+}
+
+func TestTokenProvider_ClaimsLeastPrivilegeByDefault(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
-
 	tp, err := NewTokenProvider("k1", priv, "sub")
 	require.NoError(t, err)
 
-	token, err := tp.Token()
+	raw := claimsOf(t, pub, tp)
+	assert.NotContains(t, raw, "god", "Ledger v3 ignores god; it must not be relied on")
+	assert.NotContains(t, raw, "superuser")
+	assert.ElementsMatch(t, DefaultScopes, strings.Fields(raw["scope"].(string)))
+	assert.NotContains(t, raw["scope"], "ledger:WriteCluster")
+}
+
+func TestTokenProvider_ScopesAndSuperuserAreOptIn(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
-
-	parsed, err := jwt.ParseSigned(token, []jose.SignatureAlgorithm{jose.EdDSA})
+	tp, err := NewTokenProvider("k1", priv, "sub", WithScopes(RuntimeScopes))
 	require.NoError(t, err)
+	assert.ElementsMatch(t, RuntimeScopes, strings.Fields(claimsOf(t, pub, tp)["scope"].(string)))
 
-	var raw map[string]any
-	require.NoError(t, parsed.Claims(pub, &raw))
-
-	god, ok := raw["god"]
-	require.True(t, ok, "god claim should be present in every token")
-	assert.Equal(t, true, god)
+	su, err := NewTokenProvider("k1", priv, "sub", WithSuperuser())
+	require.NoError(t, err)
+	assert.Equal(t, true, claimsOf(t, pub, su)["superuser"])
 }
 
 func TestTokenProvider_GetRequestMetadata(t *testing.T) {

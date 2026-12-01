@@ -126,3 +126,15 @@ func FilterNot(f *commonpb.QueryFilter) *commonpb.QueryFilter {
 		Filter: &commonpb.QueryFilter_Not{Not: &commonpb.NotFilter{Filter: f}},
 	}
 }
+
+// FilterReference matches a transaction's reference exactly. It reads the
+// transaction reference index: transactions only.
+func FilterReference(reference string) *commonpb.QueryFilter {
+	return &commonpb.QueryFilter{
+		Filter: &commonpb.QueryFilter_Reference{
+			Reference: &commonpb.ReferenceCondition{
+				Cond: &commonpb.StringCondition{Value: &commonpb.StringCondition_Hardcoded{Hardcoded: reference}},
+			},
+		},
+	}
+}

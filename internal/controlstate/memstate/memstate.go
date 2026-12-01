@@ -29,6 +29,7 @@ type entity struct {
 type outcome struct {
 	fingerprint [sha256.Size]byte
 	versions    controlstate.Versions
+	records     []uint64
 	err         error
 }
 
@@ -37,20 +38,21 @@ type outcome struct {
 type Store struct {
 	mu       sync.Mutex
 	entities map[controlstate.Key]entity
-	records  map[controlstate.Key][]controlstate.Record
+	records  map[controlstate.Key][]controlstate.Recorded
 	outcomes map[string]outcome
+	seq      uint64
 }
 
 var (
 	_ controlstate.ControlState = (*Store)(nil)
-	_ controlstate.Lister       = (*Store)(nil)
+	_ controlstate.Store        = (*Store)(nil)
 )
 
 // New returns an empty store.
 func New() *Store {
 	return &Store{
 		entities: map[controlstate.Key]entity{},
-		records:  map[controlstate.Key][]controlstate.Record{},
+		records:  map[controlstate.Key][]controlstate.Recorded{},
 		outcomes: map[string]outcome{},
 	}
 }
@@ -72,15 +74,21 @@ func (s *Store) Load(ctx context.Context, keys ...controlstate.Key) (controlstat
 
 // Commit implements controlstate.ControlState.
 func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+	r, err := s.CommitReceipt(ctx, uow)
+	return r.Versions, err
+}
+
+// CommitReceipt implements controlstate.ReceiptCommitter.
+func (s *Store) CommitReceipt(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return controlstate.Receipt{}, err
 	}
 	if err := uow.Validate(); err != nil {
-		return nil, err
+		return controlstate.Receipt{}, err
 	}
 	fp, err := fingerprint(uow)
 	if err != nil {
-		return nil, err
+		return controlstate.Receipt{}, err
 	}
 
 	s.mu.Lock()
@@ -88,18 +96,23 @@ func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (contro
 
 	if prev, seen := s.outcomes[uow.IdempotencyKey]; seen {
 		if prev.fingerprint != fp {
-			return nil, fmt.Errorf("%w: %s", controlstate.ErrKeyReused, uow.IdempotencyKey)
+			return controlstate.Receipt{}, fmt.Errorf("%w: %s", controlstate.ErrKeyReused, uow.IdempotencyKey)
 		}
-		return maps.Clone(prev.versions), prev.err
+		return controlstate.Receipt{Versions: maps.Clone(prev.versions), Records: slices.Clone(prev.records), Replayed: true}, prev.err
 	}
 
 	var versions controlstate.Versions
+	first := s.seq
 	err = s.apply(uow)
+	var records []uint64
 	if err == nil {
 		versions = uow.Versions()
+		for i := range uow.Records {
+			records = append(records, first+uint64(i)+1)
+		}
 	}
-	s.outcomes[uow.IdempotencyKey] = outcome{fingerprint: fp, versions: versions, err: err}
-	return maps.Clone(versions), err
+	s.outcomes[uow.IdempotencyKey] = outcome{fingerprint: fp, versions: versions, records: records, err: err}
+	return controlstate.Receipt{Versions: maps.Clone(versions), Records: slices.Clone(records)}, err
 }
 
 // apply checks every precondition, then writes. The caller holds s.mu.
@@ -107,6 +120,12 @@ func (s *Store) apply(uow controlstate.UnitOfWork) error {
 	for _, p := range uow.Expect {
 		if got := s.entities[p.Key].version; got != p.Version {
 			return fmt.Errorf("%w: %s is at version %d, expected %d", controlstate.ErrConflict, p.Key, got, p.Version)
+		}
+	}
+	// A bump's hold is checked against the state before this unit of work.
+	for _, b := range uow.Bumps {
+		if b.Hold != "" && s.entities[b.Key].balances[b.Hold] < 1 {
+			return fmt.Errorf("%w: %s holds no %s", controlstate.ErrConflict, b.Key, b.Hold)
 		}
 	}
 	// Check every move before writing anything: a unit given back must be held.
@@ -153,24 +172,47 @@ func (s *Store) apply(uow controlstate.UnitOfWork) error {
 	}
 	for _, r := range uow.Records {
 		r.Fields = maps.Clone(r.Fields)
-		s.records[r.Subject] = append(s.records[r.Subject], r)
+		s.seq++
+		s.records[r.Subject] = append(s.records[r.Subject], controlstate.Recorded{Record: r, Seq: s.seq})
 	}
 	return nil
 }
 
-// Records returns the records committed about subject, oldest first.
-func (s *Store) Records(ctx context.Context, subject controlstate.Key) ([]controlstate.Record, error) {
+// DefaultPageSize is the page size of ListPage and Records when the caller
+// sets none.
+const DefaultPageSize = 100
+
+// Records implements controlstate.RecordReader: newest first, the cursor is
+// the Seq of the last record returned.
+func (s *Store) Records(ctx context.Context, subject controlstate.Key, kind, cursor string, limit int) ([]controlstate.Recorded, string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	after := uint64(0)
+	if cursor != "" {
+		if _, err := fmt.Sscan(cursor, &after); err != nil {
+			return nil, "", fmt.Errorf("%w: cursor %q", controlstate.ErrInvalid, cursor)
+		}
+	}
+	if limit <= 0 {
+		limit = DefaultPageSize
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]controlstate.Record, 0, len(s.records[subject]))
-	for _, r := range s.records[subject] {
+	all := s.records[subject]
+	var out []controlstate.Recorded
+	for i := len(all) - 1; i >= 0; i-- {
+		r := all[i]
+		if (after != 0 && r.Seq >= after) || (kind != "" && r.Kind != kind) {
+			continue
+		}
+		if len(out) == limit {
+			return out, fmt.Sprint(out[len(out)-1].Seq), nil
+		}
 		r.Fields = maps.Clone(r.Fields)
 		out = append(out, r)
 	}
-	return out, nil
+	return out, "", nil
 }
 
 // List implements controlstate.Lister. Every field can be matched: the
@@ -198,6 +240,26 @@ func (s *Store) List(ctx context.Context, kind string, match map[string]string) 
 		}
 	}
 	return out, nil
+}
+
+// ListPage implements controlstate.Lister, in key order. The cursor is the
+// last key returned.
+func (s *Store) ListPage(ctx context.Context, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Entry, string, error) {
+	all, err := s.List(ctx, kind, match)
+	if err != nil {
+		return nil, "", err
+	}
+	if limit <= 0 {
+		limit = DefaultPageSize
+	}
+	slices.SortFunc(all, func(a, b controlstate.Entry) int { return cmp.Compare(a.Key.String(), b.Key.String()) })
+	if cursor != "" {
+		all = slices.DeleteFunc(all, func(e controlstate.Entry) bool { return e.Key.String() <= cursor })
+	}
+	if len(all) <= limit {
+		return all, "", nil
+	}
+	return all[:limit], all[limit-1].Key.String(), nil
 }
 
 // fingerprint hashes the content of a unit of work, without its key.

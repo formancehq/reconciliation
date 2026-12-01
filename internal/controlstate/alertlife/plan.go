@@ -35,6 +35,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -64,14 +65,17 @@ const (
 	AssetOcc      = "OCC"
 )
 
-// Alert fields. status, rule, period and fingerprint are projected.
+// Alert fields. id, status, rule, period and fingerprint are projected.
 const (
+	// FieldID is the alert's API identifier, AlertUUID of its key.
+	FieldID             = "id"
 	FieldStatus         = rulelife.FieldStatus
 	FieldRule           = rulelife.FieldRule
 	FieldPeriod         = "period"
 	FieldFingerprint    = "fingerprint"
 	FieldAmount         = "amount"
 	FieldOpenedAt       = "openedAt"
+	FieldFirstSeenAt    = "firstSeenAt"
 	FieldReopenReason   = "reopenReason"
 	FieldResolution     = "resolution"
 	FieldResolvedAt     = "resolvedAt"
@@ -84,6 +88,8 @@ const (
 	FieldAcceptMarginBps = "acceptMarginBps"
 	LiveLastSeenAt       = "lastSeenAt"
 	LiveLastAmount       = "lastAmount"
+	LiveLastEvent        = "lastEvent"
+	LiveLastEvaluation   = "lastEvaluation"
 )
 
 // Resolutions and reopen reasons the planner writes.
@@ -113,10 +119,16 @@ const DefaultMaxTransitions = 200
 // Outcome is what an evaluation found for one fingerprint. Amount is the
 // signed integer the acceptance window compares, in minor units; empty when
 // the template has none.
+//
+// Extra holds what the caller keeps about a failure, such as its evidence:
+// written to the alert's fields when it opens or reopens, and to its live
+// fields on an occurrence, under the same names. A live value is current only
+// when the alert's lastSeenAt is not before its openedAt (LiveCurrent).
 type Outcome struct {
 	Fingerprint string
 	Passed      bool
 	Amount      string
+	Extra       map[string]string
 }
 
 // Run describes one evaluation.
@@ -136,6 +148,34 @@ type Run struct {
 	// evaluation: the alert is resolved by hand only if the evaluation does
 	// not find it failing (see ResolveChecked).
 	Resolve *Action
+	// Capture holds extra fields of the capture record, such as the
+	// evidence of every outcome. The planner's own fields win.
+	Capture map[string]string
+	// Meta holds extra fields of a meta-alert that opens or reopens, such as
+	// its severity; Outcome.Extra plays this part for data alerts.
+	Meta map[string]string
+	// EvaluationID names the evaluation on its capture and on every
+	// transition it records; empty means none.
+	EvaluationID string
+}
+
+// FieldEvidence is the Outcome.Extra field the capture collects: the
+// evidence of each outcome, as JSON.
+const FieldEvidence = "evidence"
+
+// MaxCapturedTransitions bounds the transitions a capture lists, so the
+// capture stays within one metadata value; transitionCount gives the total.
+const MaxCapturedTransitions = 50
+
+// CapturedTransition is one alert transition as the capture lists it.
+type CapturedTransition struct {
+	Action      string `json:"action"`
+	AlertID     string `json:"alertID"`
+	Fingerprint string `json:"fingerprint"`
+	Period      string `json:"period"`
+	From        string `json:"from,omitempty"`
+	To          string `json:"to"`
+	Event       string `json:"event,omitempty"`
 }
 
 // State is what the planner needs, loaded before the sources are read.
@@ -151,6 +191,12 @@ type Summary struct {
 	// Kept counts the failures on an accepted alert that stays accepted.
 	Opened, Occurred, Reopened, Resolved, Kept int
 	Capped                                     bool
+	// CaptureSeq is the position of the capture record (its transaction ID
+	// on a ledger), from the commit's receipt; 0 when the store gives none.
+	CaptureSeq uint64
+	// Replayed is true when the store replayed an earlier commit of the same
+	// plan instead of applying it.
+	Replayed bool
 }
 
 // AlertKey is the key of the alert of a rule, period and fingerprint. The
@@ -158,6 +204,24 @@ type Summary struct {
 func AlertKey(ruleID, period, fingerprint string) controlstate.Key {
 	sum := sha256.Sum256([]byte(fingerprint))
 	return controlstate.Key{Kind: rulelife.KindAlert, ID: ruleID + ":" + period + ":" + hex.EncodeToString(sum[:16])}
+}
+
+// alertNamespace scopes AlertUUID.
+var alertNamespace = uuid.MustParse("6f3b1e52-5d0e-4a8f-9a57-2f1c4b8e7d10")
+
+// AlertUUID is the API identifier of an alert: a name-based UUID of its key,
+// so every re-plan of the same open gives the same ID.
+func AlertUUID(k controlstate.Key) string {
+	return uuid.NewSHA1(alertNamespace, []byte(k.ID)).String()
+}
+
+// LiveCurrent reports whether the alert's live fields belong to its current
+// episode: an occurrence set them at or after the alert last opened. Live
+// fields outlive a reopen, which writes fresh fields.
+func LiveCurrent(e controlstate.Entry) bool {
+	seen, err1 := time.Parse(time.RFC3339Nano, e.Live[LiveLastSeenAt])
+	opened, err2 := time.Parse(time.RFC3339Nano, e.Fields[FieldOpenedAt])
+	return err1 == nil && (err2 != nil || !seen.Before(opened))
 }
 
 // MetaKeys returns the keys of the rule's two meta-alerts.
@@ -206,7 +270,7 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	failing := 0
 	if evalErr != nil {
 		sum.Verdict = "error"
-		p.fail(meta(MetaEvaluationFailed), MetaPeriod, Outcome{Fingerprint: MetaEvaluationFailed}, &sum)
+		p.fail(meta(MetaEvaluationFailed), MetaPeriod, Outcome{Fingerprint: MetaEvaluationFailed, Extra: metaExtra(run, map[string]string{"error": evalErr.Error()})}, &sum)
 	} else {
 		seen := map[string]bool{}
 		data := &planner{run: p.run, at: p.at}
@@ -255,7 +319,9 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 				return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: the evaluation that checks it plans %d transitions", ErrNotChecked, transitions)
 			}
 			sum.Capped = true
-			p.fail(meta(MetaCap), MetaPeriod, Outcome{Fingerprint: MetaCap, Amount: fmt.Sprint(transitions)}, &sum)
+			p.fail(meta(MetaCap), MetaPeriod, Outcome{Fingerprint: MetaCap, Amount: fmt.Sprint(transitions), Extra: metaExtra(run, map[string]string{
+				"plannedTransitions": fmt.Sprint(transitions), "maxTransitions": fmt.Sprint(p.run.MaxTransitions),
+			})}, &sum)
 		} else {
 			p.merge(data)
 			sum.Opened, sum.Occurred, sum.Reopened = dataSum.Opened, dataSum.Occurred, dataSum.Reopened
@@ -276,10 +342,14 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	if run.Tick != "" {
 		seqFields[tick.Field] = run.Tick
 	}
-	capture := map[string]string{
+	capture := maps.Clone(run.Capture)
+	if capture == nil {
+		capture = map[string]string{}
+	}
+	maps.Copy(capture, map[string]string{
 		"verdict": sum.Verdict, "period": run.Period, "at": p.at, "trigger": run.Trigger,
 		"failing": fmt.Sprint(failing), "outcomes": fmt.Sprint(len(outcomes)),
-	}
+	})
 	if run.Tick != "" {
 		capture["tick"] = run.Tick
 	}
@@ -289,18 +359,40 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	if sum.Capped {
 		capture["capped"] = "true"
 	}
+	if run.EvaluationID != "" {
+		capture["evaluation"] = run.EvaluationID
+	}
+	if ev, ok := capturedEvidence(outcomes); ok {
+		capture[FieldEvidence] = ev
+	}
+	if len(p.transitions) > 0 {
+		listed := p.transitions[:min(len(p.transitions), MaxCapturedTransitions)]
+		b, err := json.Marshal(listed)
+		if err != nil {
+			return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("capture transitions: %w", err)
+		}
+		capture["transitions"] = string(b)
+		capture["transitionCount"] = fmt.Sprint(len(p.transitions))
+	}
 	p.uow.Expect = append([]controlstate.Precondition{controlstate.Expect(st.Seq)}, p.uow.Expect...)
 	p.uow.Put = append([]controlstate.Write{{Key: st.Seq.Key, Fields: seqFields}}, p.uow.Put...)
 	p.uow.Records = append([]controlstate.Record{{Kind: "capture", Subject: st.Seq.Key, Fields: capture}}, p.uow.Records...)
-	p.uow.IdempotencyKey = idempotencyKey(run, p.uow)
+	p.uow.IdempotencyKey = idempotencyKey(run, p.uow, p.observed)
 	return p.uow, sum, nil
 }
 
-// idempotencyKey derives the key from the rule and every version the plan
-// expects, so a re-plan after a conflict, which loaded at least one newer
-// version, never reuses the key of the rejected attempt.
-func idempotencyKey(run Run, uow controlstate.UnitOfWork) string {
-	return "eval:" + run.RuleID + ":" + run.Period + ":" + versionsHash(uow)
+// idempotencyKey derives the key from the rule, every version the plan
+// expects, and the version of every alert it only bumps. A conflict on a
+// bump's hold means that alert moved, so a re-plan after any conflict, which
+// loaded at least one newer version, never reuses the key of the rejected
+// attempt.
+func idempotencyKey(run Run, uow controlstate.UnitOfWork, observed []string) string {
+	h := sha256.New()
+	_, _ = fmt.Fprint(h, versionsHash(uow)) // a hash never fails to write
+	for _, o := range slices.Sorted(slices.Values(observed)) {
+		_, _ = fmt.Fprint(h, ";", o)
+	}
+	return "eval:" + run.RuleID + ":" + run.Period + ":" + hex.EncodeToString(h.Sum(nil))[:32]
 }
 
 // versionsHash hashes every version a unit of work expects.
@@ -316,6 +408,10 @@ type planner struct {
 	run Run
 	at  string
 	uow controlstate.UnitOfWork
+	// transitions lists the alert transitions, for the capture.
+	transitions []CapturedTransition
+	// observed lists each bumped alert at the version it was read.
+	observed []string
 	// stillFailing is set when the alert of run.Resolve failed again.
 	stillFailing bool
 }
@@ -325,6 +421,48 @@ func (p *planner) merge(o *planner) {
 	p.uow.Put = append(p.uow.Put, o.uow.Put...)
 	p.uow.Bumps = append(p.uow.Bumps, o.uow.Bumps...)
 	p.uow.Records = append(p.uow.Records, o.uow.Records...)
+	p.transitions = append(p.transitions, o.transitions...)
+	p.observed = append(p.observed, o.observed...)
+}
+
+// capturedEvidence encodes the evidence of every outcome that carries one,
+// in the order given, as the capture's evidence.
+func capturedEvidence(outcomes []Outcome) (string, bool) {
+	type item struct {
+		Fingerprint string          `json:"fingerprint"`
+		Passed      bool            `json:"passed"`
+		Evidence    json.RawMessage `json:"evidence,omitempty"`
+	}
+	var items []item
+	for _, o := range outcomes {
+		ev, ok := o.Extra[FieldEvidence]
+		if !ok {
+			continue
+		}
+		it := item{Fingerprint: o.Fingerprint, Passed: o.Passed}
+		if json.Valid([]byte(ev)) {
+			it.Evidence = json.RawMessage(ev)
+		}
+		items = append(items, it)
+	}
+	if items == nil {
+		return "", false
+	}
+	b, err := json.Marshal(items)
+	return string(b), err == nil
+}
+
+// unitOf is the status unit an alert in the given status holds.
+func unitOf(status string) string {
+	switch status {
+	case StatusOpen:
+		return AssetOpen
+	case StatusAck:
+		return AssetAck
+	case StatusAccepted:
+		return AssetAccepted
+	}
+	return ""
 }
 
 func status(e controlstate.Entry) string {
@@ -337,32 +475,100 @@ func status(e controlstate.Entry) string {
 // write expects the alert as loaded, replaces its fields, moves its units and
 // records the transition with its event ID.
 func (p *planner) write(e controlstate.Entry, fields map[string]string, move map[string]int64, transition string) {
+	event := p.run.NewEventID()
 	p.uow.Expect = append(p.uow.Expect, controlstate.Expect(e))
 	p.uow.Put = append(p.uow.Put, controlstate.Write{Key: e.Key, Fields: fields, Move: move})
-	p.uow.Records = append(p.uow.Records, controlstate.Record{Kind: "activity", Subject: e.Key, Fields: map[string]string{
-		"action": transition, "at": p.at, "event": p.run.NewEventID(), "fromVersion": fmt.Sprint(e.Version),
-	}})
+	activity := map[string]string{
+		"action": transition, "at": p.at, "event": event, "fromVersion": fmt.Sprint(e.Version),
+		"fromStatus": status(e), "toStatus": fields[FieldStatus],
+	}
+	if p.run.EvaluationID != "" {
+		activity["evaluation"] = p.run.EvaluationID
+	}
+	if r := fields[FieldResolution]; r != "" && fields[FieldStatus] == StatusResolved {
+		activity["resolution"] = r
+		if r == ResolutionManual {
+			activity["actor"], activity["note"] = fields["resolvedBy"], fields["note"]
+		}
+	}
+	if r := fields[FieldReopenReason]; r != "" && transition == "alert.reopened" {
+		activity["reason"] = r
+	}
+	p.uow.Records = append(p.uow.Records, controlstate.Record{Kind: "activity", Subject: e.Key, Fields: activity})
+	p.transitions = append(p.transitions, CapturedTransition{
+		Action: transition, AlertID: fields[FieldID], Fingerprint: fields[FieldFingerprint], Period: fields[FieldPeriod],
+		From: status(e), To: fields[FieldStatus], Event: event,
+	})
 }
 
-func (p *planner) bump(e controlstate.Entry, amount string) {
-	live := map[string]string{LiveLastSeenAt: p.at}
-	if amount != "" {
-		live[LiveLastAmount] = amount
+func (p *planner) bump(e controlstate.Entry, o Outcome) {
+	live := maps.Clone(o.Extra)
+	if live == nil {
+		live = map[string]string{}
 	}
-	p.uow.Bumps = append(p.uow.Bumps, controlstate.Bump{Key: e.Key, Add: map[string]int64{AssetOcc: 1}, Live: live})
+	live[LiveLastSeenAt] = p.at
+	if o.Amount != "" {
+		live[LiveLastAmount] = o.Amount
+	}
+	// The occurrence's event ID, persisted with it: the publisher names the
+	// UPDATED_ALERT event after it, and a restore keeps it.
+	event := p.run.NewEventID()
+	live[LiveLastEvent] = event
+	if p.run.EvaluationID != "" {
+		live[LiveLastEvaluation] = p.run.EvaluationID
+	}
+	p.transitions = append(p.transitions, CapturedTransition{
+		Action: "alert.occurred", AlertID: e.Fields[FieldID], Fingerprint: e.Fields[FieldFingerprint], Period: e.Fields[FieldPeriod],
+		From: status(e), To: status(e), Event: event,
+	})
+	// The occurrence holds the alert's status unit (RFC 0022 guard, measured
+	// 2026-12-01): a resolution or an acceptance written while the evaluation
+	// read the sources gave it back, so the commit conflicts and the re-plan
+	// reopens the alert instead of counting an occurrence on a closed one. A
+	// snooze or an acknowledgement keeps the unit or moves it: an ack makes the
+	// evaluation re-plan once, and both land.
+	p.uow.Bumps = append(p.uow.Bumps, controlstate.Bump{Key: e.Key, Add: map[string]int64{AssetOcc: 1}, Live: live, Hold: unitOf(status(e))})
+	p.observed = append(p.observed, fmt.Sprintf("%s@%d", e.Key, e.Version))
 }
 
 // reopened returns the fields of an alert that opens again: what identifies
 // it stays, the previous resolution and acceptance go.
 func (p *planner) reopened(e controlstate.Entry, o Outcome, reason string) map[string]string {
-	f := map[string]string{
-		FieldStatus: StatusOpen, FieldRule: e.Fields[FieldRule], FieldPeriod: e.Fields[FieldPeriod],
-		FieldFingerprint: e.Fields[FieldFingerprint], FieldOpenedAt: p.at, FieldReopenReason: reason,
+	return Reopened(e, p.at, reason, o.Amount, o.Extra)
+}
+
+// Reopened returns the fields of an alert that opens again at the given time:
+// its identity (id, rule, period, fingerprint, firstSeenAt) stays, extra is
+// written over it, and the previous acknowledgement, resolution and
+// acceptance go.
+func Reopened(e controlstate.Entry, at, reason, amount string, extra map[string]string) map[string]string {
+	f := maps.Clone(extra)
+	if f == nil {
+		f = map[string]string{}
 	}
-	if o.Amount != "" {
-		f[FieldAmount] = o.Amount
+	for _, k := range []string{FieldID, FieldRule, FieldPeriod, FieldFingerprint, FieldFirstSeenAt} {
+		if v, ok := e.Fields[k]; ok {
+			f[k] = v
+		}
+	}
+	if f[FieldID] == "" {
+		f[FieldID] = AlertUUID(e.Key)
+	}
+	f[FieldStatus], f[FieldOpenedAt], f[FieldReopenReason] = StatusOpen, at, reason
+	if amount != "" {
+		f[FieldAmount] = amount
 	}
 	return f
+}
+
+// metaExtra merges the run's meta-alert fields with the facts of one meta-alert.
+func metaExtra(run Run, facts map[string]string) map[string]string {
+	out := maps.Clone(run.Meta)
+	if out == nil {
+		out = map[string]string{}
+	}
+	maps.Copy(out, facts)
+	return out
 }
 
 func (p *planner) fail(e controlstate.Entry, period string, o Outcome, sum *Summary) {
@@ -371,14 +577,21 @@ func (p *planner) fail(e controlstate.Entry, period string, o Outcome, sum *Summ
 	}
 	switch status(e) {
 	case "":
-		f := map[string]string{FieldStatus: StatusOpen, FieldRule: p.run.RuleID, FieldPeriod: period, FieldFingerprint: o.Fingerprint, FieldOpenedAt: p.at}
+		f := maps.Clone(o.Extra)
+		if f == nil {
+			f = map[string]string{}
+		}
+		maps.Copy(f, map[string]string{
+			FieldID: AlertUUID(e.Key), FieldStatus: StatusOpen, FieldRule: p.run.RuleID, FieldPeriod: period,
+			FieldFingerprint: o.Fingerprint, FieldOpenedAt: p.at, FieldFirstSeenAt: p.at,
+		})
 		if o.Amount != "" {
 			f[FieldAmount] = o.Amount
 		}
 		p.write(e, f, map[string]int64{AssetOpen: 1, AssetOcc: 1}, "alert.opened")
 		sum.Opened++
 	case StatusOpen, StatusAck:
-		p.bump(e, o.Amount)
+		p.bump(e, o)
 		sum.Occurred++
 	case StatusAccepted:
 		if reason := p.acceptanceEnds(e, o); reason != "" {
@@ -386,7 +599,7 @@ func (p *planner) fail(e controlstate.Entry, period string, o Outcome, sum *Summ
 			sum.Reopened++
 			return
 		}
-		p.bump(e, o.Amount)
+		p.bump(e, o)
 		sum.Kept++
 	default: // resolved
 		p.write(e, p.reopened(e, o, ReasonFailedAgain), map[string]int64{AssetOpen: 1, AssetOcc: 1}, "alert.reopened")
@@ -458,6 +671,9 @@ func (p *planner) pass(e controlstate.Entry, resolution string, sum *Summary) {
 	f[FieldResolution] = resolution
 	f[FieldResolvedAt] = p.at
 	if r := p.run.Resolve; r != nil && r.Key == e.Key {
+		maps.Copy(f, r.Extra)
+		f[FieldStatus] = StatusResolved
+		f[FieldResolvedAt] = p.at
 		f[FieldResolution] = ResolutionManual
 		f["resolvedBy"], f["note"] = r.Actor, r.Note
 	}
@@ -505,10 +721,14 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 		if err != nil {
 			return Summary{}, err
 		}
-		_, err = s.Commit(ctx, uow)
+		receipt, err := controlstate.CommitReceipt(ctx, s, uow)
 		if errors.Is(err, controlstate.ErrConflict) {
 			continue
 		}
+		if len(receipt.Records) > 0 {
+			sum.CaptureSeq = receipt.Records[0] // the plan puts the capture first
+		}
+		sum.Replayed = receipt.Replayed
 		return sum, err
 	}
 	return Summary{}, ErrExhausted

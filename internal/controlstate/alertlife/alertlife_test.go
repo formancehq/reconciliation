@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -50,6 +51,8 @@ func (f *fixture) eval(outcomes ...alertlife.Outcome) alertlife.Summary {
 		return outcomes, nil
 	}, 3)
 	require.NoError(f.t, err)
+	require.NotZero(f.t, sum.CaptureSeq, "the receipt names the capture")
+	sum.CaptureSeq = 0 // positions are checked by the contract suite
 	return sum
 }
 
@@ -266,21 +269,65 @@ func TestAcceptValidatesExpiresAt(t *testing.T) {
 }
 
 // Race: an acknowledgement lands while an evaluation reads the sources. The
-// evaluation's occurrence is a bump, so both land and the alert stays
-// acknowledged.
+// occurrence holds the alert's OPEN unit, which the ack moved to ACK, so the
+// evaluation re-plans once: both land and the alert stays acknowledged.
 func TestAckDuringAnEvaluationKeepsBoth(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
+	f.reads = 0
+	first := true
 	_, err := alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context) ([]alertlife.Outcome, error) {
 		f.reads++
-		_, ackErr := alertlife.Ack(t.Context(), f.s, f.action("a"))
-		require.NoError(t, ackErr)
+		if first {
+			first = false
+			_, ackErr := alertlife.Ack(t.Context(), f.s, f.action("a"))
+			require.NoError(t, ackErr)
+		}
 		return []alertlife.Outcome{fail("a", "-1")}, nil
 	}, 3)
 	require.NoError(t, err)
+	assert.Equal(t, 2, f.reads, "one re-plan")
 	a := f.alert("a")
 	assert.Equal(t, alertlife.StatusAck, a.Fields[alertlife.FieldStatus])
 	assert.Equal(t, map[string]int64{"ACK": 1, "OCC": 2}, a.Balances)
+}
+
+// Race: a person resolves an alert, without the check, while an evaluation
+// that still finds it failing reads the sources. Without the hold, the
+// occurrence landed on the resolved alert and the reopen waited for the next
+// run. With it, the commit conflicts and the re-plan reopens the alert now.
+func TestResolveDuringAFailingEvaluationReopens(t *testing.T) {
+	f := newFixture(t)
+	f.eval(fail("a", "-1"))
+	first := true
+	sum, err := alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context) ([]alertlife.Outcome, error) {
+		if first {
+			first = false
+			_, resErr := alertlife.Resolve(t.Context(), f.s, f.action("a"))
+			require.NoError(t, resErr)
+		}
+		return []alertlife.Outcome{fail("a", "-1")}, nil
+	}, 3)
+	require.NoError(t, err)
+	assert.Equal(t, 1, sum.Reopened)
+	a := f.alert("a")
+	assert.Equal(t, alertlife.StatusOpen, a.Fields[alertlife.FieldStatus])
+	assert.Equal(t, alertlife.ReasonFailedAgain, a.Fields[alertlife.FieldReopenReason])
+	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 2}, a.Balances)
+}
+
+// An occurrence carries its own event ID, persisted on the alert, and the
+// capture lists it.
+func TestOccurrenceCarriesAnEventID(t *testing.T) {
+	f := newFixture(t)
+	f.eval(fail("a", "-1"))
+	f.eval(fail("a", "-1"))
+	a := f.alert("a")
+	_, err := uuid.Parse(a.Live[alertlife.LiveLastEvent])
+	require.NoError(t, err)
+	last := captures(t, f)[1]
+	assert.Contains(t, last["transitions"], `"action":"alert.occurred"`)
+	assert.Contains(t, last["transitions"], a.Live[alertlife.LiveLastEvent])
 }
 
 // Race: a person accepts an alert while an evaluation that passes reads the
@@ -326,9 +373,9 @@ func TestEvaluationFailedMetaAlert(t *testing.T) {
 	assert.Equal(t, int64(1), f.alert("a").Balances["OCC"])
 
 	_, seq := rulelife.Keys(f.rule)
-	rs, err := f.s.Records(t.Context(), seq)
+	rs, _, err := f.s.Records(t.Context(), seq, "", "", 1)
 	require.NoError(t, err)
-	last := rs[len(rs)-1]
+	last := rs[0]
 	assert.Equal(t, "capture", last.Kind)
 	assert.Equal(t, "ledger unavailable", last.Fields["error"], "the capture records the error")
 
@@ -433,13 +480,11 @@ func (f *fixture) checkedResolve(outcomes []alertlife.Outcome, evalErr error) (a
 func captures(t *testing.T, f *fixture) []map[string]string {
 	t.Helper()
 	_, seq := rulelife.Keys(f.rule)
-	rs, err := f.s.Records(t.Context(), seq)
+	rs, _, err := f.s.Records(t.Context(), seq, "capture", "", 1000)
 	require.NoError(t, err)
 	var out []map[string]string
-	for _, r := range rs {
-		if r.Kind == "capture" {
-			out = append(out, r.Fields)
-		}
+	for _, r := range slices.Backward(rs) {
+		out = append(out, r.Fields)
 	}
 	return out
 }
@@ -629,4 +674,26 @@ func TestAcceptCeiling(t *testing.T) {
 			assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus], "nothing written")
 		})
 	}
+}
+
+// Race on a scheduled tick: an acknowledgement lands while the tick reads the
+// sources. The tick re-plans under a new key and commits once.
+func TestAckDuringAScheduledTick(t *testing.T) {
+	f := newFixture(t)
+	f.eval(fail("a", "-1"))
+	run := f.run()
+	run.Tick = "2026-11-30T10:15:00Z"
+	first := true
+	_, seq := rulelife.Keys(f.rule)
+	out, err := tick.Commit(t.Context(), f.s, seq, run.Tick, "replica-a", alertlife.TickPlan(f.s, run, func(context.Context) ([]alertlife.Outcome, error) {
+		if first {
+			first = false
+			_, ackErr := alertlife.Ack(t.Context(), f.s, f.action("a"))
+			require.NoError(t, ackErr)
+		}
+		return []alertlife.Outcome{fail("a", "-1")}, nil
+	}), 3)
+	require.NoError(t, err)
+	assert.Equal(t, tick.Committed, out)
+	assert.Equal(t, map[string]int64{"ACK": 1, "OCC": 2}, f.alert("a").Balances)
 }

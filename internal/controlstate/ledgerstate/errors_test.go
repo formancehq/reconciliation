@@ -1,0 +1,63 @@
+package ledgerstate
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/stretchr/testify/assert"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+func ledgerErr(t *testing.T, code codes.Code, reason, msg string) error {
+	t.Helper()
+	st := status.New(code, msg)
+	if reason != "" {
+		var err error
+		st, err = st.WithDetails(&errdetails.ErrorInfo{Domain: "ledger", Reason: reason})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return fmt.Errorf("apply: %w", st.Err())
+}
+
+func TestMapErrorClassifiesEveryKind(t *testing.T) {
+	for _, tc := range []struct {
+		code   codes.Code
+		reason string
+		msg    string
+		want   error
+	}{
+		{codes.AlreadyExists, "TRANSACTION_REFERENCE_CONFLICT", "reference exists", controlstate.ErrConflict},
+		{codes.FailedPrecondition, "INSUFFICIENT_FUNDS", "", controlstate.ErrConflict},
+		{codes.FailedPrecondition, "TRANSIENT_ACCOUNT_NON_ZERO", "", controlstate.ErrConflict},
+		{codes.FailedPrecondition, "NUMSCRIPT_EXECUTION_ERROR", "insufficient funds on @x", controlstate.ErrConflict},
+		{codes.AlreadyExists, "IDEMPOTENCY_KEY_CONFLICT", "", controlstate.ErrKeyReused},
+		{codes.Unavailable, "MAINTENANCE_MODE", "", controlstate.ErrUnavailable},
+		{codes.Unavailable, "STALE_PROPOSAL", "", controlstate.ErrUnavailable},
+		{codes.Unavailable, "", "connection reset", controlstate.ErrUnavailable},
+		{codes.DeadlineExceeded, "", "", controlstate.ErrUnavailable},
+		{codes.InvalidArgument, "METADATA_LIMIT_EXCEEDED", "", controlstate.ErrRejected},
+		{codes.FailedPrecondition, "ACCOUNT_NOT_MATCHING_TYPE", "", controlstate.ErrRejected},
+		{codes.FailedPrecondition, "NUMSCRIPT_EXECUTION_ERROR", "division by zero", controlstate.ErrRejected},
+		{codes.NotFound, "LEDGER_NOT_FOUND", "", controlstate.ErrRejected},
+		{codes.PermissionDenied, "", "missing required scope", controlstate.ErrRejected},
+		{codes.FailedPrecondition, "", "legacy", controlstate.ErrConflict},
+	} {
+		got := mapError(ledgerErr(t, tc.code, tc.reason, tc.msg))
+		assert.ErrorIs(t, got, tc.want, "%s %s", tc.code, tc.reason)
+	}
+	plain := errors.New("not grpc")
+	assert.Equal(t, plain, mapError(plain))
+}
+
+func TestMapReadErrorMarksTransientOnly(t *testing.T) {
+	assert.ErrorIs(t, mapReadError(fmt.Errorf("list: %w", ledgerErr(t, codes.Unavailable, "", ""))), controlstate.ErrUnavailable)
+	notFound := ledgerErr(t, codes.NotFound, "LEDGER_NOT_FOUND", "")
+	assert.NotErrorIs(t, mapReadError(notFound), controlstate.ErrUnavailable)
+	assert.NoError(t, mapReadError(nil))
+}

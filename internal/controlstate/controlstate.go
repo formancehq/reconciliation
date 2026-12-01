@@ -34,6 +34,17 @@ var (
 	// ErrInvalid means the unit of work is malformed. It is detected before
 	// the commit is accepted, so the idempotency key is not consumed.
 	ErrInvalid = errors.New("controlstate: invalid unit of work")
+	// ErrUnavailable means the store could not take the unit of work or
+	// answer the read for a transient cause: maintenance, an unhealthy
+	// cluster, a stale proposal, a lost connection. A commit's outcome may be
+	// unknown. Retry the same unit of work with the same key: the store
+	// replays it if it landed, and commits it otherwise.
+	ErrUnavailable = errors.New("controlstate: store unavailable")
+	// ErrRejected means the store refused the unit of work for a reason that
+	// another attempt will not change, such as a chart or metadata limit the
+	// unit breaks. Its key is consumed. It points at a bug in the caller or a
+	// store set up for another layout: never retry it.
+	ErrRejected = errors.New("controlstate: unit of work rejected")
 )
 
 // Key names one mutable entity.
@@ -112,6 +123,12 @@ type Bump struct {
 	Key  Key
 	Add  map[string]int64  // asset -> positive amount
 	Live map[string]string // fields set as they are
+	// Hold, when set, is an asset the entity must hold at least one unit of
+	// when the unit of work commits, or it fails with ErrConflict. It proves
+	// a status without its version: an occurrence holds the alert's status
+	// unit, so a resolution that took it makes the evaluation re-plan, while
+	// a write that keeps it (a snooze, a note) does not.
+	Hold string
 }
 
 // Record is an immutable fact committed with the unit of work, such as a
@@ -202,6 +219,11 @@ func (u UnitOfWork) Validate() error {
 				return fmt.Errorf("%w: bump of %s by %d on %s", ErrInvalid, asset, d, b.Key)
 			}
 		}
+		if b.Hold != "" {
+			if err := validAsset(b.Hold); err != nil {
+				return err
+			}
+		}
 	}
 	// An absent precondition only guards a create. A ledger can prove that an
 	// entity exists at a version, not that it is still absent without
@@ -279,6 +301,34 @@ type ControlState interface {
 	Commit(ctx context.Context, uow UnitOfWork) (Versions, error)
 }
 
+// Receipt is what a store reports about a committed unit of work, read from
+// the commit's own response: no re-read is needed.
+type Receipt struct {
+	Versions Versions
+	// Records holds the position (Recorded.Seq) of each record of the unit
+	// of work, in the order given; on a ledger, its transaction ID.
+	Records []uint64
+	// Replayed is true when the store returned the outcome of an earlier
+	// commit under the same key instead of applying the unit of work again.
+	Replayed bool
+}
+
+// ReceiptCommitter is the optional capability of returning a Receipt. Commit
+// behaves the same; CommitReceipt also says where the records landed.
+type ReceiptCommitter interface {
+	CommitReceipt(ctx context.Context, uow UnitOfWork) (Receipt, error)
+}
+
+// CommitReceipt commits through the store's ReceiptCommitter when it has
+// one, else through Commit with a receipt that holds the versions only.
+func CommitReceipt(ctx context.Context, cs ControlState, uow UnitOfWork) (Receipt, error) {
+	if rc, ok := cs.(ReceiptCommitter); ok {
+		return rc.CommitReceipt(ctx, uow)
+	}
+	v, err := cs.Commit(ctx, uow)
+	return Receipt{Versions: v}, err
+}
+
 // Lister lists the entities of one kind whose fields equal the given values,
 // so that an API can leave deleted rules or closed alerts out of a result
 // without loading every entity. An adapter answers only from the fields it
@@ -287,4 +337,31 @@ type ControlState interface {
 // reflects every commit that returned before the call, in no given order.
 type Lister interface {
 	List(ctx context.Context, kind string, match map[string]string) ([]Entry, error)
+	// ListPage reads one page of the same list. cursor is the next value a
+	// previous page returned, empty for the first page; next is empty on the
+	// last page. limit bounds the page; 0 means the adapter's default. A
+	// sweep reads page by page instead of loading every match at once.
+	ListPage(ctx context.Context, kind string, match map[string]string, cursor string, limit int) (entries []Entry, next string, err error)
+}
+
+// Recorded is a record as read back, with its position: Seq grows with every
+// record committed (the transaction ID on a ledger), so it orders records and
+// names the write that carried one.
+type Recorded struct {
+	Record
+	Seq uint64
+}
+
+// RecordReader reads back the records committed about an entity, newest
+// first, one page at a time. kind keeps one kind of record; empty keeps all.
+// cursor and next work as in Lister.ListPage.
+type RecordReader interface {
+	Records(ctx context.Context, subject Key, kind, cursor string, limit int) (records []Recorded, next string, err error)
+}
+
+// Store is what the reconciliation service needs from an adapter.
+type Store interface {
+	ControlState
+	Lister
+	RecordReader
 }

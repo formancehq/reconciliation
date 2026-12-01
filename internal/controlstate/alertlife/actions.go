@@ -37,6 +37,10 @@ type Action struct {
 	Actor   string // from the caller's token
 	Note    string
 	At      time.Time
+	// Extra holds fields the caller keeps on the alert with the action, such
+	// as the transaction references of a resolution. They also go to the
+	// activity record. The action's own fields win.
+	Extra map[string]string
 }
 
 // Ack acknowledges an open alert.
@@ -81,6 +85,13 @@ func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (contr
 // off cannot be evaluated: its alerts, like the meta-alerts, are resolved
 // without the check.
 func ResolveChecked(ctx context.Context, s Store, a Action, eval Evaluator, maxAttempts int) (Summary, error) {
+	return ResolveCheckedRun(ctx, s, a, eval, maxAttempts, Run{})
+}
+
+// ResolveCheckedRun is ResolveChecked with the caller's run as a template for
+// the checking evaluation: its evaluation ID, capture and meta-alert fields.
+// The rule, period, time, trigger and resolution are the action's.
+func ResolveCheckedRun(ctx context.Context, s Store, a Action, eval Evaluator, maxAttempts int, base Run) (Summary, error) {
 	if a.Note == "" {
 		return Summary{}, fmt.Errorf("%w: a resolution needs a note", controlstate.ErrInvalid)
 	}
@@ -105,7 +116,8 @@ func ResolveChecked(ctx context.Context, s Store, a Action, eval Evaluator, maxA
 		_, err := Resolve(ctx, s, a)
 		return Summary{Resolved: 1}, err
 	}
-	run := Run{RuleID: ruleID, Period: period, At: a.At, Trigger: "resolve", Resolve: &a}
+	run := base
+	run.RuleID, run.Period, run.At, run.Trigger, run.Resolve, run.Tick = ruleID, period, a.At, "resolve", &a, ""
 	return Evaluate(ctx, s, run, eval, maxAttempts)
 }
 
@@ -215,7 +227,7 @@ func Accept(ctx context.Context, cs controlstate.ControlState, a Action, opts Ac
 		f["acceptedBy"], f["acceptedAt"], f["note"] = a.Actor, a.At.UTC().Format(time.RFC3339Nano), a.Note
 		// The amount accepted is the latest one the alert saw.
 		f[FieldAcceptedAmount] = e.Fields[FieldAmount]
-		if last := e.Live[LiveLastAmount]; last != "" {
+		if last := e.Live[LiveLastAmount]; last != "" && LiveCurrent(e) {
 			f[FieldAcceptedAmount] = last
 		}
 		limit, err := opts.Ceiling(f[FieldAcceptedAmount])
@@ -270,20 +282,73 @@ func act(ctx context.Context, cs controlstate.ControlState, a Action, transition
 		return nil, fmt.Errorf("%w: alert %s is at v%d, the request read v%d", controlstate.ErrConflict, a.Key.ID, e.Version, a.IfMatch)
 	}
 	f := maps.Clone(e.Fields)
+	maps.Copy(f, a.Extra)
 	move, err := apply(e, f)
 	if err != nil {
 		return nil, err
+	}
+	activity := maps.Clone(a.Extra)
+	if activity == nil {
+		activity = map[string]string{}
+	}
+	maps.Copy(activity, map[string]string{
+		"action": transition, "at": a.At.UTC().Format(time.RFC3339Nano), "actor": a.Actor,
+		"event": uuid.Must(uuid.NewV7()).String(), "fromVersion": fmt.Sprint(e.Version),
+		"fromStatus": status(e), "toStatus": f[FieldStatus],
+	})
+	if a.Note != "" {
+		activity["note"] = a.Note
 	}
 	return cs.Commit(ctx, controlstate.UnitOfWork{
 		IdempotencyKey: fmt.Sprintf("%s:%s:v%d", transition, a.Key.ID, e.Version),
 		Expect:         []controlstate.Precondition{controlstate.Expect(e)},
 		Put:            []controlstate.Write{{Key: a.Key, Fields: f, Move: move}},
-		Records: []controlstate.Record{{Kind: "activity", Subject: a.Key, Fields: map[string]string{
-			"action": transition, "at": a.At.UTC().Format(time.RFC3339Nano), "actor": a.Actor,
-			"event": uuid.Must(uuid.NewV7()).String(), "fromVersion": fmt.Sprint(e.Version),
-		}}},
+		Records:        []controlstate.Record{{Kind: "activity", Subject: a.Key, Fields: activity}},
 	})
 }
+
+// Snooze mutes an alert's notifications until the given time, without
+// changing its status: an open or acknowledged alert keeps failing and keeps
+// counting. It takes a version, so an action that read the alert before the
+// snooze conflicts.
+func Snooze(ctx context.Context, cs controlstate.ControlState, a Action, until time.Time) (controlstate.Versions, error) {
+	if !until.After(a.At) {
+		return nil, fmt.Errorf("%w: a snooze must end in the future", controlstate.ErrInvalid)
+	}
+	return act(ctx, cs, a, "alert.snoozed", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
+		if _, err := liveUnit(e, "snoozed"); err != nil {
+			return nil, err
+		}
+		f[FieldSnoozedUntil] = until.UTC().Format(time.RFC3339Nano)
+		f["snoozedBy"], f["snoozedAt"], f["snoozeNote"] = a.Actor, a.At.UTC().Format(time.RFC3339Nano), a.Note
+		return nil, nil
+	})
+}
+
+// Unsnooze lifts a snooze. An alert that is not snoozed is returned as it is,
+// with no write.
+func Unsnooze(ctx context.Context, cs controlstate.ControlState, a Action) (controlstate.Versions, error) {
+	snap, err := cs.Load(ctx, a.Key)
+	if err != nil {
+		return nil, err
+	}
+	if e := snap.Get(a.Key); e.Exists() && e.Fields[FieldSnoozedUntil] == "" {
+		if a.IfMatch != controlstate.Absent && e.Version != a.IfMatch {
+			return nil, fmt.Errorf("%w: alert %s is at v%d, the request read v%d", controlstate.ErrConflict, a.Key.ID, e.Version, a.IfMatch)
+		}
+		return nil, nil
+	}
+	return act(ctx, cs, a, "alert.unsnoozed", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
+		for _, k := range []string{FieldSnoozedUntil, "snoozedBy", "snoozedAt", "snoozeNote"} {
+			delete(f, k)
+		}
+		return nil, nil
+	})
+}
+
+// FieldSnoozedUntil holds the end of a snooze, RFC 3339; absent when the alert
+// is not snoozed.
+const FieldSnoozedUntil = "snoozedUntil"
 
 // Store is what the evaluation and the sweeps need: commits and lists.
 type Store = rulelife.Store
@@ -308,43 +373,42 @@ func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time
 	stamp := at.UTC().Format(time.RFC3339Nano)
 	reopened := 0
 	for range maxAttempts {
-		accepted, err := s.List(ctx, rulelife.KindAlert, map[string]string{FieldRule: ruleID, FieldStatus: StatusAccepted})
-		if err != nil {
-			return reopened, err
-		}
-		accepted = slices.DeleteFunc(accepted, func(e controlstate.Entry) bool { return !AcceptanceExpired(e, at) })
-		if len(accepted) == 0 {
-			return reopened, nil
-		}
-		slices.SortFunc(accepted, func(a, b controlstate.Entry) int { return strings.Compare(a.Key.ID, b.Key.ID) })
 		conflict := false
-		for batch := range slices.Chunk(accepted, rulelife.BatchSize) {
+		err := rulelife.Sweep(ctx, s, rulelife.KindAlert, map[string]string{FieldRule: ruleID, FieldStatus: StatusAccepted}, func(page []controlstate.Entry) error {
+			expired := slices.DeleteFunc(page, func(e controlstate.Entry) bool { return !AcceptanceExpired(e, at) })
+			if len(expired) == 0 {
+				return nil
+			}
+			slices.SortFunc(expired, func(a, b controlstate.Entry) int { return strings.Compare(a.Key.ID, b.Key.ID) })
 			uow := controlstate.UnitOfWork{}
-			for _, e := range batch {
-				f := map[string]string{
-					FieldStatus: StatusOpen, FieldRule: e.Fields[FieldRule], FieldPeriod: e.Fields[FieldPeriod],
-					FieldFingerprint: e.Fields[FieldFingerprint], FieldOpenedAt: stamp, FieldReopenReason: ReasonAcceptanceExpiry,
+			for _, e := range expired {
+				amt := e.Fields[FieldAmount]
+				if LiveCurrent(e) {
+					amt = cmp.Or(e.Live[LiveLastAmount], amt)
 				}
-				if amt := cmp.Or(e.Live[LiveLastAmount], e.Fields[FieldAmount]); amt != "" {
-					f[FieldAmount] = amt
-				}
+				f := Reopened(e, stamp, ReasonAcceptanceExpiry, amt, nil)
 				uow.Expect = append(uow.Expect, controlstate.Expect(e))
 				uow.Put = append(uow.Put, controlstate.Write{Key: e.Key, Fields: f, Move: map[string]int64{AssetAccepted: -1, AssetOpen: 1}})
 				uow.Records = append(uow.Records, controlstate.Record{Kind: "activity", Subject: e.Key, Fields: map[string]string{
 					"action": "alert.reopened", "reason": ReasonAcceptanceExpiry, "at": stamp,
 					"event": uuid.Must(uuid.NewV7()).String(), "fromVersion": fmt.Sprint(e.Version),
+					"fromStatus": StatusAccepted, "toStatus": StatusOpen,
 				}})
 			}
 			uow.IdempotencyKey = "expire:" + ruleID + ":" + versionsHash(uow)
 			_, err := s.Commit(ctx, uow)
 			switch {
 			case err == nil:
-				reopened += len(batch)
+				reopened += len(expired)
 			case errors.Is(err, controlstate.ErrConflict):
 				conflict = true
 			default:
-				return reopened, err
+				return err
 			}
+			return nil
+		})
+		if err != nil {
+			return reopened, err
 		}
 		if !conflict {
 			return reopened, nil
