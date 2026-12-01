@@ -1,6 +1,6 @@
 # Control ledger layout spike
 
-This spike implements the control ledger layout of RFC 0022 (`9959818`) behind the `ControlState` port. It runs the contract suite on a live Ledger, then benchmarks the new layout against the prototype's layout. Branch `spike/control-ledger-layout`, 2026-11-27, Ledger `main` at `60ea68347` (protocol 40), one local node.
+This spike implements the control ledger layout of RFC 0022 (`9959818`) behind the `ControlState` port. It runs the contract suite on a live Ledger, then benchmarks the new layout against the prototype's layout. Since 2026-12-01 the service and the console run on it: see [The service on the port](#the-service-on-the-port-s12). Branch `spike/control-ledger-layout`, started 2026-11-27 on Ledger `main` at `60ea68347` (protocol 40), one local node. The work of 2026-12-01 ran on the same build; the whole `it` suite also passes on Ledger `v3.0.0-rc.5` and on `main` at `1b606067c` (see [CI on Ledger main](#ci-on-ledger-main)).
 
 ## What the spike adds
 
@@ -13,6 +13,9 @@ This spike implements the control ledger layout of RFC 0022 (`9959818`) behind t
 | `internal/controlstate/rulelife` | Rule creation, turning a rule on and off, deletion, and the sweep that resolves a deleted rule's alerts. See [Deleting a rule](#deleting-a-rule) and [Turning a rule off](#turning-a-rule-off). |
 | `internal/controlstate/alertlife` | The evaluation planner and the alert actions (acknowledge, resolve, accept). See [The alert lifecycle](#the-alert-lifecycle). |
 | `internal/controlstate/tokenstate` | The prototype adapter (one account per version), kept for comparison. |
+| `internal/api/service` (`port*.go`) | `PortService`, the API on the port: rules, evaluations, alerts, captures, timeline, transaction references, startup recovery. See [The service on the port](#the-service-on-the-port-s12). |
+| `internal/scheduler` | On the port, each due rule goes through `tick.Commit` for its cron instant, and every rule's expired acceptances are swept on every tick. |
+| `cmd` | `--control-store=v3` (the default) serves `PortService` on the control ledger `--ledger-control-v3-name` (`recon-control`), created STRICT with the reconciliation chart; `prototype` keeps the earlier store. |
 
 How the new adapter maps the port:
 
@@ -27,7 +30,7 @@ Fact checked against this Ledger: an index needs its field declared in the metad
 
 ## Tests
 
-- `TestIntegration_ControlStateContract`: 28 of 28 scenarios pass on Ledger `main`. They include the three reproduced races, the guard without a write, the status move and the bump. They also include the two rule-change scenarios of option B. In the first, a rule change claims the rule's sequence, so an evaluation planned on the old rule conflicts and re-plans. In the second, a rule change that loses the sequence to an evaluation retries with the same rule version, without a `409`. The last two check the scheduler rule of RFC 0022 Unresolved Question 8 (package `internal/controlstate/tick`): two replicas that run the same tick both read the sources, one capture commits and the other gets a conflict, re-reads the sequence, finds its tick in `lastTick` and stops, with no error and no second read; and a replica that wakes up after a newer tick was captured stops before reading anything. So the scheduler Lease only saves reads: correctness comes from the sequence. The four deletion scenarios and the three on/off scenarios are described in [Deleting a rule](#deleting-a-rule) and [Turning a rule off](#turning-a-rule-off).
+- `TestIntegration_ControlStateContract`: 32 of 32 scenarios pass on Ledger `main` (`60ea68347` and `1b606067c`, 2026-12-01), in each of the three script modes. The four added on 2026-12-01 are `ListPageWalksEveryMatchOnce`, `RecordsPageNewestFirst`, `BumpHoldGuardsTheStatus` and `ReceiptNamesTheRecords`. They include the three reproduced races, the guard without a write, the status move and the bump. They also include the two rule-change scenarios of option B. In the first, a rule change claims the rule's sequence, so an evaluation planned on the old rule conflicts and re-plans. In the second, a rule change that loses the sequence to an evaluation retries with the same rule version, without a `409`. The last two check the scheduler rule of RFC 0022 Unresolved Question 8 (package `internal/controlstate/tick`): two replicas that run the same tick both read the sources, one capture commits and the other gets a conflict, re-reads the sequence, finds its tick in `lastTick` and stops, with no error and no second read; and a replica that wakes up after a newer tick was captured stops before reading anything. So the scheduler Lease only saves reads: correctness comes from the sequence. The four deletion scenarios and the three on/off scenarios are described in [Deleting a rule](#deleting-a-rule) and [Turning a rule off](#turning-a-rule-off).
 - `TestIntegration_ReconChart`: one alert's life on the reconciliation chart in STRICT mode. The test checks the gauge balances at each step (`V -4, OPEN -1, OCC -1`, then `V -5, ACK -1, OCC -2`) and the projected `status` metadata. It also checks that an address outside the chart is refused, and that the refusal is not a conflict.
 
 - `TestIntegration_RejectedBatchFreesItsReferences`: a batch the ledger rejects takes none of its transaction references. The batch writes a new rule A, then a stale write on rule B, in that order. B's reference conflict rejects the batch, and A's reference `rule:{a}:v1` stays free: no transaction holds it, and the same write re-planned under a new idempotency key commits at version 1. Replaying the rejected idempotency key returns the first outcome, the same conflict. So re-planning after a conflict never needs a new reference, only a new idempotency key.
@@ -108,7 +111,7 @@ The ledger deletes nothing, so a deleted rule keeps its accounts, captures and t
 
 `controlstate.Lister` is the new port method behind these reads: `List(kind, match)` answers one `ListAccounts` with the kind's address prefix and one exact match per projected field. Matching a field the layout does not project fails with `ErrInvalid`, so a list never scans. Every write now also stores its key as the account metadata `cs_key`, so a list can name the entities it finds.
 
-Proposed API behavior, not built: `GET /rules/{id}` on a deleted rule answers `404` by default, and its captures and timeline stay readable by ID. The service still runs on the prototype store, so none of this is wired to the HTTP API yet.
+Built in the API since 2026-12-01: `GET /rules/{id}` on a deleted rule answers `404`, the rules list leaves it out, and its timeline stays readable by ID (`GET /rules/{id}/timeline` ends with `rule.deleted`). A sweep cut short is finished at startup: see [Recovery](#recovery-pagination-and-the-occurrence-guard).
 
 Contract scenarios: `DeletedRuleLeavesTheActiveList`, `DeleteRequiresTheVersionRead`, `DeleteStopsEvaluations` and `DeleteClosesTheRuleAlerts`, on `memstate` and on Ledger `main`.
 
@@ -128,7 +131,7 @@ Contract scenarios: `DisabledRuleLeavesTheSchedulerList`, `DisableStopsASchedule
 
 ## The alert lifecycle
 
-Package `internal/controlstate/alertlife` holds the evaluation planner and the actions people take on alerts. Nothing uses it in the service yet: the service still runs on the prototype store.
+Package `internal/controlstate/alertlife` holds the evaluation planner and the actions people take on alerts (acknowledge, resolve, accept, snooze, unsnooze). `PortService` uses it for every evaluation and every action.
 
 **The planner.** `Plan` is a pure function. It takes the state loaded before the sources were read (the sequence, the period's alerts, the two meta-alerts) and what the evaluation found, and returns one unit of work: the capture, which claims the next version of the sequence, and every alert transition. `Evaluate` (on demand) and `TickPlan` (for `tick.Commit`) load, read the sources, plan and commit. A conflict means the rule, its sequence or an alert moved: they load and read again.
 
@@ -154,11 +157,11 @@ Package `internal/controlstate/alertlife` holds the evaluation planner and the a
 
 **Known limits**
 
-- An occurrence is a bump with no precondition, as RFC 0022 wants, so an acknowledgement written meanwhile lands. The other side: if a person resolves the alert while an evaluation that still fails is in flight, the bump lands on the resolved alert and the reopen waits for the next run. A guard on the alert would close this, at one more transaction per failing fingerprint.
-- Occurrences carry no event ID. RFC 0022 keeps `UPDATED_ALERT`; the publisher would derive it from the capture.
-- The `transactionRefs` check of a resolution needs ledger reads, so it stays in the service.
+- An occurrence holds the alert's status unit (`Bump.Hold`, 2026-12-01): a resolution or an acceptance written while the evaluation reads the sources makes the commit conflict, and the re-plan reopens the alert. An acknowledgement makes the evaluation re-plan once, and both land. See [the occurrence guard](#recovery-pagination-and-the-occurrence-guard).
+- Each occurrence carries an event ID (UUIDv7) in `live.lastEvent`, and the capture lists it with the transitions, for the publisher's `UPDATED_ALERT`.
+- The `transactionRefs` check of a resolution needs ledger reads, so it is in the service (`PortService`), before the resolution writes anything.
 - Lifecycle behavior is not configurable per rule, by choice: an audit of 18 scenarios (2026-11-30) found that the template's tolerances, the Webhooks event filters and the accept mode cover the legitimate differences between customers.
-- The closing evaluation of a period and snooze are not in the planner yet.
+- The closing evaluation of a period is not in the planner yet. Snooze is an action (`Snooze`, `Unsnooze`): a write with no status move.
 
 Tests: 48 cases in `alertlife` on memory, 92 % coverage, including two races (an acknowledgement during an evaluation keeps both; an acceptance during a passing evaluation makes it re-read and resolve the accepted alert), and the STRICT integration test above on Ledger `main`.
 
@@ -270,11 +273,132 @@ An independent review of the spike commit found the following. The fixes are in 
 Checked and fine: byte-equal replay (the ledger hashes the batch deterministically), the replayed rejection reason, the soundness of the guard without a write, and atomicity. Nothing outside `internal/controlstate` imports the port. The full `-tags it` suite of the prototype (ledger client, `ledgerstore`, resolver, API) passes on Ledger `main`.
 
 Left as known risks:
-- `Load` has no explicit barrier. Address filters read the main store, so this is low risk.
+- `Load` and the lists use no barrier: Ledger v3 reads are linearizable, and filtered reads wait for the index (see [Ledger gRPC](#ledger-grpc-r1-to-r7)).
 - The global `guard:a` and `guard:b` accounts are TRANSIENT and never persisted. The ledger applies serially anyway.
-- Metadata limits (16 KiB per value, 128 keys per entity per command) are not checked before the commit.
-- Nothing restarts an unfinished alert sweep after a crash yet. A startup job could list deleted rules whose gauge still counts open or acknowledged alerts.
-- `List` reads the whole match in one call, with no pagination, and waits on a `Barrier` first.
+- Metadata limits are checked before the commit, against the cluster policy `Discovery` returns (since 2026-12-01).
+- Restarting an unfinished alert sweep after a crash: done on 2026-12-01, see [Recovery](#recovery-pagination-and-the-occurrence-guard).
+- `List` reads every page of the match; sweeps read one page at a time with `ListPage`.
+
+## The service on the port (S12)
+
+On 2026-12-01 the service and the console moved to the port. `internal/api/service.PortService` implements the API's `backend.Service` on `controlstate.Store` (the port, its `Lister` and its new `RecordReader`), on the reconciliation chart in STRICT mode. The prototype store stays behind `--control-store=prototype`, for comparison; `internal/ledgerstore` is no longer wired by default.
+
+| API | On the port |
+|---|---|
+| `POST /rules` | `rulelife.CreateWith`: the rule and its sequence, one unit of work; `rule.created` carries the revision and a snapshot. |
+| `PATCH /rules/{id}` | `rulelife.Update`, a rule change (option B) with `If-Match` checked in the write. An edit that changes nothing writes nothing. Turning a rule on or off is an edit like the others. |
+| `DELETE /rules/{id}` | `rulelife.Delete`, then the `CloseAlerts` sweep. |
+| `GET /rules` | One list on `state=active`, then the page's sequences in one `Load` (last evaluation); counts from the gauges in one read (`ledgerstate.Store.Gauges`). |
+| `POST /rules/{id}/evaluate` | `alertlife.Evaluate`: the capture and every alert transition in one unit of work. |
+| `GET /rules/{id}/captures` | The capture records on the rule's sequence, newest first. |
+| `GET /rules/{id}/timeline` | Every record on the sequence: rule changes, and each capture followed by the alert transitions it lists, under the evaluation's correlation ID. |
+| `GET /alerts`, `GET /alerts/{id}` | Lists on the projected fields; an alert is found by its API ID, a name-based UUID of its key, projected as `id`. |
+| `GET /alerts/{id}/events` | The activity records on the alert. An occurrence is a bump, not a record: it shows as the occurrence count. |
+| `POST /alerts/{id}/ack`, `/resolve`, `/accept`, `/snooze`, `/unsnooze` | The `alertlife` actions, with `If-Match` checked in the write. |
+
+**ETags.** A rule's and an alert's ETag is now their version on the control ledger (`"7"`), served as `version` on both responses. The handlers still check `If-Match` before the call, and the service checks it again inside the write: a write that lost the race answers `409 CONFLICT` too. The console sends `version` (the revision on the prototype store).
+
+**What the alert keeps.** The planner writes what the service gives it: `Outcome.Extra` for a data alert (evidence, severity, labels, contract version, evaluation ID), `Run.Meta` for a meta-alert, `Run.Capture` for the capture (template, revision, contract version, PIT), `Action.Extra` for an action (actor, note, transaction references, accepted evidence). An occurrence writes the same values as live fields; a live value counts only when the alert's `lastSeenAt` is not before its `openedAt` (`alertlife.LiveCurrent`), because live fields outlive a reopen. A reopen keeps the alert's identity (`id`, rule, period, fingerprint, `firstSeenAt`).
+
+**The scheduler.** On the port, the scheduler lists the active rules once per tick. For each rule it reopens the expired acceptances, then, for a rule that is on and due, commits the capture of the cron instant it came due at (`tick.Commit` with `alertlife.TickPlan`). Two replicas name the same instant, so one capture lands. Missed firings collapse into the latest.
+
+**The console.** Changes needed by the store:
+- `If-Match` uses `version`.
+- A 409 counts as a conflict only with the code `CONFLICT`.
+- Transaction references are typed `ledger#id` or `ledger@reference`.
+- A resolution needs a note.
+- Captures triggered by a resolution read "Resolution check".
+- Evaluation IDs are UUIDv7, whose first characters are a timestamp, so short IDs are now their last 8 characters.
+
+**Checked end to end** on 2026-12-01, on Ledger `main` (`60ea68347`), with the server `:18081` (store v3, scheduler on, 30 s) and the console `:13003`. The rule was created through the API; every other step went through the console:
+- Run now: FAIL, "1 open" from the gauge, "Off by 50.00 USD".
+- Turn the rule off, rename it through the API behind the console's back, turn it on: `409 CONFLICT`, the new name reloaded. Again: on.
+- Acknowledge, then the scheduler's tick resolved the alert once the ledger was fixed. The console's next action got a real `409` (version 2, current 3).
+- A new gap reopened the same alert. A resolution citing `spikedata@…` answered `409 TRANSACTION_REF_MISMATCH` (no reference index). Citing `spikedata#10` resolved it `fixed_by_booking`, with the capture of the check in the same batch.
+- Accept "exactly this gap": a new run kept it accepted at the same version, one more occurrence.
+- Delete: `404` on the rule, the timeline ends with `rule.deleted`, the accepted alert stays accepted.
+
+Known limits of `PortService`:
+- Lists read every match, then sort and page in memory (offset cursors, as the prototype).
+- A capture's `at` is the instant planned, so the console shows a duration of 0 ms.
+- The rules list filters `id`, `name` and `lastVerdict` in memory; alerts filter `severity` in memory.
+- Alerts written before 2026-12-01 have no `id` and are left out.
+
+## Recovery, pagination and the occurrence guard
+
+**Startup recovery.** `PortService.Recover` runs at startup, after provisioning. It walks the rules one page at a time, reads each page's gauges in one call, and finishes two kinds of sweep that a crash or a restart cut short:
+- a deleted rule whose gauge still counts open or acknowledged alerts gets its `CloseAlerts` sweep;
+- a rule whose gauge counts accepted alerts gets `ExpireAcceptances`.
+
+A rule whose gauge counts neither is skipped without listing its alerts. A failure is logged, not fatal: the next start, deletion or tick runs the sweep again. Test: `TestPortRecoverFinishesCutSweeps`.
+
+**Pagination.** `controlstate.Lister` gained `ListPage(kind, match, cursor, limit)`, one `ListAccounts` page on Ledger v3. `rulelife.Sweep` walks a list page by page (100 entries), and `CloseAlerts`, `ExpireAcceptances` and `Recover` use it, so a sweep holds one page in memory. `controlstate.RecordReader.Records(subject, kind, cursor, limit)` reads records newest first, one `ListTransactions` page on `cs_subject` and `cs_record_kind`, which the adapter now always indexes.
+
+**Event IDs on occurrences.** An occurrence writes a UUIDv7 to `live.lastEvent` with its bump, and the capture lists it as an `alert.occurred` transition. A restore keeps it, since it is written.
+
+**The occurrence guard.** The race of the known limits: a person resolves an alert (without the check: a periodic rule, a rule turned off, a meta-alert) while an evaluation that still finds it failing reads the sources. Before, the occurrence landed on the resolved alert, and the reopen waited for the next run. Three options, measured on Ledger `main` (`60ea68347`, one node), each commit one evaluation with K occurrences:
+
+| Option | What the commit adds | Latency, 1 client (p50, K = 1 / 20 / 100) | Throughput, 16 rules in parallel, K = 20 (two runs) |
+|---|---|---|---|
+| None | nothing | 14.9 / 14.7 / 15.0 ms | 1,004 and 1,040 evaluations/s |
+| `Bump.Hold`: the bump proves the alert holds its status unit, a round trip through the TRANSIENT `guard:a` in its own transaction | 2 postings per occurrence | 15.1 / 14.9 / 14.9 ms | 792 and 822 (−21 %) |
+| TRANSIENT version guard per alert | 1 transaction per occurrence | 14.9 / 15.0 / 15.0 ms | 703 and 628 (−35 %) |
+
+One client sees no difference: the Raft commit sets the latency. Under load, the hold costs about a fifth of the throughput when every fingerprint of every evaluation is a repeat failure, the worst case. The version guard costs more, and it would also conflict with an acknowledgement or a snooze, which RFC 0022 wants to land beside an occurrence. **Chosen: the hold.** An acknowledgement still makes the evaluation re-plan once, since it moves the unit from `OPEN` to `ACK`; both land. Tests: `TestResolveDuringAFailingEvaluationReopens`, `TestAckDuringAnEvaluationKeepsBoth`, `TestAckDuringAScheduledTick`, and the contract scenario `BumpHoldGuardsTheStatus`. Benchmark: `TestIntegration_BenchOccurrenceGuard` and `…Load` with `RECON_BENCH=1`.
+
+The guard exposed a bug, fixed with it. An evaluation's idempotency key hashed only the versions it expects, and an occurrence expects none. A re-plan after a failed hold therefore reused the rejected key with a different content (`ErrKeyReused`). The key now also hashes the version of each alert the plan only bumps. `tick.Commit` keyed its attempt on the sequence version alone, so it now adds the plan's key.
+
+## Transaction references
+
+A manual resolution can cite the bookings that fixed the gap (decision of 2026-10-12). `PortService` checks them before writing anything:
+
+| Case | Answer |
+|---|---|
+| A reference is not `{ledger, transactionID}` or `{ledger, reference}` with exactly one of the two, or is a plain string | `400 VALIDATION` |
+| The ledger is not one of the rule's sources | `409 TRANSACTION_REF_MISMATCH` |
+| The transaction does not exist (an unknown ledger reads as a missing transaction) | `409 TRANSACTION_REF_MISMATCH` |
+| The transaction is reverted | `409 TRANSACTION_REF_MISMATCH` |
+| It was committed (`insertedAt`) before the alert first failed | `409 TRANSACTION_REF_MISMATCH` |
+| The data ledger has no reference index, and the reference names a transaction by `reference` | `409 TRANSACTION_REF_MISMATCH`, asking for the transaction ID |
+| The ledgers cannot be read | `503` |
+
+The alert's resolution lists them as `ledger#id` or `ledger@reference`. A deleted rule's alert is checked for existence, revert and time only, since its ledgers are unknown. The prototype store still takes plain strings, unchecked.
+
+Facts checked on Ledger `main` (`60ea68347`, and `v3.0.0-rc.5`) by `TestIntegration_TransactionLookups`:
+- `GetTransaction` answers `NotFound` for a missing ID and for an unknown ledger.
+- Looking a transaction up by `reference` needs the builtin index `TX_BUILTIN_INDEX_REFERENCE`. Without it, Ledger main answers `FailedPrecondition: index not found`, and a ledger created without indexes has none. Created later, the index covers the existing transactions.
+
+## CI on Ledger main
+
+The integration job (`.github/workflows/integration.yml`, `just tests-integration-ephemeral`) ran the `it` suite on `ghcr.io/formancehq/ledger:v3.0.0-beta.7`, protocol 16. The branch vendors protocol 40, so `TestIntegration_ProtocolVersionMatchesServer` and the port's ITs could not pass there.
+
+Ledger main does publish images. Its `Release-Latest` job pushes `nightly-<commit>` and `vX.Y.Z-dev.N.g<sha>` on every green push to `main`: run 46613128651 of 2026-12-01 pushed `ghcr.io/formancehq/ledger:nightly-1b606067c` and `v3.0.0-rc.5.dev.32.g1b60606`. Tags `v3.*` get a release image too (`v3.0.0-rc.5`, digest `sha256:15507a03…`). A red push to main publishes nothing.
+
+Checked on 2026-12-01 with native builds of the same commits (Docker is not running here), on ports 18888 and 19000: the whole `it` suite passes, protocol check included, on `1b606067c` (main of the day) and on `v3.0.0-rc.5`.
+
+Proposed change, in the working tree:
+- `Justfile`: `ledger_it_image` = `ghcr.io/formancehq/ledger:nightly-1b606067c`, an immutable tag of main, with how to bump it;
+- `integration.yml`: the suite also runs on pushes to `spike/*`.
+
+Not checked: pulling the `nightly-*` image from CI. It sits in the same package as the release images CI already pulls.
+
+Request to the Ledger team, drafted and not sent:
+
+> Reconciliation's integration CI is moving from `ledger:v3.0.0-beta.7` to the `nightly-<commit>` images that `main` publishes (`Release-Latest`), to test against main. Two questions: (1) are `nightly-*` tags kept, or cleaned up after a while? We pin one commit and bump it by hand, so a tag that disappears breaks our CI; (2) are they readable by other `formancehq` repositories' Actions on the same terms as the release tags? Nothing else needed: the protocol revision (`grpcprotocol.Version`, 40) is what we check against.
+
+## Ledger gRPC (R1 to R7)
+
+On 2026-12-01 an audit of the Ledger gRPC API against the spike and Connectivity v1 ([ledger-grpc-audit.md](ledger-grpc-audit.md)) led to seven changes, all on the spike:
+
+- **No `Barrier`** before reads: it cost a Raft proposal (14.5 ms) per list, for nothing.
+- **Idempotency keys name the control ledger**, since the Ledger's keys are global to the cluster.
+- **Receipts:** a commit reports where each record landed (transaction IDs from the `Apply` response) and whether it was a replay. The evaluation returns `captureTransactionID`.
+- **`Discovery` at startup:** protocol check, and the cluster's metadata limits checked before each commit.
+- **Errors:** `ErrUnavailable` (retry with the same key, `503`) and `ErrRejected` (never retried) join the port.
+- **Scopes:** least privilege instead of `god=true`, which a scope-checking Ledger refuses. Proven on a Ledger with auth and TLS.
+- **Stored Numscript** by default: same throughput, batches 36 % smaller.
+
+The contract suite has 32 scenarios (`ReceiptNamesTheRecords` added) and runs in each script mode.
 
 ## Migrating to the key-value store
 
