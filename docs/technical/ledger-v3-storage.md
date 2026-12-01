@@ -344,6 +344,10 @@ stays as it is; the re-implementation behind the `ControlState` port uses this l
 | `ledgerstate` stores every field in one JSON value, `cs_fields` | Fields that lists filter on are typed, indexed keys of their own; the rest is one encoded value | Lists stay ledger queries |
 | Chart enforcement `AUDIT`, `cs:*` undeclared | Every pattern declared with segment constraints, enforcement `STRICT` (the Ledger default) | Malformed addresses are rejected by the Ledger |
 | `Load` calls `GetAccount` once per key | One `ListAccounts` on an `or` of exact addresses | One call and one snapshot per unit of work: 10.5 ms against 31.4 ms for three `GetAccount` in the spike |
+| An occurrence on an alert that a person resolves meanwhile lands on the resolved alert; the reopen waits for the next run | The occurrence is a bump that also proves the alert still holds its status unit (`OPEN`, `ACK` or `ACCEPTED`): the unit goes to the TRANSIENT `guard:a` and back, in the bump's own transaction. A resolution written meanwhile makes the evaluation conflict and re-plan, which reopens the alert. An acknowledgement makes it re-plan once, and both land | Measured on Ledger `main` (spike, 2026-12-01): with 20 occurrences per evaluation and 16 rules in parallel, about 807 evaluations/s against about 1,020 without a guard (−21 %), and about 665 with a TRANSIENT version guard per alert (−35 %), which would also conflict with acknowledgements and snoozes. One client sees no difference: the Raft commit sets the latency |
+| An evaluation's idempotency key derives from the versions it expects | It also hashes the version of each alert the plan only bumps; a scheduled tick's key adds the plan's key | A re-plan after a failed hold must not reuse the rejected key (`ErrKeyReused`) |
+| Alert sweeps (deletion, expiry) restart only if someone calls them again | At startup, the rules' gauges find the sweeps a crash cut short: a deleted rule whose gauge still counts `OPEN` or `ACK`, a rule whose gauge counts `ACCEPTED`. Lists and records are read one page at a time | No sweep is lost and none loads every alert at once |
+| A resolution's transaction references are free strings | `{ledger, transactionID \| reference}`, checked before anything is written: it exists, it is not reverted, its ledger is one of the rule's sources, and it was committed after the alert first failed. A malformed reference answers `400`, a mismatch `409 TRANSACTION_REF_MISMATCH` | "Fixed by booking" must be true (decision of 2026-10-12). On Ledger `main`, a lookup by `reference` needs the builtin index `TX_BUILTIN_INDEX_REFERENCE`; without it the Ledger answers `FailedPrecondition: index not found` |
 
 Metadata limits on `main` apply per command (`internal/domain/metadata_limits.go`): 16 KiB per value,
 64 KiB and 128 keys per account or transaction, 1 MiB per batch. Capture evidence can therefore
@@ -355,6 +359,12 @@ moves the n units back. A later version leaves a balance on the second account, 
 rejects the batch with `TRANSIENT_ACCOUNT_NON_ZERO`. With option B no evaluation needs this guard,
 so it stays for rare cases only.
 
-The spike branch `spike/control-ledger-layout` implements all of the above and passes 19 contract
-scenarios on Ledger `main`, including the two option B races. Benchmark results:
-`docs/technical/control-ledger-layout-spike.md` on that branch.
+The spike branch `spike/control-ledger-layout` (`dd9654c8`) implements all of the above and passes
+32 contract scenarios on Ledger `main`, including the two option B races and the occurrence hold.
+Since 2026-12-01 its service and console run on this layout (`PortService`, STRICT chart), and its
+whole integration suite passes on Ledger `v3.0.0-rc.5` and on `main` at `1b606067c`. The same branch
+applies the Ledger gRPC audit (R1 to R7): no `Barrier` before reads, idempotency keys namespaced by
+the control ledger, Discovery and metadata limits checked before a commit, least-privilege scopes,
+and stored Numscript. Results, benchmarks and the end-to-end check:
+`docs/technical/control-ledger-layout-spike.md` and `docs/technical/ledger-grpc-audit.md` on that
+branch.
