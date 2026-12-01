@@ -133,6 +133,7 @@ func (t *ExchangeRateBounds) Evaluate(ctx context.Context, raw json.RawMessage, 
 		"denominator": observed.Denom().String(),
 	}
 	passed := observed.Cmp(minRate) >= 0 && observed.Cmp(maxRate) <= 0
+	evidence["excursionBps"] = rateExcursionBps(observed, minRate, maxRate).String()
 	return []Outcome{{Fingerprint: fingerprint, Passed: passed, Evidence: evidence}}, nil
 }
 
@@ -222,4 +223,19 @@ func buildExchangeRateExpression(spec *ExchangeRateBoundsSpec, minRate, maxRate 
 	return fmt.Sprintf("exchangeRateWithin(%s, %s, %s, %s)",
 		base.exactBalanceCEL(), quote.exactBalanceCEL(),
 		celString(ratDecimal(minRate)), celString(ratDecimal(maxRate)))
+}
+
+// rateExcursionBps is the gap of an observed rate, in basis points of the
+// bound it crossed, rounded away from zero: negative below the band,
+// positive above it, 0 inside.
+func rateExcursionBps(observed, minRate, maxRate *big.Rat) *big.Int {
+	bound := minRate
+	switch {
+	case observed.Cmp(maxRate) > 0:
+		bound = maxRate
+	case observed.Cmp(minRate) >= 0:
+		return new(big.Int)
+	}
+	rel := new(big.Rat).Quo(new(big.Rat).Sub(observed, bound), bound)
+	return roundAwayFromZero(rel.Mul(rel, big.NewRat(10_000, 1)))
 }

@@ -4,7 +4,18 @@
  */
 
 /** Evidence keys that hold a template's signed gap, as the server reads them. */
-const GAP_KEYS = ["residual", "excursion", "spread"] as const
+const GAP_KEYS = ["residual", "excursion", "spread", "excursionBps"] as const
+
+/**
+ * The unit of an alert's gap: minor units of its asset, or basis points for
+ * an exchange rate, whose gap is a distance to its band.
+ */
+export type GapUnit = "minor" | "bps"
+
+export function gapUnit(evidence: unknown): GapUnit {
+  const e = evidence && typeof evidence === "object" ? (evidence as Record<string, unknown>) : {}
+  return typeof e.excursionBps === "string" ? "bps" : "minor"
+}
 
 /** The signed gap an alert's evidence reports, in minor units, or undefined. */
 export function alertGap(evidence: unknown): string | undefined {
@@ -69,4 +80,19 @@ export function absAtLeast(a: string, b: string): boolean {
 /** Whether an acceptance is past its expiresAt. */
 export function acceptanceExpired(expiresAt: string | undefined, now = Date.now()): boolean {
   return !!expiresAt && new Date(expiresAt).getTime() <= now
+}
+
+/** Formats a signed gap in its unit: "−45.00 USD" or "−68 bps". */
+export function formatGap(value: string, unit: GapUnit, asset: string | undefined, format: (v: string, a?: string) => string): string {
+  if (unit === "bps") return `${value.startsWith("-") ? "−" : ""}${value.replace(/^-/, "")} bps`
+  return format(value, asset)
+}
+
+/** Parses a limit typed by a person, in the gap's unit, to a positive integer string. */
+export function parseLimit(text: string, unit: GapUnit, asset: string | undefined): string | undefined {
+  if (unit === "bps") {
+    const t = text.trim()
+    return /^\d+$/.test(t) ? t.replace(/^0+(?=\d)/, "") : undefined
+  }
+  return majorToMinor(text, asset)
 }

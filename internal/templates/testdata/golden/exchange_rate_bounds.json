@@ -1,0 +1,307 @@
+{
+  "template": "exchange_rate_bounds",
+  "about": "Golden cases for exchange_rate_bounds: quote major units per one base major unit, compared exactly with a band. Balances are integer strings in minor units of each asset. 'excursionBps' is the gap in basis points of the bound crossed, rounded away from zero; negative below the band, positive above, 0 inside. The fingerprint names the base and quote sources.",
+  "cases": [
+    {
+      "name": "inside_the_band",
+      "description": "1,080.00 USD for 1,000.00 EUR: 1.08 within 1.08 \u00b1 25 bps.",
+      "spec": {
+        "sources": [
+          {
+            "id": "eur",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "eur:"
+              }
+            },
+            "asset": "EUR/2"
+          },
+          {
+            "id": "usd",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "usd:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "baseSource": "eur",
+        "quoteSource": "usd",
+        "rate": {
+          "target": "1.08",
+          "toleranceBps": 25
+        }
+      },
+      "reads": {
+        "eur": {
+          "balances": {
+            "EUR/2": "100000"
+          }
+        },
+        "usd": {
+          "balances": {
+            "USD/2": "108000"
+          }
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "baseSource:eur|quoteSource:usd",
+          "passed": true,
+          "excursionBps": "0"
+        }
+      ]
+    },
+    {
+      "name": "above_the_band",
+      "description": "1.09 is above 1.0827 by 67.4 bps: 68.",
+      "spec": {
+        "sources": [
+          {
+            "id": "eur",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "eur:"
+              }
+            },
+            "asset": "EUR/2"
+          },
+          {
+            "id": "usd",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "usd:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "baseSource": "eur",
+        "quoteSource": "usd",
+        "rate": {
+          "target": "1.08",
+          "toleranceBps": 25
+        }
+      },
+      "reads": {
+        "eur": {
+          "balances": {
+            "EUR/2": "100000"
+          }
+        },
+        "usd": {
+          "balances": {
+            "USD/2": "109000"
+          }
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "baseSource:eur|quoteSource:usd",
+          "passed": false,
+          "excursionBps": "68"
+        }
+      ]
+    },
+    {
+      "name": "below_the_band",
+      "description": "1.07 is below 1.0773 by 67.8 bps: -68.",
+      "spec": {
+        "sources": [
+          {
+            "id": "eur",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "eur:"
+              }
+            },
+            "asset": "EUR/2"
+          },
+          {
+            "id": "usd",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "usd:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "baseSource": "eur",
+        "quoteSource": "usd",
+        "rate": {
+          "target": "1.08",
+          "toleranceBps": 25
+        }
+      },
+      "reads": {
+        "eur": {
+          "balances": {
+            "EUR/2": "100000"
+          }
+        },
+        "usd": {
+          "balances": {
+            "USD/2": "107000"
+          }
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "baseSource:eur|quoteSource:usd",
+          "passed": false,
+          "excursionBps": "-68"
+        }
+      ]
+    },
+    {
+      "name": "different_precisions",
+      "description": "USD/6 against EUR/2: 1,080.000000 for 1,000.00 is still 1.08.",
+      "spec": {
+        "sources": [
+          {
+            "id": "eur",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "eur:"
+              }
+            },
+            "asset": "EUR/2"
+          },
+          {
+            "id": "usd",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "usd:"
+              }
+            },
+            "asset": "USD/6"
+          }
+        ],
+        "baseSource": "eur",
+        "quoteSource": "usd",
+        "rate": {
+          "min": "1.0773",
+          "max": "1.0827"
+        }
+      },
+      "reads": {
+        "eur": {
+          "balances": {
+            "EUR/2": "100000"
+          }
+        },
+        "usd": {
+          "balances": {
+            "USD/6": "1080000000"
+          }
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "baseSource:eur|quoteSource:usd",
+          "passed": true,
+          "excursionBps": "0"
+        }
+      ]
+    },
+    {
+      "name": "base_zero",
+      "description": "No base balance: the rate is undefined, which fails without a gap.",
+      "spec": {
+        "sources": [
+          {
+            "id": "eur",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "eur:"
+              }
+            },
+            "asset": "EUR/2"
+          },
+          {
+            "id": "usd",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "usd:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "baseSource": "eur",
+        "quoteSource": "usd",
+        "rate": {
+          "target": "1.08",
+          "toleranceBps": 25
+        }
+      },
+      "reads": {
+        "eur": {
+          "balances": {
+            "EUR/2": "0"
+          }
+        },
+        "usd": {
+          "balances": {
+            "USD/2": "108000"
+          }
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "baseSource:eur|quoteSource:usd",
+          "passed": false,
+          "undefinedReason": "base_balance_zero"
+        }
+      ]
+    },
+    {
+      "name": "half_a_band",
+      "description": "A band needs both bounds, or a target with a tolerance.",
+      "spec": {
+        "sources": [
+          {
+            "id": "eur",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "eur:"
+              }
+            },
+            "asset": "EUR/2"
+          },
+          {
+            "id": "usd",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "usd:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "baseSource": "eur",
+        "quoteSource": "usd",
+        "rate": {
+          "min": "1.07"
+        }
+      },
+      "reads": {},
+      "invalid": true,
+      "expect": []
+    }
+  ]
+}

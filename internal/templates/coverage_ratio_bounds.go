@@ -182,11 +182,39 @@ func coverageRatioOutcome(
 		"numerator":   observed.Num().String(),
 		"denominator": observed.Denom().String(),
 	}
+	passed := observed.Cmp(minimum) >= 0 && observed.Cmp(maximum) <= 0
+	// The gap, in minor units of the asset: how far the numerator is from the
+	// value that would put the ratio on the bound it crossed, rounded away
+	// from zero so that moving the numerator by it is always enough. Negative
+	// below the minimum ("short of coverage by"), positive above the maximum.
+	excursion := new(big.Int)
+	if !passed {
+		bound := minimum
+		if observed.Cmp(maximum) > 0 {
+			bound = maximum
+		}
+		target := new(big.Rat).Mul(bound, new(big.Rat).SetInt(denominatorTotal))
+		excursion = roundAwayFromZero(new(big.Rat).Sub(new(big.Rat).SetInt(numeratorTotal), target))
+	}
+	evidence["excursion"] = excursion.String()
 	return Outcome{
 		Fingerprint: fingerprint,
-		Passed:      observed.Cmp(minimum) >= 0 && observed.Cmp(maximum) <= 0,
+		Passed:      passed,
 		Evidence:    evidence,
 	}
+}
+
+// roundAwayFromZero rounds a rational to the integer away from zero.
+func roundAwayFromZero(r *big.Rat) *big.Int {
+	num, den := new(big.Int).Abs(r.Num()), r.Denom()
+	q, m := new(big.Int).QuoRem(num, den, new(big.Int))
+	if m.Sign() != 0 {
+		q.Add(q, big.NewInt(1))
+	}
+	if r.Sign() < 0 {
+		q.Neg(q)
+	}
+	return q
 }
 
 func coveragePortfolio(terms []BalanceEquationTerm, resolved map[string]resolvedV2Source) (*big.Int, []map[string]any) {

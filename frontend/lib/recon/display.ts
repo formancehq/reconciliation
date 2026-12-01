@@ -115,4 +115,10 @@ export function nextRun(schedule?: Schedule | null, from: Date = new Date()): Da
 }
 
 /** Templates shipped in Reconciliation v3.0.0 (RFC 0022). Others come in later phases. */
-export const V3_TEMPLATES = ["balance_bounds", "balance_equation", "source_consensus"] as const
+export const V3_TEMPLATES = [
+  "balance_bounds",
+  "balance_equation",
+  "source_consensus",
+  "coverage_ratio_bounds",
+  "exchange_rate_bounds",
+] as const

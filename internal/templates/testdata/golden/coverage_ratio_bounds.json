@@ -1,0 +1,578 @@
+{
+  "template": "coverage_ratio_bounds",
+  "about": "Golden cases for coverage_ratio_bounds: the exact ratio of two signed portfolios of one asset against inclusive bounds. Amounts are integer strings in minor units. 'excursion' is the gap in minor units: how far the numerator is from the value that puts the ratio on the bound it crossed, rounded away from zero so that moving the numerator by it is enough; negative below the minimum, positive above the maximum, 0 inside. Bounds are exact decimal strings, never floats.",
+  "cases": [
+    {
+      "name": "within_bounds",
+      "description": "(9,000 + 2,000) / 10,000 = 1.1 within [1, 1.25].",
+      "spec": {
+        "sources": [
+          {
+            "id": "cash",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "cash:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "securities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "securities:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "liabilities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "liabilities:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "numeratorTerms": [
+          {
+            "source": "cash",
+            "coefficient": 1
+          },
+          {
+            "source": "securities",
+            "coefficient": 1
+          }
+        ],
+        "denominatorTerms": [
+          {
+            "source": "liabilities",
+            "coefficient": 1
+          }
+        ],
+        "ratio": {
+          "min": "1",
+          "max": "1.25"
+        }
+      },
+      "reads": {
+        "cash": {
+          "balances": {
+            "USD/2": "900000"
+          }
+        },
+        "securities": {
+          "balances": {
+            "USD/2": "200000"
+          }
+        },
+        "liabilities": {
+          "balances": {
+            "USD/2": "1000000"
+          }
+        }
+      },
+      "expect": [
+        {
+          "asset": "USD/2",
+          "passed": true,
+          "excursion": "0"
+        }
+      ]
+    },
+    {
+      "name": "short_of_coverage",
+      "description": "0.9 below the minimum 1: the numerator is short by 1,000.00.",
+      "spec": {
+        "sources": [
+          {
+            "id": "cash",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "cash:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "securities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "securities:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "liabilities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "liabilities:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "numeratorTerms": [
+          {
+            "source": "cash",
+            "coefficient": 1
+          },
+          {
+            "source": "securities",
+            "coefficient": 1
+          }
+        ],
+        "denominatorTerms": [
+          {
+            "source": "liabilities",
+            "coefficient": 1
+          }
+        ],
+        "ratio": {
+          "min": "1",
+          "max": "1.25"
+        }
+      },
+      "reads": {
+        "cash": {
+          "balances": {
+            "USD/2": "800000"
+          }
+        },
+        "securities": {
+          "balances": {
+            "USD/2": "100000"
+          }
+        },
+        "liabilities": {
+          "balances": {
+            "USD/2": "1000000"
+          }
+        }
+      },
+      "expect": [
+        {
+          "asset": "USD/2",
+          "passed": false,
+          "excursion": "-100000"
+        }
+      ]
+    },
+    {
+      "name": "above_maximum",
+      "description": "1.3001 above the maximum 1.25: the numerator is over by 5.01.",
+      "spec": {
+        "sources": [
+          {
+            "id": "cash",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "cash:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "securities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "securities:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "liabilities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "liabilities:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "numeratorTerms": [
+          {
+            "source": "cash",
+            "coefficient": 1
+          },
+          {
+            "source": "securities",
+            "coefficient": 1
+          }
+        ],
+        "denominatorTerms": [
+          {
+            "source": "liabilities",
+            "coefficient": 1
+          }
+        ],
+        "ratio": {
+          "min": "1",
+          "max": "1.25"
+        }
+      },
+      "reads": {
+        "cash": {
+          "balances": {
+            "USD/2": "1200000"
+          }
+        },
+        "securities": {
+          "balances": {
+            "USD/2": "100100"
+          }
+        },
+        "liabilities": {
+          "balances": {
+            "USD/2": "1000000"
+          }
+        }
+      },
+      "expect": [
+        {
+          "asset": "USD/2",
+          "passed": false,
+          "excursion": "50100"
+        }
+      ]
+    },
+    {
+      "name": "gap_rounded_away_from_zero",
+      "description": "1 / 3 below the minimum 1: the numerator needs 2 more units to reach it, exactly.",
+      "spec": {
+        "sources": [
+          {
+            "id": "cash",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "cash:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "securities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "securities:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "liabilities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "liabilities:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "numeratorTerms": [
+          {
+            "source": "cash",
+            "coefficient": 1
+          },
+          {
+            "source": "securities",
+            "coefficient": 1
+          }
+        ],
+        "denominatorTerms": [
+          {
+            "source": "liabilities",
+            "coefficient": 1
+          }
+        ],
+        "ratio": {
+          "min": "1",
+          "max": "1.25"
+        }
+      },
+      "reads": {
+        "cash": {
+          "balances": {
+            "USD/2": "1"
+          }
+        },
+        "securities": {
+          "balances": {
+            "USD/2": "0"
+          }
+        },
+        "liabilities": {
+          "balances": {
+            "USD/2": "3"
+          }
+        }
+      },
+      "expect": [
+        {
+          "asset": "USD/2",
+          "passed": false,
+          "excursion": "-2"
+        }
+      ]
+    },
+    {
+      "name": "signed_terms",
+      "description": "(12,000 + 0 - 2,000 encumbered) / 10,000 = 1, on the inclusive minimum.",
+      "spec": {
+        "sources": [
+          {
+            "id": "cash",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "cash:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "securities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "securities:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "encumbered",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "encumbered:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "liabilities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "liabilities:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "numeratorTerms": [
+          {
+            "source": "cash",
+            "coefficient": 1
+          },
+          {
+            "source": "securities",
+            "coefficient": 1
+          },
+          {
+            "source": "encumbered",
+            "coefficient": -1
+          }
+        ],
+        "denominatorTerms": [
+          {
+            "source": "liabilities",
+            "coefficient": 1
+          }
+        ],
+        "ratio": {
+          "min": "1",
+          "max": "1.25"
+        }
+      },
+      "reads": {
+        "cash": {
+          "balances": {
+            "USD/2": "1200000"
+          }
+        },
+        "securities": {
+          "balances": {
+            "USD/2": "0"
+          }
+        },
+        "encumbered": {
+          "balances": {
+            "USD/2": "200000"
+          }
+        },
+        "liabilities": {
+          "balances": {
+            "USD/2": "1000000"
+          }
+        }
+      },
+      "expect": [
+        {
+          "asset": "USD/2",
+          "passed": true,
+          "excursion": "0"
+        }
+      ]
+    },
+    {
+      "name": "zero_denominator",
+      "description": "No liabilities: the ratio is undefined, which fails without a gap.",
+      "spec": {
+        "sources": [
+          {
+            "id": "cash",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "cash:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "securities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "securities:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "liabilities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "liabilities:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "numeratorTerms": [
+          {
+            "source": "cash",
+            "coefficient": 1
+          },
+          {
+            "source": "securities",
+            "coefficient": 1
+          }
+        ],
+        "denominatorTerms": [
+          {
+            "source": "liabilities",
+            "coefficient": 1
+          }
+        ],
+        "ratio": {
+          "min": "1",
+          "max": "1.25"
+        }
+      },
+      "reads": {
+        "cash": {
+          "balances": {
+            "USD/2": "100"
+          }
+        },
+        "securities": {
+          "balances": {
+            "USD/2": "0"
+          }
+        },
+        "liabilities": {
+          "balances": {
+            "USD/2": "0"
+          }
+        }
+      },
+      "expect": [
+        {
+          "asset": "USD/2",
+          "passed": false,
+          "undefinedReason": "denominator_total_zero"
+        }
+      ]
+    },
+    {
+      "name": "minimum_above_maximum",
+      "description": "Bounds out of order are refused at rule creation.",
+      "spec": {
+        "sources": [
+          {
+            "id": "cash",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "cash:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "securities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "securities:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "liabilities",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "liabilities:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "numeratorTerms": [
+          {
+            "source": "cash",
+            "coefficient": 1
+          },
+          {
+            "source": "securities",
+            "coefficient": 1
+          }
+        ],
+        "denominatorTerms": [
+          {
+            "source": "liabilities",
+            "coefficient": 1
+          }
+        ],
+        "ratio": {
+          "min": "1.5",
+          "max": "1.25"
+        }
+      },
+      "reads": {},
+      "invalid": true,
+      "expect": []
+    }
+  ]
+}

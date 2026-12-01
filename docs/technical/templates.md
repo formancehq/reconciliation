@@ -350,6 +350,8 @@ V2's CEL financial built-ins use exact `big.Int` / `big.Rat` arithmetic. The rul
 
 ---
 
+**Gap.** The evidence carries `excursionBps`: how far the observed rate is outside the band, in basis points of the bound it crossed, rounded away from zero; negative below the band, positive above, `"0"` inside. A base balance of zero leaves the rate undefined (`undefinedReason: base_balance_zero`) and reports no gap. An alert's acceptance compares this value (spike `control-ledger-layout`, golden cases in `testdata/golden/exchange_rate_bounds.json`).
+
 ### 3. `source_consensus`
 
 Checks that several independent records of the same asset all exist and agree symmetrically:
@@ -437,6 +439,8 @@ This remains separate from `exchange_rate_bounds`: FX compares two differently d
 with asset-precision conversion, while coverage compares two same-asset portfolios. It also remains
 separate from `balance_equation`: a ratio bound is scale-invariant and cannot be represented by one
 fixed residual tolerance.
+
+**Gap.** The evidence carries `excursion`: how far the numerator total is from the value that puts the ratio on the bound it crossed, in minor units of the asset, rounded away from zero so that moving the numerator by it is enough; negative below the minimum (short of coverage), positive above the maximum, `"0"` inside. A denominator of zero leaves the ratio undefined (`undefinedReason: denominator_total_zero`) and reports no gap. An alert's acceptance compares this value (golden cases in `testdata/golden/coverage_ratio_bounds.json`).
 
 ### 5. `balance_bounds`
 

@@ -93,6 +93,11 @@ function text(value: unknown): string | undefined {
  * what the rule allows, in major units. Undefined when the evidence does not
  * carry the figures.
  */
+/** A gap in basis points, unsigned: "68 bps". */
+export function formatBps(value: string): string {
+  return `${value.replace(/^-/, "")} bps`
+}
+
 export function outcomeGap(evidence: Record<string, unknown>): string | undefined {
   const asset = text(evidence.asset)
   switch (evidence.operation) {
@@ -112,6 +117,20 @@ export function outcomeGap(evidence: Record<string, unknown>): string | undefine
       const balance = text(source?.balance)
       if (excursion && excursion !== "0") return `Outside the bounds by ${formatAmount(excursion, asset)}`
       return balance !== undefined ? `Balance ${formatAmount(balance, asset)}, within bounds` : undefined
+    }
+    case "coverage_ratio_bounds": {
+      if (text(evidence.undefinedReason)) return "Ratio undefined: no denominator"
+      const excursion = text(evidence.excursion)
+      if (excursion === undefined || excursion === "0") return "Ratio within bounds"
+      return excursion.startsWith("-")
+        ? `Short of coverage by ${formatAmount(excursion.slice(1), asset)}`
+        : `Over coverage by ${formatAmount(excursion, asset)}`
+    }
+    case "exchange_rate_bounds": {
+      if (text(evidence.undefinedReason)) return "Rate undefined: no base balance"
+      const bps = text(evidence.excursionBps)
+      if (bps === undefined || bps === "0") return "Rate within the band"
+      return `${bps.startsWith("-") ? "Below" : "Above"} the band by ${formatBps(bps)}`
     }
     default:
       return undefined

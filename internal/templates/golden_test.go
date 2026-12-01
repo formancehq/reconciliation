@@ -112,6 +112,11 @@ func runGoldenCase(t *testing.T, evaluator Evaluator, tc goldenCase) {
 	}
 	want := make([]string, 0, len(tc.Expect))
 	for _, e := range tc.Expect {
+		// A template whose outcome is not per asset names its fingerprint.
+		if fp, ok := e["fingerprint"].(string); ok {
+			want = append(want, fp)
+			continue
+		}
 		want = append(want, fingerprintFor("asset", e["asset"].(string)))
 	}
 	require.Equal(t, want, got, "one outcome per expected asset, sorted by asset")
@@ -120,7 +125,7 @@ func runGoldenCase(t *testing.T, evaluator Evaluator, tc goldenCase) {
 		o := outcomes[i]
 		assert.Equal(t, e["passed"], o.Passed, "%s: passed", o.Fingerprint)
 		for field, value := range e {
-			if field == "asset" || field == "passed" {
+			if field == "asset" || field == "passed" || field == "fingerprint" {
 				continue
 			}
 			wantJSON, _ := json.Marshal(value)
@@ -144,7 +149,10 @@ func prototypeSpec(tc goldenCase) (json.RawMessage, error) {
 		}
 		delete(spec, "tolerances")
 	}
-	if _, ok := spec["sources"]; !ok { // balance_bounds has no tolerance
+	_, hasSources := spec["sources"]
+	_, hasRate := spec["rate"]
+	_, hasRatio := spec["ratio"]
+	if !hasSources || hasRate || hasRatio { // balance_bounds and the ratio templates have no tolerance
 		return json.Marshal(spec)
 	}
 	for key := range tolerances {
@@ -191,7 +199,7 @@ func caseAssets(tc goldenCase) ([]string, error) {
 		}
 	}
 	for _, e := range tc.Expect {
-		if a, _ := e["asset"].(string); !slices.Contains(assets, a) {
+		if a, _ := e["asset"].(string); a != "" && !slices.Contains(assets, a) {
 			assets = append(assets, a)
 		}
 	}

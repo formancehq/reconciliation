@@ -288,6 +288,8 @@ export interface ExchangeRateBoundsEvidence {
   base: EvidenceSource
   quote: EvidenceSource
   observedRate?: Rational
+  /** The gap in basis points of the bound crossed, signed; "0" inside the band. */
+  excursionBps?: string
   effectiveBounds: EffectiveRateBounds
   undefinedReason?: "base_balance_zero"
   /** Legacy: CEL leaves v3 (ADR-006). Ignored by the UI. */
@@ -322,6 +324,8 @@ export interface CoverageRatioBoundsEvidence {
   numerator: CoveragePortfolio
   denominator: CoveragePortfolio
   observedRatio?: Rational
+  /** The numerator's gap to the bound crossed, in minor units, signed; "0" inside. */
+  excursion?: string
   effectiveBounds: EffectiveRateBounds
   undefinedReason?: "denominator_total_zero"
   /** Legacy: CEL leaves v3 (ADR-006). Ignored by the UI. */

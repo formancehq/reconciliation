@@ -203,6 +203,16 @@ The service still runs on the prototype store, so the console can only show what
 
 Not in the prototype: the expiry sweep (an expired acceptance reopens on the next failing run only) and the checked resolution's capture (the check writes nothing).
 
+## Coverage and exchange-rate templates
+
+On 2026-12-01 the spike brought `coverage_ratio_bounds` and `exchange_rate_bounds` to the console, to see what including them in V1 costs. RFC 0022 still places them in phase 4: this is a proposal, not a decision.
+
+- **Gap.** Both now report a signed integer gap, so the acceptance window works for them as for the other templates. Coverage: `excursion`, the numerator's distance to the bound crossed, in minor units, rounded away from zero ("Short of coverage by 2,955.00 USD"). Exchange rate: `excursionBps`, the distance to the band in basis points of the bound crossed, rounded away from zero ("Above the band by 68 bps").
+- **Golden cases.** 13 cases in `testdata/golden/coverage_ratio_bounds.json` and `exchange_rate_bounds.json`: inside, below and above the bounds, rounding, signed terms, mixed precisions, undefined ratios and invalid bounds. The harness accepts an expected `fingerprint` for outcomes that are not per asset.
+- **Console.** Both are in `V3_TEMPLATES`, so New rule offers them. Alert titles state the gap; the evidence shows the observed rate or ratio as a decimal (exact up to 8 places, otherwise marked ≈), the bounds and the gap; portfolio totals are in major units. An acceptance limit for an exchange-rate alert is typed in basis points.
+- **Checked** on Ledger `main` with live balances: a coverage rule short by 2,955.00 USD and a rate rule 68 bps above its band; the rate alert accepted up to 100 bps stays accepted on the next run.
+- **Not done.** Their evidence still carries `compiledCEL`, like every template until S5 (ADR-006). Bounds stay exact decimal strings, or a target with a tolerance in basis points, as in the prototype.
+
 ## UX pass (P1 and P2 of the UI review)
 
 | Area | Change |

@@ -116,12 +116,13 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 						[<strong key="equation">Balance equation</strong>, 'prove that a signed set of balances nets to zero', 'Two to thirty-two named sources, each with a sign, and a tolerance per asset'],
 						[<strong key="consensus">Source consensus</strong>, 'prove independently sourced balances agree', 'Every named source must report, and the widest spread must stay within tolerance'],
 						[<strong key="bounds">Balance bounds</strong>, 'detect when one account set leaves an allowed range', 'A minimum reserve, a maximum exposure, or both, per asset'],
+						[<strong key="coverage">Coverage-ratio bounds</strong>, 'prove that assets cover liabilities in a given ratio', 'A numerator portfolio (for example cash plus eligible securities) over a denominator (customer funds), with a minimum and a maximum ratio'],
+						[<strong key="fx">Exchange-rate bounds</strong>, 'check that two balances in different currencies keep an expected rate', 'A base and a quote source, and a band: a target with a tolerance in basis points, or a minimum and a maximum rate'],
 					]}
 				/>
-				<Callout kind="info" title="Three templates in this release">
-					Balance equation, source consensus and balance bounds ship first. Exchange-rate bounds, coverage-ratio
-					bounds and stale holds come in later releases; a rule already built on one of them keeps working and
-					can still be edited or duplicated.
+				<Callout kind="info" title="Stale holds comes later">
+					Stale holds comes in a later release; a rule already built on it keeps working and can still be
+					edited or duplicated.
 				</Callout>
 
 				<SubHeading id="v3-rec-create">Creating a rule</SubHeading>
@@ -193,6 +194,18 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					would leave the universe and its alert would resolve itself at exactly the moment the money left.
 					Adding an asset to the bounds table is what starts checking it.
 				</Callout>
+
+				<SubHeading id="v3-rec-ratios">Configure coverage and exchange-rate bounds</SubHeading>
+				<P>
+					Both compare an exact ratio with a band, written as decimals (<Code>1.25</Code>, never a binary
+					float). The <strong>gap</strong>{' '}they report is what the alert shows and what an acceptance
+					compares:
+				</P>
+				<ul className="list-disc space-y-1 pl-5 text-sm">
+					<li><strong>Coverage ratio:</strong>{' '}how far the numerator is from the bound it crossed, in the asset&apos;s minor units, rounded so that moving the numerator by it is enough. For example <em>Short of coverage by 2,955.00 USD</em>: adding that much cash restores the minimum ratio.</li>
+					<li><strong>Exchange rate:</strong>{' '}how far the rate is outside the band, in basis points of the bound it crossed, rounded away from the band. For example <em>Above the band by 68 bps</em>. An acceptance limit for such an alert is typed in basis points.</li>
+					<li>A ratio with a zero denominator, or a rate with no base balance, is undefined: the rule fails with no gap, and only an exact acceptance applies.</li>
+				</ul>
 
 				<SubHeading id="v3-rec-stale-holds">Watch for holds that overstay (later release)</SubHeading>
 				<P>
@@ -456,7 +469,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					rows={[
 						[<strong key="exact">Exactly this gap</strong>, 'The gap you accepted, to the cent', 'The difference is fixed and documented: any change deserves a look, even a smaller gap'],
 						[<strong key="upto">Up to this gap</strong>, 'On the same side, and no larger than the gap you accepted', 'The difference is being cleared in steps, such as funds in transit or a correction booked in parts'],
-						[<strong key="limit">Up to a limit</strong>, 'On the same side, and no larger than the amount you set', 'You expect the gap to grow a little first, for example fees still to come. Only for a single alert; the limit must be at least the current gap'],
+						[<strong key="limit">Up to a limit</strong>, 'On the same side, and no larger than the amount you set (in basis points for an exchange rate)', 'You expect the gap to grow a little first, for example fees still to come. Only for a single alert; the limit must be at least the current gap'],
 						[<strong key="margin">Up to the gap plus a margin</strong>, 'On the same side, and no larger than the gap plus your percentage (100 % at most)', 'You accept many alerts at once and want the same tolerance on each, relative to its own gap'],
 					]}
 				/>

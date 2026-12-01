@@ -214,9 +214,15 @@ export function ExchangeRateEvidence({
       ) : (
         <MetricGrid
           metrics={[
-            ["Observed exact rate", exactRational(evidence.observedRate)],
+            ["Observed rate", rationalDecimal(evidence.observedRate)],
             ["Inclusive minimum", evidence.effectiveBounds.min],
             ["Inclusive maximum", evidence.effectiveBounds.max],
+            ...(evidence.excursionBps && evidence.excursionBps !== "0"
+              ? [[
+                  evidence.excursionBps.startsWith("-") ? "Below the band by" : "Above the band by",
+                  `${evidence.excursionBps.replace(/^-/, "")} bps`,
+                ] as [string, string]]
+              : []),
           ]}
         />
       )}
@@ -296,11 +302,13 @@ export function CoverageRatioEvidence({
         <Portfolio
           title="Numerator portfolio"
           portfolio={evidence.numerator}
+          asset={evidence.asset}
           compact={compact}
         />
         <Portfolio
           title="Denominator portfolio"
           portfolio={evidence.denominator}
+          asset={evidence.asset}
           compact={compact}
         />
       </div>
@@ -312,9 +320,15 @@ export function CoverageRatioEvidence({
       ) : (
         <MetricGrid
           metrics={[
-            ["Observed exact ratio", exactRational(evidence.observedRatio)],
+            ["Observed ratio", rationalDecimal(evidence.observedRatio)],
             ["Inclusive minimum", evidence.effectiveBounds.min],
             ["Inclusive maximum", evidence.effectiveBounds.max],
+            ...(evidence.excursion && evidence.excursion !== "0"
+              ? [[
+                  evidence.excursion.startsWith("-") ? "Short of coverage by" : "Over coverage by",
+                  formatAmount(evidence.excursion.replace(/^-/, ""), evidence.asset),
+                ] as [string, string]]
+              : []),
           ]}
         />
       )}
@@ -565,10 +579,12 @@ function SnapshotCard({
 function Portfolio({
   title,
   portfolio,
+  asset,
   compact,
 }: {
   title: string
   portfolio: CoveragePortfolio
+  asset: string
   compact: boolean
 }) {
   return (
@@ -578,7 +594,7 @@ function Portfolio({
           {title}
         </span>
         <span className="font-mono text-sm font-medium">
-          Total {portfolio.total}
+          Total {formatAmount(portfolio.total, asset)}
         </span>
       </div>
       <SourceTable sources={portfolio.sources} equation compact={compact} />
@@ -742,6 +758,31 @@ function ControlFailure({ children }: { children: React.ReactNode }) {
 
 function exactRational(value: Rational | undefined): string {
   return value ? `${value.numerator} / ${value.denominator}` : "—"
+}
+
+/**
+ * A rational as a decimal: exact when it terminates within 8 places,
+ * otherwise rounded to 8 places with "≈". Computed on integers.
+ */
+function rationalDecimal(value: Rational | undefined): string {
+  if (!value) return "—"
+  try {
+    let n = BigInt(value.numerator)
+    const d = BigInt(value.denominator)
+    if (d === BigInt(0)) return exactRational(value)
+    const negative = n < BigInt(0) !== d < BigInt(0)
+    n = n < BigInt(0) ? -n : n
+    const ad = d < BigInt(0) ? -d : d
+    const scale = BigInt(10) ** BigInt(8)
+    const scaled = (n * scale) / ad
+    const exact = (n * scale) % ad === BigInt(0)
+    const whole = scaled / scale
+    const fraction = (scaled % scale).toString().padStart(8, "0").replace(/0+$/, "")
+    const text = `${negative ? "−" : ""}${whole}${fraction ? `.${fraction}` : ""}`
+    return exact ? text : `≈ ${text}`
+  } catch {
+    return exactRational(value)
+  }
 }
 
 /** Infer a display verdict only when an enclosing Outcome did not provide it. */

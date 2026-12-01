@@ -109,8 +109,11 @@ import {
   alertGap as evidenceGap,
   assetOfFingerprint,
   ceilingFromMargin,
-  majorToMinor,
+  formatGap,
+  gapUnit,
+  parseLimit,
   withSignOf,
+  type GapUnit,
 } from "@/lib/recon/acceptance"
 import { ReconFilterMenu } from "../ReconFilterMenu"
 import { EvidenceView, isEvidence } from "../EvidenceView"
@@ -1546,6 +1549,7 @@ export type AlertActionTarget = {
   periodID?: string
   fingerprint?: string
   gap?: string
+  gapUnit?: GapUnit
 }
 
 export function alertActionTarget(alert: Alert, contractVersion: 1 | 2): AlertActionTarget {
@@ -1556,6 +1560,7 @@ export function alertActionTarget(alert: Alert, contractVersion: 1 | 2): AlertAc
     periodID: alert.periodID,
     fingerprint: alert.fingerprint,
     gap: evidenceGap(alert.evidence),
+    gapUnit: gapUnit(alert.evidence),
   }
 }
 
@@ -1607,8 +1612,10 @@ export function AlertActionDialog({
   const single = n === 1 ? targets[0] : undefined
   const singleAsset = assetOfFingerprint(single?.fingerprint)
   const singleGap = single?.gap
+  const singleUnit: GapUnit = single?.gapUnit ?? "minor"
+  const showGap = (v: string) => formatGap(v, singleUnit, singleAsset, formatAmount)
   const choices = ACCEPT_CHOICES.filter((c) => c.value !== "limit" || (singleGap !== undefined && singleGap !== "0"))
-  const limitMinor = acceptChoice === "limit" ? majorToMinor(limitText, singleAsset) : undefined
+  const limitMinor = acceptChoice === "limit" ? parseLimit(limitText, singleUnit, singleAsset) : undefined
   const limitValid =
     acceptChoice !== "limit" ||
     (limitMinor !== undefined && singleGap !== undefined && absAtLeast(limitMinor, singleGap))
@@ -1832,7 +1839,7 @@ export function AlertActionDialog({
                   <Label htmlFor="recon-alert-accept-limit" className="text-sm">
                     Limit{" "}
                     <span className="font-normal text-muted-foreground">
-                      — {singleAsset ? singleAsset.split("/")[0] : "units"}, same side as the gap ({formatAmount(singleGap, singleAsset)})
+                      — {singleUnit === "bps" ? "basis points" : singleAsset ? singleAsset.split("/")[0] : "units"}, same side as the gap ({showGap(singleGap)})
                     </span>
                   </Label>
                   <Input
@@ -1840,11 +1847,13 @@ export function AlertActionDialog({
                     inputMode="decimal"
                     value={limitText}
                     onChange={(e) => setLimitText(e.target.value)}
-                    placeholder={formatAmount(singleGap, singleAsset).replace(/^−/, "").split(" ")[0]}
+                    placeholder={showGap(singleGap).replace(/^−/, "").split(" ")[0]}
                   />
                   {limitText && !limitValid && (
                     <p className="text-xs text-destructive-foreground">
-                      Enter an amount at least as large as the gap, with at most {(singleAsset ?? "").split("/")[1] ?? 0} decimals.
+                      {singleUnit === "bps"
+                        ? "Enter a whole number of basis points, at least the gap."
+                        : `Enter an amount at least as large as the gap, with at most ${(singleAsset ?? "").split("/")[1] ?? 0} decimals.`}
                     </p>
                   )}
                 </div>
@@ -1867,7 +1876,7 @@ export function AlertActionDialog({
               )}
               {ceilingPreview !== undefined && (
                 <p className="text-xs text-muted-foreground">
-                  Stays accepted while the gap is between 0 and {formatAmount(ceilingPreview, singleAsset)}.
+                  Stays accepted while the gap is between 0 and {showGap(ceilingPreview)}.
                 </p>
               )}
               {n > 1 && acceptChoice !== "exact" && (
@@ -1987,6 +1996,8 @@ function AcceptanceTerms({ alert }: { alert: Alert }) {
   const r = alert.resolution
   if (!r) return null
   const asset = assetOfFingerprint(alert.fingerprint)
+  const unit = gapUnit(r.evidenceSnapshot ?? alert.evidence)
+  const show = (v: string) => formatGap(v, unit, asset, formatAmount)
   const accepted = r.acceptedAmount ?? evidenceGap(r.evidenceSnapshot)
   const ceiling = r.acceptLimit ?? accepted
   const expired = acceptanceExpired(r.expiresAt)
@@ -1994,10 +2005,10 @@ function AcceptanceTerms({ alert }: { alert: Alert }) {
     accepted === undefined
       ? "The gap at the time of acceptance"
       : r.acceptMode === "up_to"
-        ? `Any gap between 0 and ${formatAmount(ceiling, asset)}${
-            r.acceptMarginBps ? ` (the gap accepted, ${formatAmount(accepted, asset)}, plus ${r.acceptMarginBps / 100} %)` : r.acceptLimit ? " (a limit)" : ""
+        ? `Any gap between 0 and ${show(ceiling ?? accepted)}${
+            r.acceptMarginBps ? ` (the gap accepted, ${show(accepted)}, plus ${r.acceptMarginBps / 100} %)` : r.acceptLimit ? " (a limit)" : ""
           }`
-        : `Exactly ${formatAmount(accepted, asset)}`
+        : `Exactly ${show(accepted)}`
   return (
     <Section title="Acceptance">
       <div className="space-y-1.5 text-sm">
