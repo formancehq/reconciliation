@@ -443,7 +443,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 						[<strong key="acknowledge">Acknowledge</strong>, 'You are investigating', 'Marks the break as being worked. It stays active, and counted as in progress, while the rule keeps failing; notifications keep flowing'],
 						[<strong key="resolve">Resolve</strong>, 'The break is fixed', 'Closes it. On a continuous rule the rule runs again first: if the gap is still there, the alert stays open and the page says so. A note is required. Adding the booking transactions records it as fixed by booking: each is checked before the alert closes'],
 						[<strong key="accept">Accept</strong>, 'It is a known, tolerated difference', 'Closes it as accepted by the business. You choose what stays accepted (see below); a gap outside it reopens the alert. A continuous alert needs an end date (30 days by default, 90 at most); a periodic alert\'s acceptance ends with its period. A note is required'],
-						[<strong key="snooze">Snooze / Unsnooze</strong>, 'You are waiting on something (e.g. a bank file)', 'Mutes notifications until a future time you set, then lifts the mute. The alert itself stays active'],
+						[<strong key="snooze">Snooze / Unsnooze</strong>, 'You are waiting on something (e.g. a bank file)', 'Mutes notifications until a future time you set, then lifts the mute. The alert itself stays active. Closing the alert ends the snooze, so an alert that reopens is never muted by an old one'],
 					]}
 				/>
 				<P>
@@ -484,13 +484,15 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					The form shows the resulting ceiling before you confirm. A margin is computed once, at acceptance,
 					and rounded towards the gap, so the ceiling never exceeds what you asked. Alert details show the
 					terms under <strong>Acceptance</strong>: what stays accepted and when it ends. Past its end date an
-					acceptance is marked <strong>Expired</strong>, and the next failing run reopens the alert.
+					acceptance is marked <strong>Expired</strong>, and the next scheduler tick reopens the alert, even
+					when the rule no longer runs.
 				</P>
 
 				<SubHeading id="v3-rec-closing">How alerts close by themselves</SubHeading>
 				<ul className="list-disc space-y-1 pl-5 text-sm">
 					<li><strong>The rule passes:</strong>{' '}the alert is resolved automatically, and its history says the rule passed.</li>
 					<li><strong>The rule no longer reports it:</strong>{' '}for example after a change to the rule&apos;s sources, a fingerprint can disappear from the result. Its alert is resolved as <em>no longer reported</em>, not as a pass, so nobody reads it as a fixed break.</li>
+					<li><strong>The rule is deleted:</strong>{' '}its open and acknowledged alerts are resolved as <em>rule deleted</em>. They stay in the list under <em>Deleted rule</em> with the start of the rule&apos;s ID, with their history.</li>
 					<li><strong>The rule is turned off:</strong>{' '}nothing closes. Turning a rule off stops new evidence; it does not settle what was found. Run now is refused until the rule is on again.</li>
 				</ul>
 

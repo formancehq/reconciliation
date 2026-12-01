@@ -311,6 +311,12 @@ func TestPortDeleteClosesAlerts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, models.AlertResolved, got.Status)
 	assert.Equal(t, models.ResolutionKind("rule_deleted"), got.Resolution.Kind)
+
+	caps, err := f.svc.ListCaptures(ctx, r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	require.NoError(t, err, "a deleted rule keeps its captures, so its alerts keep their evidence")
+	assert.Len(t, caps.Data, 1)
+	_, err = f.svc.GetRule(ctx, r.ID)
+	require.ErrorIs(t, err, store.ErrNotFound, "the rule itself is gone")
 }
 
 func TestPortResolveChecksTransactionRefs(t *testing.T) {

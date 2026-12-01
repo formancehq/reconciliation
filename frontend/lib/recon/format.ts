@@ -151,6 +151,12 @@ const EVIDENCE_SKIP = new Set([
 ])
 
 const EVIDENCE_LABELS: Record<string, string> = {
+  // A summary the server keeps instead of evidence larger than the ledger
+  // stores in one value (4 KiB per outcome): the scalars of the evidence, with
+  // the digest and size of the full one.
+  evidenceTruncated: "Evidence summarised",
+  evidenceDigest: "Full evidence digest",
+  evidenceBytes: "Full evidence size",
   leftSource: "Source A",
   leftBalance: "Source A balance",
   rightSource: "Source B",
@@ -177,8 +183,30 @@ export function evidenceEntries(
     .filter(([key]) => !EVIDENCE_SKIP.has(key))
     .map(([key, value]) => ({
       key,
-      value: typeof value === "object" ? JSON.stringify(value) : String(value),
+      value:
+        key === "evidenceTruncated"
+          ? "Yes: too large to keep in full, top-level values shown"
+          : key === "evidenceBytes"
+            ? `${String(value)} bytes`
+            : typeof value === "object"
+              ? JSON.stringify(value)
+              : String(value),
     }))
+    .sort((a, b) => truncationRank(a.key) - truncationRank(b.key))
+}
+
+/** Puts the truncation notice first, so a cut list never drops it. */
+function truncationRank(key: string): number {
+  return key === "evidenceTruncated" ? 0 : key === "evidenceBytes" || key === "evidenceDigest" ? 1 : 2
+}
+
+/** True for the summary the server keeps in place of evidence too large to store. */
+export function isTruncatedEvidence(evidence: unknown): boolean {
+  return (
+    !!evidence &&
+    typeof evidence === "object" &&
+    (evidence as Record<string, unknown>).evidenceTruncated === true
+  )
 }
 
 export interface EvidenceGroup {

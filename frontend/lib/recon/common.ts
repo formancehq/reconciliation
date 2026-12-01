@@ -53,8 +53,16 @@ export type PeriodType = "continuous" | "daily" | "weekly" | "monthly";
 
 export type AlertStatus = "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
 
-/** not_reported: the evaluation no longer reports the gap (for example after a rule change). */
-export type ResolutionKind = "auto" | "fixed_by_booking" | "accepted_by_business" | "not_reported";
+/**
+ * not_reported: the evaluation no longer reports the gap (for example after a rule change).
+ * rule_deleted: the rule was deleted, and its deletion closed the alert.
+ */
+export type ResolutionKind =
+  | "auto"
+  | "fixed_by_booking"
+  | "accepted_by_business"
+  | "not_reported"
+  | "rule_deleted";
 
 export type Verdict = "pass" | "fail" | "error";
 
@@ -64,7 +72,7 @@ export type EvaluationResult = "PASS" | "FAIL" | "ERROR";
 
 /**
  * The trigger of an alert event. /alerts/{id}/events is backed by a projection
- * of the control ledger's activity stream (ledgerstore.ListAlertEvents): every
+ * of the control ledger's activity stream (the alert's records): every
  * alert transition is a committed ledger write, and the reader filters that
  * stream to one alert, newest-first, cursor-paginated. Each event carries the
  * `transactionId` of its ledger write (covered by the signed audit chain).
@@ -313,7 +321,7 @@ export interface AckAlertRequest {
 export interface ResolveAlertRequest {
   by: string;
   note?: string;
-  /** Objects {ledger, transactionID | reference} on the v3 store; plain strings only on the prototype. */
+  /** Objects {ledger, transactionID | reference}, each checked before the alert closes. */
   transactionRefs?: (import("./transactionRefs").TransactionRef | string)[];
 }
 

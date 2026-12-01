@@ -259,14 +259,14 @@ export const reconClient = {
     return response.data
   },
   /**
-   * Patch a rule. Pass the revision the caller last read: the server answers
+   * Patch a rule. Pass the version the caller last read: the server answers
    * 409 (ReconError.isConflict) when the rule changed since.
    */
-  async patchRule(id: string, body: RulePatchRequest, revision?: string) {
+  async patchRule(id: string, body: RulePatchRequest, version?: string) {
     const response = await reconRequest<RuleResponse>(
       "PATCH",
       `/rules/${encodeURIComponent(id)}`,
-      { body, ifMatch: revision ? `"${revision}"` : undefined }
+      { body, ifMatch: version ? `"${version}"` : undefined }
     )
     return response.data
   },

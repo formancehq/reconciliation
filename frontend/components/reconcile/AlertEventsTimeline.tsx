@@ -98,14 +98,23 @@ export function AlertEventsTimeline({
             data-testid="alert-events-timeline"
             className="relative touch-pan-y space-y-3 border-l pl-5"
           >
-            {events.map((event) => (
-              <AlertEventRow
-                key={event.id}
-                event={event}
-                hasEvidence={hasEvidence}
-                renderEvidence={renderEvidence}
-              />
-            ))}
+            {groupRepeats(events).map((item) =>
+              item.length === 1 ? (
+                <AlertEventRow
+                  key={item[0].id}
+                  event={item[0]}
+                  hasEvidence={hasEvidence}
+                  renderEvidence={renderEvidence}
+                />
+              ) : (
+                <RepeatGroup
+                  key={item[0].id}
+                  events={item}
+                  hasEvidence={hasEvidence}
+                  renderEvidence={renderEvidence}
+                />
+              )
+            )}
           </ol>
 
           {hasMore && (
@@ -133,6 +142,96 @@ export function AlertEventsTimeline({
 }
 
 type Tone = "success" | "danger" | "warning" | "neutral"
+
+/** An occurrence: a failure on an alert that is already open, not a reopen. */
+function isRepeat(event: AlertEvent): boolean {
+  return event.type === "fail" && !!event.prevStatus && !event.isReopen
+}
+
+/**
+ * groupRepeats folds each run of consecutive occurrences into one item, so a
+ * rule that keeps failing on every tick reads as one line, not one per tick.
+ * Every other event stays an item of its own.
+ */
+function groupRepeats(events: AlertEvent[]): AlertEvent[][] {
+  const items: AlertEvent[][] = []
+  for (const event of events) {
+    const last = items[items.length - 1]
+    if (last && isRepeat(event) && isRepeat(last[last.length - 1])) {
+      last.push(event)
+    } else {
+      items.push([event])
+    }
+  }
+  return items
+}
+
+function RepeatGroup({
+  events,
+  hasEvidence,
+  renderEvidence,
+}: {
+  events: AlertEvent[]
+  hasEvidence?: (evaluationID?: string) => boolean
+  renderEvidence?: (evaluationID?: string) => React.ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const newest = events[0]
+  const oldest = events[events.length - 1]
+  return (
+    <li className="relative min-w-0">
+      <TimelineDot tone="danger" icon={<XCircle />} />
+      <Card className="min-w-0 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="w-full p-3 text-left transition-colors hover:bg-muted/25"
+        >
+          <div className="flex flex-wrap items-start gap-2">
+            <ChevronDown
+              className={cn(
+                "mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform",
+                !open && "-rotate-90"
+              )}
+            />
+            <div className="min-w-0">
+              <div className="text-sm font-medium">
+                Discrepancy observed again · {events.length} times
+              </div>
+              <div className="mt-0.5 text-xs text-muted-foreground">
+                {newest.prevStatus} → {newest.newStatus}
+              </div>
+            </div>
+            <time
+              className="ml-auto shrink-0 text-xs text-muted-foreground"
+              dateTime={newest.at}
+              title={`${formatDateTime(oldest.at)} → ${formatDateTime(newest.at)}`}
+            >
+              {formatRelative(oldest.at)} → {formatRelative(newest.at)}
+            </time>
+          </div>
+          <p className="mt-1.5 text-xs text-muted-foreground">
+            One per failing evaluation, from {formatDateTime(oldest.at)} to{" "}
+            {formatDateTime(newest.at)}. Open to see each one.
+          </p>
+        </button>
+        {open && (
+          <ol className="relative space-y-3 border-t border-l bg-muted/15 py-3 pr-3 pl-5 ml-3">
+            {events.map((event) => (
+              <AlertEventRow
+                key={event.id}
+                event={event}
+                hasEvidence={hasEvidence}
+                renderEvidence={renderEvidence}
+              />
+            ))}
+          </ol>
+        )}
+      </Card>
+    </li>
+  )
+}
 
 function AlertEventRow({
   event,
@@ -252,6 +351,12 @@ function describeEvent(event: AlertEvent): {
         icon: <XCircle />,
       }
     case "pass":
+      switch (eventResolution(event)) {
+        case "rule_deleted":
+          return { label: "Closed: rule deleted", tone: "neutral", icon: <ShieldCheck /> }
+        case "not_reported":
+          return { label: "Resolved: no longer reported", tone: "success", icon: <ShieldCheck /> }
+      }
       return {
         label: "Resolved automatically",
         tone: "success",
@@ -281,34 +386,24 @@ function describeEvent(event: AlertEvent): {
 }
 
 // eventNarrative pulls the human-readable detail out of the transition payload:
-// the actor + note on a manual action, booking refs on a resolution, and the
-// occurrence count on a recurrence.
+// the actor and note of a manual action, booking refs on a resolution, why the
+// system closed or reopened the alert, and the occurrence count. The control
+// ledger records these as flat fields (note, transactionRefs, resolution,
+// reason); the nested ack / resolution / snooze objects of older payloads are
+// still read.
 function eventNarrative(event: AlertEvent): string | undefined {
   const payload = event.payload
   if (!payload) return undefined
   const nested = [payload.ack, payload.resolution, payload.snooze].find(isRecord)
-  const actor =
-    typeof nested?.by === "string"
-      ? nested.by
-      : typeof payload.by === "string"
-        ? payload.by
-        : undefined
-  const note = typeof nested?.note === "string" ? nested.note : undefined
+  const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : undefined)
+  const actor = str(nested?.by) ?? str(payload.by)
+  const note = str(nested?.note) ?? str(payload.note)
   const count =
     typeof payload.occurrenceCount === "number"
       ? payload.occurrenceCount
       : undefined
-  const refs = Array.isArray(nested?.transactionRefs)
-    ? nested.transactionRefs.filter((v): v is string => typeof v === "string")
-    : []
-  // A resolution the system wrote says why it closed the alert.
-  const kind = typeof nested?.kind === "string" ? nested.kind : undefined
-  const why =
-    kind === "not_reported"
-      ? "no longer reported by the rule"
-      : kind === "auto"
-        ? "the rule passed"
-        : undefined
+  const refs = stringList(nested?.transactionRefs ?? payload.transactionRefs)
+  const why = closingReason(eventResolution(event)) ?? reopenReason(str(payload.reason))
   return (
     [
       why,
@@ -320,6 +415,54 @@ function eventNarrative(event: AlertEvent): string | undefined {
       .filter(Boolean)
       .join(" · ") || undefined
   )
+}
+
+/** The resolution a closing event recorded: flat on the control ledger, nested on older payloads. */
+function eventResolution(event: AlertEvent): string | undefined {
+  const payload = event.payload
+  if (!payload) return undefined
+  if (typeof payload.resolution === "string") return payload.resolution
+  if (isRecord(payload.resolution) && typeof payload.resolution.kind === "string") {
+    return payload.resolution.kind
+  }
+  return undefined
+}
+
+function closingReason(kind: string | undefined): string | undefined {
+  switch (kind) {
+    case "auto":
+      return "the rule passed"
+    case "not_reported":
+      return "no longer reported by the rule"
+    case "rule_deleted":
+      return "the rule was deleted"
+  }
+  return undefined
+}
+
+function reopenReason(reason: string | undefined): string | undefined {
+  switch (reason) {
+    case "acceptance_expired":
+      return "the acceptance expired"
+    case "amount_changed":
+      return "the gap moved outside what was accepted"
+    case "failed_again":
+      return "the rule failed again"
+  }
+  return undefined
+}
+
+/** A list of strings, or a JSON-encoded one, as the control ledger stores lists in a field. */
+function stringList(value: unknown): string[] {
+  let v = value
+  if (typeof v === "string") {
+    try {
+      v = JSON.parse(v)
+    } catch {
+      return [v as string]
+    }
+  }
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []
 }
 
 function TimelineDot({ icon, tone }: { icon: React.ReactNode; tone: Tone }) {

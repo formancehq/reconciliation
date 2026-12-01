@@ -9,6 +9,7 @@ import type {
 } from "@/lib/recon"
 import { sourceName } from "@/lib/recon/templates"
 import { formatAmount } from "@/lib/recon/display"
+import { isTruncatedEvidence } from "@/lib/recon/format"
 import { StoredQueryAccounts } from "./StoredQueryAccounts"
 
 export function isEvidence(value: unknown): value is Evidence {
@@ -943,7 +944,9 @@ export function StructuredEvidenceFallback({
   return (
     <div className="rounded-md border border-dashed p-3">
       <div className="mb-2 text-xs font-medium text-muted-foreground">
-        Structured V2 evidence from an unknown or malformed operation
+        {isTruncatedEvidence(evidence)
+          ? "Evidence summarised: it was too large to keep in full, so the server kept its top-level values with the digest and size of the full evidence"
+          : "Structured V2 evidence from an unknown or malformed operation"}
       </div>
       <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[minmax(8rem,auto)_minmax(0,1fr)]">
         {rows.map(([key, value]) => (

@@ -151,7 +151,7 @@ export function unsnoozeAlert(
   return reconClient.unsnoozeAlert(alertId, body, version)
 }
 
-/** The tag a rule write sends as If-Match: the control ledger version, or the revision on the prototype store. */
-export function ruleETag(rule: { version?: string; revision: string }): string {
-  return rule.version ?? rule.revision
+/** The tag a rule write sends as If-Match: the rule's version on the control ledger. */
+export function ruleETag(rule: { version: string }): string {
+  return rule.version
 }

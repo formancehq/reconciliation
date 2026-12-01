@@ -271,10 +271,30 @@ func (s *PortService) records(ctx context.Context, subject controlstate.Key, kin
 	}
 }
 
+// ruleHistoryVisible checks that a rule's history can be read: the rule
+// exists and belongs to the request's contract. A deleted rule keeps its
+// history, captures and timeline, so its alerts can still show their
+// evidence; a rule of another contract stays hidden, as on every other read.
+func (s *PortService) ruleHistoryVisible(ctx context.Context, ruleID uuid.UUID) error {
+	ruleKey, _ := rulelife.Keys(ruleID.String())
+	snap, err := s.cs.Load(ctx, ruleKey)
+	if err != nil {
+		return err
+	}
+	if !snap.Get(ruleKey).Exists() {
+		return fmt.Errorf("rule %s: %w", ruleID, store.ErrNotFound)
+	}
+	rule, err := ruleOf(ruleID, snap.Get(ruleKey), controlstate.Entry{})
+	if err != nil {
+		return err
+	}
+	return requireContractVersion(ctx, rule.ContractVersion)
+}
+
 // ListCaptures returns the rule's captures, newest first: the capture
 // records on its sequence.
 func (s *PortService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q store.GetCapturesQuery) (*bunpaginate.Cursor[models.Capture], error) {
-	if _, _, err := s.loadRule(ctx, ruleID); err != nil {
+	if err := s.ruleHistoryVisible(ctx, ruleID); err != nil {
 		return nil, err
 	}
 	_, seqKey := rulelife.Keys(ruleID.String())
@@ -297,24 +317,10 @@ func (s *PortService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q stor
 // on its sequence. A capture reads as evaluation.completed, followed by the
 // alert transitions it lists, under the evaluation's correlation ID.
 func (s *PortService) ListRuleActivities(ctx context.Context, ruleID uuid.UUID, q store.GetRuleActivitiesQuery) (*bunpaginate.Cursor[models.RuleActivity], error) {
+	if err := s.ruleHistoryVisible(ctx, ruleID); err != nil {
+		return nil, err
+	}
 	_, seqKey := rulelife.Keys(ruleID.String())
-	ruleKey, _ := rulelife.Keys(ruleID.String())
-	snap, err := s.cs.Load(ctx, ruleKey)
-	if err != nil {
-		return nil, err
-	}
-	// A deleted rule keeps its timeline; a rule of another contract stays
-	// hidden, as on every other read.
-	if !snap.Get(ruleKey).Exists() {
-		return nil, fmt.Errorf("rule %s: %w", ruleID, store.ErrNotFound)
-	}
-	rule, err := ruleOf(ruleID, snap.Get(ruleKey), controlstate.Entry{})
-	if err != nil {
-		return nil, err
-	}
-	if err := requireContractVersion(ctx, rule.ContractVersion); err != nil {
-		return nil, err
-	}
 	recs, err := s.records(ctx, seqKey, "")
 	if err != nil {
 		return nil, err

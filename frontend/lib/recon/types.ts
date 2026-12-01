@@ -150,8 +150,8 @@ export type TemplateSpec =
 interface RuleCommon {
   id: string
   revision: string
-  /** The rule's version on the control ledger (v3 store): its ETag. Absent on the prototype store, whose ETag is the revision. */
-  version?: string
+  /** The rule's version on the control ledger: its ETag, sent back as If-Match. */
+  version: string
   contractVersion: 2
   name: string
   enabled: boolean

@@ -150,6 +150,17 @@ interface InboxData {
 const AUTO_REFRESH_MS = 10_000
 const ALERTS_PAGE_SIZE = 20
 
+/**
+ * goneRuleName names an alert's rule when the rules list no longer has it: the
+ * list holds active rules only, so the rule was deleted (its alerts stay, closed
+ * as rule_deleted when they were still open). Takes a rule ID or a
+ * "contract:id" key.
+ */
+export function goneRuleName(ruleKey: string): string {
+  const id = ruleKey.slice(ruleKey.lastIndexOf(":") + 1)
+  return `Deleted rule · ${id.slice(0, 8)}`
+}
+
 export function filterAndSortAlerts(
   alerts: Alert[],
   ruleNames: Record<string, string>,
@@ -176,7 +187,7 @@ export function filterAndSortAlerts(
         (
           ruleNames[ruleResourceKey(alert)] ??
           ruleNames[alert.ruleID] ??
-          alert.ruleID
+          goneRuleName(alert.ruleID)
         )
           .toLowerCase()
           .includes(query))
@@ -264,7 +275,7 @@ function AlertsInbox() {
   const ruleOptions: [string, string][] = [...new Set(all.map(ruleResourceKey))]
     .map((ruleKey): [string, string] => [
       ruleKey,
-      ruleNames[ruleKey] ?? ruleKey,
+      ruleNames[ruleKey] ?? goneRuleName(ruleKey),
     ])
     .sort((a, b) => a[1].localeCompare(b[1]))
   const pageCount = Math.max(1, Math.ceil(visible.length / ALERTS_PAGE_SIZE))
@@ -320,7 +331,7 @@ function AlertsInbox() {
     <AlertListItem
       key={resourceKey(a)}
       alert={a}
-      ruleName={ruleNames[ruleResourceKey(a)] ?? a.ruleID}
+      ruleName={ruleNames[ruleResourceKey(a)] ?? goneRuleName(a.ruleID)}
       selected={selected.has(resourceKey(a))}
       onSelect={() => toggleSel(resourceKey(a))}
       onOpen={() => openAlert(a.id, contractVersionOf(a))}
@@ -542,7 +553,7 @@ function AlertsInbox() {
                       <ChevronDown
                         className={`h-3.5 w-3.5 shrink-0 transition-transform ${collapsed.has(rid) ? "-rotate-90" : ""}`}
                       />
-                      <span className="truncate">{ruleNames[rid] ?? rid}</span>
+                      <span className="truncate">{ruleNames[rid] ?? goneRuleName(rid)}</span>
                       <span className="text-muted-foreground">
                         {arr.length}
                       </span>
@@ -559,7 +570,7 @@ function AlertsInbox() {
                         }
                         onCheckedChange={() => toggleGroup(selectableIds)}
                         disabled={selectableIds.length === 0}
-                        aria-label={`Select all alerts for ${ruleNames[rid] ?? rid}`}
+                        aria-label={`Select all alerts for ${ruleNames[rid] ?? goneRuleName(rid)}`}
                       />
                       <span className="hidden sm:inline">
                         Select rule alerts
@@ -757,7 +768,13 @@ export function alertEvidenceFacts(evidence: unknown) {
         !(hasSignedDifference && entry.key === "difference")
     )
     .map(({ key, value }) => ({ key, value, label: evidenceLabel(key) }))
-  return [...ranked, ...fallback].slice(0, 5)
+  // A summarised evidence says so first, whatever else is cut.
+  const notice = fallback.filter((entry) => entry.key === "evidenceTruncated")
+  return [
+    ...notice,
+    ...ranked,
+    ...fallback.filter((entry) => entry.key !== "evidenceTruncated"),
+  ].slice(0, 5)
 }
 
 export function AlertEvidenceSummary({ evidence }: { evidence: unknown }) {
@@ -1063,13 +1080,18 @@ function AlertDetail({
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <span className="min-w-0 text-sm font-medium break-words">
-            {ruleName ?? alert.ruleID}
+            {ruleName ?? goneRuleName(alert.ruleID)}
             {alertGap(alert) && (
               <span className="font-normal text-destructive-foreground"> — {alertGap(alert)}</span>
             )}
           </span>
           <SeverityBadge severity={alert.severity} />
           <StatusBadge status={alert.status} />
+          {alert.status === "RESOLVED" && closedBecause(alert) && (
+            <span className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
+              {closedBecause(alert)}
+            </span>
+          )}
           {snoozed && (
             <span className="flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
               <BellOff className="h-3 w-3" /> snoozed until{" "}
@@ -1081,14 +1103,16 @@ function AlertDetail({
           )}
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          <button
-            type="button"
-            onClick={() => openRule(alert.ruleID, contractVersion)}
-            className="cursor-pointer hover:text-primary hover:underline"
-          >
-            Open the rule
-          </button>
-          <span>·</span>
+          {ruleName !== undefined && (
+            <button
+              type="button"
+              onClick={() => openRule(alert.ruleID, contractVersion)}
+              className="cursor-pointer hover:text-primary hover:underline"
+            >
+              Open the rule
+            </button>
+          )}
+          {ruleName !== undefined && <span>·</span>}
           <span className="font-mono" title="What failed: the alert's fingerprint">{alert.fingerprint}</span>
           <span>·</span>
           <span>
@@ -1461,8 +1485,8 @@ function orderedEvidenceEntries(evidence: unknown) {
     .map((entry, index) => ({ ...entry, index }))
     .sort(
       (a, b) =>
-        (EVIDENCE_DETAIL_ORDER[a.key] ?? 100) -
-          (EVIDENCE_DETAIL_ORDER[b.key] ?? 100) || a.index - b.index
+        (EVIDENCE_DETAIL_ORDER[a.key] ?? (a.key.startsWith("evidence") ? 0 : 100)) -
+          (EVIDENCE_DETAIL_ORDER[b.key] ?? (b.key.startsWith("evidence") ? 0 : 100)) || a.index - b.index
     )
     .map(({ key, value }) => ({ key, value }))
 }
@@ -1990,6 +2014,23 @@ function alertGap(alert: Alert): string | undefined {
     : undefined
 }
 
+/** Why a resolved alert is closed, from its resolution kind. */
+function closedBecause(alert: Alert): string | undefined {
+  switch (alert.resolution?.kind) {
+    case "auto":
+      return "the rule passed"
+    case "fixed_by_booking":
+      return "resolved by hand"
+    case "accepted_by_business":
+      return "accepted"
+    case "not_reported":
+      return "no longer reported"
+    case "rule_deleted":
+      return "rule deleted"
+  }
+  return undefined
+}
+
 /**
  * What an acceptance covers, as the server applies it: the gap accepted, the
  * ceiling of an up-to acceptance, and when it ends. An acceptance past its
@@ -2026,7 +2067,7 @@ function AcceptanceTerms({ alert }: { alert: Alert }) {
               {new Date(r.expiresAt).toLocaleString()}
               {expired && (
                 <span className="ml-2 rounded-sm bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-amber-foreground">
-                  Expired: the next failing run reopens it
+                  Expired: the next scheduler tick reopens it
                 </span>
               )}
             </>
