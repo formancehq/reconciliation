@@ -1116,7 +1116,11 @@ function AlertDetail({
           <span className="font-mono" title="What failed: the alert's fingerprint">{alert.fingerprint}</span>
           <span>·</span>
           <span>
-            {alert.periodID && alert.periodID !== "continuous" ? `Period ${alert.periodID}` : "Ongoing alert (continuous)"}
+            {alert.periodID && alert.periodID !== "continuous"
+              ? `Period ${alert.periodID}`
+              : alert.status === "RESOLVED"
+                ? "Continuous rule"
+                : "Ongoing alert (continuous)"}
           </span>
           <span>·</span>
           <span>
