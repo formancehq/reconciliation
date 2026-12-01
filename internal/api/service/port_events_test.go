@@ -154,3 +154,30 @@ func TestEventRelayRepublishesAfterABrokerFailure(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, EventTypeAlertOpened, got[0].Type)
 }
+
+// Deleting a rule closes its open alerts; each closure is published like any
+// resolution, so a subscriber learns the alert is gone.
+func TestEventRelayPublishesAlertsClosedByARuleDeletion(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	r := f.rule(true)
+	f.evaluate(r.ID)
+	a := f.onlyAlert(r.ID)
+	broker := &fakeBroker{}
+	relay := NewEventRelay(f.cs, broker, f.svc)
+	_, err := relay.Drain(ctx)
+	require.NoError(t, err)
+
+	require.NoError(t, f.svc.DeleteRule(ctx, r.ID))
+	n, err := relay.Drain(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	got := broker.published(t)
+	require.Len(t, got, 2)
+	last := got[1]
+	assert.Equal(t, EventTypeAlertResolved, last.Type)
+	assert.Equal(t, a.ID.String(), last.Payload.Alert.ID)
+	assert.Equal(t, last.Payload.Event.ID, last.ID)
+	require.NotNil(t, last.Payload.Event.PrevStatus)
+	assert.Equal(t, "OPEN", *last.Payload.Event.PrevStatus)
+}

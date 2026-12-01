@@ -334,7 +334,7 @@ func (s *PortService) actOn(ctx context.Context, key controlstate.Key, err error
 // AckAlert acknowledges an open alert, with If-Match in the write.
 func (s *PortService) AckAlert(ctx context.Context, id uuid.UUID, req *AckAlertRequest) (*models.Alert, error) {
 	if req == nil {
-		return nil, errors.New("ack: request is required")
+		return nil, fmt.Errorf("%w: ack: request is required", ErrValidation)
 	}
 	by, actor, err := resolveActor(ctx, req.By)
 	if err != nil {
@@ -360,7 +360,7 @@ func (s *PortService) AckAlert(ctx context.Context, id uuid.UUID, req *AckAlertR
 // checked against the ledgers before anything is written.
 func (s *PortService) ResolveAlert(ctx context.Context, id uuid.UUID, req *ResolveAlertRequest) (*models.Alert, error) {
 	if req == nil {
-		return nil, errors.New("resolve: request is required")
+		return nil, fmt.Errorf("%w: resolve: request is required", ErrValidation)
 	}
 	if req.Note == "" {
 		return nil, fmt.Errorf("%w: resolve: a note is required", ErrValidation)
@@ -409,7 +409,7 @@ func (s *PortService) ResolveAlert(ctx context.Context, id uuid.UUID, req *Resol
 // alertlife.AcceptOptions, and keeps the evidence it was accepted on.
 func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *AcceptAlertRequest) (*models.Alert, error) {
 	if req == nil {
-		return nil, errors.New("accept: request is required")
+		return nil, fmt.Errorf("%w: accept: request is required", ErrValidation)
 	}
 	if req.Note == "" {
 		return nil, fmt.Errorf("%w: accept: 'note' is required for business acceptance", ErrValidation)
@@ -446,7 +446,7 @@ func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *Accept
 // SnoozeAlert mutes an alert's notifications until req.Until.
 func (s *PortService) SnoozeAlert(ctx context.Context, id uuid.UUID, req *SnoozeAlertRequest) (*models.Alert, error) {
 	if req == nil {
-		return nil, errors.New("snooze: request is required")
+		return nil, fmt.Errorf("%w: snooze: request is required", ErrValidation)
 	}
 	if req.Until.IsZero() || !req.Until.After(s.now()) {
 		return nil, fmt.Errorf("%w: snooze: 'until' must be in the future", ErrValidation)
@@ -471,7 +471,7 @@ func (s *PortService) SnoozeAlert(ctx context.Context, id uuid.UUID, req *Snooze
 // it is.
 func (s *PortService) UnsnoozeAlert(ctx context.Context, id uuid.UUID, req *UnsnoozeAlertRequest) (*models.Alert, error) {
 	if req == nil {
-		return nil, errors.New("unsnooze: request is required")
+		return nil, fmt.Errorf("%w: unsnooze: request is required", ErrValidation)
 	}
 	by, actor, err := resolveActor(ctx, req.By)
 	if err != nil {

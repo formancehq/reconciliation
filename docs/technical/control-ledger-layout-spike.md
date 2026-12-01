@@ -433,6 +433,22 @@ Checked on 2026-12-01: `TestEventRelayPublishesEachAlertEventOnce` and `TestEven
 
 Not done: one relay per Stack. Each replica that runs it publishes; the extra ones only duplicate messages, which Webhooks drops. The relay belongs with the scheduler replica (RFC 0022, One scheduler).
 
+## Code review of 2026-12-01
+
+An independent review of `638adf72..f03145bc`, on two axes (Formance engineering standards, and RFC 0022 with EN-2746), found these defects. Each is now covered by a test that fails without its fix.
+
+| Defect | Fix |
+|---|---|
+| Two writers that read the same versions derived the same idempotency key with different content: two acknowledgements at the same version, two Run now on one rule, two schedulers sweeping the same expired acceptances. The second got `ErrKeyReused`, which no loop re-planned and the API answered as 500 | Every key carries its intent: an action its event ID, an evaluation its evaluation ID, time and trigger, a rule change a hash of what it writes, a sweep its time. A concurrent write then loses on the version reference (`ErrConflict`) and re-plans or answers 409. Sweeps also treat a reused key as a conflict |
+| `ErrKeyReused` and the three `ErrExhausted` answered 500; a missing request body answered 500 | `409 CONFLICT` and `400 VALIDATION` |
+| A `PATCH` without `If-Match` re-applied fields read at version n on top of a change committed meanwhile, which vanished | The patch expects the version it was built on: a concurrent change answers 409 (RFC: "a concurrent write still answers 409") |
+| A rule deletion closed its alerts without an event ID, so the relay published no `RESOLVED_ALERT` | The deletion sweep's activity carries `event`, `fromVersion`, `fromStatus` and `toStatus` like every transition |
+| Evidence above 16 KiB made the batch fail the Ledger's metadata limit: no capture, no alert, no meta-alert | An outcome's evidence is capped at 4 KiB and a capture at 12 KiB. Above, it becomes a summary: `evidenceTruncated`, `evidenceDigest` (SHA-256 of the full evidence), its size, and the top-level scalar fields that fit. The amount is read from the full evidence first. A capture that is still too large lists fewer transitions (`transitionsListed`); `transitionCount` counts them all |
+
+Tests: `TestConcurrentAcksConflictInsteadOfReusingTheKey`, `TestConcurrentEvaluationsReplanInsteadOfReusingTheKey`, `TestOversizedEvidenceIsTruncatedDeterministically` (alertlife); `TestPortErrMapsLostRacesToConflict`, `TestPortPatchWithoutIfMatchDoesNotLoseAConcurrentChange`, `TestEventRelayPublishesAlertsClosedByARuleDeletion` (service); `TestIntegration_ReconOversizedEvidenceCommits` on Ledger `main`.
+
+Left for the slices, not fixed here: the `Idempotency-Key` header with `Idempotent-Replay` (a client retry of `POST /rules` still creates a second rule), `VERSION_MISMATCH` instead of `CONFLICT` and `Retry-After` on 503, the runtime holding the provisioning scopes by default, the `--ledger-auth-superuser` opt-in, and the smaller findings (duplicated alert actions, an untyped activity record, ignored parse errors).
+
 ## Closing a period: decision of 2026-12-01
 
 A closing run just before the cut-off was built and tested, then set aside: reads are live, so any run before the cut-off leaves the last minutes uncovered, and the Ledger cannot read at a date (`AggregateVolumes` takes only `checkpoint_id`, Ledger `main` `d1f02f137`). Decision:

@@ -34,6 +34,7 @@ import (
 	"slices"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/google/uuid"
 )
 
 // Kinds of the reconciliation entities, as the ledger layout names them.
@@ -233,8 +234,18 @@ func changeWith(ctx context.Context, cs controlstate.ControlState, ruleID string
 		}
 		seqFields["last"] = action
 
+		// The key hashes what this change writes: two different changes on
+		// the same versions are two intents, which conflict on the version
+		// reference instead of sharing a key.
+		intent := sha256.New()
+		_, _ = fmt.Fprint(intent, at) // a hash never fails to write
+		for _, m := range []map[string]string{ruleFields, activity} {
+			for _, k := range slices.Sorted(maps.Keys(m)) {
+				_, _ = fmt.Fprintf(intent, ";%s=%s", k, m[k])
+			}
+		}
 		versions, err := cs.Commit(ctx, controlstate.UnitOfWork{
-			IdempotencyKey: fmt.Sprintf("%s:%s:v%d:s%d", action, ruleID, rule.Version, seq.Version),
+			IdempotencyKey: fmt.Sprintf("%s:%s:v%d:s%d:%s", action, ruleID, rule.Version, seq.Version, hex.EncodeToString(intent.Sum(nil))[:16]),
 			Expect:         []controlstate.Precondition{controlstate.Expect(rule), controlstate.Expect(seq)},
 			Put:            []controlstate.Write{{Key: ruleKey, Fields: ruleFields}, {Key: seqKey, Fields: seqFields}},
 			Records: []controlstate.Record{{Kind: "activity", Subject: seqKey, Fields: activityFields(activity, map[string]string{
@@ -295,8 +306,8 @@ func CloseAlerts(ctx context.Context, s Store, ruleID, at string, maxAttempts in
 			switch {
 			case err == nil:
 				closed += len(live)
-			case errors.Is(err, controlstate.ErrConflict):
-				conflict = true // an alert moved: walk the list again
+			case errors.Is(err, controlstate.ErrConflict), errors.Is(err, controlstate.ErrKeyReused):
+				conflict = true // an alert moved, or another sweep took it: walk the list again
 			default:
 				return err
 			}
@@ -353,10 +364,14 @@ func resolveBatch(ruleID, at string, batch []controlstate.Entry) controlstate.Un
 		}
 		uow.Expect = append(uow.Expect, controlstate.Expect(a))
 		uow.Put = append(uow.Put, controlstate.Write{Key: a.Key, Fields: fields, Move: move})
+		// Like every alert transition, it carries its event ID, so the relay
+		// publishes RESOLVED_ALERT for an alert a deletion closed.
 		uow.Records = append(uow.Records, controlstate.Record{Kind: "activity", Subject: a.Key, Fields: map[string]string{
 			"action": "alert.resolved", "resolution": ResolutionRuleDeleted, "at": at,
+			"event": uuid.Must(uuid.NewV7()).String(), "fromVersion": fmt.Sprint(a.Version),
+			"fromStatus": a.Fields[FieldStatus], "toStatus": StatusResolved,
 		}})
 	}
-	uow.IdempotencyKey = "rule-delete-alerts:" + ruleID + ":" + hex.EncodeToString(h.Sum(nil))
+	uow.IdempotencyKey = "rule-delete-alerts:" + ruleID + ":" + hex.EncodeToString(h.Sum(nil)) + ":" + at
 	return uow
 }

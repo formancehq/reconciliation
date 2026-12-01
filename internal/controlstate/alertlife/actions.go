@@ -291,16 +291,21 @@ func act(ctx context.Context, cs controlstate.ControlState, a Action, transition
 	if activity == nil {
 		activity = map[string]string{}
 	}
+	event := uuid.Must(uuid.NewV7()).String()
 	maps.Copy(activity, map[string]string{
 		"action": transition, "at": a.At.UTC().Format(time.RFC3339Nano), "actor": a.Actor,
-		"event": uuid.Must(uuid.NewV7()).String(), "fromVersion": fmt.Sprint(e.Version),
+		"event": event, "fromVersion": fmt.Sprint(e.Version),
 		"fromStatus": status(e), "toStatus": f[FieldStatus],
 	})
 	if a.Note != "" {
 		activity["note"] = a.Note
 	}
 	return cs.Commit(ctx, controlstate.UnitOfWork{
-		IdempotencyKey: fmt.Sprintf("%s:%s:v%d", transition, a.Key.ID, e.Version),
+		// The event ID makes the key this action's own: a concurrent action on
+		// the same version is another intent, which loses on the version
+		// reference (ErrConflict, 409), not on the key. A transport retry of
+		// this same unit of work keeps the key and replays.
+		IdempotencyKey: fmt.Sprintf("%s:%s:v%d:%s", transition, a.Key.ID, e.Version, event),
 		Expect:         []controlstate.Precondition{controlstate.Expect(e)},
 		Put:            []controlstate.Write{{Key: a.Key, Fields: f, Move: move}},
 		Records:        []controlstate.Record{{Kind: "activity", Subject: a.Key, Fields: activity}},
@@ -395,12 +400,13 @@ func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time
 					"fromStatus": StatusAccepted, "toStatus": StatusOpen,
 				}})
 			}
-			uow.IdempotencyKey = "expire:" + ruleID + ":" + versionsHash(uow)
+			uow.IdempotencyKey = "expire:" + ruleID + ":" + versionsHash(uow) + ":" + stamp
 			_, err := s.Commit(ctx, uow)
 			switch {
 			case err == nil:
 				reopened += len(expired)
-			case errors.Is(err, controlstate.ErrConflict):
+			case errors.Is(err, controlstate.ErrConflict), errors.Is(err, controlstate.ErrKeyReused):
+				// Another scheduler swept them first: walk the list again.
 				conflict = true
 			default:
 				return err

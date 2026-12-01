@@ -2,9 +2,13 @@ package alertlife_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -716,4 +720,38 @@ func TestAckDuringAScheduledTick(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tick.Committed, out)
 	assert.Equal(t, map[string]int64{"ACK": 1, "OCC": 2}, f.alert("a").Balances)
+}
+
+// Evidence above its byte budget is replaced, deterministically, by a summary
+// that says so and carries the digest of the full evidence; the alert, the
+// capture and the commit stay within the ledger's 16 KiB per value.
+func TestOversizedEvidenceIsTruncatedDeterministically(t *testing.T) {
+	big := map[string]any{"residual": "-50", "asset": "USD/2", "rows": strings.Repeat("x", 40_000)}
+	raw, err := json.Marshal(big)
+	require.NoError(t, err)
+	sum := sha256.Sum256(raw)
+	outcome := func(fp string) alertlife.Outcome {
+		return alertlife.Outcome{Fingerprint: fp, Amount: "-50", Extra: map[string]string{alertlife.FieldEvidence: string(raw)}}
+	}
+	f := newFixture(t)
+	f.eval(outcome("a"), outcome("b"), outcome("c"), outcome("d"), outcome("e"))
+
+	a := f.alert("a")
+	ev := a.Fields[alertlife.FieldEvidence]
+	assert.LessOrEqual(t, len(ev), alertlife.OutcomeEvidenceBytes)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal([]byte(ev), &got))
+	assert.Equal(t, true, got["evidenceTruncated"])
+	assert.Equal(t, "sha256:"+hex.EncodeToString(sum[:]), got["evidenceDigest"])
+	assert.Equal(t, "-50", got["residual"], "scalar fields survive")
+	assert.Equal(t, "-50", a.Fields[alertlife.FieldAmount], "the amount comes from the full evidence, before truncation")
+
+	encoded, err := json.Marshal(captures(t, f)[0])
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(encoded), alertlife.CaptureBytes, "the capture record fits one ledger metadata value")
+
+	again := alertlife.TruncateEvidence(string(raw), alertlife.OutcomeEvidenceBytes)
+	assert.Equal(t, ev, again, "the same evidence truncates to the same bytes")
+	small := `{"residual":"1"}`
+	assert.Equal(t, small, alertlife.TruncateEvidence(small, alertlife.OutcomeEvidenceBytes), "evidence within budget is untouched")
 }

@@ -251,6 +251,7 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 			return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: the evaluation that checks it failed: %w", ErrNotChecked, evalErr)
 		}
 	}
+	outcomes = boundOutcomes(outcomes)
 	p := &planner{run: run, at: run.At.UTC().Format(time.RFC3339Nano)}
 	if p.run.NewEventID == nil {
 		p.run.NewEventID = func() string { return uuid.Must(uuid.NewV7()).String() }
@@ -374,6 +375,7 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 		capture["transitions"] = string(b)
 		capture["transitionCount"] = fmt.Sprint(len(p.transitions))
 	}
+	boundCapture(capture)
 	p.uow.Expect = append([]controlstate.Precondition{controlstate.Expect(st.Seq)}, p.uow.Expect...)
 	p.uow.Put = append([]controlstate.Write{{Key: st.Seq.Key, Fields: seqFields}}, p.uow.Put...)
 	p.uow.Records = append([]controlstate.Record{{Kind: "capture", Subject: st.Seq.Key, Fields: capture}}, p.uow.Records...)
@@ -392,6 +394,10 @@ func idempotencyKey(run Run, uow controlstate.UnitOfWork, observed []string) str
 	for _, o := range slices.Sorted(slices.Values(observed)) {
 		_, _ = fmt.Fprint(h, ";", o)
 	}
+	// The run's own identity goes in too: two evaluations that read the same
+	// versions (two Run now, a Run now and a resolve) are two intents, so the
+	// second gets a version conflict and re-plans, never a reused key.
+	_, _ = fmt.Fprint(h, "|", run.EvaluationID, "|", run.At.UTC().Format(time.RFC3339Nano), "|", run.Trigger)
 	return "eval:" + run.RuleID + ":" + run.Period + ":" + hex.EncodeToString(h.Sum(nil))[:32]
 }
 

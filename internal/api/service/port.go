@@ -14,6 +14,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
+	"github.com/formancehq/reconciliation/internal/controlstate/tick"
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
@@ -113,6 +114,10 @@ func WithIfMatch(ctx context.Context, tag string) context.Context {
 // ifMatch returns the version the request read, or Absent when it sent none.
 // A tag that is not a version, such as a prototype revision, can never match:
 // it reads as a version no entity has.
+// neverMatches is the version no entity has: a tag that is not a version
+// reads as it, so the write fails its version check.
+const neverMatches = controlstate.Version(^uint64(0))
+
 func ifMatch(ctx context.Context) controlstate.Version {
 	tag, _ := ctx.Value(ifMatchKey{}).(string)
 	tag = strings.Trim(strings.TrimPrefix(tag, "W/"), `"`)
@@ -121,7 +126,7 @@ func ifMatch(ctx context.Context) controlstate.Version {
 	}
 	n, err := strconv.ParseUint(tag, 10, 64)
 	if err != nil || n == 0 {
-		return controlstate.Version(^uint64(0))
+		return neverMatches
 	}
 	return controlstate.Version(n)
 }
@@ -132,7 +137,11 @@ func portErr(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, controlstate.ErrConflict):
+	case errors.Is(err, controlstate.ErrConflict),
+		// A key another writer took, or state that kept moving through every
+		// attempt: the caller lost a race and may retry, like a conflict.
+		errors.Is(err, controlstate.ErrKeyReused),
+		errors.Is(err, alertlife.ErrExhausted), errors.Is(err, rulelife.ErrExhausted), errors.Is(err, tick.ErrExhausted):
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	case errors.Is(err, rulelife.ErrNotFound), errors.Is(err, alertlife.ErrNotFound):
 		return fmt.Errorf("%w: %w", store.ErrNotFound, err)

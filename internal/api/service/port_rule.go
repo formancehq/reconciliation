@@ -232,9 +232,16 @@ func (s *PortService) ListRules(ctx context.Context, q store.GetRulesQuery) (*bu
 // PatchRule edits a rule in one rule change (option B), with the request's
 // If-Match checked in the write. An edit that changes nothing writes nothing.
 func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.RulePatch) error {
-	current, _, err := s.loadRule(ctx, id)
+	current, read, err := s.loadRule(ctx, id)
 	if err != nil {
 		return err
+	}
+	// The patch is applied to the rule as read here, so the write expects that
+	// version even without If-Match: a concurrent change answers 409 instead
+	// of being overwritten (RFC 0022, Optimistic concurrency).
+	expected := ifMatch(ctx)
+	if expected == controlstate.Absent {
+		expected = read.Version
 	}
 	next := *current
 	if patch.Name != nil {
@@ -292,7 +299,7 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 	}) {
 		activity["toggle"] = strconv.FormatBool(next.Enabled)
 	}
-	_, err = rulelife.Update(ctx, s.cs, id.String(), ruleFields(&next), ifMatch(ctx), stamp(now), s.attempts, activity)
+	_, err = rulelife.Update(ctx, s.cs, id.String(), ruleFields(&next), expected, stamp(now), s.attempts, activity)
 	return portErr(err)
 }
 

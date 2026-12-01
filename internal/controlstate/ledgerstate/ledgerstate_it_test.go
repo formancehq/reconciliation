@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -395,4 +396,28 @@ func TestIntegration_Discover(t *testing.T) {
 	assert.Positive(t, d.Limits.ValueBytes)
 	assert.Positive(t, d.Limits.EntriesPerEntity)
 	t.Logf("ledger %s: %+v", d.ServerVersion, d.Limits)
+}
+
+// TestIntegration_ReconOversizedEvidenceCommits: an evaluation whose outcomes
+// carry 40 KB of evidence each commits on the reconciliation chart: the
+// planner truncates the evidence below the Ledger's 16 KiB per value, instead
+// of the batch failing the metadata limit and the control failing silently.
+func TestIntegration_ReconOversizedEvidenceCommits(t *testing.T) {
+	store, _, _ := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
+	ctx := t.Context()
+	rid := uuid.NewString()
+	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString())
+	require.NoError(t, err)
+	big := `{"residual":"-50","rows":"` + strings.Repeat("x", 40_000) + `"}`
+	var outcomes []alertlife.Outcome
+	for _, fp := range []string{"usd", "eur", "gbp", "chf"} {
+		outcomes = append(outcomes, alertlife.Outcome{Fingerprint: fp, Amount: "-50", Extra: map[string]string{alertlife.FieldEvidence: big}})
+	}
+	sum, err := alertlife.Evaluate(ctx, store, alertlife.Run{RuleID: rid, Period: "2026-11", At: time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC), Trigger: "manual"},
+		func(context.Context) ([]alertlife.Outcome, error) { return outcomes, nil }, 3)
+	require.NoError(t, err)
+	assert.Equal(t, 4, sum.Opened)
+	snap, err := store.Load(ctx, alertlife.AlertKey(rid, "2026-11", "usd"))
+	require.NoError(t, err)
+	assert.Contains(t, snap.Get(alertlife.AlertKey(rid, "2026-11", "usd")).Fields[alertlife.FieldEvidence], `"evidenceTruncated":true`)
 }

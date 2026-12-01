@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"encoding/json"
 	"math/big"
 	"strconv"
@@ -9,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/controlstate/tick"
@@ -381,4 +384,53 @@ func TestPortRecoverFinishesCutSweeps(t *testing.T) {
 	rec, err = f.svc.Recover(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, Recovery{}, rec, "a second start finds nothing left")
+}
+
+// Errors of a lost race reach the client as 409, not 500; a missing body is
+// a validation error.
+func TestPortErrMapsLostRacesToConflict(t *testing.T) {
+	for _, err := range []error{
+		controlstate.ErrConflict, controlstate.ErrKeyReused,
+		alertlife.ErrExhausted, rulelife.ErrExhausted, tick.ErrExhausted,
+	} {
+		assert.ErrorIs(t, portErr(fmt.Errorf("wrapped: %w", err)), ErrConflict, "%v", err)
+	}
+	f := newPortFixture(t)
+	_, err := f.svc.AckAlert(t.Context(), uuid.New(), nil)
+	assert.ErrorIs(t, err, ErrValidation)
+}
+
+// racingCS runs a concurrent write once, right before the next commit.
+type racingCS struct {
+	*memstate.Store
+	once   sync.Once
+	before func()
+}
+
+func (r *racingCS) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+	r.once.Do(r.before)
+	return r.Store.Commit(ctx, uow)
+}
+
+// A PATCH without If-Match is built on the rule as read: a change committed
+// meanwhile answers 409 instead of being overwritten.
+func TestPortPatchWithoutIfMatchDoesNotLoseAConcurrentChange(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	r := f.rule(true)
+	rc := &racingCS{Store: f.cs, before: func() {
+		name := "renamed meanwhile"
+		require.NoError(t, f.svc.PatchRule(ctx, r.ID, store.RulePatch{Name: &name}))
+	}}
+	res := engine.Resolvers{Ledger: f.l}
+	eng, err := engine.New(res, engine.DefaultLimits)
+	require.NoError(t, err)
+	racing := NewPortService(rc, eng, templates.DefaultRegistry(), res, WithPortClock(f.now))
+	sev := models.SeverityLow
+	err = racing.PatchRule(ctx, r.ID, store.RulePatch{Severity: &sev})
+	require.ErrorIs(t, err, ErrConflict)
+	got, err := f.svc.GetRule(ctx, r.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "renamed meanwhile", got.Name, "the concurrent change stays")
+	assert.Equal(t, models.SeverityHigh, got.Severity)
 }
