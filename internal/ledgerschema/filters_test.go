@@ -3,7 +3,6 @@ package ledgerschema_test
 import (
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	schema "github.com/formancehq/reconciliation/internal/ledgerschema"
 )
 
@@ -117,30 +116,5 @@ func TestFilterAnyNot(t *testing.T) {
 	not := schema.FilterNot(schema.FilterMetadataBool("enabled", true))
 	if not.GetNot().GetFilter().GetField().GetField().GetMetadata() != "enabled" {
 		t.Error("not: inner field mismatch")
-	}
-}
-
-func TestMetadataIndexes(t *testing.T) {
-	t.Parallel()
-
-	idxs := schema.MetadataIndexes()
-	if len(idxs) == 0 {
-		t.Fatal("expected metadata indexes")
-	}
-
-	// id must be indexed — it backs id→address resolution.
-	found := false
-	for _, idx := range idxs {
-		if idx.GetMetadata().GetKey() == schema.MetaID {
-			found = true
-		}
-
-		if idx.GetMetadata().GetTarget() != commonpb.TargetType_TARGET_TYPE_ACCOUNT {
-			t.Errorf("index %q: target %v, want ACCOUNT", idx.GetMetadata().GetKey(), idx.GetMetadata().GetTarget())
-		}
-	}
-
-	if !found {
-		t.Errorf("missing required %q index", schema.MetaID)
 	}
 }

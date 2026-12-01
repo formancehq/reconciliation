@@ -457,6 +457,13 @@ Once the service, the console, the events and the review fixes ran on the port, 
 - `Service` keeps only what rule validation and the preview need (the engine, the template registry and the resolvers). The query-validation and preview tests now run on `PortService`.
 - The prototype stays on `feat/reconciliation-ledger-v3`, frozen. Pages that describe it on this branch carry a banner.
 
+A verification pass followed: it compared what the deleted tests proved with what the `PortService` tests still prove, and looked for exported code with no caller.
+
+- **Tests restored on `PortService`** (`port_coverage_test.go`): the actor bound on ack, resolve, accept and snooze; snooze and unsnooze; records of another contract version hidden on every route; an engine error or an unknown template kind giving an `ERROR` evaluation with one capture and a meta-alert; validation errors on accept and resolve; each capture's evidence, passes included; a periodic rule opening a case per period, resolved without a re-check; list filters, unknown keys and page cursors. Statement coverage of `api/service`, `controlstate` and `api` together: 78.4 %.
+- **One bug found:** `ListRuleActivities` did not check the rule's contract version, so another contract's timeline was readable. It now returns not found, as every other read does.
+- **Dead code removed:** the prototype chart, metadata schema and indexes left in `ledgerschema/schema.go`. Only the activity keys the audit labels read remain.
+- **Behaviour gone with the prototype, on purpose:** a manual resolve no longer clears a snooze, and the alert cap counts transitions (0 means the default, not "off").
+
 ## Closing a period: decision of 2026-12-01
 
 A closing run just before the cut-off was built and tested, then set aside: reads are live, so any run before the cut-off leaves the last minutes uncovered, and the Ledger cannot read at a date (`AggregateVolumes` takes only `checkpoint_id`, Ledger `main` `d1f02f137`). Decision:

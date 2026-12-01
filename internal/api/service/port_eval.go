@@ -303,8 +303,17 @@ func (s *PortService) ListRuleActivities(ctx context.Context, ruleID uuid.UUID, 
 	if err != nil {
 		return nil, err
 	}
+	// A deleted rule keeps its timeline; a rule of another contract stays
+	// hidden, as on every other read.
 	if !snap.Get(ruleKey).Exists() {
 		return nil, fmt.Errorf("rule %s: %w", ruleID, store.ErrNotFound)
+	}
+	rule, err := ruleOf(ruleID, snap.Get(ruleKey), controlstate.Entry{})
+	if err != nil {
+		return nil, err
+	}
+	if err := requireContractVersion(ctx, rule.ContractVersion); err != nil {
+		return nil, err
 	}
 	recs, err := s.records(ctx, seqKey, "")
 	if err != nil {

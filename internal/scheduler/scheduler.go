@@ -248,9 +248,9 @@ func (s *Scheduler) fire(ctx context.Context, r models.Rule) {
 
 // listCronRules returns the enabled rules that carry a cron schedule.
 //
-// `enabled` is filtered **server-side**: it is a declared, indexed metadata field
-// (ledgerschema.MetadataIndexes) and the rule filter translator maps the key, so
-// the ledger returns candidates rather than every rule in the deployment. Cron-ness
+// `enabled` is filtered **server-side**: the port lists rules by exact match on
+// the projected `enabled` field, so the ledger returns candidates rather than
+// every rule in the deployment. Cron-ness
 // stays a client-side check — `schedule` is opaque JSON with no indexed
 // discriminator — and the Enabled re-check is kept as a cheap guard so correctness
 // does not rest on the filter alone.
