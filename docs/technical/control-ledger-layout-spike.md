@@ -431,7 +431,7 @@ On 2026-12-01 the service on the port started to publish alert events, as RFC 00
 
 Checked on 2026-12-01: `TestEventRelayPublishesEachAlertEventOnce` and `TestEventRelayRepublishesAfterABrokerFailure` on memory; `TestIntegration_EventRelayOnTheControlLedger` on Ledger `main`, STRICT chart (opened, two occurrences, acknowledged, resolved, in commit order; a second relay publishes nothing). End to end, the `:18081` server with the go-libs HTTP publisher posted the 8 transitions already in its control ledger to a local endpoint, then an `UPDATED_ALERT` within a second of an evaluation, and nothing again after a restart.
 
-Not done: one relay per Stack. Each replica that runs it publishes; the extra ones only duplicate messages, which Webhooks drops. The relay belongs with the scheduler replica (RFC 0022, One scheduler).
+**One relay per Stack.** The relay runs on the replica that runs the scheduler (`--scheduler-enabled`, later the scheduler Lease of RFC 0022, One scheduler), and only with a broker. Another replica would read the same records and publish the same events again: harmless for Webhooks, which deduplicates on the message UUID, but N times the messages and the cursor conflicts. A commit made through the API on another replica is published at the relay's next poll, two seconds at most. Checked by `TestRelayRunsOnTheSchedulerReplicaWithABroker`, and live: the `:18081` replica with the scheduler runs the relay, a second replica without it logs that the relay is off.
 
 ## Code review of 2026-12-01
 

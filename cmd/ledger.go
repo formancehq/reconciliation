@@ -250,8 +250,8 @@ func controlStoreModule(cmd *cobra.Command) fx.Option {
 				// nobody reads: the relay would move its cursor past events
 				// no consumer saw. The events wait in the control ledger
 				// instead, and go out once a broker is configured.
-				if !brokerEnabled(cmd) {
-					logger.Infof("alert events: no broker configured, the relay is off; events wait in the control ledger")
+				if run, reason := relayMode(cmd); !run {
+					logger.Infof("alert events: the relay is off on this replica: %s; events wait in the control ledger", reason)
 					return
 				}
 				relay := service.NewEventRelay(st, pub, port)
@@ -313,6 +313,21 @@ func provisionV3(ctx context.Context, client *ledger.Client, st *ledgerstate.Sto
 		return fmt.Errorf("%w (--%s)", err, controlLedgerV3Flag)
 	}
 	return st.Provision(ctx)
+}
+
+// relayMode tells whether this replica runs the event relay, and why not.
+// It needs a real broker, and it runs where the scheduler runs (RFC 0022,
+// One scheduler): every other replica would read the same records and
+// publish the same events again. A commit made on another replica is
+// published at the relay's next poll, two seconds at most.
+func relayMode(cmd *cobra.Command) (bool, string) {
+	switch {
+	case !brokerEnabled(cmd):
+		return false, "no broker configured"
+	case !scheduler.Enabled(cmd):
+		return false, "this replica does not run the scheduler"
+	}
+	return true, ""
 }
 
 // brokerEnabled reports whether a real broker is configured for publishing.

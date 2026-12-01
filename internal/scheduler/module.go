@@ -22,12 +22,18 @@ func AddFlags(flags *pflag.FlagSet) {
 	flags.Duration(intervalFlag, time.Minute, "Scheduler tick interval (cron is minute-granular)")
 }
 
+// Enabled reports whether this process runs the scheduler (--scheduler-enabled).
+// The event relay follows it, so that one replica publishes.
+func Enabled(cmd *cobra.Command) bool {
+	on, _ := cmd.Flags().GetBool(enabledFlag)
+	return on
+}
+
 // FXModuleFromFlags wires the scheduler into the fx graph when --scheduler-enabled
 // is set; otherwise it is a no-op. Disabled by default so existing deployments
 // and the migrate path are unaffected.
 func FXModuleFromFlags(cmd *cobra.Command) fx.Option {
-	enabled, _ := cmd.Flags().GetBool(enabledFlag)
-	if !enabled {
+	if !Enabled(cmd) {
 		return fx.Options()
 	}
 	interval, _ := cmd.Flags().GetDuration(intervalFlag)
