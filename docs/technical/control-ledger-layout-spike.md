@@ -160,7 +160,7 @@ Package `internal/controlstate/alertlife` holds the evaluation planner and the a
 - Each occurrence carries an event ID (UUIDv7) in `live.lastEvent`, and the capture lists it with the transitions, for the publisher's `UPDATED_ALERT`.
 - The `transactionRefs` check of a resolution needs ledger reads, so it is in the service (`PortService`), before the resolution writes anything.
 - Lifecycle behavior is not configurable per rule, by choice: an audit of 18 scenarios (2026-11-30) found that the template's tolerances, the Webhooks event filters and the accept mode cover the legitimate differences between customers.
-- The closing evaluation of a period is not in the planner yet. Snooze is an action (`Snooze`, `Unsnooze`): a write with no status move.
+- There is no closing evaluation of a period: `v3.0.0` attests a period by its last capture before the cut-off (see "Closing a period"). Snooze is an action (`Snooze`, `Unsnooze`): a write with no status move. Every transition that closes an alert clears its snooze (`3db3b180`), so a reopened alert is never muted by an old one.
 
 Tests: 48 cases in `alertlife` on memory, 92 % coverage, including two races (an acknowledgement during an evaluation keeps both; an acceptance during a passing evaluation makes it re-read and resolve the accepted alert), and the STRICT integration test above on Ledger `main`.
 
@@ -462,7 +462,7 @@ A verification pass followed: it compared what the deleted tests proved with wha
 - **Tests restored on `PortService`** (`port_coverage_test.go`): the actor bound on ack, resolve, accept and snooze; snooze and unsnooze; records of another contract version hidden on every route; an engine error or an unknown template kind giving an `ERROR` evaluation with one capture and a meta-alert; validation errors on accept and resolve; each capture's evidence, passes included; a periodic rule opening a case per period, resolved without a re-check; list filters, unknown keys and page cursors. Statement coverage of `api/service`, `controlstate` and `api` together: 78.4 %.
 - **One bug found:** `ListRuleActivities` did not check the rule's contract version, so another contract's timeline was readable. It now returns not found, as every other read does.
 - **Dead code removed:** the prototype chart, metadata schema and indexes left in `ledgerschema/schema.go`. Only the activity keys the audit labels read remain.
-- **Behaviour gone with the prototype, on purpose:** a manual resolve no longer clears a snooze, and the alert cap counts transitions (0 means the default, not "off").
+- **Behaviour changed with the prototype, on purpose:** the alert cap counts transitions (0 means the default, not "off"). The prototype cleared a snooze on a manual resolve only; since `3db3b180` every closing path clears it (manual and checked resolve, resolution by an evaluation, acceptance, rule deletion).
 
 ## Closing a period: decision of 2026-12-01
 
