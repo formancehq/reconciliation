@@ -5,16 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
-	"github.com/formancehq/go-libs/bun/bunpaginate"
-	"github.com/formancehq/reconciliation/internal/contractversion"
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledger"
 	"github.com/formancehq/reconciliation/internal/models"
-	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/formancehq/reconciliation/internal/templates"
-	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
 )
 
@@ -106,126 +101,6 @@ func (r *CreateRuleRequest) Validate() error {
 		}
 	}
 	return nil
-}
-
-// CreateRule validates the spec via the relevant template and persists the row.
-func (s *Service) CreateRule(ctx context.Context, req *CreateRuleRequest) (*models.Rule, error) {
-	if req == nil {
-		return nil, fmt.Errorf("%w: request is nil", templates.ErrInvalidSpec)
-	}
-	if s.templates == nil {
-		return nil, errors.New("service: templates registry not configured")
-	}
-	if err := req.Validate(); err != nil {
-		return nil, fmt.Errorf("%w: %v", templates.ErrInvalidSpec, err)
-	}
-	contractVersion := createContractVersion(ctx)
-
-	ev, err := s.templates.Get(req.TemplateKind)
-	if err != nil {
-		return nil, err
-	}
-	if err := validateTemplateContract(contractVersion, req.TemplateKind); err != nil {
-		return nil, fmt.Errorf("%w: %v", templates.ErrInvalidSpec, err)
-	}
-	if err := ev.Validate(req.TemplateSpec); err != nil {
-		return nil, err
-	}
-	if err := s.validateQueries(ctx, ev, req.TemplateSpec); err != nil {
-		return nil, err
-	}
-
-	enabled := true
-	if req.Enabled != nil {
-		enabled = *req.Enabled
-	}
-	severity := req.Severity
-	if severity == "" {
-		severity = models.SeverityMedium
-	}
-	periodType := req.PeriodType
-	if periodType == "" {
-		periodType = models.PeriodTypeContinuous
-	}
-
-	rule := &models.Rule{
-		ID:              uuid.New(),
-		ContractVersion: contractVersion,
-		Name:            req.Name,
-		TemplateKind:    req.TemplateKind,
-		TemplateSpec:    req.TemplateSpec,
-		Enabled:         enabled,
-		Severity:        severity,
-		PeriodType:      periodType,
-		Schedule:        req.Schedule,
-		Notifications:   req.Notifications,
-		Labels:          req.Labels,
-		CreatedAt:       time.Now().UTC(),
-	}
-	rule.UpdatedAt = rule.CreatedAt
-	if err := s.store.CreateRule(ctx, rule); err != nil {
-		return nil, err
-	}
-	return rule, nil
-}
-
-// GetRule returns one rule or store.ErrNotFound.
-func (s *Service) GetRule(ctx context.Context, id uuid.UUID) (*models.Rule, error) {
-	return s.getRuleForContract(ctx, id)
-}
-
-// ListRules is a passthrough — the storage layer handles pagination + filters.
-func (s *Service) ListRules(ctx context.Context, q store.GetRulesQuery) (*bunpaginate.Cursor[models.Rule], error) {
-	if version, ok := contractversion.FromContext(ctx); ok {
-		q.Options.Options.ContractVersion = &version
-	}
-	return s.store.ListRules(ctx, q)
-}
-
-// PatchRule applies a partial update. If templateKind or templateSpec changes,
-// the new spec is validated by its template.
-func (s *Service) PatchRule(ctx context.Context, id uuid.UUID, patch store.RulePatch) error {
-	rule, err := s.getRuleForContract(ctx, id)
-	if err != nil {
-		return err
-	}
-	// If the caller is changing the template surface, re-validate against the
-	// registry.
-	if patch.TemplateKind != nil || patch.TemplateSpec != nil {
-		if s.templates == nil {
-			return errors.New("service: templates registry not configured")
-		}
-		kind := rule.TemplateKind
-		if patch.TemplateKind != nil {
-			kind = *patch.TemplateKind
-		}
-		spec := rule.TemplateSpec
-		if patch.TemplateSpec != nil {
-			spec = patch.TemplateSpec
-		}
-		ev, err := s.templates.Get(kind)
-		if err != nil {
-			return err
-		}
-		if err := validateTemplateContract(rule.ContractVersion, kind); err != nil {
-			return fmt.Errorf("%w: %v", templates.ErrInvalidSpec, err)
-		}
-		if err := ev.Validate(spec); err != nil {
-			return err
-		}
-		if err := s.validateQueries(ctx, ev, spec); err != nil {
-			return err
-		}
-	}
-	return s.store.PatchRule(ctx, id, patch)
-}
-
-// DeleteRule cascades to evaluations + alerts (and their events) via FK.
-func (s *Service) DeleteRule(ctx context.Context, id uuid.UUID) error {
-	if _, err := s.getRuleForContract(ctx, id); err != nil {
-		return err
-	}
-	return s.store.DeleteRule(ctx, id)
 }
 
 // Compile-time guarantee: the resolvers field is engine.Resolvers and the

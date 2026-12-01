@@ -1,5 +1,7 @@
 # Alert period model
 
+> **Prototype store.** This page describes the prototype store (`internal/ledgerstore`), removed from `spike/control-ledger-layout` on 2026-12-01. The prototype stays on `feat/reconciliation-ledger-v3`; the v3 design is in `control-ledger-layout-spike.md` and `v3-slice-plan.md`.
+
 > Why a reconciliation alert is scoped to a **period**, not an immortal
 > `(rule, fingerprint)` row — and how that's implemented.
 

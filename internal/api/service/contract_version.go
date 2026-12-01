@@ -7,7 +7,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/contractversion"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
-	"github.com/google/uuid"
 )
 
 // createContractVersion stamps a new record. An unscoped context used to mean
@@ -44,26 +43,4 @@ func validateTemplateContract(version models.ContractVersion, kind models.Templa
 		}
 	}
 	return fmt.Errorf("template kind %q is not available in contract V%d", kind, version.Effective())
-}
-
-func (s *Service) getRuleForContract(ctx context.Context, id uuid.UUID) (*models.Rule, error) {
-	rule, err := s.store.GetRule(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if err := requireContractVersion(ctx, rule.ContractVersion); err != nil {
-		return nil, err
-	}
-	return rule, nil
-}
-
-func (s *Service) getAlertForContract(ctx context.Context, id uuid.UUID) (*models.Alert, error) {
-	alert, err := s.store.GetAlert(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if err := requireContractVersion(ctx, alert.ContractVersion); err != nil {
-		return nil, err
-	}
-	return alert, nil
 }

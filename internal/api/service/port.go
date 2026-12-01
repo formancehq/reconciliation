@@ -76,7 +76,7 @@ func WithTransactionChecker(c TransactionChecker) PortOption {
 func NewPortService(cs controlstate.Store, eng *engine.Engine, reg *templates.Registry, res engine.Resolvers, opts ...PortOption) *PortService {
 	s := &PortService{
 		cs:             cs,
-		base:           NewService(nil, eng, reg, res),
+		base:           NewService(eng, reg, res),
 		engine:         eng,
 		templates:      reg,
 		resolvers:      res,

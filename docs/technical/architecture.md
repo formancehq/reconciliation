@@ -1,5 +1,7 @@
 # Architecture
 
+> **Prototype store.** This page describes the prototype store (`internal/ledgerstore`), removed from `spike/control-ledger-layout` on 2026-12-01. The prototype stays on `feat/reconciliation-ledger-v3`; the v3 design is in `control-ledger-layout-spike.md` and `v3-slice-plan.md`.
+
 Where the pieces live and how they fit together, **after the ledger-native migration**.
 Reconciliation is now **Postgres-free and stateless**: all its state lives on a Ledger v3
 control ledger (default name `reconciliation`; `_recon` in design shorthand), it reads the ledgers

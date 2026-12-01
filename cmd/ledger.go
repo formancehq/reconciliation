@@ -20,9 +20,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledger"
 	"github.com/formancehq/reconciliation/internal/ledgerauth"
-	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
-	"github.com/formancehq/reconciliation/internal/ledgerschema"
-	"github.com/formancehq/reconciliation/internal/ledgerstore"
 	"github.com/formancehq/reconciliation/internal/scheduler"
 	"github.com/formancehq/reconciliation/internal/templates"
 	"github.com/spf13/cobra"
@@ -30,15 +27,13 @@ import (
 	"go.uber.org/fx"
 )
 
-// The control-ledger LedgerStore is the sole storage backend — assert it
-// satisfies the service contract at the wiring seam (keeps the ledgerstore
-// package from depending on the service layer).
-var _ service.Store = (*ledgerstore.LedgerStore)(nil)
-
 // addLedgerFlags registers the control-ledger transport + naming flags.
 func addLedgerFlags(flags *pflag.FlagSet) {
 	flags.String(ledgerAddressFlag, "127.0.0.1:8888", "Ledger v3 gRPC address (control-ledger + data-ledger reads)")
-	flags.String(ledgerControlNameFlag, ledgerschema.DefaultControlLedger, "Name of the control-ledger holding reconciliation state")
+	// The prototype store's control-ledger name, kept so existing command
+	// lines still parse; the v3 store reads --ledger-control-v3-name.
+	flags.String(ledgerControlNameFlag, "", "Deprecated: the prototype store is gone; use --"+controlLedgerV3Flag)
+	_ = flags.MarkDeprecated(ledgerControlNameFlag, "the prototype store is gone; use --"+controlLedgerV3Flag)
 	flags.String(ledgerAuthKeyIDFlag, "", "Ed25519 signing key ID (JWT kid) for ledger request signing")
 	flags.String(ledgerAuthKeyFileFlag, "", "Path to the Ed25519 seed file for ledger request signing")
 	flags.String(ledgerAuthSubjectFlag, "reconciliation", "JWT subject for ledger request signing")
@@ -51,9 +46,6 @@ func addLedgerFlags(flags *pflag.FlagSet) {
 	flags.Bool(ledgerTLSSkipVerifyFlag, false, "Disable ledger TLS certificate verification (dev only)")
 	flags.Bool(ledgerInsecureFlag, false, "Allow a plaintext, unauthenticated ledger connection (local/dev only)")
 	flags.String(auditSigningKeySeedFlag, "", "Ed25519 seed (base64 or hex) for signing control-ledger writes; empty generates one at boot and logs its seed")
-	flags.String(eventsSinkURLFlag, "", "HTTP webhook URL for the ledger events sink (alert transition delivery); empty disables the sink")
-	flags.String(eventsSinkSecretFlag, "", "Optional HMAC-SHA256 secret for the events sink X-Webhook-Signature header")
-	flags.String(controlStoreFlag, controlStoreV3, "Control state storage: v3 (RFC 0022 layout, one account per entity, STRICT chart) or prototype (the earlier store)")
 	flags.String(controlLedgerV3Flag, "recon-control", "Name of the control ledger of the v3 store; created STRICT with its chart when absent")
 	flags.String(controlScriptsFlag, "stored", "How the v3 store sends Numscript: stored (programs saved at a pinned version, run by reference: 36% smaller batches), vars (constant programs with variables) or inline")
 }
@@ -61,33 +53,12 @@ func addLedgerFlags(flags *pflag.FlagSet) {
 const (
 	ledgerAuthScopesFlag    = "ledger-auth-scopes"
 	ledgerAuthSuperuserFlag = "ledger-auth-superuser"
-	controlStoreFlag        = "control-store"
 	controlScriptsFlag      = "control-scripts"
 	controlLedgerV3Flag     = "ledger-control-v3-name"
-	controlStoreV3          = "v3"
-	controlStoreProto       = "prototype"
 )
 
-// reconciliationEventsSinkName is the stable name of the webhook sink recon
-// provisions. Per-sink cursor/status key off the name, so it must be constant
-// across boots (the server is add-only: AddEventsSink skips an existing sink).
-const reconciliationEventsSinkName = "reconciliation"
-
-// reconciliationSinkEventTypes are the ledger event types that carry alert
-// transitions. Current lifecycle and snooze/unsnooze writes are
-// COMMITTED_TRANSACTION events because they append activity atomically. Metadata
-// events remain subscribed for compatibility with older or direct writers.
-func reconciliationSinkEventTypes() []commonpb.EventType {
-	return []commonpb.EventType{
-		commonpb.EventType_COMMITTED_TRANSACTION,
-		commonpb.EventType_SAVED_METADATA,
-		commonpb.EventType_DELETED_METADATA,
-	}
-}
-
-// ledgerClientModule wires the ledger gRPC client (secure transport per F2),
-// binds the LedgerStore as the sole service.Store, and provisions the
-// control-ledger at startup.
+// ledgerClientModule wires the ledger gRPC client (secure transport per F2)
+// and the service on the control ledger, which startup provisions.
 func ledgerClientModule(cmd *cobra.Command) fx.Option {
 	return fx.Options(
 		fx.Provide(func(lc fx.Lifecycle, logger v5log.Logger) (*ledger.Client, error) {
@@ -145,66 +116,13 @@ func ledgerClientModule(cmd *cobra.Command) fx.Option {
 		}),
 
 		controlStoreModule(cmd),
-
-		// Provision the control-ledger (chart + metadata indexes + numscripts) at
-		// startup. Idempotent: a restart against an existing ledger is a no-op.
-		fx.Invoke(func(lc fx.Lifecycle, client *ledger.Client, logger v5log.Logger) {
-			control := flagStr(cmd, ledgerControlNameFlag)
-			lc.Append(fx.Hook{
-				OnStart: func(ctx context.Context) error {
-					// Register recon's signing key first, so provisioning and every
-					// operational write after it commit as verifiable signed batches
-					// (EN-1930). No-op when signing is disabled. Idempotent.
-					if err := client.RegisterConfiguredSigningKey(ctx); err != nil {
-						return fmt.Errorf("register audit signing key: %w", err)
-					}
-
-					if flagStr(cmd, controlStoreFlag) == controlStoreProto {
-						prov := ledger.NewProvisioner(client, control, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
-						if err := prov.Provision(ctx); err != nil {
-							return err
-						}
-					}
-
-					// Register the alert-transition delivery sink (RFC §4.4), when
-					// configured. Idempotent and add-only, so a sink already
-					// registered keeps its config; the sink delivers the
-					// self-describing transition events (ED-1) to the webhook.
-					if url := flagStr(cmd, eventsSinkURLFlag); url != "" {
-						if err := client.AddEventsSink(ctx, ledger.EventSinkConfig{
-							Name:       reconciliationEventsSinkName,
-							Endpoint:   url,
-							Secret:     flagStr(cmd, eventsSinkSecretFlag),
-							EventTypes: reconciliationSinkEventTypes(),
-						}); err != nil {
-							return err // a misconfigured sink should fail boot loudly
-						}
-
-						logger.Infof("events sink %q → %s registered", reconciliationEventsSinkName, url)
-					}
-
-					return nil
-				},
-			})
-		}),
 	)
 }
 
-// controlStoreModule provides the service on the chosen control store: the
-// controlstate port on the RFC 0022 layout (v3), or the prototype store.
+// controlStoreModule provides the service on the controlstate port, on the
+// RFC 0022 control ledger layout.
 func controlStoreModule(cmd *cobra.Command) fx.Option {
-	switch store := flagStr(cmd, controlStoreFlag); store {
-	case controlStoreProto:
-		return fx.Options(
-			fx.Provide(func(client *ledger.Client) service.Store {
-				return ledgerstore.New(client, flagStr(cmd, ledgerControlNameFlag))
-			}),
-			api.PrototypeServiceModule(),
-			// Expose the control-ledger name to the HTTP layer so the audit
-			// handlers can scope the bucket-wide audit trail to recon's entries.
-			fx.Supply(api.ControlLedger(flagStr(cmd, ledgerControlNameFlag))),
-		)
-	case controlStoreV3:
+	{
 		name := flagStr(cmd, controlLedgerV3Flag)
 		return fx.Options(
 			fx.Supply(api.ControlLedger(name)),
@@ -277,8 +195,6 @@ func controlStoreModule(cmd *cobra.Command) fx.Option {
 				})
 			}),
 		)
-	default:
-		return fx.Error(fmt.Errorf("--%s must be %s or %s, got %q", controlStoreFlag, controlStoreV3, controlStoreProto, store))
 	}
 }
 

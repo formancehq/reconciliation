@@ -1,5 +1,7 @@
 # The Audit Journal on Ledger V3
 
+> **Prototype store.** This page describes the prototype store (`internal/ledgerstore`), removed from `spike/control-ledger-layout` on 2026-12-01. The prototype stays on `feat/reconciliation-ledger-v3`; the v3 design is in `control-ledger-layout-spike.md` and `v3-slice-plan.md`.
+
 Status: **Phase 1 shipped** on `feat/reconciliation-ledger-v3` (P1.1–P1.4: signed writes, end-user attribution, served audit entries and signing keys, verification recipe). Phase 2 (signed closures) needs re-specifying, because the ledger removed chapters ([EN-2351](https://formance-team.atlassian.net/browse/EN-2351)). Tracked in [EN-1930](https://formance-team.atlassian.net/browse/EN-1930). The Postgres implementation ([PR #94](https://github.com/formancehq/reconciliation/pull/94), branch `feat/audit-chain`) is **closed/never merged**.
 
 §§1–5 below are the original review, kept as written. §5's table has been updated to the current state.

@@ -39,7 +39,7 @@ func TestListAuditEntriesLabelsEachWrite(t *testing.T) {
 	ack := signedBatchEntry(t, 325, &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
 		Ledger: auditLedger,
 		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{CreateTransaction: &servicepb.CreateTransactionPayload{
-			ScriptReference: &servicepb.ScriptReference{Name: schema.NumscriptAlertMove, Version: schema.NumscriptVersion},
+			ScriptReference: &servicepb.ScriptReference{Name: "alert_move", Version: "2.0.0"},
 			Metadata: metadataValues(map[string]string{
 				schema.ActivityMetaKind:            "alert.acknowledged",
 				schema.ActivityMetaRule:            ruleID,

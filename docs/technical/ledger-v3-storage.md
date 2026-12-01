@@ -1,5 +1,7 @@
 # Ledger v3 storage model
 
+> **Prototype store.** This page describes the prototype store (`internal/ledgerstore`), removed from `spike/control-ledger-layout` on 2026-12-01. The prototype stays on `feat/reconciliation-ledger-v3`; the v3 design is in `control-ledger-layout-spike.md` and `v3-slice-plan.md`.
+
 This document is the consolidated map of how Reconciliation uses Ledger v3. It describes the
 current implementation, not an aspirational event-sourcing model.
 

@@ -631,6 +631,8 @@ Reconciliation runs **no message bus of its own**. Every alert transition writes
 change, so the control-ledger's log entry for that write carries "what happened":
 `COMMITTED_TRANSACTION` for lifecycle moves and status-neutral snooze/unsnooze interactions.
 
+> **Superseded on 2026-12-01.** The events sink below was the prototype's; it is removed. Alert events are published on the Stack broker by an outbox relay: see "Alert events" in `control-ledger-layout-spike.md`.
+
 Delivery is the **ledger's native events sink**. When the operator sets `--events-sink-url`,
 reconciliation provisions an HTTP webhook sink at boot (name `reconciliation`, event types
 `[COMMITTED_TRANSACTION, SAVED_METADATA, DELETED_METADATA]`, optional `--events-sink-secret` for the

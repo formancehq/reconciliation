@@ -1,5 +1,7 @@
 # Color of money — what reconciliation sees
 
+> **Prototype store.** This page describes the prototype store (`internal/ledgerstore`), removed from `spike/control-ledger-layout` on 2026-12-01. The prototype stays on `feat/reconciliation-ledger-v3`; the v3 design is in `control-ledger-layout-spike.md` and `v3-slice-plan.md`.
+
 > Ledger v3 segregates balances by `(account, asset, color)`. Every number this module
 > reads is the **sum across those buckets**, by construction. This records what that
 > costs, what it demonstrably does not cost, and what a bucket-aware source would take —

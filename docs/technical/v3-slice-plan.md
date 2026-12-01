@@ -1,17 +1,15 @@
 # Reconciliation v3: from the spike to the slices
 
-This page maps the spike branch `spike/control-ledger-layout` (head `1851af2f`, 2026-12-01) to the slices S0 to S13 of epic EN-2746. Use it when `feat/reconciliation-v3` starts, after RFC 0022 is accepted: for each slice it names what to take from the spike, the tests that prove it, where the slice ticket predates a spike decision, and what the spike does not cover yet.
+This page maps the spike branch `spike/control-ledger-layout` (2026-12-01) to the slices S0 to S13 of epic EN-2746. Use it when `feat/reconciliation-v3` starts, after RFC 0022 is accepted: for each slice it names what to take from the spike, the tests that prove it, where the slice ticket predates a spike decision, and what the spike does not cover yet.
 
 The spike is a reference, not a source to merge. Each slice is rewritten on `feat/reconciliation-v3` from `main`, with the spike's files as the starting point and its tests as the acceptance bar. Line counts below are the spike's, as an order of size.
 
 ## Do not port
 
+The prototype store, its adapter, the Ledger events sink, the prototype chart, provisioner and scripts, and the prototype `Service` methods were removed from the spike on 2026-12-01 (see "Prototype removed" in `control-ledger-layout-spike.md`); they stay on `feat/reconciliation-ledger-v3`. What remains on the spike and is not to port:
+
 | Spike code | Why |
 |---|---|
-| `internal/ledgerstore` (2.5k lines, 2.7k of tests) and `internal/controlstate/tokenstate` | The prototype store and its token adapter. The v3 store is `internal/controlstate/ledgerstate`. `cmd/ledger.go` still wires them behind `--control-store=prototype` |
-| `internal/ledger/events_sink.go` and the `--events-sink-*` flags | RFC 0022 drops the Ledger events sink; the event relay replaces it |
-| `internal/ledger/provisioner.go`, `internal/ledgerschema/addresses.go` and `scripts.go` | The prototype chart, provisioner and inline scripts. The v3 chart is `ledgerstate/layout.go` (`Recon`), its programs `ledgerstate/scripts.go` |
-| The prototype `Service` in `internal/api/service` (`service.go`, `alert.go`, `evaluation.go`) | `PortService` (`port*.go`) replaces it. Keep only the template, preview and validation helpers it lends to `PortService` |
 | `internal/api/audit.go`, `ledger_meta.go` and the `/ledgers*` routes | S12 removes them; the audit API is P6 |
 | The local branch `parked/closing-run` | No closing run in `v3.0.0` (decision of 2026-12-01) |
 | `frontend/` | The console is the UI phase (P5). It is useful as a demo of the API |

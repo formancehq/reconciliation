@@ -109,7 +109,7 @@ func TestIntegration_ListAuditEntriesByScope(t *testing.T) {
 	l := "recon-it-scope-" + uuid.NewString()
 	defer func() { _ = client.DeleteLedger(ctx, l) }()
 
-	require.NoError(t, NewProvisioner(client, l, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT).Provision(ctx))
+	require.NoError(t, client.CreateLedger(ctx, l, nil, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
 	require.NoError(t, client.SaveNumscript(ctx, l, "mint", "send [USD/2 100] (\n\tsource = @world\n\tdestination = @a\n)", "1.0.0"))
 
 	txKeys := []string{"recon-it-scope-a-" + uuid.NewString(), "recon-it-scope-b-" + uuid.NewString()}

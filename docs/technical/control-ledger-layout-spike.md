@@ -12,10 +12,9 @@ This spike implements the control ledger layout of RFC 0022 (`9959818`) behind t
 | `internal/controlstate/ledgerstate` | The new adapter: one account per entity, `[V 1]` under the reference `<entity>:v<n+1>`, status assets, a gauge per rule, indexed transaction metadata, and `Load` in one `ListAccounts`. `layout.go` holds the generic layout for the contract suite and the reconciliation chart (`Recon`, STRICT). |
 | `internal/controlstate/rulelife` | Rule creation, turning a rule on and off, deletion, and the sweep that resolves a deleted rule's alerts. See [Deleting a rule](#deleting-a-rule) and [Turning a rule off](#turning-a-rule-off). |
 | `internal/controlstate/alertlife` | The evaluation planner and the alert actions (acknowledge, resolve, accept). See [The alert lifecycle](#the-alert-lifecycle). |
-| `internal/controlstate/tokenstate` | The prototype adapter (one account per version), kept for comparison. |
 | `internal/api/service` (`port*.go`) | `PortService`, the API on the port: rules, evaluations, alerts, captures, timeline, transaction references, startup recovery. See [The service on the port](#the-service-on-the-port-s12). |
 | `internal/scheduler` | On the port, each due rule goes through `tick.Commit` for its cron instant, and every rule's expired acceptances are swept on every tick. |
-| `cmd` | `--control-store=v3` (the default) serves `PortService` on the control ledger `--ledger-control-v3-name` (`recon-control`), created STRICT with the reconciliation chart and the ownership marker (a ledger without it is refused); `prototype` keeps the earlier store. |
+| `cmd` | serves `PortService` on the control ledger `--ledger-control-v3-name` (`recon-control`), created STRICT with the reconciliation chart and the ownership marker (a ledger without it is refused). The prototype store and `--control-store` were removed on 2026-12-01 (see Prototype removed). |
 
 How the new adapter maps the port:
 
@@ -281,7 +280,7 @@ Left as known risks:
 
 ## The service on the port (S12)
 
-On 2026-12-01 the service and the console moved to the port. `internal/api/service.PortService` implements the API's `backend.Service` on `controlstate.Store` (the port, its `Lister` and its new `RecordReader`), on the reconciliation chart in STRICT mode. The prototype store stays behind `--control-store=prototype`, for comparison; `internal/ledgerstore` is no longer wired by default.
+On 2026-12-01 the service and the console moved to the port. `internal/api/service.PortService` implements the API's `backend.Service` on `controlstate.Store` (the port, its `Lister` and its new `RecordReader`), on the reconciliation chart in STRICT mode. The prototype store stayed behind `--control-store=prototype` for comparison until it was removed the same day (see Prototype removed).
 
 | API | On the port |
 |---|---|
@@ -448,6 +447,15 @@ An independent review of `638adf72..f03145bc`, on two axes (Formance engineering
 Tests: `TestConcurrentAcksConflictInsteadOfReusingTheKey`, `TestConcurrentEvaluationsReplanInsteadOfReusingTheKey`, `TestOversizedEvidenceIsTruncatedDeterministically` (alertlife); `TestPortErrMapsLostRacesToConflict`, `TestPortPatchWithoutIfMatchDoesNotLoseAConcurrentChange`, `TestEventRelayPublishesAlertsClosedByARuleDeletion` (service); `TestIntegration_ReconOversizedEvidenceCommits` on Ledger `main`.
 
 Left for the slices, not fixed here: the `Idempotency-Key` header with `Idempotent-Replay` (a client retry of `POST /rules` still creates a second rule), `VERSION_MISMATCH` instead of `CONFLICT` and `Retry-After` on 503, the runtime holding the provisioning scopes by default, the `--ledger-auth-superuser` opt-in, and the smaller findings (duplicated alert actions, an untyped activity record, ignored parse errors).
+
+## Prototype removed (2026-12-01)
+
+Once the service, the console, the events and the review fixes ran on the port, the prototype had no use left on this branch. Removed: `internal/ledgerstore` (the prototype store), `internal/controlstate/tokenstate` (its one-account-per-version adapter), the Ledger events sink and its `--events-sink-*` flags, the prototype provisioner, chart and inline scripts (`ledger/provisioner.go`, `ledgerschema/addresses.go` and `scripts.go`), the prototype `Service` methods and their tests, `PrototypeServiceModule` and `--control-store`. About 10,000 lines.
+
+- The layout benchmark that compared the two stores (`TestIntegration_BenchLayouts`) went with them; its results stay in Benchmark above.
+- `--ledger-control-name` is kept as a deprecated flag with no effect, so existing command lines still parse; the control ledger is named by `--ledger-control-v3-name`.
+- `Service` keeps only what rule validation and the preview need (the engine, the template registry and the resolvers). The query-validation and preview tests now run on `PortService`.
+- The prototype stays on `feat/reconciliation-ledger-v3`, frozen. Pages that describe it on this branch carry a banner.
 
 ## Closing a period: decision of 2026-12-01
 

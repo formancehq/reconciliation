@@ -42,12 +42,6 @@ const (
 	ErrTransactionRefMismatch = "TRANSACTION_REF_MISMATCH"
 )
 
-// PrototypeServiceModule serves the API with Service on the prototype store,
-// which the graph must provide as service.Store.
-func PrototypeServiceModule() fx.Option {
-	return fx.Provide(fx.Annotate(service.NewService, fx.As(new(backend.Service))))
-}
-
 func healthCheckModule() fx.Option {
 	return fx.Options(
 		health.Module(),

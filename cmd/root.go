@@ -40,8 +40,6 @@ const (
 
 	// Event delivery (RFC §4.4): the ledger's HTTP webhook sink delivers alert
 	// transition events; reconciliation runs no message bus. Unset URL → no sink.
-	eventsSinkURLFlag    = "events-sink-url"
-	eventsSinkSecretFlag = "events-sink-secret"
 )
 
 func NewRootCommand() *cobra.Command {
