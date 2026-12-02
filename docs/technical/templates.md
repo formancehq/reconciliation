@@ -88,6 +88,33 @@ A `metadata[<key>]` filter needs the target ledger to have declared that key's t
 > fan-out, is recorded in the [ADR-004 amendment](../prd/adr-004-multi-source-comparisons.md).
 
 
+## Alert cap
+
+One evaluation plans at most 200 alert transitions (`alertlife.DefaultMaxTransitions`). The cap counts
+transitions: every write and every bump the plan holds. That is each open, reopen, resolve and
+occurrence. Above the cap the evaluation moves no data alert: the plan is withheld, the capture is
+still recorded, and the meta-alert `alert.cap` opens, or takes an occurrence, with
+`plannedTransitions` and `maxTransitions` in its evidence. The next evaluation under the cap
+resolves it. A manual resolve that re-checks the rule fails instead when that check plans more
+than 200 transitions.
+
+## Evidence size
+
+Evidence above 4 KiB per outcome (`alertlife.OutcomeEvidenceBytes`) is kept as a summary, in the
+alert and in the capture. The summary holds:
+
+- `evidenceTruncated`: `true`;
+- `evidenceDigest`: `sha256:` and the hex SHA-256 of the full evidence;
+- `evidenceBytes`: the size of the full evidence;
+- the top-level scalar fields of the evidence (strings, booleans, numbers) that fit, in key order.
+  Nested values are dropped.
+
+The amount an alert compares is read from the full evidence first, so a summary never changes a
+verdict. A capture stays within 12 KiB (`alertlife.CaptureBytes`): its evidence is summarised first,
+then the transitions it lists are cut from the end. `transitionCount` still counts them all, and
+each transition is also an activity record of its alert. The code is in
+[evidence.go](../../internal/controlstate/alertlife/evidence.go).
+
 ## Assets and precision
 
 Reconciliation compares amounts exactly, the way the Ledger keeps them. Checked against Ledger `main` `cb226484d`.
@@ -494,8 +521,8 @@ that matters. The keys of `bounds` are therefore exactly the assets checked, wil
 - Bounds keys must be valid asset codes, and `*` is rejected as a key — a bound is denominated. (V1
   validated neither, so an `account_threshold` rule keyed `"usd"` reads zero forever and always
   passes; migrating it surfaces the typo as a `400`.)
-- At most 256 assets. This bounds the *spec*, not the alert stream — the service's new-alert cap
-  ([workflows.md §6b](./workflows.md)) does that.
+- At most 256 assets. This bounds the *spec*, not the alert stream. The alert cap does that (see
+  [Alert cap](#alert-cap)).
 
 **Fingerprint** — `asset:<asset>`, byte-identical to `account_threshold`'s aggregate fingerprint, so a
 migrated rule keeps its dedup key and alert granularity. Outcomes are emitted in lexicographic asset
@@ -652,10 +679,9 @@ accounts budget (`MaxAccountsScanned`, 50 000 by default). Three things to under
   and is not a rule author's to relax; the effective value is recorded in evidence as `holdsBudget`.
   Absent a rule-level cap, a rule reads under the engine's budget.
 
-Independently of this, the **service** caps how many alerts one evaluation may newly open across any
-template (200 by default) and withholds the whole plan above it — see
-[workflows.md §6b](./workflows.md). `maxHoldsScanned` bounds this rule's read; that cap bounds the
-module's alert output.
+Independently of this, the **service** caps the alert transitions of one evaluation, for any
+template (see [Alert cap](#alert-cap)). `maxHoldsScanned` bounds this rule's read; the alert cap
+bounds the module's alert output.
 
 There is deliberately **no "open at most N alerts" setting on the template**. Any cap on emitted outcomes has the
 auto-resolve problem above, and switching an over-budget rule to a summary outcome would change its

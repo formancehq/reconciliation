@@ -1,354 +1,269 @@
 # Ledger v3 storage model
 
-> **Prototype store.** This page describes the prototype store (`internal/ledgerstore`), removed from `spike/control-ledger-layout` on 2026-12-01. The prototype stays on `feat/reconciliation-ledger-v3`; the v3 design is in `control-ledger-layout-spike.md` and `v3-slice-plan.md`.
+This page lists the accounts, assets, programs, metadata and queries that Reconciliation uses on
+its control ledger. It describes the code on `spike/control-ledger-layout`. Why the layout looks
+like this, and what it costs, is in [control-ledger-layout-spike.md](./control-ledger-layout-spike.md)
+and RFC 0022. How the pieces fit together is in [architecture.md](./architecture.md).
 
-This document is the consolidated map of how Reconciliation uses Ledger v3. It describes the
-current implementation, not an aspirational event-sourcing model.
+Reconciliation has no database of its own. It uses:
 
-Reconciliation is stateless and Postgres-free. It uses:
+- one **control ledger** for its rules, evaluations, alerts and their history. Reconciliation
+  creates it and names it with `--ledger-control-v3-name` (default `recon-control`);
+- the **data ledgers** it reconciles. It reads them live and never writes to them.
 
-- one **control ledger** for its own rules, alerts, captures, and activity history; the default
-  ledger name is `reconciliation` and can be changed with `--ledger-control-name`;
-- one or more **data ledgers**, which are read live and never mutated by Reconciliation.
-
-The `_recon` name used in older design documents is a conceptual shorthand for the control ledger,
-not its configured default name.
+`--ledger-control-name` is deprecated and has no effect. It stays so that existing command lines
+still parse.
 
 ```mermaid
 flowchart LR
-    API["HTTP API and service"] --> Store["LedgerStore"]
-    Store --> Control["control ledger (default: reconciliation)"]
-    API --> Templates["versioned templates"]
+    API["HTTP API"] --> Service["PortService"]
+    Service --> Port["controlstate port"]
+    Port --> Adapter["ledgerstate.Store"]
+    Adapter --> Control["control ledger (default: recon-control)"]
+    Service --> Templates["templates"]
     Templates --> Resolver["live Ledger resolver"]
     Resolver --> Data["data ledgers A, B, C, ..."]
 ```
 
-> **Prototype, not the v3 design.** This page describes the prototype on this branch. The
-> re-implementation (RFC 0022 at `536fd9a`, epic [EN-2746](https://formance-team.atlassian.net/browse/EN-2746))
-> changes the layout; see [What the v3 re-implementation changes](#what-the-v3-re-implementation-changes).
+## Sources of truth
 
-## Executable sources of truth
+When this page and the code disagree, the code is right.
 
-The persisted model is defined by code. When this document and code disagree, these files are
-authoritative:
-
-| Concern | Definition |
+| Concern | Code |
 |---|---|
-| Ledger name, assets, and account address builders | [`internal/ledgerschema/addresses.go`](../../internal/ledgerschema/addresses.go) |
-| Account types, typed metadata, and indexes | [`internal/ledgerschema/schema.go`](../../internal/ledgerschema/schema.go) |
-| Stored Numscript programs and their pinned version | [`internal/ledgerschema/scripts.go`](../../internal/ledgerschema/scripts.go) |
-| Query-filter construction and JSON-query translation | [`internal/ledgerschema/filters.go`](../../internal/ledgerschema/filters.go), [`internal/ledgerschema/query.go`](../../internal/ledgerschema/query.go), and [`internal/ledgerstore/filter.go`](../../internal/ledgerstore/filter.go) |
-| Idempotent startup provisioning | [`internal/ledger/provisioner.go`](../../internal/ledger/provisioner.go) |
-| Runtime wiring and enforcement mode | [`cmd/ledger.go`](../../cmd/ledger.go) |
-| Persisted/read model mappings | [`internal/ledgerstore/`](../../internal/ledgerstore/) |
+| Account chart, addresses, gauges, references, projected fields, indexes | [`ledgerstate/layout.go`](../../internal/controlstate/ledgerstate/layout.go) (`Recon`) |
+| Writes, reads, idempotency keys, error mapping | [`ledgerstate/ledgerstate.go`](../../internal/controlstate/ledgerstate/ledgerstate.go) |
+| Stored Numscript programs and script modes | [`ledgerstate/scripts.go`](../../internal/controlstate/ledgerstate/scripts.go) |
+| Ownership marker | [`ledgerstate/ownership.go`](../../internal/controlstate/ledgerstate/ownership.go) |
+| Protocol check and metadata limits | [`ledgerstate/discovery.go`](../../internal/controlstate/ledgerstate/discovery.go) |
+| The port: keys, versions, units of work, records | [`controlstate/controlstate.go`](../../internal/controlstate/controlstate.go) |
+| Alert statuses, assets and fields | [`alertlife/plan.go`](../../internal/controlstate/alertlife/plan.go), [`rulelife/rulelife.go`](../../internal/controlstate/rulelife/rulelife.go) |
+| Startup order and flags | [`cmd/ledger.go`](../../cmd/ledger.go) |
 
-## Control-ledger chart
+## The chart
 
-The chart contains eight account types. Pool accounts are declared overdraft sources used to mint
-precision-zero markers and counters; they do not represent customer money.
+The chart is `ledgerstate.Recon`. Each entity of the port has one account for its whole life. A
+key `{kind, id}` maps to an address:
 
-| Address pattern | Persistence | Purpose |
+| Account type | Pattern | Persistence | Port key | Holds |
+|---|---|---|---|---|
+| `gauge` | `pool:rule:{rule}` | NORMAL | none | The overdraft source of every posting of the rule |
+| `rule` | `rule:{rule}` | NORMAL | `{rule, <ruleId>}` | The rule: version and configuration |
+| `eval` | `eval:rule:{rule}` | NORMAL | `{eval, <ruleId>}` | The rule's sequence: last evaluation, `lastTick`; captures and rule activity are recorded on it |
+| `alert` | `alert:rule:{rule}:per:{period}:fp:{fp}` | NORMAL | `{alert, <ruleId>:<period>:<fpHash>}` | One alert: version, status unit, occurrences, fields |
+| `relay` | `relay:{name}` | NORMAL | `{relay, <name>}` | A cursor of the event relay (`relay:events`) |
+| `relay-gauge` | `pool:relay` | NORMAL | none | The overdraft source of the relay cursors |
+| `guard-a` | `guard:a` | TRANSIENT | none | Guard account, empty at the end of every batch |
+| `guard-b` | `guard:b` | TRANSIENT | none | Guard account, empty at the end of every batch |
+
+**Segment constraints.** The ledger enforces them, and `Recon.Address` checks them first, so a
+malformed key fails with `ErrInvalid` and does not consume an idempotency key:
+
+- `{rule}` is a UUID (lower-case, `8-4-4-4-12`);
+- `{period}` matches `^[0-9A-Za-z-]+$`. The meta-alerts use the period `meta`;
+- `{fp}` is hex bytes (`^([0-9a-f]{2})+$`), the hash of the fingerprint;
+- `{name}` matches `^[a-z]+$`.
+
+**Address rules.** The kind comes first, and each prefix belongs to one kind only (`Recon.Prefix`:
+`rule:`, `eval:rule:`, `alert:rule:`, `relay:`). Each variable segment has a label (`rule:`, `per:`,
+`fp:`). The rule comes before the period, so the alerts of one rule, or of one `(rule, period)`,
+share an address prefix.
+
+**Enforcement.** The control ledger is created with chart enforcement `STRICT`. A posting to an
+address outside the chart is rejected by the Ledger.
+
+## Assets
+
+Every asset has precision zero. A unit counts something; it is never money.
+
+| Asset | Posted by | Meaning on the entity | Meaning on the gauge (negated) |
+|---|---|---|---|
+| `V` | every write | The entity's version: the number of writes | Writes to the rule's entities |
+| `OPEN` | an alert transition | The alert is open | Open alerts of the rule |
+| `ACK` | an alert transition | The alert is acknowledged | Acknowledged alerts |
+| `ACCEPTED` | an alert transition | The alert is accepted | Accepted alerts |
+| `OCC` | an occurrence (a bump) | Failing runs of this alert | Occurrences of the rule |
+| `CSR` | a record on a transaction of its own | Nothing: it posts from the gauge to the gauge | None (the posting nets to zero) |
+
+An alert holds one unit of `OPEN`, `ACK` or `ACCEPTED`. A resolved alert holds none. A transition
+gives back the unit it leaves and takes the unit it enters, so giving back a unit the alert does not
+hold fails the batch on insufficient funds. That is the status guard.
+
+`V` and `CSR` belong to the adapter: the port refuses a unit of work that moves or bumps them
+(`controlstate.validAsset`). Other asset names follow the Ledger grammar `[A-Z][A-Z0-9]{0,16}`.
+
+**Colors.** The adapter reads only the uncolored bucket of each volume (`entryOf` and `Gauges` skip
+a volume with a color). Reconciliation never posts a colored unit to the control ledger. Data-ledger
+reads are different: they sum colors (see [color-of-money.md](./color-of-money.md)).
+
+## Writes
+
+A unit of work (`controlstate.UnitOfWork`) becomes one atomic `ApplyBatch`. It holds preconditions,
+writes (`Put`), bumps and records. Either every transaction commits or none does.
+
+| Part | Transaction | Reference |
 |---|---|---|
-| `rule:{ruleId}` | NORMAL | Current rule configuration as typed account metadata. |
-| `alert:item:rule:{ruleId}:per:{period}:fp:{fpHash}` | NORMAL | Canonical alert record, occurrence count, and current-state metadata. |
-| `alert:st:{open|ack}:rule:{ruleId}:per:{period}:fp:{fpHash}` | EPHEMERAL | The single `ALERT` lifecycle marker. It is drained and purged when the alert closes. |
-| `alert:pool:rule:{ruleId}` | NORMAL | Per-rule overdraft source for `ALERT` and `OCC`. |
-| `capture:rule:{ruleId}:per:{period}` | NORMAL | Address touched by every immutable evaluation-capture transaction. |
-| `capture:pool:rule:{ruleId}` | NORMAL | Per-rule overdraft source for `CAPTURE`. |
-| `activity:rule:{ruleId}` | NORMAL | Ordered transaction stream for the combined rule timeline. |
-| `activity:pool:rule:{ruleId}` | NORMAL | Per-rule overdraft source for `ACTIVITY`. |
+| Write | Posts `[V 1]` from the gauge to the entity, moves status units, sets the account metadata | `<kind>:<id>:v<n+1>` |
+| Precondition without a write | Proves that `V` still equals the version read (program `cs_guard`) | none |
+| Bump | Adds `OCC` and sets `live.*` metadata, without a new version | `<idempotency key>:<n>` |
+| Bump with a hold | Same, and first proves that the alert still holds its status unit | `<idempotency key>:<n>` |
+| Record | Transaction metadata on its subject's write or bump, otherwise a transaction of its own | `<idempotency key>:<n>` |
 
-The four assets all have precision zero:
+**Version references.** `Recon.Reference` builds the reference from the port key, not from the
+address: `rule:<ruleId>:v3`, `eval:<ruleId>:v12`, `alert:<ruleId>:<period>:<fpHash>:v2`,
+`relay:events:v40`. A reference is unique for the life of the ledger. A writer that read an
+outdated version gets `TRANSACTION_REFERENCE_CONFLICT`, which the adapter returns as `ErrConflict`.
 
-| Asset | Meaning |
+**The guard without a write.** `cs_guard` moves the `n` expected units of `V` to `guard:a`, the
+rest of `V` to `guard:b`, and the `n` units back. A TRANSIENT account must be empty at the end of
+the batch, so a later version leaves units on `guard:b` and the batch fails with
+`TRANSIENT_ACCOUNT_NON_ZERO` (`ErrConflict`). The hold of a bump (`cs_bump_hold`) moves one status
+unit to `guard:a` and back.
+
+**Idempotency keys.** The key sent to the Ledger is `cs2:` followed by the hex SHA-256 of the
+control ledger's name, a zero byte and the unit of work's key. Ledger keys are global to the
+cluster, so the ledger name keeps two control ledgers on one cluster apart. A retransmit inside the
+Ledger's idempotency window (24 hours by default) returns the first outcome. After the window, the
+references of bumps and records make the replay fail with `ErrConflict` instead of counting twice.
+
+**Errors.** `mapError` classifies a refused batch by its Ledger `ErrorInfo` reason:
+`ErrConflict` (re-load and re-plan), `ErrUnavailable` (retry with the same key), `ErrKeyReused`, or
+`ErrRejected` (never retried).
+
+### Stored programs
+
+The programs are in `ledgerstate/scripts.go`, pinned at version `1.0.0`. A version is immutable in
+the Ledger: changing a program means changing the version.
+
+| Program | Effect |
 |---|---|
-| `ALERT` | Exactly one marker for each active alert. |
-| `OCC` | One unit for each alert occurrence. |
-| `CAPTURE` | One unit for each recorded evaluation. |
-| `ACTIVITY` | One unit for each rule lifecycle, evaluation, or alert activity item. |
+| `cs_write` | Gives back up to two status units, takes `[V 1]`, takes up to two status units |
+| `cs_bump` | Adds up to two counters (`OCC`) from the gauge |
+| `cs_bump_hold` | Moves one status unit to `guard:a` and back, then adds the counters |
+| `cs_guard` | Proves that `V` equals the expected version, without changing it |
+| `cs_record` | Posts `[CSR 1]` from the gauge to itself, to carry a record's metadata |
 
-### Address conventions
+`--control-scripts` chooses how the adapter sends them:
 
-Prefix aggregation only works along one segment ordering, so an address layout is a decision about
-which questions stay cheap — and that decision is invisible from the addresses themselves. Four rules,
-recorded so the next account type is not a coin flip:
+- `stored` (default): `Provision` saves the programs in the ledger's Numscript library, and each
+  transaction names a program and its variables. The batch carries no script text.
+- `vars`: each transaction carries the constant program text and its variables.
+- `inline`: each transaction carries a script with its addresses and amounts written in.
 
-1. **Namespace first, then discriminator** — `rule:`, `alert:item:`, `alert:st:`, `alert:pool:`,
-   `capture:`, `activity:`. A top-level namespace is a prefix no other address falls under, which is
-   why `RulePrefix()` (`rule:`) matches rule accounts only, even though `:rule:` appears inside almost
-   every other pattern.
-2. **Every variable segment is label-then-value** — `rule:{id}`, `per:{period}`, `fp:{hash}`. The
-   label keeps a prefix unambiguous and an address readable in a ledger dump without a decoder.
-3. **The segments you aggregate on go left.** Two deliberate choices follow: status is leftmost on
-   marker accounts (`alert:st:{state}:rule:…`) so open markers aggregate across rules, and
-   rule → per → fp on both item and marker accounts so a `(rule, period)` is a prefix — which is what
-   the auto-resolve sweep scans.
-4. **A segment whose value can contain `:` or `|` is hashed, not escaped.** The fingerprint is a
-   16-hex-char SHA-256 prefix (`FingerprintHash`), with the raw value kept in metadata for
-   readability. The period is deliberately *not* hashed: the account type constrains it to
-   `^[0-9A-Za-z-]+$`, so it embeds raw — which is the constraint any new period type must satisfy.
+A write that moves more than two assets out or in does not fit the program slots. It falls back to
+an inline script in every mode.
 
-**On abbreviation**: `st`, `per` and `fp` are abbreviated; `item`, `pool`, `rule`, `capture` and
-`activity` are not. That is historical rather than principled — `alert:st:` saves four bytes where
-`alert:item:` does not bother. Addresses are persisted and the chart is provisioned with typed
-patterns, so renaming is a migration of every account and is not worth doing; new account types should
-match the existing spelling rather than introduce a third style.
+## Metadata
 
-Two consequences worth knowing before designing a query:
+### Account metadata
 
-- **There is no single prefix for "active".** `open` and `ack` are sibling values of the `{state}`
-  segment, so an active-alert aggregation is two prefixes, never one. `group_by_prefixes` takes a
-  list, which is how `CountAlertsByRule` gets both in one call.
-- **Nothing period-scoped across rules is prefixable** — the period never leads an address. *"Is
-  2026-03 green across every rule?"* and *"this fingerprint's history across periods"* are
-  **metadata-index** queries (`period` and `fingerprint` are both declared and indexed), not address
-  aggregations. The split is deliberate — the address answers per-rule questions, the index answers
-  cross-rule ones — but it is not visible from the chart, and a period-status endpoint depends on it.
+| Key | Written by | Content |
+|---|---|---|
+| `cs_fields` | every write | Every field of the entity, as one JSON value |
+| `cs_key` | every write | The port key, `kind/id`, so a list can name the entity it finds |
+| projected fields | every write | One key per projected field, empty when the field is absent |
+| `live.<name>` | bumps | Live values of an occurrence (`lastSeenAt`, `lastAmount`, `lastEvent`, `lastEvaluation`) |
 
-### Why there are three pools per rule
+The projected fields (`Recon.Projected`) are the fields lists filter on:
 
-`alert:pool:`, `capture:pool:` and `activity:pool:` are three source accounts per rule where one could
-mint all four assets: `alert:pool` already mints two (`ALERT` and `OCC`), because a balance is per
-`(account, asset)` and the counters are independent.
+- rule: `template`, `enabled`, `state`;
+- alert: `id`, `status`, `rule`, `period`, `fingerprint`.
 
-The split is **namespace locality, not write contention.** Each namespace owns its mint source, so
-`alert:*`, `capture:*` and `activity:*` stay self-contained and no prefix scan has to step around a
-foreign account. `CaptureRulePrefix` depends on exactly that: `capture:rule:{id}:per:` excludes
-`capture:pool:rule:{id}` by construction, so listing a rule's capture history cannot pick up its own
-mint source. Folding the three into one `pool:rule:{id}` would add a fourth top-level namespace and
-break that property to save two accounts per rule — against a chart whose size is set by alert items,
-one per `(rule, fingerprint, period)`.
+The account metadata indexes are `template`, `enabled`, `state`, `id`, `status`, `rule`, `period`
+and `fingerprint`. A list that filters on a field that is not projected fails with `ErrInvalid`.
 
-The reason that does **not** apply is worth stating, because it is the intuitive one: a shared
-per-rule source would not serialize the capture path against the alert path any more than separate
-ones do. The ledger consumes committed Raft entries sequentially in strict index order, single
-threaded, one batch in flight, so every write to a ledger is totally ordered whatever accounts it
-touches. Separate pools protect nothing there.
+### Transaction metadata
 
-**Sign convention.** A pool is an overdraft source, so its balance is the negative of what it has
-minted: `-balance(alert:pool:rule:{id}, ALERT)` is the rule's live alert count and `-balance(…, OCC)`
-its total occurrences. Both are invariants of the mint/burn path rather than a read path — neither
-separates open from acknowledged — so the rule list counts with the grouped aggregate above.
+| Key | Indexed | Content |
+|---|---|---|
+| `cs_subject` | yes | The port key the transaction is about, `kind/id` |
+| `rule` | yes | The rule ID. Every transaction about a rule, its sequence or its alerts carries it; relay transactions do not |
+| `cs_record_kind` | yes | The record kind: `capture` or `activity` |
+| `cs_record_fields` | no | The record's fields, as one JSON value |
 
-### The one EPHEMERAL type, and why EN-2036 does not affect it
+A capture is a record of kind `capture` on `eval:rule:{rule}`. A rule change is a record of kind
+`activity` on the same account. An alert transition is a record of kind `activity` on the alert.
 
-`alert:st:{open|ack}:…` is the only `EPHEMERAL` account type in the chart. Ledger
-[EN-2036](https://formance-team.atlassian.net/browse/EN-2036) changes what an `EPHEMERAL` purge
-removes — today only the zeroed volume cell, afterwards the account row, its metadata and every
-secondary-index entry, atomically with the transaction that zeroes the last volume. That does not
-reach anything this module depends on, for four reasons.
+### Limits
 
-Nothing reads a state account. Alert reads go through the `NORMAL` item account and its `status`
-metadata mirror: both `ListActiveAlertFingerprints` and `ListAlerts` query the `alert:item:` prefix.
-The three open-marker prefix builders in `internal/ledgerschema/addresses.go` have no non-test
-caller.
+The Ledger enforces metadata limits per command. `Discover` reads them from the cluster policy at
+startup. The defaults are 128 entries per entity, 256 bytes per key, 16 KiB per value, 64 KiB per
+entity and 1 MiB per command. The adapter checks every batch against them before it sends it, so a
+unit of work that breaks one fails with `ErrInvalid` and keeps its idempotency key free.
 
-No metadata is ever written to a state account. Every account-metadata write in
-`internal/ledgerstore` targets the item account or `rule:{ruleId}`, so the purge's metadata deletion
-and its "metadata-only writes cannot resurrect a zero-volume account" rule are both inert here.
+Evidence is bounded before it reaches the adapter: above 4 KiB per outcome it becomes a summary,
+and a capture stays within 12 KiB (see [templates.md](./templates.md#evidence-size)).
 
-The marker is a write-time compare-and-swap, not a read. `alert_move` and `alert_reopen` take the
-current state account as a **bare** source, so an illegal transition fails on insufficient funds.
-A purged account and a zero-balance account behave identically under that check, and re-minting on
-reopen posts to `st_open` as a destination, which acceptance criterion 6 covers explicitly.
+## Reads
 
-Point-in-time semantics do not apply. Acceptance criterion 7 governs pre-purge checkpoint reads, and
-this module removed checkpoints (see [ADR-003](../prd/adr-003-checkpoint-anchor-and-crosscheck.md)).
-
-The change is favourable rather than neutral: a drained marker currently leaves a ghost row and
-append-only has-asset index membership that this module never queried but still paid for in account
-scans.
-
-Two caveats. This is a distinct question from the client-side analysis in
-[stale-holds.md](stale-holds.md), which reaches the same conclusion about *client* hold accounts in a
-*client* ledger — that finding does not by itself clear the control ledger, and this one does not
-clear a client book. The clearance was first reasoned from the ticket's acceptance criteria, while
-ledger PR [#2058](https://github.com/formancehq/ledger/pull/2058) was still open. It merged on
-2026-09-25 (`38c6eef55` on `release/v3.0`), and `v3.0.0-beta.7` reverts it (`23ea97c7f`, ledger
-#2169): beta.7 again removes only the zeroed volume cell. The one behaviour the module relies on —
-**close → purge → reopen**, a purged address accepting a fresh mint — is tested on builds with and
-without the purge, and passes on beta.7: `TestIntegration_AlertTransitions` asserts that the
-drained marker has no current state left before the reopen re-mints it
-([EN-2345](https://formance-team.atlassian.net/browse/EN-2345)). Note that `GetAccount` never
-answers `NotFound` for an address; a drained or purged account comes back empty.
-
-One loose end this review surfaced: `PQOpenCount` (`AGGREGATE_VOLUMES(ALERT)` over the
-`alert:st:open:` prefix) was registered at bootstrap with no non-test caller. It was removed with
-the other unexecuted prepared query (EN-2241, `01965140`; see [No prepared queries, and
-why](#no-prepared-queries-and-why)).
-
-## Current state and immutable history
-
-Rule and alert accounts are current-state projections. Typed account metadata supports direct reads
-and filtering: rule fields include the template specification, contract version, revision, periodType,
-schedule, and labels; alert fields include status, evidence, acknowledgement, resolution, snooze,
-and the latest transition envelope.
-
-Immutable history lives on transactions:
-
-- a capture transaction stores the evaluation envelope, including verdict, trigger, evidence,
-  contract version, rule revision, timings, result, and error;
-- an activity transaction stores a versioned semantic envelope containing kind, rule, occurrence
-  time, contract version, revision, correlation identifier, and payload;
-- alert and capture programs post `ACTIVITY` in the same transaction as their state mutation;
-- rule create, update, delete, snooze, and unsnooze use the generic activity program and apply
-  account metadata atomically in that transaction.
-
-The combined timeline therefore records rule lifecycle, evaluation/capture activity, alert
-lifecycle, and manual alert interactions in one per-rule stream. It is complete from the activity
-journal rollout onward. The API does not fabricate pre-rollout activity from current state.
-
-Capture evidence retains every outcome, including successful outcomes that do not mutate an alert.
-Each timeline evaluation item therefore points to a reproducible observation rather than only
-proving that the run occurred.
-
-## Numscript library and atomicity
-
-The stored library is pinned at `2.0.0` and contains six programs:
-
-| Program | Atomic effect |
+| Port call | Ledger call |
 |---|---|
-| `alert_open` | Mint the active marker and first occurrence, then append activity. |
-| `alert_bump` | Increment occurrences, then append activity. |
-| `alert_reopen` | Guarded marker move to open, increment occurrences, then append activity. |
-| `alert_move` | Guarded lifecycle marker move, then append activity. |
-| `capture` | Append a capture counter and activity item. |
-| `activity` | Append an activity item for rule changes or status-neutral alert interactions. |
+| `Load(keys...)` | One `ListAccounts` on an `or` of exact addresses. A missing entity has version 0 |
+| `List(kind, match)` | `ListAccounts` on the kind's prefix and an exact match per projected field, every page |
+| `ListPage(kind, match, cursor, limit)` | One `ListAccounts` page, in address order (100 by default) |
+| `Records(subject, kind, cursor, limit)` | One `ListTransactions` page on `cs_subject` and `cs_record_kind`, newest first |
+| `Feed(after, limit)` | `ListTransactions` on transactions above an ID that carry `cs_record_kind`, oldest first. The event relay reads it |
+| `Gauges(keys...)` | One `ListAccounts` on an `or` of exact gauge addresses. Returns each negative balance, negated |
 
-Lifecycle moves use a bare source account as a compare-and-swap guard. Account metadata and
-transaction metadata are supplied in the same Ledger transaction, so current state and history
-commit together. Deterministic idempotency keys make a retransmitted write safe; callers must not
-reuse a key for different content.
+The reads use no `Barrier`. Ledger v3 reads are linearizable, and a read through a metadata index
+waits until the index has caught up.
 
-Snooze and unsnooze remain status-neutral and do not move the `ALERT` marker. They are no longer
-metadata-only writes: the activity transaction applies the snooze metadata change and records the
-manual interaction atomically.
+<a id="counting-alerts-one-grouped-aggregate-not-a-scan"></a>
 
-## Queries and indexes
+### Counting alerts
 
-Typed metadata declarations and query indexes are separate concerns. Every account field used by
-the list-filter translator has an explicit account-metadata index. Dynamic `label.*` keys are not
-indexed.
+The rules list reads its alert counts from the gauges: `−balance(pool:rule:{id}, OPEN)` is the
+rule's open alerts, and the same for `ACK` and `ACCEPTED`. A page of rules costs one `ListAccounts`
+call, with no scan of alerts. Startup recovery reads the gauges the same way, to find the deleted
+rules whose alerts are not closed yet and the rules with accepted alerts.
 
-The transaction address index is required by both capture history and the rule timeline. Without
-it, Ledger rejects address-filtered transaction queries with `FailedPrecondition` and an
-`index not found: address` detail. Index creation is asynchronous; immediately after provisioning,
-reads can temporarily return `Unavailable` with `index is still building` even though the index is
-already declared.
+Do not count alerts with `AggregateVolumes` over alert accounts without a `status` filter: it sums
+every asset of every account, resolved history included.
 
-### No prepared queries, and why
+## Startup
 
-The control ledger used to register two — `alerts-open-count` and `rules-enabled` — and executed
-neither. Both were dropped (EN-2241) rather than wired up, because the trade does not hold once you
-look at what the execute RPC offers:
+`provisionV3` in `cmd/ledger.go` runs in this order, before any other write:
 
-- **It is strictly less expressive than a direct aggregate.** `ExecutePreparedQueryRequest` carries a
-  name, parameters, paging and a mode — and no `group_by_prefixes`, `collapse_colors` or
-  `use_max_precision`. The per-rule alert tally above is a *grouped* aggregate, so it cannot be
-  expressed as a prepared query at all.
-- **The one execution fast path does not apply.** `AGGREGATE_VOLUMES` skips index alignment, filter
-  compilation and account enumeration only for an *exactly nil* filter. Every filter this module
-  would store is non-nil.
-- **The acceleration is not where it looks.** The bloom filter wired to prepared queries
-  short-circuits looking up the *definition*; the iterator optimisations live in the shared filter
-  compiler and help ad-hoc filters identically.
+1. **`Discover`**: calls the Ledger's `Discovery`. A protocol other than the vendored
+   `grpcprotocol.Version` fails startup with a clear message. It also reads the cluster's metadata
+   limits and idempotency retention.
+2. **Signing key**: registers the audit signing key with the Ledger.
+3. **`Claim`**: creates the control ledger when absent, with the chart in `STRICT` mode and the
+   ledger metadata `reconciliation.control = rfc0022/v1`, in one command. It then reads the ledger
+   back and accepts it only when it is live, normal, `STRICT` and carries that marker. A ledger
+   without the marker is refused with `ErrNotOwned`, and nothing is written to it. A marker with
+   another value names another layout version and needs a migration.
+4. **`Provision`**: adds the account types the ledger lacks, declares the indexed metadata fields
+   as strings, creates the missing indexes, and in `stored` mode saves the programs. Each step reads
+   first, so a restart writes nothing new. It is idempotent.
 
-That leaves create-time validation of filters authored as Go literals — which this module's own tests
-already cover — against a second, stored, Raft-replicated definition of queries it also builds at
-runtime. Rule and alert filters, capture history, and activity history therefore use structured
-`QueryFilter` values built at runtime, and the scheduler's enabled-rule scan pushes its predicate
-down the same way.
+Adding an account type, a field or an index is additive. Removing or retyping one, or changing an
+account type that already holds accounts, needs a migration plan.
 
-If a future ledger release makes a *named* shape genuinely faster, `ledgerschema/schema.go` carries
-the note and re-adding is a client wrapper plus a provisioner pass.
+## No EPHEMERAL account
 
-Multi-source data reads use the data-ledger aggregation/account APIs and are separate from these
-control-ledger queries.
-
-### Counting alerts: one grouped aggregate, not a scan
-
-`GET /rules` carries each rule's live alert tally (`alerts.open` / `alerts.acknowledged`), and it is
-read as an **aggregate of marker balances** rather than by listing alerts. A live alert holds exactly
-one `ALERT` unit at `alert:st:{state}:rule:{id}:per:{period}:fp:{hash}`, so the balance of a
-`(state, rule)` prefix *is* the number of alerts in that state. Resolved and accepted alerts have
-burned their marker back to the pool, so they are excluded by construction rather than by a filter.
-
-A page of rules is **one call**: every rule contributes two group prefixes to a single
-`AggregateVolumes` with `group_by_prefixes` (`AggregateVolumesGrouped` in
-[client.go](../../internal/ledger/client.go), `CountAlertsByRule` in
-[alert_counts.go](../../internal/ledgerstore/alert_counts.go)). The filter scopes the server's scan
-to `alert:st:`; the prefixes bucket what it iterates, first match wins, and an account matching none
-is excluded. Two properties of that RPC are easy to trip over:
-
-- the grouped response arrives on `AggregateResult.Groups`, and `Volumes` is left **empty** — a caller
-  that reads `Volumes` gets nothing back and no error;
-- a prefix that matched nothing is **absent** from the response, not zero, so the caller decides what
-  absence means (here: a rule with no live alerts, reported as an explicit zero).
-
-A period-scoped tally needs no new layout — `(rule, period)` nests under the by-rule prefix, so it is
-one prefix string away — but there is no builder for it while nothing calls one.
-
-The per-rule **pool gauges** (`-balance(alert:pool:rule:{id}, ALERT)` = live alerts,
-`-balance(…, OCC)` = total occurrences) remain true — every mint and burn goes through the pool — but
-they are an *invariant*, not the read path: they cannot separate open from acknowledged, which is what
-an operator wants from a list. Use the grouped aggregate above.
-
-## Provisioning and schema evolution
-
-The provisioner runs at startup. It creates the control ledger when absent, then adds the missing
-account types, typed metadata fields, indexes and Numscript versions. Each step reads what the
-ledger has before it writes: a write the ledger refuses as already done is still a signed, rejected
-audit entry, so a boot on a provisioned ledger writes nothing. Re-running it is idempotent, and two
-replicas booting at once still converge, because a create that loses the race is ignored.
-
-Additive changes are applied to an existing ledger. Destructive changes—removing or retyping a
-field, or changing an account type that already contains accounts—are not silently migrated and
-need an explicit migration plan. The server currently provisions with chart enforcement `AUDIT`;
-the code does not yet enable `STRICT` enforcement.
-
-Contract evolution is independent from the chart. A missing persisted `contract_version` is read as
-the live contract — it used to mean V1, which after retirement named a version with no template
-catalogue, so such a record would have been filtered out of every list while still being fetched.
-Records stamped V1 keep the shape they were written with; they are not rewritten.
+The chart has no EPHEMERAL account type. An alert keeps its account when it closes: it gives back
+its status unit and keeps its version, its occurrences and its metadata. Ledger
+[EN-2036](https://formance-team.atlassian.net/browse/EN-2036) changes what an EPHEMERAL purge
+removes, so it does not affect the control ledger. The TRANSIENT guard accounts are empty at the
+end of every batch by construction.
 
 ## Verification
 
-Storage changes should exercise:
+- `just tests` runs the unit tests and the contract suite on the in-memory adapter.
+- `just tests-integration-ephemeral` starts a throwaway Ledger of the pinned image
+  (`ledger_it_image` in the `Justfile`) and runs the `it` suite: the contract suite on `ledgerstate`
+  in each script mode (`TestIntegration_ControlStateContract`, generic layout), and one alert's life
+  on the reconciliation chart in `STRICT` mode (`TestIntegration_ReconChart`).
+  `just tests-integration` runs the suite against an existing Ledger.
+  `TestIntegration_ProtocolVersionMatchesServer` fails when the vendored protocol does not match the
+  server.
+- `TestCheckOwner` and `TestIntegration_ClaimControlLedger` cover ownership.
 
-- schema, query-filter, Numscript, provisioner, and LedgerStore unit tests with `just tests`;
-- the serial `it`-tagged suite with `just tests-integration-ephemeral`, which starts a throwaway
-  single-node ledger of the pinned tag (`ledger_it_image` in the Justfile) in Docker and removes it
-  afterwards. CI runs the same recipe on every pull request (`.github/workflows/integration.yml`).
-  `TestIntegration_ProtocolVersionMatchesServer` fails the run when the vendored protocol does not
-  match that tag, so bump the tag in the same commit as `just sync-ledger-proto`. To run the suite
-  against an existing ledger instead, use `just tests-integration` (`localhost:8888`, or
-  `RECON_LEDGER_ADDR`);
-- a live create, evaluate, alert action, timeline read, and delete flow;
-- restart provisioning against the same control ledger to verify additive idempotency and index
-  readiness behavior.
+## The prototype store
 
-## What the v3 re-implementation changes
-
-Re-checked on 2026-11-27 against Ledger `main` at `60ea68347` and recorded in RFC 0022
-(`536fd9a`, sections "Control ledger data model" and "Storage abstraction"). The prototype above
-stays as it is; the re-implementation behind the `ControlState` port uses this layout instead.
-
-| Prototype | v3 re-implementation | Why |
-|---|---|---|
-| `internal/controlstate/ledgerstate` moves a version token to a new account per version, `cs:v:{kind}:{id}:{n}` | One account per entity. A write posts one unit to it under the transaction reference `{kind}:{id}:v{n+1}`; a stale writer gets `AlreadyExists`. The balance equals the version | No account per write. Ledger ADR 0004 (base runs, `main`): about 55,000 tx/s when every transaction creates two accounts, about 120,000 when it reuses them. The Ledger checks a reference in the primary store before staging any write, whether or not the reference index exists (`internal/domain/processing/processor_transaction.go`) |
-| A per-rule evaluation token, moved by its own transaction | The capture claims the next version of the rule's evaluation counter | One transaction fewer per evaluation |
-| `alert:st:{open\|ack}:…` `EPHEMERAL` markers | No marker and no `EPHEMERAL` type. The alert account holds 1 unit of the asset of its status (`OPEN`, `ACK`, `ACCEPTED`, none once resolved), moved by each transition, and 1 `OCC` per failing run; `status` stays as indexed metadata for lists | The move is also a state guard; `occurrenceCount` is a balance, not a scan of captures; independent of EN-2036 (Ledger ADR 0004 rejected the inventory purge on 2026-10-23) |
-| Three pools per rule (`alert:pool:`, `capture:pool:`, `activity:pool:`) | One gauge per rule, `pool:rule:{ruleId}`, the overdraft source of every posting of that rule | Its negative balances are the rule's open, acknowledged and accepted alerts and total occurrences: one `GetAccount`, or one `ListAccounts` on `pool:rule:` for a page of rules, with no scan and no read-index wait. `AggregateVolumes` sums every asset of every selected account, so counts over alert accounts filter on `status` to skip resolved history |
-| Captures and timeline listed through the transaction address index | Every transaction carries `rule` and `kind`, captures also `period`, as indexed transaction metadata | A rule's timeline is one filter; the last capture of a (rule, period) is one newest-first read of page size 1; the address index becomes optional |
-| `ledgerstate` encodes an identifier with `:` as one hex segment | Addresses keep labelled segments (`alert:rule:{ruleId}:per:{period}:fp:{fpHash}`) | Prefix aggregation per rule and per `(rule, period)` keeps working |
-| `ledgerstate` stores every field in one JSON value, `cs_fields` | Fields that lists filter on are typed, indexed keys of their own; the rest is one encoded value | Lists stay ledger queries |
-| Chart enforcement `AUDIT`, `cs:*` undeclared | Every pattern declared with segment constraints, enforcement `STRICT` (the Ledger default) | Malformed addresses are rejected by the Ledger |
-| `Load` calls `GetAccount` once per key | One `ListAccounts` on an `or` of exact addresses | One call and one snapshot per unit of work (cost to measure) |
-
-Metadata limits on `main` apply per command (`internal/domain/metadata_limits.go`): 16 KiB per value,
-64 KiB and 128 keys per account or transaction, 1 MiB per batch. Capture evidence can therefore
-spread over several keys before it is truncated.
-
-Still open, decided by the contract suite: a precondition without a write (prove "still at version n"
-without taking n+1), either with a stored Numscript guard on `balance()` or with the prototype's
-move of a token onto itself.
+Until 2026-12-01 this branch also had a prototype store (`internal/ledgerstore`). It used a
+different chart: `alert:item:` accounts, EPHEMERAL `alert:st:{open|ack}:` markers, three pools per
+rule, `capture:` and `activity:` accounts, chart enforcement `AUDIT`, and the control ledger
+`reconciliation`. It was removed from this branch. It stays, frozen, on
+`feat/reconciliation-ledger-v3`.

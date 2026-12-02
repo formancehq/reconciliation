@@ -1,6 +1,9 @@
 # Color of money — what reconciliation sees
 
-> **Prototype store.** This page describes the prototype store (`internal/ledgerstore`), removed from `spike/control-ledger-layout` on 2026-12-01. The prototype stays on `feat/reconciliation-ledger-v3`; the v3 design is in `control-ledger-layout-spike.md` and `v3-slice-plan.md`.
+> **Updated 2026-12-02.** Sections 1, 2, 3, 5 and 6 are about data-ledger reads and hold for the
+> v3 store. Section 4 now describes the v3 control store (`internal/controlstate/ledgerstate`). The
+> prototype store it described before (`internal/ledgerstore`) was removed from this branch on
+> 2026-12-01 and stays on `feat/reconciliation-ledger-v3`.
 
 > Ledger v3 segregates balances by `(account, asset, color)`. Every number this module
 > reads is the **sum across those buckets**, by construction. This records what that
@@ -40,15 +43,15 @@ It removes the dimension at the wire, deliberately:
 | `AggregateVolumes` | [client.go](../../internal/ledger/client.go) | sends `CollapseColors: true`; the result loop then keys by `GetAsset()` and adds, so buckets fold twice over |
 | `GetAccount` | [client.go](../../internal/ledger/client.go) | sends `CollapseColors: true` — a point read returns one entry per asset with `color = ""` |
 | `ListAccounts` (streamed) | [resolver.go](../../internal/ledger/resolver.go), [ledger_meta.go](../../internal/api/ledger_meta.go) | **no collapse flag exists** on `ListAccountsRequest`, so rows arrive per `(asset, color)` and are summed client-side by `commonpb.BalancesByAsset` |
-| `_recon` occurrence counter | [alert_metadata.go](../../internal/ledgerstore/alert_metadata.go) | same client-side sum, applied defensively to this module's own (uncolored) marker volumes |
+| Control ledger (`Load`, `Gauges`) | [ledgerstate.go](../../internal/controlstate/ledgerstate/ledgerstate.go) | not summed: `entryOf` and `Gauges` read only the uncolored bucket and skip any colored row (§4) |
 
 The two server flags are locked by
 [client_color_test.go](../../internal/ledger/client_color_test.go), which feeds an uncolored
 and a `RESERVED` row for the same asset and asserts the single summed total. The client-side
 fold is deliberately centralised in one function,
-`commonpb.BalancesByAsset` ([account_volumes.go](../../internal/ledgerpb/commonpb/account_volumes.go)) —
-its caller in [alert_metadata.go](../../internal/ledgerstore/alert_metadata.go) says why: so that
-color handling lives in one place. That is the seam §5 needs, and it already exists.
+`commonpb.BalancesByAsset` ([account_volumes.go](../../internal/ledgerpb/commonpb/account_volumes.go)),
+called by the resolver and by [ledger_meta.go](../../internal/api/ledger_meta.go), so that color
+handling for data ledgers lives in one place. That is the seam §5 needs, and it already exists.
 
 Above the client, nothing carries a bucket either:
 
@@ -81,7 +84,7 @@ the control reports green. Note this compounds with the cross-ledger skew docume
 collapse absorbs misallocation, and a rule that reads as exact is neither.
 
 Both are **silent false passes**, which is the failure mode worth caring about — unlike the
-accounts-budget and new-alert caps, nothing goes `ERROR`.
+accounts budget and the alert cap, nothing goes `ERROR` and no meta-alert opens.
 
 What is *not* affected, and should not be over-claimed:
 
@@ -101,17 +104,24 @@ What is *not* affected, and should not be over-claimed:
 Reconciliation's control-ledger writes are unaffected, and this is worth recording so it does
 not get re-investigated:
 
-- Every posting reconciliation emits on `_recon` is **uncolored**. Alert markers, item
-  accounts, captures and cursors all live in the `""` bucket.
-- The alert compare-and-swap reads only the **failure code**; the ledger failure is surfaced
-  as `failure.GetReason().String()` for audit display ([client.go](../../internal/ledger/client.go),
-  [audit.go](../../internal/api/audit.go)). The upstream `ColorKnown` asymmetry — where a
-  Numscript insufficient-funds error omits the `color` key because it cannot resolve the
-  bucket, while a direct-posting failure always carries it — never reaches this module's logic.
-- The streamed-account path already handles uncollapsed rows correctly: `BalancesByAsset`
-  **accumulates** per asset rather than assigning, so a multi-bucket account cannot have its
-  balance overwritten by whichever row sorts last. Rows arrive sorted by `(asset, color)`
-  ascending, which is exactly the shape that punishes an assigning fold.
+- Every posting the v3 control store emits is **uncolored**. The layout is one account per
+  entity: each rule, sequence and alert account holds `V` (its version), its status unit
+  (`OPEN`, `ACK` or `ACCEPTED`) and `OCC`, all posted from the rule's gauge `pool:rule:{id}`;
+  record transactions post `CSR` from the gauge to itself. All of it lives in the `""` bucket
+  (see [ledger-v3-storage.md](./ledger-v3-storage.md)).
+- The control store reads **only the uncolored bucket**. `entryOf` and `Gauges` in
+  [ledgerstate.go](../../internal/controlstate/ledgerstate/ledgerstate.go) skip any volume row
+  with a color. A colored unit posted to a control account by someone else would therefore not
+  change a version, a status or a count.
+- The status guard reads only the **failure reason**. A transition that gives back a status unit
+  the alert does not hold fails on insufficient funds, and `mapError` maps the Ledger reason
+  (`INSUFFICIENT_FUNDS`, or a Numscript execution error that says so) to `ErrConflict`. The
+  upstream `ColorKnown` asymmetry, where a Numscript insufficient-funds error omits the `color`
+  key while a direct-posting failure carries it, never reaches this logic.
+- The streamed-account path for data ledgers already handles uncollapsed rows correctly:
+  `BalancesByAsset` **accumulates** per asset rather than assigning, so a multi-bucket account
+  cannot have its balance overwritten by whichever row sorts last. Rows arrive sorted by
+  `(asset, color)` ascending, which is exactly the shape that punishes an assigning fold.
 
 ## 5. What a bucket-aware source would take
 
@@ -133,7 +143,7 @@ and the bucket is a dimension of the *result*, not of the selection.
 
 Two blast-radius notes for whoever picks this up: a per-bucket fan-out multiplies outcomes per
 rule, which spends the accounts budget (`MaxAccountsScanned`) no faster but does spend the
-new-alert cap (`DefaultMaxNewAlertsPerEvaluation`, 200) faster; and step 5 interacts with the wildcard union logic in
+alert cap (`alertlife.DefaultMaxTransitions`, 200 transitions per evaluation) faster; and step 5 interacts with the wildcard union logic in
 `evaluatePerAsset`, not just the source resolver.
 
 ## 6. The trap: unset is not `""`

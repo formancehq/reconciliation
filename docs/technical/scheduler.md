@@ -1,113 +1,101 @@
 # Cron scheduler
 
-> Runs rule evaluations automatically on a schedule — the counterpart to the
+> Runs rule evaluations automatically on a schedule: the counterpart to the
 > on-demand `POST /rules/{id}/evaluate`.
 
 ## What it does
 
 A rule can declare a **cron schedule** (`schedule.kind = "cron"`, with a cron
-`expr` and optional `tz`). When the scheduler is enabled, it fires `EvaluateRule`
-for each such rule at its scheduled times — the same code path a manual
-evaluation takes (each reads its data ledgers live and records its own `_recon`
-capture — ADR-003), so detection, the period model, the alert lifecycle, and
-event delivery all behave identically.
+`expr` and optional `tz`). When the scheduler is enabled, it evaluates each such
+rule at its scheduled times. A scheduled evaluation reads its data ledgers live
+and commits its capture and every alert transition in one unit of work, like a
+manual one (ADR-003), so detection, the period model, the alert lifecycle and
+event delivery behave the same.
 
-The cron expression is **validated at rule-create time** (`POST /rules`) — a bad
-expression is rejected up front, not discovered silently at run time.
+The cron expression is **validated at rule creation** (`POST /rules`): a bad
+expression is rejected up front, not discovered at run time.
 
-## How it works (V1 — in-process)
+## How it works
 
-A single goroutine ([internal/scheduler/](../../internal/scheduler/)) ticks once a
-minute (cron is minute-granular):
+A goroutine ([internal/scheduler/](../../internal/scheduler/)) ticks once per
+interval (cron is minute-granular). On each tick:
 
-1. List enabled rules with a cron schedule. `enabled` is filtered **server-side**
-   (it is a declared, indexed metadata field), and the scan **drains every page** —
-   a tick never schedules a subset of the rules it was supposed to see. Cron-ness
-   is still checked in-process, because `schedule` is stored as opaque JSON with no
-   indexed discriminator. An implausibly large rule set (100k enabled rules) fails
-   the tick loudly rather than firing an arbitrary slice of it.
-2. For each, check whether its cron expression came due in the last tick window
-   (`dueInWindow`: the schedule's next firing after the previous tick is `<= now`).
-3. Fire the due ones via `EvaluateRule` (each in its own goroutine; failures are
-   logged and never stop the loop — engine-side errors still raise the
-   `engine.error` meta-alert).
+1. It lists the rules that are not deleted, on or off
+   (`PortService.ActiveRules`, one list on `state=active`).
+2. For every rule, it reopens the accepted alerts whose `expiresAt` has passed
+   (`ExpireAcceptances`, reason `acceptance_expired`). This runs for rules that
+   are off too.
+3. For a rule that is on, it checks whether its cron expression came due in the
+   window since the previous tick (`dueAt`). If so, it evaluates the rule for
+   **the cron instant it came due at**, not for the wall clock
+   (`EvaluateScheduled`, which runs `tick.Commit` with `alertlife.TickPlan`).
+   Missed firings collapse into the latest.
 
-**Timezone:** the rule's `schedule.tz` when set, else **UTC** (deterministic —
-never the host's local zone).
+Each rule runs in its own goroutine. A failure is logged and never stops the
+loop; a read or engine failure on the data ledgers raises the
+`evaluation.failed` meta-alert.
+
+**Timezone:** the rule's `schedule.tz` when set, else **UTC** (never the host's
+local zone).
 
 **Enabling it:** off by default. `--scheduler-enabled` turns it on;
-`--scheduler-interval` (default `1m`) sets the tick granularity.
+`--scheduler-interval` (default `1m`) sets the tick granularity. The alert event
+relay runs on the same replica (see [Event delivery](./architecture.md#event-delivery)).
 
-## Shutdown — evaluations drain, they are not cancelled
+## Several replicas
 
-An evaluation is **not one atomic write**. The control ledger has no
-cross-operation transaction (`Service.inTx` is a passthrough), so a single
-`EvaluateRule` records its capture and then opens or resolves each alert as
-*separate* ledger transactions. Cutting an evaluation off partway is therefore
-not a clean abort:
+The scheduler can run on several replicas. `tick.Commit` keys each scheduled
+evaluation on the rule's sequence and the cron instant (`lastTick`):
 
-| Cancelled… | Result |
-|---|---|
-| before the capture | the control read the ledgers and recorded **nothing** — from the outside the rule never ran that tick |
-| between capture and alerts | the capture claims N breaks whose alerts were never opened — audit record and alert state disagree |
-| partway through the alerts | some of that evaluation's alerts opened, the rest did not |
+- two replicas that run the same tick both read the sources, one capture
+  commits, and the other gets a conflict, re-reads the sequence, finds its tick
+  and stops, with no error;
+- a replica that wakes up after a newer tick was captured stops before reading
+  anything.
 
-The first is the silent-non-execution failure this product exists to catch, and
-none of the three is visible after the fact. Because it only happens on process
-stop, it would otherwise land on **every rolling deploy**.
+So one capture lands per tick, whatever the number of schedulers. A scheduler
+Lease (RFC 0022, Unresolved Question 8) would only save the duplicate reads;
+correctness comes from the sequence. Tests: the contract scenarios
+`TwoSchedulersCommitATickOnce` and `OlderTickStopsAfterANewerOne`, and
+`internal/controlstate/tick`.
+
+Run the scheduler, and so the event relay, on one replica anyway: every other
+replica would publish the same events again. Webhooks deduplicates them on the
+message UUID, but it is N times the messages.
+
+## Shutdown: evaluations drain, they are not cancelled
+
+An evaluation is one unit of work on the control ledger, so a cancelled
+evaluation leaves no partial state: either its capture and transitions commit
+together, or nothing does. Cancelling one still costs a run: the control read
+the ledgers and recorded nothing for that tick, which is the silent
+non-execution this product exists to catch, and it would land on every rolling
+deploy.
 
 So the scheduler keeps two contexts apart:
 
-- the **loop** context — cancelled on stop, which stops *starting* new work;
-- the **work** context — deliberately detached (`context.WithoutCancel`), so an
-  evaluation already in flight runs to completion.
+- the **loop** context, cancelled on stop, which stops *starting* new work;
+- the **work** context, detached (`context.WithoutCancel`), so an evaluation
+  already in flight runs to completion.
 
 `Run` returns only once the in-flight evaluations drain, bounded by
-`defaultShutdownGrace` (10s). Past the grace the work context *is* cancelled,
-with an error logged naming the risk — an unbounded wait would hang shutdown,
-and the process is going down regardless.
+`defaultShutdownGrace` (10 s). Past the grace the work context *is* cancelled,
+with an error logged; an unbounded wait would hang shutdown, and the process is
+going down regardless.
 
 The fx `OnStop` hook waits for `Run` to return, bounded by fx's own stop context.
-That wait is what makes the drain mean anything: returning straight after
-cancelling would let the process exit mid-evaluation. It never fails shutdown —
-by then the loop is stopped either way, and an error would only mask the real
-cause.
+It never fails shutdown: by then the loop is stopped either way.
 
-**Why 10s, and why it must stay under fx's timeout.** fx cancels the `OnStop`
-context at `fx.DefaultTimeout` (15s; this app does not override it). A grace at
-or above that is unreachable — fx would cut the drain short first, and the
-warning that names the risk to the capture would never print, leaving an
-operator with fx's generic timeout message instead.
+**Why 10 s, and why it must stay under fx's timeout.** fx cancels the `OnStop`
+context at `fx.DefaultTimeout` (15 s; this app does not override it). A grace at
+or above that is unreachable: fx would cut the drain short first, and the
+specific warning would never print.
 
 The grace is a *shutdown* budget, not a bound on how long an evaluation may run.
-There is no evaluation-level wall clock to match it to: the templates do not
-apply `engine.Limits.MaxWallClock`. They compute in Go and read through
-`resolvers.Ledger` on the caller's context. An evaluation is therefore untimed
-end to end, which is worth fixing separately.
+The templates do not apply `engine.Limits.MaxWallClock`: they compute in Go and
+read through `resolvers.Ledger` on the caller's context. An evaluation is
+therefore untimed end to end, which is worth fixing separately.
 
-> This is about **shutdown**, not throughput. A tick still fans out one goroutine
-> per due rule with no concurrency limit, so N rules sharing a midnight cron start
-> N evaluations at once. Bounding that is tracked separately.
-
-## ⚠️ Single-active-instance assumption
-
-This scheduler fires on **every process it runs in**. With multiple replicas it
-would fire each schedule N times (N× evaluations, N× events). For V1 it must
-run on **exactly one instance** (or stay disabled). Reconciliation evaluations
-are largely idempotent within a period — duplicate runs dedup onto the same
-alert (the guarded marker CAS + idempotency keys) — but **events would be
-emitted multiple times**, so don't scale the scheduler out as-is.
-
-## Planned follow-up (multi-replica safety)
-
-Per [PRD §8](../prd/README.md), the scheduler host is a deliberate open
-decision. The in-process MVP is the lean V1 start; with Postgres gone, the path
-to running safely on N replicas is one of:
-- a **ledger-native lease** — a compare-and-swap on a control-ledger account
-  (a bare-source guard, like the alert marker) so only the lease-holder's loop
-  fires, or
-- moving schedules to **Temporal** (already in the stack) for durable,
-  exactly-once, observable scheduling.
-
-Both reuse the same "list cron rules → fire due ones" core; only the
-fire-exactly-once mechanism changes.
+> A tick fans out one goroutine per rule with no concurrency limit, so N rules
+> sharing a midnight cron start N evaluations at once. Bounding that is tracked
+> separately.

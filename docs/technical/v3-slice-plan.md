@@ -48,7 +48,7 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 ### S5, EN-2755, and S6, EN-2756 and EN-2767: templates
 
-- **Take:** `internal/templates` (five templates, the exact-math core, signed integer gaps, strict ledger amounts), `internal/engine`.
+- **Take:** `internal/templates` (six templates registered, of which `stale_holds` ports with P7; the exact-math core, signed integer gaps, strict ledger amounts), `internal/engine`.
 - **Tests:** the golden cases (`testdata/golden`), 150,000 property cases against a `math/big` reference (`d0e63d2d`), the ratio audit cases (`897bed30`), `asset_wildcard_test.go`.
 - **Ticket predates the spike:** S5's "mandatory `defaultTolerance` in major units". RFC 0022 keeps per-asset integer tolerances in minor units and no default.
 

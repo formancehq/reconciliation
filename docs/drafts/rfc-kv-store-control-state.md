@@ -1,29 +1,31 @@
 # RFC: A generic K/V store for reconciliation's control state (Ledger 3.1)
 
-Status: ⏳ **Draft, forward-looking.** Tracked in [EN-1932](https://formance-team.atlassian.net/browse/EN-1932), blocked by the ledger story [EN-1426](https://formance-team.atlassian.net/browse/EN-1426). Reviewed on 2026-10-07 against `feat/reconciliation-ledger-v3` and the ledger `release/v3.0` branch at `e2d0f4713`. **Updated 2026-11-27** against Ledger `main` at `60ea68347` and the draft K/V pull request formancehq/ledger#2487 (`17c45525b`): see sections 3, 5, 6 and 8. Companion to [rfc-ledger-native-storage.md](../archive/rfc-ledger-native-storage.md) and [audit-chain-v3.md](../technical/audit-chain-v3.md).
+Status: ⏳ **Draft, forward-looking.** Tracked in [EN-1932](https://formance-team.atlassian.net/browse/EN-1932), blocked by the ledger story [EN-1426](https://formance-team.atlassian.net/browse/EN-1426). Reviewed on 2026-10-07 against `feat/reconciliation-ledger-v3` and the ledger `release/v3.0` branch at `e2d0f4713`. **Updated 2026-11-27** against Ledger `main` at `60ea68347` and the draft K/V pull request formancehq/ledger#2487 (`17c45525b`): see sections 3, 5, 6 and 8. **Updated 2026-12-02** against the spike branch `spike/control-ledger-layout` (`271a9220`): sections 2, 4 and 6. Companion to [rfc-ledger-native-storage.md](../archive/rfc-ledger-native-storage.md) and [audit-chain-v3.md](../technical/audit-chain-v3.md).
 
 ---
 
 ## 1. Context
 
-Reconciliation on Ledger v3 keeps all of its control state on the control ledger (`reconciliation` by default, `_recon` in design shorthand): rule definitions, the alert lifecycle, captures and the rule timeline, as accounts, typed metadata and transactions. A planned Ledger 3.1 generic key-value store could hold the mutable part of that state. The original driver is reconciliation 2.4.1 parity: rules are updatable, and safe concurrent updates need a compare-and-swap on a version.
+Reconciliation on Ledger v3 keeps all of its control state on the control ledger (`recon-control` by default, `_recon` in design shorthand): rule definitions, the alert lifecycle, captures and the rule timeline, as accounts, typed metadata and transactions. A planned Ledger 3.1 generic key-value store could hold the mutable part of that state. The original driver is reconciliation 2.4.1 parity: rules are updatable, and safe concurrent updates need a compare-and-swap on a version.
 
 This RFC records what the K/V store would change, what it would not change, and what the code must do now so that the switch stays cheap.
 
 The decision: **reconciliation does not wait for the K/V store.** The defects found in the 2026-10-07 review are fixed with Ledger v3 primitives that exist today. The re-implementation hides every compare-and-swap behind one storage port, so that moving to the K/V store later replaces an adapter and leaves the service untouched.
 
-## 2. The current model
+## 2. The prototype model (historical)
 
-Two kinds of state share the control ledger.
+> This section describes the prototype store of `feat/reconciliation-ledger-v3`. It was removed from the spike branch on 2026-12-01 (`internal/ledgerstore` and `internal/controlstate/tokenstate`). The service now runs on the `controlstate` port with the layout of section 6, rule 3. The section stays as the record of what the 2026-10-07 review found.
 
-**Immutable records.** Captures (one per evaluation), alert transitions and the rule timeline are transactions. They belong on the ledger log and its audit chain, and they stay there.
+Two kinds of state shared the control ledger.
 
-**Mutable control state.** Rule definitions and the current alert status, acknowledgement, resolution and snooze change over their lifetime. The ledger has no mutable value with compare-and-swap, so reconciliation builds one:
+**Immutable records.** Captures (one per evaluation), alert transitions and the rule timeline were transactions. They belong on the ledger log and its audit chain, and they stay there in the current design.
 
-- **Rules** are typed metadata on `rule:{id}`, set atomically by an `activity` transaction (`internal/ledgerstore/rule.go`). An update reads the rule, then overwrites it. The idempotency key of an update carries a random UUID (`uniqueActionKey`), so it never conflicts: two concurrent `PATCH /rules/{id}` both commit and the last one wins.
-- **Alerts** keep their status in an EPHEMERAL marker account, `alert:st:{open|ack}:…`, that holds one `ALERT` unit. A Numscript transition moves the marker with a bare source, so the transaction fails with insufficient funds when the marker is not where the writer expected (`moveMarker` in `internal/ledgerstore/alert_transition.go`). Readers use a `status` metadata mirror on the `alert:item:…` account.
+**Mutable control state.** Rule definitions and the current alert status, acknowledgement, resolution and snooze change over their lifetime. The ledger has no mutable value with compare-and-swap, so the prototype built one:
 
-Reconciliation already does compare-and-swap and atomic multi-key writes. It expresses them through balance guards because that is the only compare-and-swap the transaction model offers.
+- **Rules** were typed metadata on `rule:{id}`, set atomically by an `activity` transaction (`internal/ledgerstore/rule.go`). An update read the rule, then overwrote it. The idempotency key of an update carried a random UUID (`uniqueActionKey`), so it never conflicted: two concurrent `PATCH /rules/{id}` both committed and the last one won.
+- **Alerts** kept their status in an EPHEMERAL marker account, `alert:st:{open|ack}:…`, that held one `ALERT` unit. A Numscript transition moved the marker with a bare source, so the transaction failed with insufficient funds when the marker was not where the writer expected (`moveMarker` in `internal/ledgerstore/alert_transition.go`). Readers used a `status` metadata mirror on the `alert:item:…` account.
+
+The prototype already did compare-and-swap and atomic multi-key writes. It expressed them through balance guards because that is the only compare-and-swap the transaction model offers.
 
 ## 3. Premise check
 
@@ -46,7 +48,7 @@ These checks ran on 2026-10-07 against a local ledger that speaks protocol 16 (`
 | Idempotency key as a short-lived unique constraint | The same key with different content fails with `AlreadyExists` ("idempotency key conflict"). An identical replay succeeds without a second write | Deduplicate retransmits. Not a durable constraint, see the next two rows |
 | A rejected batch consumes its key | After a guard failure, the same key fails again with the same content, and with `AlreadyExists` with different content | A retry after a conflict must derive a new key from the state it re-read |
 | Key lifetime | Keys expire after `--idempotency-ttl`, 24 hours by default (`cmd/server/server.go:207` at `e2d0f4713`) | A key is a uniqueness window, not a durable constraint |
-| Metadata value limit | One metadata value above 16,384 bytes fails with `InvalidArgument` | A capture whose evidence exceeds 16 KiB is rejected today. The evidence must be bounded or stored elsewhere |
+| Metadata value limit | One metadata value above 16,384 bytes fails with `InvalidArgument` | The evidence must be bounded. Since 2026-12-01 the spike caps an outcome's evidence at 4 KiB and a capture at 12 KiB, and replaces larger evidence by a summary (`evidenceTruncated`, `evidenceDigest`, `evidenceBytes`), so a large evidence no longer makes the write fail |
 
 A Numscript `kept` destination asserts that the source holds the funds without writing a posting, and `oneof {$open $ack}` closes from whichever state holds the marker. Both were checked in the Numscript interpreter the ledger pins, not yet against a running ledger.
 
@@ -93,15 +95,18 @@ The re-implementation must keep the K/V store a drop-in change. Four rules apply
        IdempotencyKey string         // from business identity and the versions read
        Expect         []Precondition // a key at a version, or a key that is absent
        Put            []Write        // new values
+       Bumps          []Bump         // commutative adds and live fields, no version change
        Records        []Record       // immutable capture and activity records
    }
    ```
 
+   A `Bump` adds to an entity's counters and sets its live fields without claiming a new version. An occurrence is a bump: it counts a repeat failure and does not conflict with an acknowledgement or a snooze. Its `Hold` asset makes it prove that the alert still holds its status unit, so a resolution written meanwhile makes the evaluation re-plan.
+
    The port, its in-memory reference adapter, the Ledger v3 adapter and the contract suite of rule 4 live in `internal/controlstate`, `internal/controlstate/memstate`, `internal/controlstate/ledgerstate` and `internal/controlstate/controlstatetest`. The Ledger v3 adapter passes the suite against a live ledger (`TestIntegration_ControlStateContract`).
 
    Listing with filters and pagination goes through a separate query port. In both worlds the ledger metadata index backs it, unless the K/V store offers scans.
-2. **Versions are explicit integers.** Every mutable entity carries a monotonic version. The content hash (`revision`) stays as the identity of a rule configuration in captures. The API exposes the version as an `ETag`. `PATCH /rules/{id}` and the alert actions accept `If-Match` and answer `409 Conflict` on a stale version. Today a lost race answers `500`.
-3. **Ledger details stay in the adapter.** Account addresses, assets, Numscript programs, markers and idempotency-key formats never reach the service. The Ledger v3 adapter maps a precondition to a transaction that posts one unit to the entity's single account under the reference `{kind}:{id}:v{n+1}` (an absent key takes `v1`), a write to account metadata in that transaction, and a record to transaction metadata, all in one `ApplyBatch`. A stale writer gets `AlreadyExists`. This replaces the prototype's token moved across one account per version (`ver:{entity}:{n}` to `ver:{entity}:{n+1}`), which created an account on every write (RFC 0022, `536fd9a`). A K/V adapter keeps that reference guard, because the draft store has no compare-and-swap, and moves large values to K/V `Put` in the same `Apply`. Records stay ledger transactions.
+2. **Versions are explicit integers.** Every mutable entity carries a monotonic version. The content hash (`revision`) stays as the identity of a rule configuration in captures. The API exposes the version as an `ETag`. `PATCH /rules/{id}` and the alert actions accept `If-Match` and answer `409 Conflict` on a stale version. The spike does this since 2026-12-01: the service checks `If-Match` inside the write, and a write that lost the race answers `409 CONFLICT`, not `500`.
+3. **Ledger details stay in the adapter.** Account addresses, assets, Numscript programs, markers and idempotency-key formats never reach the service. The Ledger v3 adapter maps a precondition to a transaction that posts one unit to the entity's single account under the reference `{kind}:{id}:v{n+1}` (an absent key takes `v1`), a write to account metadata in that transaction, and a record to transaction metadata, all in one `ApplyBatch`. A stale writer gets `AlreadyExists`. This replaced the prototype's token moved across one account per version (`ver:{entity}:{n}` to `ver:{entity}:{n+1}`), which created an account on every write (RFC 0022, `536fd9a`). A K/V adapter keeps that reference guard, because the draft store has no compare-and-swap, and moves large values to K/V `Put` in the same `Apply`. Records stay ledger transactions.
 4. **One contract test suite runs against every adapter.** It covers the three reproduced races, a conflict followed by a retry with a fresh key, a replay inside the TTL, and an evaluation batch that fails as a whole.
 
 With these rules, the K/V migration changes the adapter and its tests. The service, the API and the evaluation planner stay as they are.

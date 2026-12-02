@@ -14,7 +14,10 @@ Ledger facts were read in the Ledger source, at the files cited. Measurements we
 
 ## 1. What the Ledger gRPC API gives, and how the spike uses it
 
-| Feature | What the Ledger does | Spike today | Verdict |
+The "Spike before R1–R7" column describes the spike when the audit was made. Section 4 lists what
+changed since, and supersedes this column where they differ.
+
+| Feature | What the Ledger does | Spike before R1–R7 | Verdict |
 |---|---|---|---|
 | Atomic batch | One `Apply` is one Raft proposal, all or nothing, and may span ledgers. Orders run in sequence, and later orders see earlier ones (`internal/infra/state/machine.go:1613-1677`, `internal/domain/processing/processor.go:280`) | One unit of work = one `ApplyBatch` | **Used as intended** |
 | Idempotency key | `ApplyBatch.idempotency_key`: one per batch, 256 bytes at most, **global to the cluster, not per ledger** (`docs/technical/architecture/subsystems/admission/idempotency.md:13-14`). The TTL is a cluster policy, 24 h by default. A replay returns the original logs and the trailer `ledger-apply-replayed: true`. A rejected batch freezes its key when the failure is deterministic (`internal/domain/errors.go:305-312`) | Key = `cs2:` + SHA-256 of the unit's key, which derives from the business identity and the versions read | Used. **Gaps:** the key does not name the control ledger, although the scope is global; the TTL is assumed, not read; the replay trailer is ignored |
@@ -71,7 +74,8 @@ Its ADR 0005 is "Implementation: Partial": the public gRPC contract, the gRPC `p
 
 ## 4. Recommendations, and what was done (2026-12-01)
 
-R1 to R7 are implemented on the spike, uncommitted. R8 is set aside: its usefulness is still to be shown.
+R1 to R7 are implemented on the spike, committed in `ff009bd2` (code) and `dd9654c8` (docs). R8 is
+set aside: its usefulness is still to be shown.
 
 | # | Change | Done | Checked |
 |---|---|---|---|

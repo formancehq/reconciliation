@@ -1,7 +1,5 @@
 # Alert period model
 
-> **Prototype store.** This page describes the prototype store (`internal/ledgerstore`), removed from `spike/control-ledger-layout` on 2026-12-01. The prototype stays on `feat/reconciliation-ledger-v3`; the v3 design is in `control-ledger-layout-spike.md` and `v3-slice-plan.md`.
-
 > Why a reconciliation alert is scoped to a **period**, not an immortal
 > `(rule, fingerprint)` row — and how that's implemented.
 
@@ -34,7 +32,7 @@ identity = (rule_id, fingerprint, period_id)
 ```
 
 - The **fingerprint stays structured** ("what is wrong") — the period is a
-  *separate column*, not fused into the fingerprint hash. This is the key to
+  *separate field*, not fused into the fingerprint hash. This is the key to
   not "restricting the model": you can still `GROUP BY` the fingerprint across
   periods to ask family-level questions ("has USD/2 been problematic for six
   months?") while each `(fingerprint, period)` is its own immutable case.
@@ -53,7 +51,7 @@ identity = (rule_id, fingerprint, period_id)
   `GROUP BY`, not a table. The alert row is effectively the episode; an `issues`
   table can be backfilled later without a painful migration.
 - **A `scope_type` taxonomy** (instant / run / rolling-window / …). One periodic
-  derivation covers V1; `period_id` is a generic string column that generalises
+  derivation covers V1; the period is a generic string field that generalises
   when a genuinely non-periodic rule appears.
 
 ## The mechanism
@@ -80,36 +78,54 @@ a western zone buckets to April).
 
 ### 2. Evaluation derives and threads the period
 
-[`EvaluateRule`](../../internal/api/service/evaluation.go) computes
-`periodID = rule.PeriodType.PeriodID(req.PIT)` once and threads it through
-`driveAlerts` into every alert write. (`req.PIT` here is the **nominal evaluation
-instant** — it buckets the period and timestamps the capture; the ledger reads
-themselves are **live**, not anchored on this instant — see
-[ADR-003](../prd/adr-003-checkpoint-anchor-and-crosscheck.md).)
+`PortService.run` ([port_eval.go](../../internal/api/service/port_eval.go)) computes
+`rule.PeriodType.PeriodID(at)` once and puts it in the `alertlife.Run` of the
+evaluation, on demand (`alertlife.Evaluate`) and on a scheduled tick
+(`alertlife.TickPlan`). `at` is the **nominal evaluation instant**: it buckets the
+period and stamps the capture. The ledger reads themselves are **live**, not
+anchored on this instant (see
+[ADR-003](../prd/adr-003-checkpoint-anchor-and-crosscheck.md)). For a scheduled
+run, `at` is the cron instant the rule came due at.
 
-- **Open / update** — `OpenOrUpdateAlert` dedups on `(rule_id, fingerprint,
-  period_id)`. First fail in a period → `opened`; subsequent → `updated`; after
-  a resolve *in the same period* → `reopened`. A fail in a *new* period → a
-  fresh `opened`.
-- **Auto-resolve & the disappear-sweep** — both are **scoped to the current
-  period**. A passing/vanished fingerprint closes its case for *this* period
-  only; a prior period's open cases are never swept. This is the anti-"cook the
-  books" guarantee: running April green leaves March's open case exactly as it
-  was.
+The planner (`alertlife.Plan`) loads only the rule's alerts **of that period** and
+plans against them:
 
-### 3. Engine-health alerts stay continuous
+- **Identity.** The alert's key is `(rule, period, fingerprint)`, so its account is
+  `alert:rule:{id}:per:{period}:fp:{hash}`. The period is a segment of the address
+  and a projected field (`periodID` in the API).
+- **Open / occurrence / reopen.** The first failure in a period opens the alert
+  (`OPENED_ALERT`); a later one is an occurrence (`UPDATED_ALERT`); a failure after
+  a resolution *in the same period* reopens it (`REOPENED_ALERT`, reason
+  `failed_again`). A failure in a *new* period opens a fresh alert.
+- **Resolution is scoped to the period.** A passing fingerprint, or one the
+  evaluation no longer reports (`not_reported`), closes its case for *this* period
+  only; alerts of other periods never move. This is the anti-"cook the books"
+  guarantee: running April green leaves March's open case exactly as it was.
 
-The `engine.error` meta-alert (resolver timeout, kernel throw) is operational —
-"the check couldn't run", not "March didn't reconcile" — so it is always opened
-in the `continuous` scope regardless of the rule's period type.
+<a id="3-engine-health-alerts-stay-continuous"></a>
+### 3. Meta-alerts live in the period `meta`
+
+The meta-alerts are operational — "the check couldn't run", not "March didn't
+reconcile" — so they are filed in the reserved period `meta`, whatever the rule's
+period type:
+
+- `evaluation.failed`: the sources could not be read or evaluated (resolver
+  timeout, budget exceeded, unknown template kind).
+- `alert.cap`: an evaluation planned more alert transitions than the cap, so no
+  data alert moved.
+
+The next successful run resolves them. Being outside every reconciliation period,
+they never count against a period's status. No evaluation can use the period
+`meta`: the planner refuses it.
 
 ### 4. Period reconciliation status
 
 The product's headline question — *"is March green?"* — is **green ⇔ zero
-active (OPEN/ACKNOWLEDGED) alerts** in the period, read via the wired path
-`GET /alerts` filtered on `periodID` and on both active statuses (the filter is in
-[api.md](./api.md#get-alerts--list)). Internally, an empty
-`Storage.ListActiveAlertFingerprints(rule, period)` means green.
+active (OPEN/ACKNOWLEDGED) alerts** in the period. Read it with `GET /alerts`, twice:
+`periodID` with `status: OPEN`, then with `status: ACKNOWLEDGED` (the filter is in
+[api.md](./api.md#get-alerts--list)). Filters support `$match` and `$and` only, so
+there is no single `$or` query. The rules list's `alerts` tally does not answer it:
+it counts every period of the rule. An accepted alert is not active.
 Resolved/accepted alerts don't count against it but remain on record, so a
 period that went green stays auditable: the resolved cases (and the
 adjustments that justified them) are still there. If an adjustment later looks
@@ -127,7 +143,7 @@ for existing rules and rows. Periodic scoping is **opt-in per rule**.
 > **Open product decision.** The default is `continuous` to keep this change
 > additive. The product framing ("reconciliation is periodic") arguably wants
 > `monthly` as the default for reconciliation rules — that's a one-line flip
-> (`service.CreateRule`), deferred pending the team's call.
+> (`PortService.CreateRule`), deferred pending the team's call.
 
 ## Trade-offs & known edges
 
@@ -141,10 +157,11 @@ for existing rules and rows. Periodic scoping is **opt-in per rule**.
 
 ## Interaction with webhooks
 
-`period_id` rides on the `Alert` in every [`reconciliation.alert.*` event](api.md)
-payload, so consumers can route/aggregate by period. `reopened` now means a
+`periodID` rides on the alert in every [alert event](api.md#alert-events-on-the-broker)
+payload (`OPENED_ALERT`, `UPDATED_ALERT`, `REOPENED_ALERT` and the others), so
+consumers can route and aggregate by period. `REOPENED_ALERT` means a
 *within-period* reopen; the same fingerprint failing in a new period is a fresh
-`opened`.
+`OPENED_ALERT`. Meta-alerts carry `periodID: "meta"`.
 
 ## Code map
 
@@ -152,7 +169,7 @@ payload, so consumers can route/aggregate by period. `reopened` now means a
 |---|---|
 | `PeriodType` + `PeriodID` derivation | [internal/models/rule.go](../../internal/models/rule.go) |
 | `period_id` on the alert | [internal/models/alert.go](../../internal/models/alert.go) |
-| Period-scoped dedup / sweep / status | [internal/ledgerstore/alert.go](../../internal/ledgerstore/alert.go), [alert_transition.go](../../internal/ledgerstore/alert_transition.go) |
-| Period derivation + threading | [internal/api/service/evaluation.go](../../internal/api/service/evaluation.go) |
-| `periodType` on create | [internal/api/service/rule.go](../../internal/api/service/rule.go) |
-| Storage | the period is a segment of the alert's control-ledger address, `AlertItemAccount` in [internal/ledgerschema/addresses.go](../../internal/ledgerschema/addresses.go) |
+| Period-scoped dedup, resolution, meta-alerts (`MetaPeriod`) | `AlertKey`, `Load`, `Plan` in [internal/controlstate/alertlife/plan.go](../../internal/controlstate/alertlife/plan.go) |
+| Period derivation + threading | `PortService.run` in [internal/api/service/port_eval.go](../../internal/api/service/port_eval.go) |
+| `periodType` on create | `PortService.CreateRule` in [internal/api/service/port_rule.go](../../internal/api/service/port_rule.go) |
+| Storage | the period is a segment of the alert's control-ledger address, `alert:rule:{rule}:per:{period}:fp:{fp}` in [internal/controlstate/ledgerstate/layout.go](../../internal/controlstate/ledgerstate/layout.go) |

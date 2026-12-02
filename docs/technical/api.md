@@ -2,11 +2,16 @@
 
 Reconciliation exposes one API surface: `/rules` and `/alerts`, on the auth scopes
 (`reconciliation:read`, `reconciliation:write`) and the `ErrorResponse` shape described below.
+Beside it are read-only helpers: `/ledgers` (ledger introspection for the rule builder) and
+`/audit` (the signed audit trail).
 
-> Status: ✅ shipped. Alert-transition events are delivered via the ledger's native events sink
-> (see [Events](#events) below). Evaluations have no standalone evaluation resource, but their
-> immutable captures are available from each rule's `/captures` endpoint.
-> OpenAPI lives in [openapi.yaml](../../openapi.yaml).
+The service behind these routes is `PortService`
+([internal/api/service/port.go](../../internal/api/service/port.go)). It stores everything on the
+control ledger, one account per entity, and every write is one unit of work. The layout is in
+[architecture.md](./architecture.md#the-control-ledger-data-model). Alert events go out through
+an outbox relay (see [Events](#events)). There is no evaluation resource: each evaluation writes
+an immutable capture, read from the rule's `/captures` endpoint. OpenAPI lives in
+[openapi.yaml](../../openapi.yaml).
 
 ---
 
@@ -24,7 +29,7 @@ record written before the stamp existed decodes as version 1.
 
 Every template uses named sources. The positional V1 kinds — `ledger_invariant`,
 `account_threshold`, `source_parity` — are retired, and a persisted rule naming one is not rewritten:
-it evaluates to an ERROR with an `engine.error` meta-alert saying the kind is unavailable. Captures,
+it evaluates to an ERROR with an `evaluation.failed` meta-alert saying the kind is unavailable. Captures,
 alerts and accepted evidence snapshots keep the shape they were written with. See
 [ADR-004](../prd/adr-004-multi-source-comparisons.md).
 
@@ -37,8 +42,8 @@ unchanged.
 
 ## V2 multi-source controls
 
-The lifecycle, periodType, severity, scheduling, pagination, alert actions, and auth scopes match V1;
-only the versioned route, typed template catalog, and evidence contracts differ.
+Every template uses named sources. The examples below show each kind; the fields every rule
+shares (severity, period type, schedule) are in [Rules](#rules).
 
 ### Create a balance equation
 
@@ -171,11 +176,31 @@ that same object.
 
 ---
 
-## V1 Ledger Clarity (✅ shipped)
+## Endpoints
 
-EE-gated. The contracts below match what's wired in [`internal/api/router.go`](../../internal/api/router.go) and exposed via [`openapi.yaml`](../../openapi.yaml). Underlying models live in [models/rule.go](../../internal/models/rule.go), [models/evaluation.go](../../internal/models/evaluation.go), [models/alert.go](../../internal/models/alert.go).
+The routes are in [`internal/api/router.go`](../../internal/api/router.go) and
+[`openapi.yaml`](../../openapi.yaml). The models are in [models/rule.go](../../internal/models/rule.go),
+[models/evaluation.go](../../internal/models/evaluation.go) and
+[models/alert.go](../../internal/models/alert.go).
 
-> Handler-level tests live in [handlers_test.go](../../internal/api/handlers_test.go); the end-to-end orchestration test ([v1_orchestration_test.go](../../internal/api/service/v1_orchestration_test.go)) is the canonical reference for the open/update/auto-resolve/re-open flow these endpoints drive.
+> Handler tests are in [handlers_test.go](../../internal/api/handlers_test.go). The service tests
+> on the port are in [port_test.go](../../internal/api/service/port_test.go) and
+> [port_coverage_test.go](../../internal/api/service/port_coverage_test.go); they cover the
+> open, occurrence, auto-resolve and reopen flow these endpoints drive.
+
+### Versions, ETags and If-Match
+
+Rules and alerts carry a `version`: their version on the control ledger, an integer as a string.
+It is also the `ETag` of `GET`, `PATCH` and every alert action, quoted (`"7"`). Send it back in
+`If-Match` on `PATCH /rules/{id}`, `DELETE /rules/{id}` and the alert actions.
+
+- The handler compares `If-Match` with the current ETag first. The service checks it again inside
+  the write, so a write that lost a race also answers `409 CONFLICT`.
+- `If-Match: *` or no header skips the check. A `PATCH` without `If-Match` still expects the
+  version it was built on, so a concurrent change answers `409` and is never overwritten.
+- A tag that is not a version never matches.
+- An occurrence (a repeat failure) does not change an alert's version, so an action based on a
+  read made before it still lands.
 
 ### Filtering lists
 
@@ -192,24 +217,25 @@ curl -G "${RECON_URL:-http://localhost:8081}/alerts" --data-urlencode 'query={"$
 You can also send the filter as the JSON body of the `GET`. When the body is not empty, the server
 reads the body and ignores `query`.
 
-A filter is a tree of these operators:
+A filter is exact matches joined by `$and`. Nothing else is supported
+([`matchConditions`](../../internal/api/service/port_rule.go)):
 
 | Operator | Meaning | Example |
 |---|---|---|
 | `$match` | The key equals the value. | `{"$match": {"status": "OPEN"}}` |
-| `$gt`, `$gte`, `$lt`, `$lte` | Compares a datetime key with the value. | `{"$gte": {"lastSeenAt": "2026-06-01T00:00:00Z"}}` |
-| `$and`, `$or` | All or any of a list of filters. | `{"$and": [{…}, {…}]}` |
-| `$not` | The opposite of one filter. | `{"$not": {"$match": {"status": "RESOLVED"}}}` |
+| `$and` | All of a list of filters. | `{"$and": [{"$match": {"ruleID": "…"}}, {"$match": {"status": "OPEN"}}]}` |
 
-`$match` and each comparison take exactly one key. To filter on two keys, combine them with `$and`.
-Datetimes are RFC 3339 strings. A record with no value for a key never matches a comparison on that
-key, but `$not` returns it.
+`$or`, `$not` and the comparisons (`$gt`, `$gte`, `$lt`, `$lte`) return `400 VALIDATION`, and so
+do the datetime keys. To filter on two keys, put each in its own `$match` and join them with
+`$and`.
 
-The server returns `400 VALIDATION` for an unknown key or for an operator that the key does not
-support. Each endpoint lists its keys below.
+The server returns `400 VALIDATION` for an unknown key. Each endpoint lists its keys below. Some
+keys are matched on the control ledger (an indexed metadata field); the others are applied in
+memory to that result. Either way the match is exact.
 
-The `next` and `previous` cursors carry the filter, so later pages stay filtered. When you pass
-`cursor`, the server ignores `query`, `pageSize`, and the body.
+Lists read every match, then sort and page in memory. The `next` and `previous` cursors carry the
+filter, so later pages stay filtered. When you pass `cursor`, the server ignores `query`,
+`pageSize`, and the body. `pageSize` is at most 100.
 
 ### Rules
 
@@ -238,29 +264,41 @@ The `next` and `previous` cursors carry the filter, so later pages stay filtered
 }
 ```
 
-Returns `201` + the rule with `id`. Validation failures return `400 VALIDATION` (e.g. unknown `templateKind`, invalid spec).
+Returns `201` and the rule, with its `id` and `version`. A rule is on unless `enabled` is `false`.
+`severity` defaults to `medium`. Validation failures return `400 VALIDATION` (for example an
+unknown `templateKind` or an invalid spec); a body that is not JSON returns
+`400 MISSING_OR_INVALID_BODY`.
+
+The rule and its sequence (`eval:rule:{id}`) are created in one unit of work
+(`rulelife.CreateWith`), with a `rule.created` record that carries the revision and a snapshot.
 
 `periodType` (`continuous` *(default)* · `daily` · `weekly` · `monthly`) sets **how long a reconciliation period is**: it scopes each failing fingerprint into a period, so a March break and an April break are distinct, independently-closable cases and resolving April never rewrites March. `continuous` keeps a single ongoing case per fingerprint (live monitoring). It is not how often the rule runs — that is `schedule`, and the two are independent: an hourly `schedule` with a `monthly` `periodType` is normal. The period type determines the `periodID` an alert is filed under: `monthly` yields `2026-07`. See [alert-period-model.md](./alert-period-model.md).
 
 See [templates.md](./templates.md) for per-template spec schemas.
 
+#### `POST /rules/preview` — test a configuration
+
+Takes the `templateKind` and `templateSpec` a create would send, validates them as a create does
+(`400 VALIDATION`), and evaluates them on the current balances. It writes nothing: no rule, capture
+or alert. It answers `200` with `result` (`PASS`, `FAIL` or `ERROR`), the `evidence` in the capture
+format, `error` when the sources could not be read, `pit`, `startedAt` and `endedAt`.
+
 #### `GET /rules` — cursor-paginated list
 
-Filter the list with the `query` parameter (see [Filtering lists](#filtering-lists)). The rule keys
-are:
+Deleted rules are left out. Rules are sorted newest first. Filter the list with the `query`
+parameter (see [Filtering lists](#filtering-lists)). The rule keys are:
 
-| Key | Operators | Value |
+| Key | Matched | Value |
 |---|---|---|
-| `id` | `$match` | A rule id. The match is on a prefix: `"3f"` returns every rule whose id starts with `3f`. |
-| `name` | `$match` | A rule name. |
-| `templateKind` | `$match` | A template kind, for example `balance_equation`. |
-| `enabled` | `$match` | `true` or `false`, as a JSON boolean. |
-| `lastVerdict` | `$match` | `pass`, `fail`, or `error`. |
-| `createdAt`, `updatedAt`, `lastEvaluatedAt` | `$match`, `$gt`, `$gte`, `$lt`, `$lte` | An RFC 3339 datetime. |
+| `enabled` | on the ledger | `true` or `false`, as a JSON boolean. |
+| `templateKind` | on the ledger | A template kind, for example `balance_equation`. |
+| `id` | in memory | A rule id, exact. |
+| `name` | in memory | A rule name, exact. |
+| `lastVerdict` | in memory | `pass`, `fail`, or `error`. |
 
-Labels and source ledgers are not filter keys.
+Labels, source ledgers and datetimes are not filter keys.
 
-This filter returns the rules whose last evaluation failed with an engine error:
+This filter returns the rules whose last evaluation ended in an error:
 
 ```json
 {"$match": {"lastVerdict": "error"}}
@@ -269,12 +307,12 @@ This filter returns the rules whose last evaluation failed with an engine error:
 ##### Liveness: `lastEvaluatedAt` / `lastVerdict`
 
 Every rule — in the list and in `GET /rules/{id}` — carries two **read-only** fields describing its
-most recent evaluation:
+most recent evaluation, read from the rule's sequence:
 
 | Field | Meaning |
 |---|---|
-| `lastEvaluatedAt` | When the rule last completed an evaluation (the capture's `capturedAt`). |
-| `lastVerdict` | `pass` · `fail` · `error` — `error` is an engine-side failure (resolver timeout, budget exceeded), not a data break. |
+| `lastEvaluatedAt` | When the rule last completed an evaluation (its last capture). |
+| `lastVerdict` | `pass` · `fail` · `error` — `error` means the sources could not be read or evaluated (resolver timeout, budget exceeded), not a data break. |
 
 **Both are absent until the rule has run at least once.** A rule with no `lastEvaluatedAt` has never
 been evaluated, which is *not* the same as a rule that evaluated and passed — a consumer that renders
@@ -282,18 +320,9 @@ the absence as green reports a dead scheduler as a clean book.
 
 They exist so a caller can answer "did this rule actually run, and what did it say?" from the rules
 list alone, instead of one [`GET /rules/{id}/captures`](#get-rulesidcaptures--evaluation-history-captures)
-call per rule — the read shape a multi-stack collector needs, since a stack whose scheduler is down
-raises no alerts and otherwise looks reconciled.
-
-To separate *green* from *silent*, pair two filters. On `GET /alerts`, filter on
-`{"$match": {"status": "OPEN"}}`. On `GET /rules`, list the rules that have not run since a cutoff:
-
-```json
-{"$not": {"$gte": {"lastEvaluatedAt": "2026-09-17T06:00:00Z"}}}
-```
-
-Use `$not` here, not `$lt`. A rule that has never run has no `lastEvaluatedAt`, so `$lt` does not
-return it, but `$not` returns it.
+call per rule. A stack whose scheduler is down raises no alerts and otherwise looks reconciled.
+`lastEvaluatedAt` is not a filter key: to find the rules that have not run since a cutoff, read
+the list and compare on the client.
 
 ##### Live alert tally: `alerts`
 
@@ -303,35 +332,49 @@ return it, but `$not` returns it.
 "alerts": { "open": 3, "acknowledged": 1 }
 ```
 
-Both figures span every period of the rule. Resolved and accepted alerts are in neither: they hold no
-lifecycle marker, and the tally is an aggregate of those markers rather than a scan of alerts, so the
-whole page costs **one** control-ledger call regardless of how many alerts exist (see
-[ledger-v3-storage.md](./ledger-v3-storage.md#counting-alerts-one-grouped-aggregate-not-a-scan)).
+Both figures span every period of the rule, meta-alerts included. They come from the rule's gauge
+`pool:rule:{id}`: every status unit posted to the rule's alerts comes from it, so its balances count
+them. The whole page reads its gauges in one call (`ledgerstate.Store.Gauges`), whatever the number
+of alerts. Resolved and accepted alerts are in neither figure.
 
 `alerts` is **absent from `GET /rules/{id}`**, where it would buy a round trip for a number
-`GET /alerts` filtered on `ruleID` already answers. Absent therefore means *not asked for* — never zero. A rule
-with nothing live appears in the list with explicit zeroes.
-
-They are a projection, not a new record: each evaluation stamps them onto the rule's control-ledger
-account as account metadata riding its capture transaction, so they cost no extra write and no extra
-round-trip. The capture remains the audit record ([ADR-003 §6](../prd/adr-003-checkpoint-anchor-and-crosscheck.md));
-these two keys are last-write-wins derived state and do not move the rule's `revision`. `POST /rules`
-and `PATCH /rules/{id}` neither accept nor modify them.
+`GET /alerts` filtered on `ruleID` already answers. Absent therefore means *not asked for* — never
+zero. A rule with nothing live appears in the list with explicit zeroes. `POST /rules` and
+`PATCH /rules/{id}` neither accept nor modify them.
 
 #### `GET /rules/{id}` — fetch one
 
+Returns the rule with its `ETag`. A deleted rule returns `404`.
+
 #### `PATCH /rules/{id}` — partial update
 
-Toggle `enabled`, change `severity`, edit `schedule`, replace `notifications` / `labels`. `templateSpec` edits require re-validation; the API rejects changes that would invalidate active alerts.
+Changes `name`, `templateKind`, `templateSpec`, `enabled`, `severity`, `schedule`,
+`notifications` or `labels`. `periodType` is not editable: the field is ignored. A new `templateKind` or `templateSpec` is
+validated as on create. Turning a rule on or off is an edit like the others.
+
+The edit is a rule change (`rulelife.Update`, option B): it writes the rule and claims the next
+version of its sequence, with a `rule.updated` record that carries the new revision, the previous
+one and a snapshot. An edit that changes nothing writes nothing. A stale `If-Match` returns
+`409 CONFLICT`. Returns `200` and the rule as it now stands.
+
+A rule that is off is not evaluated, on a schedule or on demand. Its open alerts stay open and keep
+counting.
 
 #### `DELETE /rules/{id}`
 
-Removes the rule (its `rule:{id}` account metadata). Alerts already raised persist as their own
-accounts — there is no relational cascade.
+Returns `204`. The deletion is a rule change (`rulelife.Delete`): the rule and its sequence get
+`state=deleted` and a `rule.deleted` record, and evaluations stop. Then a sweep
+(`rulelife.CloseAlerts`) resolves the rule's open and acknowledged alerts with the resolution
+`rule_deleted`, in batches of 100, and clears their snooze. Accepted and resolved alerts stay as
+they are. A sweep cut short is finished at the next startup (`PortService.Recover`).
+
+`DELETE` takes `If-Match`. Deleting an unknown or deleted rule returns `404`. After the deletion,
+`GET /rules/{id}` returns `404` and the list leaves the rule out, but its captures, its timeline and
+its alerts stay readable.
 
 ### Evaluations
 
-#### `POST /rules/{id}/evaluate` — force-run
+#### `POST /rules/{id}/evaluate` — run now
 
 ```json
 {
@@ -339,39 +382,42 @@ accounts — there is no relational cascade.
 }
 ```
 
-`at` is optional (defaults to now) — the nominal instant used to derive the reconciliation period.
-Reconciliation is strictly **ledger↔ledger**: each source is read **live** at evaluation time (a
-single aggregate is an internally consistent snapshot, ADR-003), and cross-ledger skew is absorbed by
-the template's `tolerance`. Returns `200` + the evaluation result (not persisted — see the status note):
+The body is optional. `at` (default: now) picks the reconciliation period and stamps the capture.
+The sources are read **live** whatever `at` says (ADR-003): each source is one internally consistent
+aggregate, and the template's `tolerance` absorbs the skew between ledgers.
+
+The evaluation commits its capture and every alert transition in one unit of work
+(`alertlife.Evaluate`). It returns `200` and the evaluation:
 
 ```json
 {
-  "id":        "ev_…",
-  "ruleID":    "rul_…",
-  "startedAt": "…",
-  "endedAt":   "…",
-  "result":    "PASS" | "FAIL" | "ERROR",
-  "evidence":  [ { "fingerprint": "asset:USD/2", "passed": false, "evidence": {…} }, … ],
-  "costUnits": 0,
-  "error":     ""
+  "id":                   "0193…",
+  "ruleID":               "…",
+  "startedAt":            "…",
+  "endedAt":              "…",
+  "result":               "PASS" | "FAIL" | "ERROR",
+  "evidence":             [ { "fingerprint": "asset:USD/2", "passed": false, "evidence": {…} }, … ],
+  "error":                "",
+  "costUnits":            0,
+  "createdAt":            "…",
+  "contractVersion":      2,
+  "captureTransactionID": 4213
 }
 ```
 
-`evidence` records every passing and failing fingerprint and the exact values used for its verdict.
-This complete roster documents both breaks and successful reconciliations, including passes that do
-not mutate an alert. The evaluation object itself is **not** a durable entity (a deterministic
-projection, RFC §4.4.2) — but each run's
-**capture** is (ADR-003), queryable via `GET /rules/{id}/captures` below.
+`evidence` lists every passing and failing fingerprint with the values used for its verdict.
+`captureTransactionID` is the control-ledger transaction of the capture this evaluation wrote. A
+failure to read or evaluate the sources is not an HTTP error: the result is `ERROR`, the capture
+records the error, and the `evaluation.failed` meta-alert opens.
+
+A rule that is turned off returns `409 INVALID_TRANSITION`. A deleted rule returns `404`.
 
 #### `GET /rules/{id}/captures` — evaluation history (captures)
 
-The immutable capture recorded per evaluation (ADR-003): positive assurance on a pass, evidence for
-every break, and successful evidence when a pass resolves an active alert. Evidence retention is
-planned per fingerprint, so an overall `FAIL` capture can contain both failing and successful
-resolution evidence. **Captures are first-class ledger transactions**, queried **live**, with no
-event sink required. The alert-transition timeline (`/alerts/{id}/events`) is also served live, as
-a projection over the rule's activity stream. Cursor-paginated, most-recent-first. Optional
-`?period=` scopes to one reconciliation period.
+The immutable capture each evaluation writes (ADR-003): a record on the rule's sequence, with the
+verdict, the trigger (`scheduled`, `manual`, or `resolve` for the check of a resolution), the rule
+revision, the PIT and each outcome's evidence, passes included. Newest first, cursor-paginated.
+Optional `?period=` keeps one reconciliation period. A deleted rule's captures stay readable.
 
 ```json
 {
@@ -379,75 +425,83 @@ a projection over the rule's activity stream. Cursor-paginated, most-recent-firs
     "pageSize": 15, "hasMore": false, "previous": "", "next": "",
     "data": [
       {
-        "transactionID": 4213,
-        "ruleID":        "rul_…",
-        "periodID":      "2026-03",
-        "evaluationID":  "ev_…",
-        "templateKind":  "balance_equation",
-        "verdict":       "fail",
-        "trigger":       "scheduled",
-        "capturedAt":    "2026-03-01T00:00:00Z",
-        "evidence": {
-          "asset": "USD/2",
-          "leftSource": "ledger:main",
-          "leftBalance": "100",
-          "rightSource": "ledger:control",
-          "rightBalance": "95",
-          "difference": "5",
-          "signedDiff": "5",
-          "tolerance": 0
-        }
+        "transactionID":   4213,
+        "ruleID":          "…",
+        "periodID":        "2026-03",
+        "evaluationID":    "0193…",
+        "templateKind":    "balance_equation",
+        "verdict":         "fail",
+        "trigger":         "scheduled",
+        "capturedAt":      "2026-03-01T00:00:00Z",
+        "contractVersion": 2,
+        "ruleRevision":    "sha256:…",
+        "pit":             "2026-03-01T00:00:00Z",
+        "startedAt":       "2026-03-01T00:00:00Z",
+        "result":          "FAIL",
+        "evidence": [
+          { "fingerprint": "asset:USD/2", "passed": false, "evidence": { "schemaVersion": 2, "…": "…" } }
+        ]
       }
     ]
   }
 }
 ```
 
-`transactionID` is the ledger-local id of the underlying capture transaction. Read path: the store
-lists transactions on the rule's capture bucket address (`capture:rule:{ruleId}:per:*`) — which is why
-provisioning declares the transaction address index. Bounded to one rule's captures; a native
-`ListTransactions` cursor is the follow-up for very high-volume continuous rules (F23-class).
+`transactionID` is the control-ledger transaction of the capture. An outcome's evidence above
+4 KiB is kept as a summary: `evidenceTruncated`, `evidenceDigest` (SHA-256 of the full evidence),
+`evidenceBytes`, and the top-level values that fit. A capture of an `ERROR` evaluation carries
+`error`.
+
+#### `GET /rules/{id}/timeline` — rule history
+
+Every record on the rule's sequence, newest first, cursor-paginated: rule changes
+(`rule.created`, `rule.updated`, `rule.deleted`), and each capture as `evaluation.completed`
+followed by the alert transitions it lists (at most 50 per capture). See
+[Rule timeline](#rule-timeline). A deleted rule's timeline stays readable and ends with
+`rule.deleted`. Actions people take on an alert are on the alert's
+[events](#get-alertsidevents--append-only-timeline), not here.
 
 ### Alerts
 
-An **Alert** is the stable, dedup'd entity for one `(rule, fingerprint, period)` triple — at most one alert per triple. Within a period, reopens after RESOLVED flip status back to OPEN **in place** (same id); the same fingerprint failing in a *new* period is a fresh case (new id). For a rule with `periodType: continuous` there is a single ongoing period, so it behaves as one immortal case per `(rule, fingerprint)`. The transition history is the control-ledger's append-only log (see [Events](#events)). See [alert-period-model.md](./alert-period-model.md).
+An **Alert** is the stable, deduplicated entity for one `(rule, fingerprint, period)` triple — at most one alert per triple. Within a period, a failure after RESOLVED flips status back to OPEN **in place** (same id); the same fingerprint failing in a *new* period is a fresh case (new id). For a rule with `periodType: continuous` there is a single ongoing period, so it behaves as one ongoing case per `(rule, fingerprint)`. The alert's `id` is a name-based UUID of its key, so it does not change on a reopen. See [alert-period-model.md](./alert-period-model.md).
+
+Two **meta-alerts** per rule live in the period `meta`: `evaluation.failed` (the sources could not
+be read or evaluated) and `alert.cap` (an evaluation planned too many alert transitions; see
+[workflows.md §6b](./workflows.md#6b-the-alert-cap--withholding-a-runaway-plan)). The next
+successful run resolves them. They are listed with the data alerts.
 
 #### `GET /alerts` — list
 
-Filter the list with the `query` parameter (see [Filtering lists](#filtering-lists)). The alert keys
-are:
+Sorted by `lastSeenAt`, newest first. Filter the list with the `query` parameter (see
+[Filtering lists](#filtering-lists)). The alert keys are:
 
-| Key | Operators | Value |
+| Key | Matched | Value |
 |---|---|---|
-| `id` | `$match` | An alert id. |
-| `ruleID` | `$match` | A rule id. The key is `ruleID`, as in the response. The server rejects `ruleId` with `400 VALIDATION`. |
-| `status` | `$match` | `OPEN`, `ACKNOWLEDGED`, or `RESOLVED`. Values are case-sensitive. |
-| `severity` | `$match` | `info`, `low`, `medium`, `high`, or `critical`. |
-| `fingerprint` | `$match` | A fingerprint, for example `asset:USD/2`. |
-| `periodID` | `$match` | A period, for example `2026-03` or `continuous`. |
-| `firstSeenAt`, `lastSeenAt` | `$match`, `$gt`, `$gte`, `$lt`, `$lte` | An RFC 3339 datetime. |
+| `id` | on the ledger | An alert id. |
+| `ruleID` | on the ledger | A rule id. The key is `ruleID`, as in the response. The server rejects `ruleId` with `400 VALIDATION`. |
+| `status` | on the ledger | `OPEN`, `ACKNOWLEDGED`, or `RESOLVED`. Values are case-sensitive. `RESOLVED` returns resolved and accepted alerts. |
+| `fingerprint` | on the ledger | A fingerprint, for example `asset:USD/2`. |
+| `periodID` | on the ledger | A period, for example `2026-03`, `continuous` or `meta`. |
+| `severity` | in memory | `info`, `low`, `medium`, `high`, or `critical`. |
 
-There is no `since` key. This filter returns the alerts seen since 1 June 2026:
-
-```json
-{"$gte": {"lastSeenAt": "2026-06-01T00:00:00Z"}}
-```
-
-This filter returns the active alerts of March 2026. When it returns none, March 2026 is green:
+There is no datetime key. This filter returns the open alerts of March 2026:
 
 ```json
 {"$and": [
   {"$match": {"periodID": "2026-03"}},
-  {"$or": [{"$match": {"status": "OPEN"}}, {"$match": {"status": "ACKNOWLEDGED"}}]}
+  {"$match": {"status": "OPEN"}}
 ]}
 ```
+
+March 2026 is green when this filter and the same one with `ACKNOWLEDGED` both return nothing.
+`$or` is not supported, so that takes two calls.
 
 #### `GET /alerts/{id}` — fetch
 
 ```json
 {
-  "id":               "alr_…",
-  "ruleID":           "rul_…",
+  "id":               "…",
+  "ruleID":           "…",
   "fingerprint":      "asset:USD/2",
   "periodID":         "2026-03",
   "status":           "OPEN" | "ACKNOWLEDGED" | "RESOLVED",
@@ -455,39 +509,50 @@ This filter returns the active alerts of March 2026. When it returns none, March
   "firstSeenAt":      "…",
   "lastSeenAt":       "…",
   "occurrenceCount":  4,
-  "lastEvaluationID": "ev_…",
+  "lastEvaluationID": "0193…",
   "evidence":         { … },
-  "ack":              { "by": "…", "at": "…", "note": "…" },
+  "ack":              { "by": "…", "at": "…", "note": "…", "actor": { … } },
   "resolution":       null,
-  "labels":           { "team": "treasury" }
+  "snooze":           { "until": "…", "by": "…", "at": "…", "note": "…" },
+  "labels":           { "team": "treasury" },
+  "createdAt":        "…",
+  "updatedAt":        "…",
+  "contractVersion":  2,
+  "version":          "3"
 }
 ```
 
-`occurrenceCount` is the count of FAIL events on this alert across its reopen cycles **within its period** (for a rule with `periodType: continuous`, that's the lifetime count, since there is one unbounded period). Finer per-episode counts can be derived from `/events`.
+- `version` is the alert's ETag. An occurrence does not change it.
+- `occurrenceCount` counts the failures of this alert across its reopens **within its period**
+  (for a `continuous` rule, its whole life).
+- `evidence` is the latest failure's. Above 4 KiB it is a summary (`evidenceTruncated`,
+  `evidenceDigest`, `evidenceBytes`, and the top-level values that fit).
+- An accepted alert reads as `RESOLVED` with `resolution.kind = "accepted_by_business"`.
+- `resolution.kind` is one of `auto` (a run passed), `not_reported` (a run no longer reports the
+  fingerprint, for example after a rule change renamed a source), `fixed_by_booking` (a person
+  resolved it), `accepted_by_business`, or `rule_deleted`.
+- `snooze` is present only while the alert is snoozed.
 
 #### `GET /alerts/{id}/events` — append-only timeline
 
-The alert's lifecycle history, newest first and cursor-paginated (`pageSize`, `cursor`). It is a
-**projection** over the rule's activity stream on the control ledger: the same committed transition
-transactions `GET /rules/{id}/timeline` is built from, filtered to this alert. No external sink is
-involved.
+The alert's history, newest first and cursor-paginated (`pageSize`, `cursor`): the activity
+records written on the alert's account, each in the same unit of work as the change it describes.
 
-Each event has a `type` (`fail`, `pass`, `ack`, `resolve`, `accept`, `snooze`, `unsnooze`), a
-`prevStatus` / `newStatus`, the `evaluationID` that caused it when there is one, the transition
-`payload`, `at` (when the transition happened) and `createdAt` (when the ledger recorded it). A
-reopen is a `fail` whose `prevStatus` is `RESOLVED`, not a separate type.
+Each event has an `id` (the event's UUIDv7, the same ID as the published message), a `type`, a
+`prevStatus` / `newStatus`, the `evaluationID` that caused it when there is one, the record's
+fields as `payload` (for example `reason` on a reopen, `resolution` on a resolve), and `at`.
+
+| `type` | Records |
+|---|---|
+| `fail` | the alert opened, reopened (`isReopen: true`, `payload.reason`), or took an occurrence (`payload.action = "alert.occurred"`) |
+| `pass` | an evaluation or a rule deletion resolved it (`payload.resolution`: `auto`, `not_reported`, `rule_deleted`) |
+| `resolve` | a person resolved it |
+| `ack`, `accept`, `snooze`, `unsnooze` | the action of that name |
 
 Each event also carries the `transactionId` of the control-ledger write behind it. That write is
 covered by the ledger's signed audit chain. To get its audit entry, call
 `GET /audit/entries/by-transaction/{transactionId}`: the transaction id is not the bucket-wide audit
-sequence that indexes `GET /audit/entries`.
-
-`notify` is always `true` on this read path. Write-time notification suppression is not replayed
-here (see [notification-suppression.md](../archive/notification-suppression.md)): a consumer that suppresses
-repeats decides what to publish.
-
-**Cost:** a page scans the rule's whole activity account, so it is O(rule history), like the rule
-timeline. An alert-keyed index would make it O(alert history); that is a deferred follow-up.
+sequence that indexes `GET /audit/entries`. `notify` is always `true`.
 
 #### `POST /alerts/{id}/ack`
 
@@ -495,18 +560,45 @@ timeline. An alert-keyed index would make it O(alert history); that is a deferre
 { "by": "ops@buildr.com", "note": "investigating" }
 ```
 
-Idempotent. Status transitions `OPEN → ACKNOWLEDGED`.
+`OPEN → ACKNOWLEDGED`. Any other status returns `409 INVALID_TRANSITION`. With auth on, the actor
+is the token's subject and `by` is kept as declared; without auth, `by` is required.
 
 #### `POST /alerts/{id}/resolve`
 
-Two body shapes — distinguished by presence of `transactionRefs`:
-
 ```json
-// auto / fixed-by-booking
-{ "by": "ops@buildr.com", "note": "GBP corridor caught up", "transactionRefs": ["tx_…"] }
+{
+  "by": "ops@buildr.com",
+  "note": "GBP corridor caught up",
+  "transactionRefs": [
+    { "ledger": "main", "transactionID": 4211 },
+    { "ledger": "main", "reference": "settlement-2026-06-17" }
+  ]
+}
 ```
 
-Status transitions to `RESOLVED` with `resolution.kind = "fixed_by_booking"` (or `"auto"` if the system path closed it).
+`note` is required. The alert must be open or acknowledged (`409 INVALID_TRANSITION` otherwise).
+The result is `RESOLVED` with `resolution.kind = "fixed_by_booking"`.
+
+**The check.** On a `continuous` rule that is on, the service first runs an evaluation. If the gap
+is still there, nothing is written and the answer is `409 INVALID_TRANSITION`. Otherwise the capture
+of that evaluation (trigger `resolve`) and the resolution land in one unit of work. If that
+evaluation cannot read the sources, the answer is `503` and nothing is written. A periodic rule, a
+rule that is turned off, a deleted rule and the meta-alerts are resolved without the check.
+
+**Transaction references** are optional. Each is an object with a `ledger` and exactly one of
+`transactionID` or `reference`. They are checked before anything is written:
+
+| Case | Answer |
+|---|---|
+| Not an object of that shape, or a plain string | `400 VALIDATION` |
+| The ledger is not one of the rule's sources | `409 TRANSACTION_REF_MISMATCH` |
+| The transaction does not exist, or is reverted | `409 TRANSACTION_REF_MISMATCH` |
+| It was committed before the alert first failed | `409 TRANSACTION_REF_MISMATCH` |
+| Named by `reference` on a ledger with no reference index | `409 TRANSACTION_REF_MISMATCH` (cite the `transactionID`) |
+| The ledgers cannot be read | `503 SERVICE_UNAVAILABLE` |
+
+The resolution lists them as `ledger#id` or `ledger@reference`. For a deleted rule's alert the
+ledger is not checked, only existence, revert and time.
 
 #### `POST /alerts/{id}/accept` — business acceptance
 
@@ -514,11 +606,30 @@ Status transitions to `RESOLVED` with `resolution.kind = "fixed_by_booking"` (or
 {
   "by":        "treasurer@buildr.com",
   "note":      "Settlement lag on GBP corridor — confirmed by treasury.",
-  "expiresAt": "2026-07-17T00:00:00Z"
+  "expiresAt": "2026-07-17T00:00:00Z",
+  "mode":      "up_to",
+  "marginBps": 1000
 }
 ```
 
-Note is **required**. Evidence at acceptance time is frozen onto `resolution.evidenceSnapshot`. If `expiresAt` is set and the rule still fails at expiry, the alert reopens in place (same id) — the prior resolution is preserved in the ledger log, the item's current `resolution` is cleared.
+`note` is required, and the alert must be open or acknowledged (`409 INVALID_TRANSITION`
+otherwise). The alert reads as `RESOLVED` with `resolution.kind = "accepted_by_business"`. The
+latest amount is kept as `resolution.acceptedAmount`, and the evidence as
+`resolution.evidenceSnapshot`.
+
+- **`mode`**: `exact` (default) holds for that amount only. `up_to` holds while a later gap keeps
+  the same sign and is no larger in absolute value than a ceiling.
+- **The ceiling** is the amount accepted, or `limit` (a signed integer in minor units, on the side
+  of the gap and not below it), or the amount plus `marginBps` basis points (at most 10,000).
+  Give `limit` or `marginBps`, not both; either implies `up_to`. The alert keeps `acceptLimit` and
+  `acceptMarginBps`.
+- **`expiresAt`** is required on a `continuous` rule, at most 90 days ahead. A periodic rule
+  refuses it: its acceptance ends with the period. Both errors are `400 VALIDATION`.
+
+While the acceptance holds, a failing run adds an occurrence and the alert stays accepted. A run
+whose amount is outside it reopens the alert (reason `amount_changed`). A passing run resolves it
+(`auto`). After `expiresAt`, the scheduler's next tick reopens it with the reason
+`acceptance_expired`, whether the rule fails or not. A rule that is deleted returns `404`.
 
 #### `POST /alerts/{id}/snooze` — mute notifications until a future instant
 
@@ -526,7 +637,14 @@ Note is **required**. Evidence at acceptance time is frozen onto `resolution.evi
 { "by": "ops@buildr.com", "until": "2026-06-25T18:00:00Z", "note": "migration in flight" }
 ```
 
-Records a mute intent until `until` (which must be in the future): the alert keeps failing, keeps its status, and **keeps counting against period-green**. The `snooze` metadata + a `snoozed` transition are written; a consumer honours the window — recon no longer gates delivery itself (see [notification-suppression.md](../archive/notification-suppression.md) and [workflows.md §5](./workflows.md)). Re-snoozing overwrites the window; resolving the alert clears it. Rejects a RESOLVED alert and a non-future `until`. The current snooze is exposed on the alert as `snooze`.
+Records a mute until `until`, which must be in the future (`400 VALIDATION` otherwise). The alert
+keeps its status, keeps failing and **keeps counting against period-green**. A consumer honours the
+window: Reconciliation still publishes the alert's events (see [Events](#events)). Re-snoozing
+overwrites the window. Only an open or acknowledged alert can be snoozed: a resolved or accepted
+one returns `409 INVALID_TRANSITION`.
+
+Every transition that closes an alert clears its snooze: a resolution by a person or by a run, an
+acceptance, and the deletion sweep. A reopened alert is never muted by an old snooze.
 
 #### `POST /alerts/{id}/unsnooze` — lift a snooze early
 
@@ -534,7 +652,8 @@ Records a mute intent until `until` (which must be in the future): the alert kee
 { "by": "ops@buildr.com" }
 ```
 
-Clears an active snooze before its window elapses. Idempotent — unsnoozing an alert that isn't snoozed returns it unchanged and emits no event.
+Clears an active snooze before its window ends. Unsnoozing an alert that is not snoozed returns it
+unchanged, writes nothing and publishes no event.
 
 ### Audit
 
@@ -574,8 +693,19 @@ The entry that committed a control-ledger transaction, such as an alert event's 
 
 ---
 
-<a id="events"></a>
-## Listing the accounts behind an alert
+## Ledger introspection
+
+Read-only helpers for the rule builder, sourced through this module's Ledger gRPC connection
+([ledger_meta.go](../../internal/api/ledger_meta.go)). They are not part of the rule and alert
+contract.
+
+| Route | Returns |
+|---|---|
+| `GET /ledgers` | The cluster's ledger names. An unreachable ledger gives an empty list. |
+| `GET /ledgers/{ledger}/meta-fields` | The ledger's indexed account-metadata keys and their kinds. An unknown ledger gives an empty set. |
+| `GET /ledgers/{ledger}/accounts` | Accounts with their balances per asset. Takes `prefix`, `limit` (default 50, at most 500) and `filter`. |
+
+### Listing the accounts behind an alert
 
 `GET /ledgers/{ledger}/accounts` takes an optional `filter` carrying this module's account-query
 DSL — the shape a rule's `source.query` takes, and the shape a `stale_holds` alert records as
@@ -596,13 +726,16 @@ It does not reproduce the evaluation that recorded the query: a deadline cutoff 
 query is a literal and stays fixed, but balances are always read live (ADR-003), so the answer is
 the current set matching that fixed predicate.
 
+---
+
+<a id="events"></a>
 ## Events
 
 ### Rule timeline
 
-`GET /rules/{ruleID}/timeline` returns one
-newest-first, cursor-paginated history containing rule revisions, evaluation
-observations, and alert lifecycle activity. Every item uses a common envelope:
+`GET /rules/{ruleID}/timeline` returns one newest-first, cursor-paginated history of the rule's
+sequence: rule changes, and each evaluation followed by the alert transitions its capture lists.
+Every item uses a common envelope:
 
 ```json
 {
@@ -615,74 +748,86 @@ observations, and alert lifecycle activity. Every item uses a common envelope:
   "ruleRevision": "sha256:…",
   "correlationID": "evaluation UUID",
   "occurredAt": "2026-07-18T10:30:00Z",
-  "recordedAt": "2026-07-18T10:30:00.042Z",
+  "recordedAt": "2026-07-18T10:30:00Z",
   "payload": {}
 }
 ```
 
-Read the current rule with `GET /rules/{id}` and page the
-timeline independently below it. `revision` on the current rule and
-`ruleRevision` on an evaluation identify the exact effective configuration.
-The journal is forward-only: pre-rollout state is not presented as invented
-lifecycle activity.
+| `category` | `kind` | `payload` |
+|---|---|---|
+| `rule` | `rule.created`, `rule.updated`, `rule.deleted` | `snapshot` of the rule, `previousRevision` on an update |
+| `evaluation` | `evaluation.completed` | the capture |
+| `alert` | `alert.opened`, `alert.occurred`, `alert.reopened`, `alert.auto_resolved` | `alertID`, `prevStatus`, `newStatus`, `fingerprint`, `periodID` |
 
-Reconciliation runs **no message bus of its own**. Every alert transition writes a self-describing
-`last_transition` envelope into the `alert:item` metadata in the same atomic batch as the state
-change, so the control-ledger's log entry for that write carries "what happened":
-`COMMITTED_TRANSACTION` for lifecycle moves and status-neutral snooze/unsnooze interactions.
+`sequence` is the control-ledger transaction of the record. The alert items of one evaluation
+share its `correlationID` and `sequence`. A capture lists at most 50 transitions; the alert's own
+events list them all. `revision` on the current rule and `ruleRevision` on an evaluation identify
+the configuration it ran.
 
-> **Superseded on 2026-12-01.** The events sink below was the prototype's; it is removed. Alert events are published on the Stack broker by an outbox relay: see "Alert events" in `control-ledger-layout-spike.md`.
+### Alert events on the broker
 
-Delivery is the **ledger's native events sink**. When the operator sets `--events-sink-url`,
-reconciliation provisions an HTTP webhook sink at boot (name `reconciliation`, event types
-`[COMMITTED_TRANSACTION, SAVED_METADATA, DELETED_METADATA]`, optional `--events-sink-secret` for the
-`X-Webhook-Signature` HMAC). The ledger delivers each matching committed log entry to the endpoint
-(e.g. the Webhooks module). The metadata types remain subscribed for compatibility with older or
-direct metadata writers. Sink filtering is by event *type*, not ledger, so consumers filter on the
-configured control-ledger name (default `reconciliation`).
+Reconciliation publishes each alert transition on the Stack broker through an outbox relay
+(`service.EventRelay`, [port_events.go](../../internal/api/service/port_events.go)). It does not
+use the Ledger events sink. Why is in
+[control-ledger-layout-spike.md](./control-ledger-layout-spike.md#alert-events).
 
-| Transition (`type`) | Fires when |
+- **Topic** `reconciliation`, app `reconciliation`, payload version `v3`.
+- **The relay** reads the control ledger's record feed after its cursor (`relay:events`, an entity
+  of the control ledger), publishes each alert transition, then moves the cursor. A commit nudges
+  it, and it also polls every 2 seconds.
+- **Identity.** Each transition stores a UUIDv7 event ID when it is written. The message UUID and
+  the idempotency key are that ID, so a re-send keeps it, even after a restore.
+- **At least once.** A broker failure, or a crash between publish and cursor, publishes the same
+  events again with the same IDs. Webhooks deduplicates on the message UUID.
+- **Where it runs.** On the replica that runs the scheduler (`--scheduler-enabled`), and only with
+  a broker configured (`--publisher-http-enabled`, NATS, Kafka or SNS). Without a broker the relay stays off and the events wait in the control
+  ledger; they go out, from the first one, once a broker is configured.
+
+| Type | Fires when |
 |---|---|
-| `reconciliation.alert.opened`        | first failing eval for a fingerprint |
-| `reconciliation.alert.occurred`      | repeat failure while OPEN/ACK (OCC bump) |
-| `reconciliation.alert.reopened`      | same fingerprint fails after RESOLVED (status → OPEN) |
-| `reconciliation.alert.acknowledged`  | human ack'd |
-| `reconciliation.alert.resolved`      | `fixed_by_booking` closure |
-| `reconciliation.alert.accepted`      | business acceptance |
-| `reconciliation.alert.auto_resolved` | next eval passes (system close) |
-| `reconciliation.alert.snoozed` / `.unsnoozed` | operator mute / lift |
+| `OPENED_ALERT` | The first failure of a fingerprint in a period. |
+| `UPDATED_ALERT` | An occurrence: a repeat failure on an open, acknowledged or accepted alert. |
+| `REOPENED_ALERT` | A resolved or accepted alert fails again (`reason`: `failed_again`, `amount_changed`, `acceptance_expired`). |
+| `ACKNOWLEDGED_ALERT` | A person acknowledged it. |
+| `RESOLVED_ALERT` | A run passed, a run no longer reports it, a person resolved it, or the rule was deleted. |
+| `ACCEPTED_ALERT` | A person accepted it. |
+| `SNOOZED_ALERT` / `UNSNOOZED_ALERT` | A person snoozed it, or lifted the snooze. |
 
-**Envelope** (the `last_transition` metadata value, carried in the log entry's `account_metadata`
-or `saved_metadata` payload):
+The payload holds the alert as it stands when the event is published, its version, and the event
+as [`GET /alerts/{id}/events`](#get-alertsidevents--append-only-timeline) shows it (with `createdAt`,
+without `isReopen`). `payload` holds the raw record, whose statuses are the stored ones (`open`,
+`ack`, `accepted`, `resolved`):
 
 ```json
 {
-  "type": "reconciliation.alert.resolved",
-  "subject": "alert:{ruleID}:{fingerprint}",
-  "alertID": "…",
-  "prevStatus": "ACKNOWLEDGED",
-  "newStatus": "RESOLVED",
-  "occurredAt": "2026-06-22T10:00:00Z",
-  "correlationID": "{evaluationID}",
-  "payload": { "resolution": { "kind": "fixed_by_booking", "by": "…", "note": "…" } }
+  "alert": { "id": "…", "ruleID": "…", "periodID": "2026-03", "status": "RESOLVED", "…": "…" },
+  "alertVersion": 4,
+  "event": {
+    "id": "0193…",
+    "alertID": "…",
+    "type": "resolve",
+    "prevStatus": "ACKNOWLEDGED",
+    "newStatus": "RESOLVED",
+    "payload": { "action": "alert.resolved", "actor": "…", "by": "…", "note": "…", "fromStatus": "ack", "toStatus": "resolved", "…": "…" },
+    "at": "2026-06-22T10:00:00Z",
+    "createdAt": "2026-06-22T10:00:00Z",
+    "notify": true,
+    "transactionId": "4219"
+  }
 }
 ```
 
-`correlationID` is the evaluation id for eval-driven transitions (opened/occurred/reopened/
-auto_resolved), empty for operator actions. **No recon-side notify gate** — the ledger emits an
-event per committed write; repeat-suppression and snooze *muting* are a **consumer** concern (the
-Webhooks module / a future digest), driven by the `occurred` bumps and the `snooze` metadata (see
-[notification-suppression.md](../archive/notification-suppression.md)). This is a deliberate deferral (RFC §4.4);
-the write-side `notify` flag and the watermill publisher were removed with Postgres.
-
-The events sink remains delivery infrastructure. Product history reads use the
-rule-scoped activity account and do not scan the global Ledger log.
+Order an alert's events by `alertVersion`; the event ID is for identity only. An occurrence does
+not change the version. Reconciliation does not suppress repeats or honour snoozes when it
+publishes: a consumer does, from the `UPDATED_ALERT` events and the alert's `snooze` (see
+[notification-suppression.md](../archive/notification-suppression.md)).
 
 ---
 
 ## Error responses
 
-All endpoints share the existing `ErrorResponse` shape:
+All endpoints share the `ErrorResponse` shape. The mapping is in
+[module.go](../../internal/api/module.go) (`handleServiceErrors`):
 
 ```json
 { "errorCode": "VALIDATION", "errorMessage": "…", "details": "…" }
@@ -690,20 +835,26 @@ All endpoints share the existing `ErrorResponse` shape:
 
 | HTTP | `errorCode` | When |
 |---|---|---|
-| 400 | `VALIDATION`         | Bad request body, unknown templateKind, invalid spec, invalid list filter, unknown query parameter on a list endpoint |
-| 400 | `INVALID_ID`         | Path UUID malformed |
-| 401 | `UNAUTHORIZED`       | Missing/invalid token |
-| 403 | `FORBIDDEN`          | Token lacks the required scope |
-| 404 | `NOT_FOUND`          | Resource doesn't exist |
-| 409 | `CONFLICT`           | Concurrent transition lost the ledger marker guard (compare-and-swap); low-concurrency control-plane, rare (see F22 in the migration log) |
-| 422 | `BUSINESS_RULE`      | E.g. accept-without-note, resolve-on-already-resolved |
-| 500 | `INTERNAL`           | Engine error, resolver timeout — also raises an `engine.error` meta-alert |
+| 400 | `VALIDATION`                | Unknown templateKind, invalid spec, invalid list filter, unknown query parameter, a missing note, an invalid `expiresAt`, `until` or transaction reference |
+| 400 | `MISSING_OR_INVALID_BODY`   | The request body is missing or is not valid JSON |
+| 400 | `INVALID_ID`                | Path UUID malformed |
+| 401 | `UNAUTHORIZED`              | Missing/invalid token |
+| 403 | `FORBIDDEN`                 | Token lacks the required scope |
+| 404 | `NOT_FOUND`                 | Resource doesn't exist, or the rule is deleted |
+| 409 | `CONFLICT`                  | A stale `If-Match`, or a write that lost a race to a concurrent one |
+| 409 | `INVALID_TRANSITION`        | The entity's state forbids the action: evaluating a rule that is off, acknowledging an alert that is not open, resolving, accepting or snoozing a closed alert, resolving a continuous rule's alert that still fails |
+| 409 | `TRANSACTION_REF_MISMATCH`  | A transaction reference does not back the resolution |
+| 503 | `SERVICE_UNAVAILABLE`       | The control ledger or the data ledgers cannot be read; the check of a resolution could not run |
+| 500 | `INTERNAL`                  | Anything else |
+
+A failure to read or evaluate a rule's sources is not an HTTP error: the evaluation answers `200`
+with `result: "ERROR"` and the `evaluation.failed` meta-alert opens.
 
 Every list endpoint rejects a query parameter that it does not read. The server returns
 `400 VALIDATION`, and the message names the parameters that the endpoint reads, for example
 `unknown query parameter "status": this endpoint reads only cursor, pageSize, and query`. A
 malformed query string, such as `status=%ZZ` or a `;` separator, also returns `400 VALIDATION`.
 
-An evaluation that would open more new alerts than the service permits succeeds normally (200) but
-withholds its alert transitions and raises an `alert.cap` meta-alert instead — see
-[workflows.md §6b](./workflows.md).
+An evaluation that plans more alert transitions than the cap (200) succeeds normally (`200`) but
+moves no data alert and opens the `alert.cap` meta-alert instead — see
+[workflows.md §6b](./workflows.md#6b-the-alert-cap--withholding-a-runaway-plan).

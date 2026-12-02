@@ -1,20 +1,23 @@
 # Technical Documentation
 
-Engineering reference for the reconciliation service. There is one API surface, mounted
-unversioned at `/rules` and `/alerts`. Start with the architecture doc if you're new to the
+Engineering reference for the reconciliation service. The product API is mounted unversioned
+at `/rules` and `/alerts`; `/ledgers` and `/audit` serve the console and auditors. Start with the architecture doc if you're new to the
 project; use the topical docs as reference once you have the shape.
 
 ## Documents
 
 | Document | What it covers |
 |---|---|
-| [architecture.md](./architecture.md) | How the typed templates, the evaluation engine, the ledger-native store (`_recon`), and the service layer fit together — plus the account model + transition workflow. |
+| [architecture.md](./architecture.md) | How the typed templates, the evaluation engine, the `controlstate` port on the control ledger, the service and the event relay fit together. |
 | [ledger-v3-storage.md](./ledger-v3-storage.md) | Exact Ledger v3 account types, assets, Numscript programs, indexes, queries, provisioning, and timeline persistence. |
-| [api.md](./api.md) | The API surface, rule/evaluation/alert contracts, and the events sink. |
-| [workflows.md](./workflows.md) | Lifecycle flows: versioned rule create → live evaluation + capture → alert → resolve / accept, plus reopen, engine-error, and event delivery. |
+| [api.md](./api.md) | The API surface, rule/evaluation/alert contracts, and the alert events. |
+| [workflows.md](./workflows.md) | Lifecycle flows: versioned rule create → live evaluation + capture → alert → resolve / accept, plus reopen, meta-alerts, the alert cap and event delivery. |
 | [templates.md](./templates.md) | The template catalogue — spec shapes, exact arithmetic, validation, fingerprints, and evidence. |
 | [alert-period-model.md](./alert-period-model.md) | Why alerts are scoped by reconciliation period (`periodType`), and how it's implemented. |
-| [scheduler.md](./scheduler.md) | The in-process cron scheduler — how rules fire automatically, and the single-instance caveat. |
+| [scheduler.md](./scheduler.md) | The in-process cron scheduler: how rules fire automatically, and why several replicas commit one capture per tick. |
+| [control-ledger-layout-spike.md](./control-ledger-layout-spike.md) | The RFC 0022 control ledger layout as built on `spike/control-ledger-layout`: tests, measurements, the service on the port, events, and the decisions taken along the way. |
+| [v3-slice-plan.md](./v3-slice-plan.md) | What each slice of epic EN-2746 takes from the spike, and the tests that come with it. |
+| [ledger-grpc-audit.md](./ledger-grpc-audit.md) | The Ledger gRPC API checked against the spike and Connectivity v1, and the changes R1 to R7. |
 | [audit-verification.md](./audit-verification.md) | How an external auditor verifies the signed record of reconciliation's control-ledger writes from the public key alone, with [verify-audit.mjs](./verify-audit.mjs). |
 | [audit-chain-v3.md](./audit-chain-v3.md) | ⏳ Planned. Reviews the abandoned Postgres audit journal (PR #94) against the Ledger V3-native architecture — what the ledger subsumes, what stays reconciliation's (external Ed25519 attestation + `/verify` + closures), and the proposed workstreams. |
 | [color-of-money.md](./color-of-money.md) | Why every balance this module reads is the sum across Ledger `(account, asset, color)` buckets, which controls that makes inexpressible, and what a bucket-aware source would take. |

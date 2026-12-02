@@ -1,6 +1,10 @@
 # The Audit Journal on Ledger V3
 
-> **Prototype store.** This page describes the prototype store (`internal/ledgerstore`), removed from `spike/control-ledger-layout` on 2026-12-01. The prototype stays on `feat/reconciliation-ledger-v3`; the v3 design is in `control-ledger-layout-spike.md` and `v3-slice-plan.md`.
+> **Updated 2026-12-02.** §§1–4 and §§6–10 were written for the prototype store (`internal/ledgerstore`), which was removed from `spike/control-ledger-layout` on 2026-12-01 and stays on `feat/reconciliation-ledger-v3`. The signing, the audit endpoints and the resolver are unchanged on the v3 store. §5 now points to the v3 code. Three differences matter on the v3 store:
+>
+> - **No activity label.** The v3 store writes no `activity_*` transaction metadata, so the activity label of an audit entry (`AuditEntry.Activity`, `internal/ledger/client.go`) is empty for its writes. The entry still lists its actions, and the signed payload holds the record (`cs_record_kind`, `cs_record_fields`).
+> - **No markers.** The v3 layout has no marker accounts. An alert's status is a unit of the asset `OPEN`, `ACK` or `ACCEPTED` on the alert's own account (see [ledger-v3-storage.md](./ledger-v3-storage.md)). Where §8 says "marker account CAS", read "a version reference or a status unit".
+> - **Actor.** `alertToMetadata` and `stampTransition` are gone. `resolveActor` (`internal/api/service/actor.go`) still resolves the actor; the planner writes it into the alert's fields and its activity record, inside the signed batch.
 
 Status: **Phase 1 shipped** on `feat/reconciliation-ledger-v3` (P1.1–P1.4: signed writes, end-user attribution, served audit entries and signing keys, verification recipe). Phase 2 (signed closures) needs re-specifying, because the ledger removed chapters ([EN-2351](https://formance-team.atlassian.net/browse/EN-2351)). Tracked in [EN-1930](https://formance-team.atlassian.net/browse/EN-1930). The Postgres implementation ([PR #94](https://github.com/formancehq/reconciliation/pull/94), branch `feat/audit-chain`) is **closed/never merged**.
 
@@ -61,15 +65,15 @@ V3's `CallerSnapshot` records the caller **as the ledger sees it**. Once reconci
 
 | Dimension | Status | Where |
 |---|---|---|
-| Immutable captures incl. passes, queried live as ledger transactions, carrying `periodID` | ✅ | `internal/ledgerstore/capture.go`; ADR-003 §6 |
-| Rule-scoped activity timeline (`GET /rules/{id}/timeline`) — revisions (as frozen snapshots) + evaluations + alert transitions + snoozes | ✅ | `internal/ledgerstore/activity.go`, PR #90 |
-| Delete is history-safe — clears the live rule, keeps capture/activity history, writes a `rule.deleted` snapshot (not a cascade) | ✅ | `internal/ledgerstore/rule.go` |
+| Immutable captures incl. passes, queried live as ledger transactions, carrying `periodID` | ✅ | v3: a record of kind `capture` on `eval:rule:{id}` (`internal/controlstate/alertlife/plan.go`, read in `internal/api/service/port_eval.go`); ADR-003 §6 |
+| Rule-scoped activity timeline (`GET /rules/{id}/timeline`) — revisions (as frozen snapshots) + evaluations + alert transitions + snoozes | ✅ | v3: records of kind `activity` and `capture` (`internal/controlstate/rulelife/rulelife.go`, `ListRuleActivities` in `internal/api/service/port_eval.go`) |
+| Delete is history-safe — clears the live rule, keeps capture/activity history, writes a `rule.deleted` snapshot (not a cascade) | ✅ | v3: the rule and its sequence take `state=deleted`; nothing is removed (`internal/controlstate/rulelife/rulelife.go`, `DeleteRule` in `internal/api/service/port_rule.go`) |
 | Immutability delegated to the ledger (recon computes no chain of its own) | ✅ (correct for V3) | ADR-003 §6; `architecture.md` |
-| Ledger audit entries served by the recon API | ✅ (P1.3) | `GET /audit/entries`, `/audit/entries/{sequence}`, and `/audit/entries/by-transaction/{transactionId}` to resolve a recon object's ledger **tx id** to its entry (`internal/api/audit.go`). Captures, alerts and events carry the tx id, not the `audit_sequence`. The list takes a `scope`, applied by the ledger: `actions` (default: transactions, i.e. rule changes, evaluations, alert transitions), `system` (provisioning order types) or `all`. Each entry is labelled from its signed payload (`actions`, and the `activity` envelope of an action). A boot reads before it writes, so a restart adds no rejected entry |
+| Ledger audit entries served by the recon API | ✅ (P1.3) | `GET /audit/entries`, `/audit/entries/{sequence}`, and `/audit/entries/by-transaction/{transactionId}` to resolve a recon object's ledger **tx id** to its entry (`internal/api/audit.go`). Captures, alerts and events carry the tx id, not the `audit_sequence`. The list takes a `scope`, applied by the ledger: `actions` (default: transactions, i.e. rule changes, evaluations, alert transitions), `system` (provisioning order types) or `all`. Each entry is labelled from its signed payload (`actions`, and the `activity` envelope of an action). The v3 store writes no `activity_*` metadata, so its entries have no activity label. A boot reads before it writes, so a restart adds no rejected entry |
 | Token-derived actor attribution | ✅ (P1.2) | the verified token subject is bound into the signed payload for ack / resolve / accept / snooze / unsnooze (`internal/api/service/actor.go`) |
 | Period closure / seal / closing write-barrier | ❌ | absent; `periodID` is only an alert scoping key. Phase 2, to re-spec ([EN-2351](https://formance-team.atlassian.net/browse/EN-2351)) |
 | External Ed25519 attestation | ✅ (P1.1, P1.4) | every `_recon` write is a `SignedApplyBatch` (`internal/ledger/signing.go`). `GET /audit/signing-keys` serves the keys, and the auditor verifies client-side ([audit-verification.md](audit-verification.md), [verify-audit.mjs](verify-audit.mjs)). There is no `/verify` endpoint, by design |
-| Per-alert `/events` | ✅ (W6, half) | a projection over the rule's activity stream (`internal/ledgerstore/alert_events.go`) |
+| Per-alert `/events` | ✅ (W6, half) | v3: the alert's `activity` records (`ListAlertEvents` in `internal/api/service/port_alert.go`) |
 | First-class `/rules/{id}/revisions` | ❌ | revisions can only be reconstructed from the timeline ([EN-2350](https://formance-team.atlassian.net/browse/EN-2350)) |
 | Signing-key rotation | ❌ | the first key self-bootstraps; the signed rotation path is not wired ([EN-2352](https://formance-team.atlassian.net/browse/EN-2352)) |
 

@@ -1,65 +1,56 @@
 # Reconciliation v3 alert events
 
-Status: **draft**, decided in RFC 0022 "Reconciliation v3 on Ledger v3" (formancehq/internal-rfcs#37). No code publishes these events yet. The scheduler and events slice (S13, EN-2763) implements them, and the Webhooks module consumes them. The payload schema is [alert-event.schema.json](./alert-event.schema.json).
+Status: **draft**, decided in RFC 0022 "Reconciliation v3 on Ledger v3" (formancehq/internal-rfcs#37, event identity settled in `8d32db6`). The branch `spike/control-ledger-layout` publishes them: `service.EventRelay` in `internal/api/service/port_events.go`. The Webhooks module consumes them. The payload schema is [alert-event.schema.json](./alert-event.schema.json), derived from the Go types the relay publishes.
 
 ## Envelope
 
-Reconciliation publishes on the Stack broker through the go-libs publisher, on the logical topic `reconciliation`, like v2.5.0. Every message uses the go-libs `publish.EventMessage` envelope:
+Reconciliation publishes on the Stack broker through the go-libs publisher, on the topic `reconciliation`, like v2.5.0. Every message uses the go-libs `publish.EventMessage` envelope:
 
 ```json
 {
-  "idempotency_key": "reconciliation:4182:1791468312000000",
-  "date": "2026-10-08T14:05:12Z",
+  "idempotency_key": "0193a1c4-7e2b-7c41-9d0e-5b8f2a6c1d34",
+  "date": "2026-12-01T14:05:12Z",
   "app": "reconciliation",
   "version": "v3",
-  "type": "OPENED_ALERT",
-  "payload": { "alert": {}, "rule": {}, "transition": {} }
+  "type": "RESOLVED_ALERT",
+  "payload": { "alert": {}, "alertVersion": 3, "event": {} }
 }
 ```
 
-- `version` is `v3`, the module major, as Ledger does (`v2` for Ledger v2, `v3` for Ledger v3). v2.5.0 published `v1`.
-- `idempotency_key` is `<control ledger name>:<transaction id>:<transaction timestamp>`, the control ledger transaction that recorded the transition, with its timestamp in Unix microseconds. It is the deduplication key. The timestamp keeps it unique after a cluster restore, which rewinds transaction IDs.
-- Webhooks lowercases `app` and `type` and joins them: subscribers match `reconciliation.opened_alert`.
+- `version` is `v3`, the payload version. v2.5.0 published `v1`.
+- `idempotency_key` is the **event ID**: a UUIDv7 drawn when the transition is planned and stored with it in the control ledger. The broker message UUID is the same value.
+- `date` is the time of the transition.
+- Webhooks lowercases `app` and `type` and joins them: subscribers match `reconciliation.resolved_alert`.
+
+The event ID survives a cluster restore, because it is written with the transition. An event re-sent after a restore keeps its ID, and a transition written after the restore gets a new one. A control ledger transaction ID or log sequence would not: a restore reuses them.
 
 ## Event types
 
 The types are the v2.5.0 ones, so existing webhook subscriptions keep matching.
 
-| Type | Webhook name | Published when | `transition.kind` |
+| Type | Record action | Published when | `event.type` |
 |---|---|---|---|
-| `OPENED_ALERT` | `reconciliation.opened_alert` | An evaluation fails a check that has no live alert | `opened` |
-| `UPDATED_ALERT` | `reconciliation.updated_alert` | A later evaluation fails again and the decision evidence changed: amount or sign of the gap | `updated` |
-| `ACKNOWLEDGED_ALERT` | `reconciliation.acknowledged_alert` | An operator acknowledges an `OPEN` alert | `acknowledged` |
-| `RESOLVED_ALERT` | `reconciliation.resolved_alert` | A passing evaluation (`reason: auto`) or an operator (`reason: fixed_by_booking`) closes the alert | `resolved` |
-| `ACCEPTED_ALERT` | `reconciliation.accepted_alert` | An operator accepts the discrepancy | `accepted` |
-| `REOPENED_ALERT` | `reconciliation.reopened_alert` | A closed alert fails again: `new_failure` after a resolution, `evidence_changed` or `acceptance_expired` after an acceptance | `reopened` |
+| `OPENED_ALERT` | `alert.opened` | An evaluation fails a check that has no live alert | `fail` |
+| `UPDATED_ALERT` | `alert.occurred` | A later evaluation fails again on an open, acknowledged or accepted alert: an occurrence | `fail` |
+| `ACKNOWLEDGED_ALERT` | `alert.acknowledged` | A person acknowledges an `OPEN` alert | `ack` |
+| `RESOLVED_ALERT` | `alert.resolved` | A passing evaluation (`auto`), a person (`fixed_by_booking`), an evaluation that no longer reports the fingerprint (`not_reported`) or a rule deletion (`rule_deleted`) closes the alert | `pass`, or `resolve` for a person |
+| `ACCEPTED_ALERT` | `alert.accepted` | A person accepts the discrepancy | `accept` |
+| `REOPENED_ALERT` | `alert.reopened` | A closed alert fails again. `event.payload.reason` is `failed_again` after a resolution, `amount_changed` or `acceptance_expired` after an acceptance | `fail` |
+| `SNOOZED_ALERT` | `alert.snoozed` | A person snoozes an `OPEN` or `ACKNOWLEDGED` alert | `snooze` |
+| `UNSNOOZED_ALERT` | `alert.unsnoozed` | A person lifts a snooze | `unsnooze` |
 
-Not published in `v3.0.0`:
-
-- **A repeat failure with unchanged evidence.** It writes nothing on the alert: `lastSeenAt` and `occurrenceCount` derive from the rule's evaluations, and the alert version does not change.
-- **`SNOOZED_ALERT` and `UNSNOOZED_ALERT`.** They come back with snooze, in a later v3 minor. From then on, a snoozed alert does not publish `UPDATED_ALERT`.
-
-**Meta-alerts** use the same types. Their `alert.fingerprint` is `evaluation.failed` (an evaluation could not read, evaluate or write) or `alert.cap` (an evaluation produced more transitions than one batch allows). A consumer that only wants business discrepancies filters them out by fingerprint.
-
-## Evolution
-
-Within v3 the payload only grows. Later minors add fields and enum values, such as the snooze transitions and new template kinds, and keep `version` at `v3`. A consumer ignores fields and values it does not know.
-
-## Delivery
-
-- **After the commit.** An event is published only once its transition is committed in the control ledger. For an evaluation, that is the same atomic batch as its capture.
-- **At least once.** A catch-up loop republishes from a cursor stored in the control ledger, so a crash between commit and publish delays an event and never loses it. A consumer deduplicates on `idempotency_key`.
-- **No duplicate webhook deliveries.** Webhooks deduplicates on the broker message UUID, `(event_id, config_id)` in its delivery table, not on `idempotency_key`, and the go-libs publisher draws a random UUID per message. Reconciliation therefore sets the message UUID to a UUIDv5 of the `idempotency_key` in a fixed namespace, so a republished event carries the same UUID and Webhooks drops it on enqueue.
-- **Ordered per alert by `transition.alertVersion`.** Two events of one alert may arrive out of order after a retry. A consumer applies an event only when its `alertVersion` is greater than the last one it applied for that alert.
-- **No ledger events sink.** Reconciliation no longer asks the Ledger to deliver its events (Jira EN-2724).
+- **Every occurrence publishes `UPDATED_ALERT`**, whether the evidence changed or not. An occurrence does not change the alert version.
+- **A snoozed alert still publishes.** The consumer holds the notifications of an alert whose `snooze.until` is ahead. Every transition that closes an alert clears its snooze.
+- **Acceptance expiry does not wait for a failure.** The scheduler reopens an acceptance past its `expiresAt` at the rule's next tick, which publishes `REOPENED_ALERT` with `acceptance_expired`.
+- **Meta-alerts** use the same types. Their `alert.fingerprint` is `evaluation.failed` (an evaluation could not read, evaluate or write) or `alert.cap` (an evaluation planned more transitions than one batch allows), and their `periodID` is `meta`. A consumer that only wants business discrepancies filters them out by fingerprint.
 
 ## Payload
 
-The payload carries three objects, so a consumer can act without an API call:
+The payload carries three fields, so a consumer can act without an API call:
 
-- `alert`: the alert right after the transition, as `GET /alerts/{alertID}` returns it in the draft contract.
-- `rule`: the rule's ID, name, template kind, severity and labels.
-- `transition`: what happened. Its kind, the statuses before and after, the time, the alert version, the control ledger transaction, and, depending on the kind, the evaluation, the operator or the reason.
+- `alert`: the alert as it stands **when the event is published**, in the shape of `GET /alerts/{alertID}`. The relay reads it at publish time, so it can already show a later transition.
+- `alertVersion`: the alert's version on the control ledger at that time.
+- `event`: the transition, as `GET /alerts/{alertID}/events` returns it. `event.id` is the event ID. `event.payload` holds the fields of the transition's record: `action`, `at`, `event`, `fromVersion`, `fromStatus`, `toStatus`, and, depending on the transition, `evaluation`, `reason`, `resolution`, `amount`, `actor`, `by` and `note`.
 
 Example `RESOLVED_ALERT` payload, after a corrective booking:
 
@@ -67,54 +58,75 @@ Example `RESOLVED_ALERT` payload, after a corrective booking:
 {
   "alert": {
     "id": "6f0d6c1e-2a4b-4c8e-9f51-0b7c2d3e4f50",
-    "version": 3,
     "ruleID": "0b5e2f7a-1c3d-4e5f-8a9b-1c2d3e4f5a6b",
     "fingerprint": "asset:USD/2",
-    "periodID": "2026-10",
+    "periodID": "2026-12",
     "status": "RESOLVED",
     "severity": "high",
-    "firstSeenAt": "2026-10-08T09:00:00Z",
-    "lastSeenAt": "2026-10-08T13:00:00Z",
+    "firstSeenAt": "2026-12-01T09:00:00Z",
+    "lastSeenAt": "2026-12-01T13:00:00Z",
     "occurrenceCount": 5,
-    "lastEvaluationID": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+    "lastEvaluationID": "0193a0f2-1b3c-7d4e-8f50-6a7b8c9d0e1f",
     "resolution": {
       "kind": "fixed_by_booking",
       "by": "ops@example.com",
-      "at": "2026-10-08T14:05:12Z",
-      "transactionRefs": [{ "ledger": "client-funds", "reference": "fix-2026-10-08-001" }]
+      "at": "2026-12-01T14:05:12Z",
+      "note": "Booked the missing transfer",
+      "transactionRefs": ["client-funds#4182"],
+      "actor": { "subject": "ops@example.com", "source": "token" }
     },
     "labels": { "team": "treasury" },
-    "createdAt": "2026-10-08T09:00:00Z",
-    "updatedAt": "2026-10-08T14:05:12Z"
+    "createdAt": "2026-12-01T09:00:00Z",
+    "updatedAt": "2026-12-01T14:05:12Z"
   },
-  "rule": {
-    "id": "0b5e2f7a-1c3d-4e5f-8a9b-1c2d3e4f5a6b",
-    "name": "Client funds equal the safeguarding account",
-    "templateKind": "balance_equation",
-    "severity": "high",
-    "labels": { "team": "treasury" }
-  },
-  "transition": {
-    "kind": "resolved",
-    "from": "ACKNOWLEDGED",
-    "to": "RESOLVED",
-    "at": "2026-10-08T14:05:12Z",
-    "alertVersion": 3,
-    "transactionID": 4182,
-    "by": "ops@example.com",
-    "reason": "fixed_by_booking"
+  "alertVersion": 3,
+  "event": {
+    "id": "0193a1c4-7e2b-7c41-9d0e-5b8f2a6c1d34",
+    "alertID": "6f0d6c1e-2a4b-4c8e-9f51-0b7c2d3e4f50",
+    "type": "resolve",
+    "prevStatus": "ACKNOWLEDGED",
+    "newStatus": "RESOLVED",
+    "payload": {
+      "action": "alert.resolved",
+      "at": "2026-12-01T14:05:12Z",
+      "event": "0193a1c4-7e2b-7c41-9d0e-5b8f2a6c1d34",
+      "fromVersion": "2",
+      "fromStatus": "ack",
+      "toStatus": "resolved",
+      "actor": "ops@example.com",
+      "by": "ops@example.com",
+      "note": "Booked the missing transfer"
+    },
+    "notify": true,
+    "at": "2026-12-01T14:05:12Z",
+    "createdAt": "2026-12-01T14:05:12Z",
+    "transactionId": "4182"
   }
 }
 ```
+
+## Delivery
+
+- **After the commit, through one relay.** No request publishes. `EventRelay` reads the control ledger's record feed after a cursor, publishes each alert transition in commit order, then moves the cursor. An evaluation or an action nudges it, and it also polls every 2 seconds. For an evaluation, the transitions commit in the same atomic batch as the capture.
+- **At least once.** The cursor is an entity of the control ledger (`relay:events`), moved with compare-and-swap. A broker failure, or a crash between publish and cursor, publishes the same events again with the same IDs. A restore rewinds the cursor with the records, so the relay never republishes what the restore removed.
+- **No duplicate webhook deliveries.** Webhooks deduplicates on the broker message UUID, which is the event ID.
+- **One relay per Stack.** The relay runs on the replica that runs the scheduler, and only with a broker configured. Without a broker, the events wait in the control ledger and go out, from the first one, once a broker is configured.
+- **Ordering.** One relay publishes in commit order. After a retry, two events of one alert may arrive out of order. Keep the `alert` with the highest `alertVersion`, and deduplicate on `event.id`. Several events can carry the same `alertVersion`: occurrences keep it, and events published from one page see the same state.
+- **No Ledger events sink.** The sink filters on event types only, publishes ledger log events, and identifies them by a log sequence that a restore reuses. Reconciliation does not use it (Jira EN-2724 is not needed).
+
+## Evolution
+
+Within v3 the payload only grows. Later minors add fields and enum values, such as new template kinds, and keep `version` at `v3`. A consumer ignores fields and values it does not know.
 
 ## Changes from v2.5.0
 
 | | v2.5.0 | v3 |
 |---|---|---|
 | Envelope `version` | `v1` | `v3` |
-| Payload | `{alert, event}`, with the v2 alert event row | `{alert, rule, transition}` |
-| `idempotency_key` | The alert event row ID | `<control ledger>:<transaction id>:<transaction timestamp>` |
-| Snooze events | Published | Back with snooze, in a later v3 minor |
-| Repeat failure | `UPDATED_ALERT` on every failing run | `UPDATED_ALERT` only when the decision evidence changes |
+| Payload | `{alert, event}`, with the v2 alert event row | `{alert, alertVersion, event}` |
+| `idempotency_key` | The alert event row ID | The event ID, a UUIDv7 stored with the transition; also the message UUID |
+| Snooze events | Published | Published once snooze ships (RFC 0022 phase 4); the spike already publishes them |
+| Repeat failure | `UPDATED_ALERT` on every failing run | `UPDATED_ALERT` on every occurrence; the alert version does not change |
+| Reopen reasons | None | `failed_again`, `amount_changed`, `acceptance_expired` |
 
-When S13 implements these events, the schema is generated from the Go types into `docs/events/`, as Ledger does with `docs events --write-dir docs/events`, and this draft moves there.
+When the events slice (S13, EN-2763) lands on `main`, the schema is generated from the Go types into `docs/events/`, as Ledger does with `docs events --write-dir docs/events`, and this draft moves there.

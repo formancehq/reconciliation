@@ -99,3 +99,17 @@ This **revises the "evaluations non-durable" decision** (RFC §4.4.2): the durab
 
 - **ADR-001** (CEL kernel): unchanged as the authoring model; §11's "CEL is the runtime evaluator for built-ins" is narrowed — built-ins evaluate in typed Go, CEL runs only in the future power mode.
 - **ADR-002** (consistency): its **Tier-1 aligned-checkpoint** anchor is **retired** by this ADR. Its Tier-2 (per-source PIT + tolerance) reasoning now applies uniformly to the cases that need a cut (multi-ledger); §7 (checkpoint period type) and the checkpoint lifecycle commitments are obsolete.
+
+## Amendment (2026-12-02)
+
+This record stays as decided. Three facts changed on `spike/control-ledger-layout`:
+
+- **CEL is removed** ([ADR-006](./adr-006-templates-without-cel.md)). `compiledCEL` and `eng.Compile`
+  no longer exist, so §4 and §9 item 2 no longer apply. Templates validate their spec in Go.
+- **ADR-001 is superseded** by ADR-006. §10's line on ADR-001 is historical.
+- **The capture layout changed** (§6). A capture is now a record of kind `capture` on the rule's
+  sequence account `eval:rule:{id}`. There is no `capture:` account and no `CAPTURE` asset. The
+  control ledger is named by `--ledger-control-v3-name` (default `recon-control`), not `_recon`.
+  See [ledger-v3-storage.md](../technical/ledger-v3-storage.md).
+
+The read model (§5) is unchanged: data ledgers are read live, without checkpoints.

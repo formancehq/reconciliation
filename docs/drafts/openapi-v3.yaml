@@ -5,9 +5,11 @@ info:
   title: Reconciliation API
   version: 3.0.0-draft
   description: |
-    **Draft contract for reconciliation `v3.0.0`.** No code serves it yet. It records the public API
-    decided in RFC 0022 "Reconciliation v3 on Ledger v3" (formancehq/internal-rfcs#37). The HTTP API
-    slice (S12, EN-2762) implements it and replaces `openapi.yaml`.
+    **Draft contract for reconciliation `v3.0.0`.** It records the public API decided in RFC 0022
+    "Reconciliation v3 on Ledger v3" (formancehq/internal-rfcs#37). The branch
+    `spike/control-ledger-layout` serves most of it on the control ledger port, through
+    `openapi.yaml`. `docs/drafts/README.md` lists where the spike still differs. The HTTP API slice
+    (S12, EN-2762) closes those gaps and replaces `openapi.yaml` with this file.
 
     ## Conventions
 
@@ -35,12 +37,19 @@ info:
     ## Not in v3.0.0
 
     Removed from v2: `/policies`, `/reconciliations`, `/evaluations` (captures replace them), the `at`
-    parameter of evaluate, the rule `notifications` and `cadence` fields, `compiledCEL`,
-    `explanationCEL`, and the `by` field of alert actions.
+    parameter of evaluate, the rule `notifications` and `cadence` fields, `compiledCEL` and
+    `explanationCEL` (CEL is removed, ADR-006), and the `by` field of alert actions.
 
-    Added in later v3 minors: snooze and unsnooze, `/alerts/{alertID}/events`,
-    `/rules/{ruleID}/timeline`, the `exchange_rate_bounds`, `coverage_ratio_bounds` and `stale_holds`
-    templates, the audit API, and the gRPC contract.
+    In v3.0.0 (RFC 0022 `52a4c24`): the `exchange_rate_bounds` and `coverage_ratio_bounds`
+    templates.
+
+    Phase 4 of RFC 0022 (`fb33699`), not v3.0.0: snooze and unsnooze, and the `stale_holds`
+    template. They are described here, marked "Phase 4", because the spike already serves them, so
+    the contract is ready when they ship.
+
+    Added in later v3 minors: `/alerts/{alertID}/events`, `/rules/{ruleID}/timeline`,
+    `/rules/preview`, the audit API, and the gRPC contract. The spike already serves the first
+    four; this contract does not list them yet.
 security:
 - BearerAuth: []
 paths:
@@ -421,6 +430,12 @@ paths:
       description: |
         Closes an `OPEN` or `ACKNOWLEDGED` alert as an accepted discrepancy, with a note. Any other starting state answers 409 `INVALID_TRANSITION`.
 
+        The acceptance records the latest gap as the amount accepted. A later failure stays
+        accepted, as an occurrence, while its gap is within the acceptance (`mode`) and `expiresAt`
+        is ahead. Otherwise the alert reopens with the reason `amount_changed`. The scheduler
+        reopens an acceptance past its `expiresAt` at the rule's next tick, with the reason
+        `acceptance_expired`, without waiting for a failure.
+
         Requires `reconciliation:write`.
       parameters:
       - $ref: '#/components/parameters/XRequestID'
@@ -449,6 +464,80 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/AcceptAlertRequest'
+  /v3/alerts/{alertID}/snooze:
+    parameters:
+    - $ref: '#/components/parameters/AlertID'
+    post:
+      operationId: snoozeAlert
+      tags: [reconciliation.v3]
+      summary: Snooze an alert (Phase 4, not in v3.0.0)
+      description: |
+        Mutes the notifications of an `OPEN` or `ACKNOWLEDGED` alert until `until`, which must be in
+        the future. The status does not change: the alert keeps failing and keeps counting. Any
+        other starting state answers 409 `INVALID_TRANSITION`. Reconciliation publishes
+        `SNOOZED_ALERT`; the consumer of the events holds the notifications. The snooze ends by
+        itself at `until`, by unsnooze, or when the alert closes, so a reopened alert starts
+        unmuted.
+
+        Requires `reconciliation:write`.
+      parameters:
+      - $ref: '#/components/parameters/XRequestID'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          $ref: '#/components/responses/Alert'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SnoozeAlertRequest'
+  /v3/alerts/{alertID}/unsnooze:
+    parameters:
+    - $ref: '#/components/parameters/AlertID'
+    post:
+      operationId: unsnoozeAlert
+      tags: [reconciliation.v3]
+      summary: Lift a snooze (Phase 4, not in v3.0.0)
+      description: |
+        Lifts the snooze of an alert and publishes `UNSNOOZED_ALERT`. An alert that is not snoozed is
+        returned as it is, with no write.
+
+        Requires `reconciliation:write`.
+      parameters:
+      - $ref: '#/components/parameters/XRequestID'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          $ref: '#/components/responses/Alert'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 components:
   securitySchemes:
     BearerAuth:
@@ -767,6 +856,30 @@ components:
           description: |
             Mandatory on a rule with `periodType: continuous`, at most 90 days ahead. Rejected on a
             periodic rule, whose acceptance ends with the period.
+        mode:
+          type: string
+          enum:
+          - exact
+          - up_to
+          default: exact
+          description: |
+            `exact`: the acceptance holds while a later failure reports the gap accepted. `up_to`: it
+            holds while the gap keeps the same sign and is no larger in absolute value than a
+            ceiling: the gap accepted, `limit`, or the gap plus `marginBps`.
+        limit:
+          allOf:
+          - $ref: '#/components/schemas/SignedIntegerString'
+          description: |
+            Ceiling of an `up_to` acceptance, in minor units of the gap (basis points for an
+            exchange rate), on the side of the gap and not below it. Implies `up_to`.
+        marginBps:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 10000
+          description: |
+            Ceiling of an `up_to` acceptance as the gap accepted plus this margin in basis points
+            (1000 = 10 %), rounded towards the gap. Implies `up_to`.
     AccountMetadataNamedSource:
       type: object
       required:
@@ -842,7 +955,9 @@ components:
           format: int64
           minimum: 1
           readOnly: true
-          description: Increases by one on every transition. Returned as the `ETag` of the alert.
+          description: |
+            Increases by one on every transition and every snooze change. An occurrence of the same
+            failure keeps it. Returned as the `ETag` of the alert.
         ruleID:
           type: string
           format: uuid
@@ -866,21 +981,27 @@ components:
           type: string
           format: date-time
           description: |
-            The last evaluation that found the failure. Like `occurrenceCount`, it derives from the
-            rule's evaluations: a repeat failure writes nothing on the alert and leaves its version.
+            The last evaluation that found the failure. A repeat failure is an occurrence: it adds
+            to `occurrenceCount` and updates `lastSeenAt`, the evidence and `lastEvaluationID`, and
+            leaves the version.
         occurrenceCount:
           type: integer
           format: int64
-          description: Number of failing evaluations since the alert opened.
+          description: Number of failing evaluations of this alert.
         lastEvaluationID:
           type: string
           format: uuid
         evidence:
-          $ref: '#/components/schemas/Evidence'
+          description: The latest outcome evidence. Above 4 KiB it is an `EvidenceSummary`.
+          anyOf:
+          - $ref: '#/components/schemas/Evidence'
+          - $ref: '#/components/schemas/EvidenceSummary'
         ack:
           $ref: '#/components/schemas/Ack'
         resolution:
           $ref: '#/components/schemas/Resolution'
+        snooze:
+          $ref: '#/components/schemas/Snooze'
         labels:
           type: object
           additionalProperties:
@@ -1218,9 +1339,12 @@ components:
           type: string
           enum:
           - scheduled
-          - closing
           - manual
-          description: '`closing` is the evaluation a periodic rule runs just before its period cut-off.'
+          - resolve
+          description: |
+            `resolve` is the evaluation that checks a manual resolution on a continuous rule; the
+            resolution lands with its capture. There is no closing run in v3.0.0: a period is
+            attested by its last capture before the cut-off, read at `capturedAt`.
         capturedAt:
           type: string
           format: date-time
@@ -1230,16 +1354,14 @@ components:
           type: string
           description: Diagnostic message when `verdict` is `error`. Not a stable value.
         evidence:
-          type: array
-          items:
-            $ref: '#/components/schemas/Outcome'
-          description: One outcome per fingerprint, failing outcomes first when truncated.
-        evidenceTruncated:
-          type: boolean
-          description: True when the evidence exceeded its byte budget and was cut deterministically.
-        evidenceDigest:
-          type: string
-          description: SHA-256 of the full evidence, present when `evidenceTruncated` is true.
+          description: |
+            One outcome per fingerprint. Each outcome's evidence is capped at 4 KiB and the capture
+            at 12 KiB. Above its budget, evidence becomes an `EvidenceSummary`.
+          oneOf:
+          - type: array
+            items:
+              $ref: '#/components/schemas/Outcome'
+          - $ref: '#/components/schemas/EvidenceSummary'
         failedStage:
           type: string
           enum:
@@ -1279,6 +1401,138 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/Capture'
+    CoveragePortfolio:
+      type: object
+      required:
+      - sources
+      - total
+      properties:
+        sources:
+          type: array
+          minItems: 1
+          maxItems: 31
+          items:
+            $ref: '#/components/schemas/BalanceEquationEvidenceSource'
+        total:
+          $ref: '#/components/schemas/SignedIntegerString'
+    CoverageRatioBoundsEvidence:
+      type: object
+      description: '`observedRatio` is omitted and `undefinedReason` is set when the ratio is undefined.'
+      required:
+      - schemaVersion
+      - operation
+      - asset
+      - numerator
+      - denominator
+      - effectiveBounds
+      properties:
+        schemaVersion:
+          type: integer
+          format: int32
+          enum:
+          - 3
+        operation:
+          type: string
+          enum:
+          - coverage_ratio_bounds
+        asset:
+          $ref: '#/components/schemas/Asset'
+        numerator:
+          $ref: '#/components/schemas/CoveragePortfolio'
+        denominator:
+          $ref: '#/components/schemas/CoveragePortfolio'
+        observedRatio:
+          $ref: '#/components/schemas/RationalRate'
+        effectiveBounds:
+          $ref: '#/components/schemas/EffectiveRateBounds'
+        excursion:
+          allOf:
+          - $ref: '#/components/schemas/SignedIntegerString'
+          description: |
+            The gap: the numerator's distance to the bound crossed, in minor units, rounded away from
+            zero. "0" inside. Omitted when the ratio is undefined.
+        undefinedReason:
+          type: string
+          enum:
+          - denominator_total_zero
+          - denominator_total_negative
+          - source_missing
+          description: Why the ratio is undefined and the control fails.
+        missingSources:
+          type: array
+          items:
+            $ref: '#/components/schemas/SourceID'
+    CoverageRatioBoundsRule:
+      allOf:
+      - $ref: '#/components/schemas/RuleCommon'
+      - type: object
+        required:
+        - templateKind
+        - templateSpec
+        properties:
+          templateKind:
+            type: string
+            enum:
+            - coverage_ratio_bounds
+          templateSpec:
+            $ref: '#/components/schemas/CoverageRatioBoundsSpec'
+    CoverageRatioBoundsRuleRequest:
+      allOf:
+      - $ref: '#/components/schemas/RuleRequestCommon'
+      - type: object
+        required:
+        - templateKind
+        - templateSpec
+        properties:
+          templateKind:
+            type: string
+            enum:
+            - coverage_ratio_bounds
+          templateSpec:
+            $ref: '#/components/schemas/CoverageRatioBoundsSpec'
+    CoverageRatioBoundsSpec:
+      type: object
+      description: |
+        Checks the exact ratio of two signed portfolios of the same asset against inclusive bounds.
+        A source that reports nothing fails the control, and a negative denominator fails as
+        undefined.
+      required:
+      - sources
+      - numeratorTerms
+      - denominatorTerms
+      - ratio
+      properties:
+        sources:
+          type: array
+          minItems: 2
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/NamedSource'
+          description: Every source declares the same asset and is used exactly once across the two portfolios.
+        numeratorTerms:
+          type: array
+          minItems: 1
+          maxItems: 31
+          items:
+            $ref: '#/components/schemas/BalanceEquationTerm'
+        denominatorTerms:
+          type: array
+          minItems: 1
+          maxItems: 31
+          items:
+            $ref: '#/components/schemas/BalanceEquationTerm'
+        ratio:
+          $ref: '#/components/schemas/ExchangeRate'
+    EffectiveRateBounds:
+      type: object
+      required:
+      - min
+      - max
+      properties:
+        min:
+          $ref: '#/components/schemas/PositiveDecimalString'
+        max:
+          $ref: '#/components/schemas/PositiveDecimalString'
     ErrorResponse:
       type: object
       required:
@@ -1315,12 +1569,43 @@ components:
       - $ref: '#/components/schemas/BalanceBoundsEvidence'
       - $ref: '#/components/schemas/BalanceEquationEvidence'
       - $ref: '#/components/schemas/SourceConsensusEvidence'
+      - $ref: '#/components/schemas/CoverageRatioBoundsEvidence'
+      - $ref: '#/components/schemas/ExchangeRateBoundsEvidence'
+      - $ref: '#/components/schemas/StaleHoldsEvidence'
       discriminator:
         propertyName: operation
         mapping:
           balance_bounds: '#/components/schemas/BalanceBoundsEvidence'
           balance_equation: '#/components/schemas/BalanceEquationEvidence'
           source_consensus: '#/components/schemas/SourceConsensusEvidence'
+          coverage_ratio_bounds: '#/components/schemas/CoverageRatioBoundsEvidence'
+          exchange_rate_bounds: '#/components/schemas/ExchangeRateBoundsEvidence'
+          stale_holds: '#/components/schemas/StaleHoldsEvidence'
+    EvidenceSummary:
+      type: object
+      description: |
+        Evidence above its byte budget (4 KiB per outcome, 12 KiB per capture) is replaced by this
+        summary, so a large evidence never makes the evaluation fail its write. It keeps the
+        top-level scalar fields of the full evidence that fit, in key order, such as `operation`
+        and `asset`. The gap an acceptance compares is read from the full evidence first.
+      required:
+      - evidenceTruncated
+      - evidenceDigest
+      - evidenceBytes
+      properties:
+        evidenceTruncated:
+          type: boolean
+          enum:
+          - true
+        evidenceDigest:
+          type: string
+          pattern: ^sha256:[0-9a-f]{64}$
+          description: SHA-256 of the full evidence.
+        evidenceBytes:
+          type: integer
+          format: int64
+          description: Size of the full evidence, in bytes.
+      additionalProperties: true
     EvidenceSource:
       type: object
       required:
@@ -1357,6 +1642,140 @@ components:
             The ledger log sequence the read reflects, once the Ledger returns it (Jira EN-2329). When
             the Ledger reads all sources of a rule at one snapshot (Jira EN-1480), every source carries
             the same value.
+    ExchangeRate:
+      oneOf:
+      - $ref: '#/components/schemas/ExplicitRateBounds'
+      - $ref: '#/components/schemas/TargetRateBounds'
+    ExchangeRateBoundsEvidence:
+      type: object
+      description: '`observedRate` is omitted and `undefinedReason` is set when the rate is undefined.'
+      required:
+      - schemaVersion
+      - operation
+      - base
+      - quote
+      - effectiveBounds
+      properties:
+        schemaVersion:
+          type: integer
+          format: int32
+          enum:
+          - 3
+        operation:
+          type: string
+          enum:
+          - exchange_rate_bounds
+        base:
+          $ref: '#/components/schemas/EvidenceSource'
+        quote:
+          $ref: '#/components/schemas/EvidenceSource'
+        observedRate:
+          $ref: '#/components/schemas/RationalRate'
+        effectiveBounds:
+          $ref: '#/components/schemas/EffectiveRateBounds'
+        excursionBps:
+          allOf:
+          - $ref: '#/components/schemas/SignedIntegerString'
+          description: |
+            The gap, in basis points of the bound crossed, rounded away from zero: negative below the
+            band, positive above, "0" inside. Omitted when the rate is undefined.
+        undefinedReason:
+          type: string
+          enum:
+          - base_balance_zero
+          - base_source_missing
+          - quote_source_missing
+          description: Why the rate is undefined and the control fails.
+    ExchangeRateBoundsRule:
+      allOf:
+      - $ref: '#/components/schemas/RuleCommon'
+      - type: object
+        required:
+        - templateKind
+        - templateSpec
+        properties:
+          templateKind:
+            type: string
+            enum:
+            - exchange_rate_bounds
+          templateSpec:
+            $ref: '#/components/schemas/ExchangeRateBoundsSpec'
+    ExchangeRateBoundsRuleRequest:
+      allOf:
+      - $ref: '#/components/schemas/RuleRequestCommon'
+      - type: object
+        required:
+        - templateKind
+        - templateSpec
+        properties:
+          templateKind:
+            type: string
+            enum:
+            - exchange_rate_bounds
+          templateSpec:
+            $ref: '#/components/schemas/ExchangeRateBoundsSpec'
+    ExchangeRateBoundsSpec:
+      type: object
+      description: |
+        Checks the exact rate, in quote major units per base major unit, against inclusive bounds,
+        with integer cross-multiplication. A source that reports nothing fails the control.
+      required:
+      - sources
+      - baseSource
+      - quoteSource
+      - rate
+      properties:
+        sources:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items:
+            $ref: '#/components/schemas/NamedSource'
+          description: Exactly two sources with unique IDs.
+        baseSource:
+          $ref: '#/components/schemas/SourceID'
+        quoteSource:
+          $ref: '#/components/schemas/SourceID'
+        rate:
+          $ref: '#/components/schemas/ExchangeRate'
+    ExplicitRateBounds:
+      type: object
+      description: Inclusive lower and upper bounds; `min` must not exceed `max`.
+      required:
+      - min
+      - max
+      properties:
+        min:
+          $ref: '#/components/schemas/PositiveDecimalString'
+        max:
+          $ref: '#/components/schemas/PositiveDecimalString'
+    HoldDeadline:
+      type: object
+      description: |
+        Where a hold's deadline comes from: `expiryKey` for an expiry recorded on the hold,
+        `createdKey` with `maxAge` for an age-based deadline, or both. The expiry then wins for
+        every hold that carries one.
+      properties:
+        expiryKey:
+          type: string
+          minLength: 1
+          example: hold_expires_at
+        createdKey:
+          type: string
+          minLength: 1
+          example: hold_created_at
+        maxAge:
+          type: string
+          description: A Go duration, such as `48h`. Required with `createdKey`, refused without it.
+          example: 48h
+        encoding:
+          type: string
+          enum:
+          - datetime
+          - epoch_seconds
+          - epoch_millis
+          - epoch_micros
+          default: datetime
     LedgerNamedSource:
       type: object
       required:
@@ -1403,7 +1822,9 @@ components:
         passed:
           type: boolean
         evidence:
-          $ref: '#/components/schemas/Evidence'
+          anyOf:
+          - $ref: '#/components/schemas/Evidence'
+          - $ref: '#/components/schemas/EvidenceSummary'
     PeriodType:
       type: string
       enum:
@@ -1412,6 +1833,21 @@ components:
       - weekly
       - monthly
       default: continuous
+    PositiveDecimalString:
+      type: string
+      pattern: ^(0|[1-9][0-9]*)(\.[0-9]{1,18})?$
+      description: A plain decimal with at most 18 fractional digits. No sign, no exponent.
+      example: '1.10'
+    RationalRate:
+      type: object
+      required:
+      - numerator
+      - denominator
+      properties:
+        numerator:
+          $ref: '#/components/schemas/SignedIntegerString'
+        denominator:
+          $ref: '#/components/schemas/SignedIntegerString'
     Resolution:
       type: object
       required:
@@ -1425,9 +1861,15 @@ components:
           - auto
           - fixed_by_booking
           - accepted_by_business
+          - not_reported
+          - rule_deleted
+          description: |
+            `auto`: a passing evaluation. `not_reported`: the evaluation no longer reports the
+            fingerprint, for example after a rule change renamed its sources; the gap left the
+            result, it did not pass. `rule_deleted`: the rule was deleted.
         by:
           type: string
-          description: The caller, from its token.
+          description: The caller, from its token, or `system` for a closure no person made.
         at:
           type: string
           format: date-time
@@ -1438,15 +1880,34 @@ components:
           items:
             $ref: '#/components/schemas/TransactionRef'
         evidenceSnapshot:
-          allOf:
-          - $ref: '#/components/schemas/Evidence'
           description: |
-            For an acceptance: the evidence accepted. The alert stays closed while new failures keep the
-            same amount and sign, and reopens when the evidence changes or at `expiresAt`.
+            For an acceptance: the evidence accepted. The alert stays closed while later gaps stay
+            within the acceptance (`acceptMode`), and reopens with `amount_changed` otherwise.
+          anyOf:
+          - $ref: '#/components/schemas/Evidence'
+          - $ref: '#/components/schemas/EvidenceSummary'
         expiresAt:
           type: string
           format: date-time
-          description: 'For an acceptance: when it ends and the alert can reopen.'
+          description: |
+            For an acceptance: when it ends. The scheduler reopens the alert at the rule's next tick
+            after it, with `acceptance_expired`, without waiting for a failure.
+        acceptedAmount:
+          allOf:
+          - $ref: '#/components/schemas/SignedIntegerString'
+          description: For an acceptance, the gap accepted.
+        acceptMode:
+          type: string
+          enum:
+          - exact
+          - up_to
+        acceptLimit:
+          allOf:
+          - $ref: '#/components/schemas/SignedIntegerString'
+          description: The ceiling of an `up_to` acceptance asked with `limit` or `marginBps`.
+        acceptMarginBps:
+          type: integer
+          format: int64
     ResolveAlertRequest:
       type: object
       properties:
@@ -1461,12 +1922,18 @@ components:
       - $ref: '#/components/schemas/BalanceBoundsRule'
       - $ref: '#/components/schemas/BalanceEquationRule'
       - $ref: '#/components/schemas/SourceConsensusRule'
+      - $ref: '#/components/schemas/CoverageRatioBoundsRule'
+      - $ref: '#/components/schemas/ExchangeRateBoundsRule'
+      - $ref: '#/components/schemas/StaleHoldsRule'
       discriminator:
         propertyName: templateKind
         mapping:
           balance_bounds: '#/components/schemas/BalanceBoundsRule'
           balance_equation: '#/components/schemas/BalanceEquationRule'
           source_consensus: '#/components/schemas/SourceConsensusRule'
+          coverage_ratio_bounds: '#/components/schemas/CoverageRatioBoundsRule'
+          exchange_rate_bounds: '#/components/schemas/ExchangeRateBoundsRule'
+          stale_holds: '#/components/schemas/StaleHoldsRule'
     RuleCommon:
       type: object
       required:
@@ -1549,6 +2016,9 @@ components:
           - $ref: '#/components/schemas/BalanceBoundsSpec'
           - $ref: '#/components/schemas/BalanceEquationSpec'
           - $ref: '#/components/schemas/SourceConsensusSpec'
+          - $ref: '#/components/schemas/CoverageRatioBoundsSpec'
+          - $ref: '#/components/schemas/ExchangeRateBoundsSpec'
+          - $ref: '#/components/schemas/StaleHoldsSpec'
         enabled:
           type: boolean
         severity:
@@ -1564,12 +2034,18 @@ components:
       - $ref: '#/components/schemas/BalanceBoundsRuleRequest'
       - $ref: '#/components/schemas/BalanceEquationRuleRequest'
       - $ref: '#/components/schemas/SourceConsensusRuleRequest'
+      - $ref: '#/components/schemas/CoverageRatioBoundsRuleRequest'
+      - $ref: '#/components/schemas/ExchangeRateBoundsRuleRequest'
+      - $ref: '#/components/schemas/StaleHoldsRuleRequest'
       discriminator:
         propertyName: templateKind
         mapping:
           balance_bounds: '#/components/schemas/BalanceBoundsRuleRequest'
           balance_equation: '#/components/schemas/BalanceEquationRuleRequest'
           source_consensus: '#/components/schemas/SourceConsensusRuleRequest'
+          coverage_ratio_bounds: '#/components/schemas/CoverageRatioBoundsRuleRequest'
+          exchange_rate_bounds: '#/components/schemas/ExchangeRateBoundsRuleRequest'
+          stale_holds: '#/components/schemas/StaleHoldsRuleRequest'
     RuleRequestCommon:
       type: object
       required:
@@ -1660,6 +2136,38 @@ components:
       pattern: ^-?(0|[1-9][0-9]*)$
       description: A signed base-10 integer encoded as a string to avoid JSON precision loss.
       example: '-1250'
+    Snooze:
+      type: object
+      description: |
+        A mute of the alert's notifications. It stays on the alert, with a past `until`, until the
+        next change. Every transition that closes the alert clears it.
+      required:
+      - until
+      - by
+      - at
+      properties:
+        until:
+          type: string
+          format: date-time
+        by:
+          type: string
+          description: The caller, from its token.
+        at:
+          type: string
+          format: date-time
+        note:
+          type: string
+    SnoozeAlertRequest:
+      type: object
+      required:
+      - until
+      properties:
+        until:
+          type: string
+          format: date-time
+          description: When the mute ends. Must be in the future.
+        note:
+          type: string
     SourceConsensusEvidence:
       type: object
       required:
@@ -1762,15 +2270,158 @@ components:
       pattern: ^[A-Za-z][A-Za-z0-9_-]{0,63}$
       description: Stable machine identifier used by terms, fingerprints, and evidence.
       example: customerBook
+    StaleHoldsEvidence:
+      type: object
+      description: Phase 4 of RFC 0022, not in v3.0.0. One outcome per asset. It names no hold; `effectiveQuery` selects them.
+      required:
+      - schemaVersion
+      - operation
+      - mode
+      - asset
+      - sourceId
+      - ledger
+      - evaluatedAt
+      - deadlineOnOrBefore
+      - holdsFlagged
+      - amountFlagged
+      - effectiveQuery
+      properties:
+        schemaVersion:
+          type: integer
+          format: int32
+          enum:
+          - 3
+        operation:
+          type: string
+          enum:
+          - stale_holds
+        mode:
+          type: string
+          enum:
+          - stale
+          - approaching
+        asset:
+          $ref: '#/components/schemas/Asset'
+        sourceId:
+          $ref: '#/components/schemas/SourceID'
+        ledger:
+          type: string
+        evaluatedAt:
+          type: string
+          format: date-time
+        deadlineOnOrBefore:
+          type: string
+          format: date-time
+        deadlineAfter:
+          type: string
+          format: date-time
+          description: 'Set with `mode: approaching`: the band starts after it.'
+        oldestDeadline:
+          type: string
+          format: date-time
+        holdsMatched:
+          type: integer
+        holdsBudget:
+          type: integer
+        holdsReleased:
+          type: integer
+        holdsRejected:
+          type: integer
+        holdsFlagged:
+          type: integer
+        amountFlagged:
+          $ref: '#/components/schemas/SignedIntegerString'
+        effectiveQuery:
+          type: string
+          description: The query this evaluation ran, with the deadline cut-off as a literal.
+    StaleHoldsRule:
+      description: Phase 4 of RFC 0022, not in v3.0.0.
+      allOf:
+      - $ref: '#/components/schemas/RuleCommon'
+      - type: object
+        required:
+        - templateKind
+        - templateSpec
+        properties:
+          templateKind:
+            type: string
+            enum:
+            - stale_holds
+          templateSpec:
+            $ref: '#/components/schemas/StaleHoldsSpec'
+    StaleHoldsRuleRequest:
+      description: Phase 4 of RFC 0022, not in v3.0.0.
+      allOf:
+      - $ref: '#/components/schemas/RuleRequestCommon'
+      - type: object
+        required:
+        - templateKind
+        - templateSpec
+        properties:
+          templateKind:
+            type: string
+            enum:
+            - stale_holds
+          templateSpec:
+            $ref: '#/components/schemas/StaleHoldsSpec'
+    StaleHoldsSpec:
+      type: object
+      description: |
+        Flags held funds whose deadline has passed (`mode: stale`) or is about to (`mode:
+        approaching`). A hold is one ledger account with a non-zero balance and a deadline in its
+        metadata. The outcome is one alert per asset, with the count of flagged holds, the amount
+        and the oldest deadline. It depends on the Ledger purging drained `EPHEMERAL` accounts
+        (Jira EN-2036).
+      required:
+      - source
+      - deadline
+      properties:
+        source:
+          allOf:
+          - $ref: '#/components/schemas/LedgerNamedSource'
+          description: One ledger account set, one asset. Metadata sources are refused.
+        deadline:
+          $ref: '#/components/schemas/HoldDeadline'
+        mode:
+          type: string
+          enum:
+          - stale
+          - approaching
+          default: stale
+        warnWithin:
+          type: string
+          description: 'A Go duration. Required with `mode: approaching`, refused otherwise.'
+          example: 6h
+        maxHoldsScanned:
+          type: integer
+          minimum: 1
+          description: |
+            Caps how many hold accounts one evaluation reads. Above it the evaluation fails as an
+            error instead of truncating.
+    TargetRateBounds:
+      type: object
+      description: Inclusive bounds derived exactly from `target` plus or minus `toleranceBps`.
+      required:
+      - target
+      - toleranceBps
+      properties:
+        target:
+          $ref: '#/components/schemas/PositiveDecimalString'
+        toleranceBps:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 9999
     TemplateKind:
       type: string
-      description: |
-        The template catalogue of v3.0.0. `exchange_rate_bounds`,
-        `coverage_ratio_bounds` and `stale_holds` come in later v3 minors.
+      description: The template catalogue of v3.0.0. Every template is evaluated in Go (ADR-006).
       enum:
       - balance_bounds
       - balance_equation
       - source_consensus
+      - coverage_ratio_bounds
+      - exchange_rate_bounds
+      - stale_holds
     Tolerances:
       type: object
       description: |

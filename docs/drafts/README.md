@@ -16,9 +16,10 @@ Documented in the main PRD ([§6.2 fast-follow catalog](../prd/README.md#62-v11-
 | `posting_rate` template             | `postings(source).count` builtin |
 | `metadata_invariant` template       | `accounts(source).all(a, has(a.metadata.X))` |
 | `cross_account_ratio` template      | Per-account iteration + multi-source comparison |
-| Snooze + flap suppression           | Alert-layer feature; new state + lifecycle transitions |
+| Flap suppression                    | Alert-layer feature. Snooze is in RFC 0022 phase 4; the spike branch already serves it (snooze and unsnooze actions, `SNOOZED_ALERT` and `UNSNOOZED_ALERT`) |
 | Daily digest                        | Per-recipient aggregation owned in-module |
-| fctl `rules explain` command        | Pretty-print `rule.compiled_cel` with spec context |
+
+The fctl `rules explain` command (pretty-print `rule.compiled_cel`) is moot: ADR-006 removed CEL, and rules no longer store a compiled formula.
 
 ---
 
@@ -39,11 +40,10 @@ Open questions:
 
 | Question | Notes |
 |---|---|
-| Product name — Ledger Clarity vs Ledger Transparency | Awaiting input from Maxence / Clem + the three design partners |
-| Acceptance expiry — auto-reopen the alert in place at `expiresAt`, or wait for the next eval to flip it? | Leaning auto-reopen at `expiresAt` (predictable timing for ops) — design partner feedback to confirm |
+| Product name — Ledger Clarity vs Ledger Transparency | Decided 2026-10-21: **Reconciliation** |
+| ~~Acceptance expiry — auto-reopen the alert in place at `expiresAt`, or wait for the next eval to flip it?~~ | **Decided.** The scheduler reopens an expired acceptance in place at the rule's next tick, with the reason `acceptance_expired`, without waiting for a failure (`alertlife.ExpireAcceptances`) |
 | Daily digest scope — per-recipient only, or per-team / per-ledger | Leaning per-recipient first |
 | Scheduler host — in-process vs Temporal | Leaning Temporal (already in stack); needs architecture review |
-| Raw CEL exposure post-GA | Likely design-partner-gated initially; mature into general EE access once builtin namespace stabilizes |
 
 ---
 
@@ -52,8 +52,30 @@ Open questions:
 | RFC | Status | Summary |
 |---|---|---|
 | [K/V store for control state](./rfc-kv-store-control-state.md) | Draft | What a planned Ledger 3.1 generic K/V store would change for mutable control state (safe concurrent rule updates for 2.4.1 parity, no more marker accounts). Reviewed 2026-10-07: the store is unspecified and unscheduled (EN-1426), so the defects found are fixed with today's Ledger v3 primitives, and the code hides compare-and-swap behind one storage port so the switch replaces an adapter. |
-| [Reconciliation v3.0.0 API contract](./openapi-v3.yaml) | Draft | The public HTTP contract decided in RFC 0022: 12 operations, `ETag` and `If-Match`, RFC-0016 error codes (no 422), `Idempotency-Key`, `X-Request-ID`, opaque cursors, integer tolerances in minor units (an asset without an entry is exact). No code serves it yet; S12 (EN-2762) implements it and replaces `openapi.yaml`. |
-| [Reconciliation v3 alert events](./events-v3/README.md) | Draft | The broker events of RFC 0022: the v2.5.0 types kept, envelope `version` `v3`, payload `{alert, rule, transition}` with a JSON Schema, `idempotency_key` = control ledger transaction, ordering by alert version, `UPDATED_ALERT` only when the evidence changes. S13 (EN-2763) implements them. |
+| [Reconciliation v3.0.0 API contract](./openapi-v3.yaml) | Draft | The public HTTP contract decided in RFC 0022: 12 operations and `/_info` in v3.0.0, plus snooze and unsnooze marked Phase 4, five templates plus `stale_holds` marked Phase 4, `ETag` and `If-Match`, RFC-0016 error codes (no 422), `Idempotency-Key`, `X-Request-ID`, opaque cursors, integer tolerances in minor units (an asset without an entry is exact). The spike branch serves most of it through `openapi.yaml`; see [Where the spike differs](#where-the-spike-differs). S12 (EN-2762) closes the gaps and replaces `openapi.yaml`. |
+| [Reconciliation v3 alert events](./events-v3/README.md) | Draft | The broker events of RFC 0022, as the spike's relay publishes them: the v2.5.0 types kept (snooze included), envelope `version` `v3`, payload `{alert, alertVersion, event}` with a JSON Schema, event ID = a persisted UUIDv7 used as `idempotency_key` and message UUID, at least once, `UPDATED_ALERT` on every occurrence. S13 (EN-2763) brings them to `main`. |
+
+### Where the spike differs
+
+The branch `spike/control-ledger-layout` serves the contract on the control ledger port. These gaps are deliberate: the target contract stays as written, and the slices close them. The code review of 2026-12-01 in [control-ledger-layout-spike.md](../technical/control-ledger-layout-spike.md#code-review-of-2026-12-01) lists those left for the slices.
+
+| Target contract | What the spike does |
+|---|---|
+| Routes under `/v3/` | Routes at the root: `/rules`, `/alerts` |
+| Snooze, unsnooze and `stale_holds` in phase 4 | Served already, ahead of the RFC 0022 phasing; the relay publishes `SNOOZED_ALERT` and `UNSNOOZED_ALERT` |
+| `X-Request-ID` on every response | Not sent |
+| `Idempotency-Key` with `Idempotent-Replay` | Not read. A client retry of `POST /rules` creates a second rule. Internal writes still carry ledger idempotency keys |
+| 503 `UNAVAILABLE` with `Retry-After` | 503 `SERVICE_UNAVAILABLE`, without `Retry-After` |
+| 409 `VERSION_MISMATCH` on a stale `If-Match` | 409 `CONFLICT`, with the current `ETag`. The check runs inside the write |
+| `version` an integer, `ETag` `"3"` | `version` a string, `ETag` `"3"` |
+| Error codes `VALIDATION`, `NOT_FOUND`, `INTERNAL` | Also `INVALID_ID`, `MISSING_OR_INVALID_BODY` and 409 `TRANSACTION_REF_MISMATCH`, which the target folds into `VALIDATION` |
+| `GET /alerts` defaults to `OPEN` and `ACKNOWLEDGED` | Every status unless the query filters on `status` |
+| Query parameters (`status`, `ruleID`, `periodID`, `severity`, `enabled`, `templateKind`, `verdict`) | A `query` filter DSL on lists, and `period` on captures |
+| Lists ordered by `id` with opaque cursors | Alerts most recently seen first, offset cursors, paged in memory |
+| No `by` in alert action bodies; the actor comes from the token | `by` accepted. The token subject wins when authentication is on |
+| `resolution.transactionRefs` as `{ledger, transactionID \| reference}` | Strings `ledger#id` or `ledger@reference` |
+| Evidence `schemaVersion` `3` | `2` |
+| Later-minor routes | Already served: `/alerts/{id}/events`, `/rules/{id}/timeline`, `POST /rules/preview` and the audit API |
 
 Archived on 2026-10-08: the [ledger-native storage RFC](../archive/rfc-ledger-native-storage.md) and the [migration dev log](../archive/ledger-v3-migration-log.md). See [archive](../archive/README.md).
 

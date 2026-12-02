@@ -54,14 +54,14 @@ Three such signals exist. Only these three.
 Verified details that shape the design:
 
 1. **Metadata comparison operators exist and are pushed down to the ledger.** `dataLedgerLeaf`
-   ([internal/ledger/resolver.go:148](../../internal/ledger/resolver.go#L148)) translates
+   ([internal/ledger/resolver.go:161](../../internal/ledger/resolver.go#L161)) translates
    `metadata[k]` with `$match`/`$gt`/`$gte`/`$lt`/`$lte`/`$exists`, and `address` with exact or
    trailing-`*` prefix `$match`, combined by `$and`/`$or`/`$not`. **This is the whole design.** The
    time predicate can be evaluated *by the ledger*, against its index, instead of by us over a
    fetched set.
 2. **A `datetime` metadata key is stored as int64 epoch micros and compares against int bounds**
-   ([internal/ledgerschema/filters.go:68](../../internal/ledgerschema/filters.go#L68),
-   [internal/ledgerstore/metadata.go:25](../../internal/ledgerstore/metadata.go#L25)). So a
+   ([internal/ledgerschema/filters.go:70](../../internal/ledgerschema/filters.go#L70),
+   [metadata_helpers.go:61](../../internal/ledgerpb/commonpb/metadata_helpers.go#L61)). So a
    properly-typed `datetime` expiry key is directly comparable — no epoch-int requirement on the
    client, *provided we send micros*.
 3. **But `metadataInt()` cannot read a `datetime` key.** `MetadataToMap` renders a datetime value as
@@ -71,14 +71,14 @@ Verified details that shape the design:
    `metadataInt` **errors**. Reading per-hold deadlines therefore needs a small instant parser in the
    template (accepting RFC3339 *and* integer epochs in a declared unit), not `metadataInt`.
 4. **Account timestamps are returned but discarded.** The proto carries `first_usage`,
-   `insertion_date`, `updated_at` ([proto/ledger/common.proto:148](../../proto/ledger/common.proto#L148));
-   `accountFromProto` ([internal/ledger/resolver.go:131](../../internal/ledger/resolver.go#L131))
+   `insertion_date`, `updated_at` ([proto/ledger/common.proto:233](../../proto/ledger/common.proto#L233));
+   `accountFromProto` ([internal/ledger/resolver.go:140](../../internal/ledger/resolver.go#L140))
    keeps only address/metadata/balances. Plumbing them through is ~10 lines — and gives a
    **metadata-free fallback**. They are *not* filterable: `FieldRef` has a `metadata` field and
-   nothing else ([common.pb.go:11173](../../internal/ledgerpb/commonpb/common.pb.go#L11173)), so
+   nothing else ([common.pb.go:20441](../../internal/ledgerpb/commonpb/common.pb.go#L20441)), so
    signal B always means a full scan of the hold universe.
-5. **Sparse fan-out is already supported by the alert machinery.** `planAlertTransitions`
-   ([internal/api/service/evaluation.go:209](../../internal/api/service/evaluation.go#L209)) opens an
+5. **Sparse fan-out is already supported by the alert machinery.** The planner `alertlife.Plan`
+   ([internal/controlstate/alertlife/plan.go](../../internal/controlstate/alertlife/plan.go)) opens an
    alert per failing outcome and **auto-resolves any active fingerprint the evaluation did not
    emit**. A template may therefore emit outcomes *only for the holds that are stale* — the released
    ones simply disappear and their alerts close.
@@ -111,8 +111,8 @@ metadata; signal C is not implementable.
 
 ### 4.2 Evaluation
 
-1. `now := in.PIT` (defaults to `time.Now().UTC()`,
-   [evaluation.go:60](../../internal/api/service/evaluation.go#L60)).
+1. `now := in.PIT`, the evaluation's start time
+   ([port_eval.go](../../internal/api/service/port_eval.go)).
 2. Compute the **cutoff instant** and encode it in the key's declared unit → an integer literal.
 3. Build the effective query: `spec.query AND { "$lte": { "metadata[expiryKey]": <cutoff> } }`
    (plus a `$gt` lower bound in `approaching` mode).
@@ -152,7 +152,7 @@ that unnecessary, and the absence is better:
 ### 4.4 Advance warning — a band, not a second threshold
 
 Warning and stale are the **same predicate at two cutoffs**. Given rule-level severity
-([evaluation.go:281](../../internal/api/service/evaluation.go#L281) — every alert an evaluation opens
+([port_eval.go](../../internal/api/service/port_eval.go): every alert an evaluation opens
 takes `rule.Severity`), an "early warning at `low`, breach at `high`" story needs **two rules**:
 
 | Rule | Cutoff | Severity |
@@ -221,7 +221,7 @@ release marker) is unresolved, that read grows with every hold ever placed.
   an early warning on accumulated dead holds.
 - **Fails, never truncates.** Over the cap, `ListAccounts` aborts, the evaluation is recorded as
   `ERROR` with an engine-health alert, and **the alert transition plan never runs** — existing alerts
-  are untouched ([evaluation.go](../../internal/api/service/evaluation.go)). Truncating would be
+  are untouched ([port_eval.go](../../internal/api/service/port_eval.go)). Truncating would be
   worse than failing in a different way now: a partial read understates `holdsFlagged` and
   `amountFlagged`, reporting a smaller problem than the one that exists.
 - **Never raises the engine's limit.** `MaxAccountsScanned` protects the ledger from any single
@@ -238,16 +238,17 @@ template's spec, while the exposure is the module's.
 Every fan-out rule has it — `account_threshold` mode `per_account` and `source_parity` scope
 `per_account` are bounded by the engine's 50 000 and nothing else. The guard that actually fits a
 rules-and-alerts module is **a cap on new alerts per evaluation, applied at the service layer**,
-where `planAlertTransitions` already knows both the outcomes and the currently-active fingerprints:
+where the planner already knows both the outcomes and the currently-active fingerprints:
 if a plan would open more than *N* new alerts, withhold the **whole** plan — never a subset — record
 the evaluation and its full evidence as usual, and raise one meta-alert naming the rule and the
 count. Withholding everything is what keeps it safe: no partial application means no disappearance
 sweep, so no alert resolves because there were too many problems.
 
-✅ **Built** — see [workflows.md §6b](./workflows.md). The service counts the alerts a plan would
-*open*, and above `DefaultMaxNewAlertsPerEvaluation` (200) applies none of it and raises one
-`alert.cap` meta-alert. Only opens count, so a rule steadily failing on an already-alerted set keeps
-updating and resolving normally; the evaluation and capture are recorded either way.
+✅ **Built** — see [templates.md](./templates.md#alert-cap). The planner counts every alert
+transition a plan holds: opens, occurrences, reopens and resolves. Above
+`alertlife.DefaultMaxTransitions` (200) it applies none of them and raises one `alert.cap`
+meta-alert. Occurrences count too, so a rule steadily failing on more than 200 already-alerted
+fingerprints is capped as well. The evaluation and its capture are recorded either way.
 
 The two caps are independent layers, and both still apply: `maxHoldsScanned` bounds **one rule's
 read**, while the service cap bounds the **module's alert output** across every fan-out template.
@@ -576,9 +577,8 @@ and `metadata[…]`, so the predicate needed a matching leaf), while EN-2036 nee
 code at all**.
 
 That statement is scoped to *client* hold accounts in a *client* ledger, which is what this page is
-about. The control ledger has its own `EPHEMERAL` type (the alert marker) and needed a separate
-clearance; it is in
-[ledger-v3-storage.md](ledger-v3-storage.md#the-one-ephemeral-type-and-why-en-2036-does-not-affect-it).
+about. The v3 control ledger has no `EPHEMERAL` type, so EN-2036 does not touch it; see
+[ledger-v3-storage.md](ledger-v3-storage.md#no-ephemeral-account).
 
 Even when it lands, it does not make the teardown write unnecessary in general. The purge is
 **type-gated** — `NORMAL` accounts keep their zeroed volume cell, their row and their metadata, by
@@ -665,7 +665,7 @@ under concurrent writes: 2,233 rows differed from the exact state at the cut.
 **Not changing:**
 
 - the aggregate-per-asset outcome and its fingerprints (ADR-004 amendment);
-- `maxHoldsScanned` and the service-level new-alert cap (§4.6);
+- `maxHoldsScanned` and the service-level alert cap (§4.6);
 - the EN-2036 follow-up in §8. It shipped in `v3.0.0-beta.6` (formancehq/ledger#2058, `38c6eef55`)
   and `v3.0.0-beta.7` reverts it (formancehq/ledger#2169, `23ea97c7f`); it is now planned for Ledger
   v3.1 (validation tracked in [EN-2345](https://formance-team.atlassian.net/browse/EN-2345)). When

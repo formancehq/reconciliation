@@ -2,104 +2,164 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/formancehq/reconciliation/docs/drafts/events-v3/alert-event",
   "title": "Reconciliation v3 alert event payload",
-  "description": "Payload of every reconciliation alert event, envelope version v3. Draft: no code publishes it yet. The alert object follows the Alert schema of docs/drafts/openapi-v3.yaml. Later v3 minors only add fields and enum values: consumers ignore what they do not know.",
+  "description": "Payload of every reconciliation alert event, envelope version v3, as service.AlertEventPayload builds it (internal/api/service/port_events.go). The alert and event objects follow the JSON tags of models.Alert and models.AlertEvent. Later v3 minors only add fields and enum values: consumers ignore what they do not know.",
   "$ref": "#/$defs/AlertEventPayload",
   "$defs": {
     "AlertEventPayload": {
       "type": "object",
-      "required": ["alert", "rule", "transition"],
+      "required": ["alert", "alertVersion", "event"],
       "properties": {
         "alert": {
-          "description": "The alert as it stands right after the transition, as GET /alerts/{alertID} returns it.",
+          "description": "The alert as it stands when the event is published, which can be later than the transition.",
           "$ref": "#/$defs/Alert"
-        },
-        "rule": {
-          "description": "The rule that raised the alert, enough to route or title a notification without an API call.",
-          "$ref": "#/$defs/RuleSummary"
-        },
-        "transition": {
-          "$ref": "#/$defs/Transition"
-        }
-      }
-    },
-    "Transition": {
-      "type": "object",
-      "required": ["kind", "to", "at", "alertVersion", "transactionID"],
-      "properties": {
-        "kind": {
-          "type": "string",
-          "enum": ["opened", "updated", "acknowledged", "resolved", "accepted", "reopened"],
-          "description": "Matches the event type: opened is OPENED_ALERT, and so on."
-        },
-        "from": {
-          "description": "Status before the transition. Absent for opened.",
-          "$ref": "#/$defs/AlertStatus"
-        },
-        "to": {
-          "$ref": "#/$defs/AlertStatus"
-        },
-        "at": {
-          "type": "string",
-          "format": "date-time"
         },
         "alertVersion": {
           "type": "integer",
           "minimum": 1,
-          "description": "The alert version after the transition. Per alert, versions grow by one: apply an event only when its alertVersion is greater than the last one applied."
+          "description": "The alert's version on the control ledger when the event is published. An occurrence keeps it, so several events can carry the same value. Keep the alert with the highest alertVersion."
         },
-        "transactionID": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "The control ledger transaction that recorded the transition. With the control ledger name and the transaction timestamp, it forms the envelope idempotency_key."
-        },
-        "evaluationID": {
-          "type": "string",
-          "format": "uuid",
-          "description": "The evaluation behind an opened, updated, reopened or automatic resolved transition."
-        },
-        "by": {
-          "type": "string",
-          "description": "The caller behind an acknowledged, resolved or accepted transition, from its token."
-        },
-        "reason": {
-          "type": "string",
-          "enum": ["auto", "fixed_by_booking", "evidence_changed", "acceptance_expired", "new_failure"],
-          "description": "For resolved: auto (a passing evaluation) or fixed_by_booking. For reopened: evidence_changed or acceptance_expired after an acceptance, or new_failure after a resolution."
+        "event": {
+          "$ref": "#/$defs/AlertEvent"
         }
       }
     },
-    "RuleSummary": {
+    "AlertEvent": {
       "type": "object",
-      "required": ["id", "name", "templateKind", "severity"],
+      "required": ["id", "alertID", "type", "newStatus", "notify", "at", "createdAt"],
       "properties": {
-        "id": { "type": "string", "format": "uuid" },
-        "name": { "type": "string" },
-        "templateKind": { "type": "string", "enum": ["balance_bounds", "balance_equation", "source_consensus"] },
-        "severity": { "$ref": "#/$defs/Severity" },
-        "labels": { "type": "object", "additionalProperties": { "type": "string" } }
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The event ID: a UUIDv7 stored with the transition. It is also the message UUID and the envelope idempotency_key, and a restore keeps it."
+        },
+        "alertID": { "type": "string", "format": "uuid" },
+        "evaluationID": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The evaluation behind the transition, when an evaluation made it."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["fail", "pass", "ack", "resolve", "accept", "snooze", "unsnooze"],
+          "description": "fail for an open, an occurrence or a reopen; pass for a closure no person made (auto, not_reported, rule_deleted); resolve for a manual resolution."
+        },
+        "prevStatus": {
+          "description": "Status before the transition. Absent when the alert opens.",
+          "$ref": "#/$defs/AlertStatus"
+        },
+        "newStatus": { "$ref": "#/$defs/AlertStatus" },
+        "payload": {
+          "type": "object",
+          "description": "The fields of the transition's record on the control ledger. Not a stable format: read the typed fields first.",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": ["alert.opened", "alert.occurred", "alert.acknowledged", "alert.resolved", "alert.accepted", "alert.reopened", "alert.snoozed", "alert.unsnoozed"]
+            },
+            "event": { "type": "string", "format": "uuid" },
+            "at": { "type": "string", "format": "date-time" },
+            "fromVersion": { "type": "string", "description": "The alert version the transition expected, as a decimal string." },
+            "fromStatus": { "type": "string", "enum": ["", "open", "ack", "accepted", "resolved"] },
+            "toStatus": { "type": "string", "enum": ["open", "ack", "accepted", "resolved"] },
+            "evaluation": { "type": "string", "format": "uuid" },
+            "reason": {
+              "type": "string",
+              "enum": ["failed_again", "amount_changed", "acceptance_expired"],
+              "description": "For alert.reopened: failed_again after a resolution, amount_changed or acceptance_expired after an acceptance."
+            },
+            "resolution": {
+              "type": "string",
+              "enum": ["auto", "manual", "not_reported", "rule_deleted"],
+              "description": "For alert.resolved, in the control ledger's terms: manual is fixed_by_booking in the alert's resolution."
+            },
+            "amount": { "type": "string", "description": "For alert.occurred: the signed gap in minor units." },
+            "actor": { "type": "string", "description": "The person behind an action." },
+            "by": { "type": "string", "description": "Copy of actor." },
+            "note": { "type": "string" }
+          },
+          "additionalProperties": { "type": "string" }
+        },
+        "notify": { "type": "boolean", "description": "Always true for a published event." },
+        "at": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "transactionId": {
+          "type": "string",
+          "description": "The control ledger transaction that recorded the transition, as a decimal string. A restore can reuse it: use id for identity."
+        }
       }
     },
     "Alert": {
       "type": "object",
-      "required": ["id", "version", "ruleID", "fingerprint", "periodID", "status", "severity", "firstSeenAt", "lastSeenAt", "occurrenceCount", "lastEvaluationID", "createdAt", "updatedAt"],
+      "required": ["id", "ruleID", "fingerprint", "periodID", "status", "severity", "firstSeenAt", "lastSeenAt", "occurrenceCount", "lastEvaluationID", "createdAt", "updatedAt"],
       "properties": {
         "id": { "type": "string", "format": "uuid" },
-        "version": { "type": "integer", "minimum": 1 },
         "ruleID": { "type": "string", "format": "uuid" },
         "fingerprint": { "type": "string", "description": "asset:USD/2 for a template outcome; evaluation.failed or alert.cap for a meta-alert." },
-        "periodID": { "type": "string" },
+        "periodID": { "type": "string", "description": "For example 2026-10, continuous, or meta for a meta-alert." },
         "status": { "$ref": "#/$defs/AlertStatus" },
         "severity": { "$ref": "#/$defs/Severity" },
         "firstSeenAt": { "type": "string", "format": "date-time" },
         "lastSeenAt": { "type": "string", "format": "date-time" },
-        "occurrenceCount": { "type": "integer", "minimum": 1, "description": "Number of failing evaluations since the alert opened." },
+        "occurrenceCount": { "type": "integer", "minimum": 0 },
         "lastEvaluationID": { "type": "string", "format": "uuid" },
-        "evidence": { "type": "object", "description": "The latest outcome evidence, as in the Evidence schema of the contract." },
-        "ack": { "type": "object" },
-        "resolution": { "type": "object" },
+        "evidence": {
+          "type": "object",
+          "description": "The latest outcome evidence, as in the Evidence schema of the contract. Above 4 KiB it is a summary: evidenceTruncated, evidenceDigest (sha256:...), evidenceBytes, and the top-level scalar fields that fit."
+        },
+        "ack": { "$ref": "#/$defs/Ack" },
+        "resolution": { "$ref": "#/$defs/Resolution" },
+        "snooze": { "$ref": "#/$defs/Snooze" },
         "labels": { "type": "object", "additionalProperties": { "type": "string" } },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "Actor": {
+      "type": "object",
+      "required": ["source"],
+      "properties": {
+        "subject": { "type": "string", "description": "The verified subject of the caller's token." },
+        "source": { "type": "string", "enum": ["token", "declared"] },
+        "declared": { "type": "string", "description": "The by the caller sent. Not a trust anchor." }
+      }
+    },
+    "Ack": {
+      "type": "object",
+      "required": ["by", "at"],
+      "properties": {
+        "by": { "type": "string" },
+        "at": { "type": "string", "format": "date-time" },
+        "note": { "type": "string" },
+        "actor": { "$ref": "#/$defs/Actor" }
+      }
+    },
+    "Resolution": {
+      "type": "object",
+      "required": ["kind", "by", "at"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["auto", "fixed_by_booking", "accepted_by_business", "not_reported", "rule_deleted"] },
+        "by": { "type": "string", "description": "The person, or system for a closure no person made." },
+        "at": { "type": "string", "format": "date-time" },
+        "note": { "type": "string" },
+        "transactionRefs": { "type": "array", "items": { "type": "string", "description": "ledger#id or ledger@reference." } },
+        "evidenceSnapshot": { "type": "object", "description": "For an acceptance: the evidence accepted." },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "actor": { "$ref": "#/$defs/Actor" },
+        "acceptedAmount": { "type": "string", "description": "The gap accepted, a signed integer in minor units." },
+        "acceptMode": { "type": "string", "enum": ["exact", "up_to"] },
+        "acceptLimit": { "type": "string", "description": "The ceiling of an up_to acceptance." },
+        "acceptMarginBps": { "type": "integer" }
+      }
+    },
+    "Snooze": {
+      "type": "object",
+      "required": ["until", "by", "at"],
+      "properties": {
+        "until": { "type": "string", "format": "date-time" },
+        "by": { "type": "string" },
+        "at": { "type": "string", "format": "date-time" },
+        "note": { "type": "string" },
+        "actor": { "$ref": "#/$defs/Actor" }
       }
     },
     "AlertStatus": {

@@ -330,3 +330,24 @@ as V1. V1 APIs continue returning their existing bodies, including legacy left/r
 An operator who wants V2 semantics creates a new V2 rule, validates it in parallel, then disables or
 deletes the old rule according to their operational process. Historical V1 captures, alerts, and
 accepted evidence snapshots remain attached to the V1 rule and are never rewritten.
+
+## Amendment (2026-12-02)
+
+This record stays as decided. On `spike/control-ledger-layout` the following holds:
+
+- **Routes are unversioned** (`/rules`, `/alerts`), as the 2026-09-08 amendment says. V1 is retired.
+- **A missing contract marker now means V2**, not V1 (`ContractVersion.Effective`). The Migration
+  section above is historical. A record stamped V1 matches no template catalogue: it is hidden from
+  the routes, and its evaluation fails as an engine error (`ERROR` and the meta-alert
+  `evaluation.failed`). See `validateTemplateContract` in
+  `internal/api/service/contract_version.go`.
+- **`compiledCEL` and the CEL financial built-ins are gone** ([ADR-006](./adr-006-templates-without-cel.md)).
+  §7's statements about `compiledCEL` no longer apply. The exact `big.Int` / `big.Rat` arithmetic is
+  unchanged; it runs in Go.
+- **`asset: "*"` fans out to one outcome per asset**, as the 2026-09-07 amendment says.
+- **Large evidence becomes a summary.** Above 4 KiB per outcome, the alert and the capture keep a
+  summary of the evidence (`evidenceTruncated`, `evidenceDigest`, `evidenceBytes` and the top-level
+  scalar fields that fit). Each verdict is still computed on the full evidence. But §7's promise of
+  exact, self-describing evidence then holds only for the summary: to reproduce the full evidence,
+  a reader needs a copy whose SHA-256 matches `evidenceDigest`. Reconciliation does not store that
+  copy. See [templates.md](../technical/templates.md#evidence-size).

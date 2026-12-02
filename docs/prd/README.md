@@ -1,12 +1,12 @@
-# Ledger Clarity — PRD
+# Reconciliation — PRD
 
 | Field          | Value                                  |
 | -------------- | -------------------------------------- |
 | Owner          | Arnaud                                 |
 | Status         | Draft v0.5                             |
-| Last updated   | 2026-09-24 (transaction-level scope)   |
+| Last updated   | 2026-12-02 (name, events, scheduler)   |
 | Code module    | `reconciliation` (unchanged)           |
-| Product name   | **Ledger Clarity** *(working title)*   |
+| Product name   | **Reconciliation** (decided 2026-10-21; *Ledger Clarity* was the working title) |
 | Tier           | EE (V1) + EE+ "Finance Ops" pack (V2+) |
 | Sub-pages      | [ADR-001](./adr-001-cel-kernel.md) *(superseded)* · [ADR-002](../archive/adr-002-pit-consistency.md) *(archived)* · [ADR-003](./adr-003-checkpoint-anchor-and-crosscheck.md) · [ADR-004](./adr-004-multi-source-comparisons.md) · [ADR-005](./adr-005-transaction-level-reconciliation.md) *(proposed)* · [ADR-006](./adr-006-templates-without-cel.md) |
 
@@ -14,7 +14,7 @@
 
 ## 1. TL;DR
 
-**Ledger Clarity** is Formance's continuous-controls product for ledger state. It observes financial invariants you define (drift, balance thresholds, account-set equality), produces **evidence** whenever an invariant breaks, raises a stable **alert** with a full transition history, and supports a documented **resolution** — either by **booking a corrective transaction** or by **formally accepting the discrepancy** with note, author, evidence, and audit trail.
+**Reconciliation** is Formance's continuous-controls product for ledger state. It observes financial invariants you define (drift, balance thresholds, account-set equality), produces **evidence** whenever an invariant breaks, raises a stable **alert** with a full transition history, and supports a documented **resolution** — either by **booking a corrective transaction** or by **formally accepting the discrepancy** with note, author, evidence, and audit trail.
 
 The template engine that powers it (see [ADR-006](./adr-006-templates-without-cel.md)) is implementation detail. **Customers buy clarity over their ledger, not a rule engine.**
 
@@ -80,7 +80,7 @@ match suggestions, and an unmatched-item workflow beyond the alert lifecycle.
 
 ## 3. Product framing
 
-> Ledger Clarity is a **business process** product, not a generic rules engine. Customers don't pay for an expression language — they pay to know **when their financial state is wrong, why, since when, with what evidence, and how to handle it.**
+> Reconciliation is a **business process** product, not a generic rules engine. Customers don't pay for an expression language — they pay to know **when their financial state is wrong, why, since when, with what evidence, and how to handle it.**
 
 The product surface centres on the five-stage lifecycle:
 
@@ -89,7 +89,7 @@ The product surface centres on the five-stage lifecycle:
 | **Observe**   | A library of pre-built controls (templates) over their ledger state                     | Rule definitions, scheduled or on-demand                                            |
 | **Detect**    | A break is identified at a known point in time                                          | Evaluator runs predicate; failure becomes a fingerprinted candidate alert            |
 | **Alert**     | A stable, ack-able, severity-tagged record per (rule, fingerprint) they can operate against | Open / acknowledged / resolved lifecycle, in place; full append-only history per alert |
-| **Evidence**  | The exact numbers and accounts that made the rule fail, frozen at break time            | Durable evidence on the alert, from a checkpoint-consistent snapshot (ADR-002)      |
+| **Evidence**  | The exact numbers and accounts that made the rule fail, frozen at break time            | Durable evidence on the alert and in the capture, from live reads (ADR-003)          |
 | **Resolve or Accept** | Either *booked a correction* or *formally accepted the discrepancy*               | Two resolution paths, both audit-trailed                                            |
 
 The engine internals (rules, expressions, kernel) exist to serve this lifecycle, not the other way around.
@@ -103,7 +103,7 @@ The engine internals (rules, expressions, kernel) exist to serve this lifecycle,
 - Three template types: `source_parity`, `ledger_invariant`, `account_threshold`.
 - Cron + on-demand evaluation.
 - **Alert lifecycle including resolution** — auto-resolve on passing evaluation, manual *fixed by booking* (optional transaction refs), manual *accepted by business* (required note + author + evidence snapshot + optional expiry). Full append-only event log per alert (one row per evaluation + one per manual transition) — the audit substrate for `/alerts/{id}/events`.
-- Event publication: `reconciliation.alert.opened | updated | acknowledged | resolved | accepted | reopened`.
+- Event publication on the topic `reconciliation`: `OPENED_ALERT`, `UPDATED_ALERT`, `ACKNOWLEDGED_ALERT`, `RESOLVED_ALERT`, `ACCEPTED_ALERT`, `REOPENED_ALERT`, `SNOOZED_ALERT`, `UNSNOOZED_ALERT`.
 - Webhook delivery via the existing Webhooks module + an email digest owned in-module.
 - EE gating + usage metering.
 
@@ -217,10 +217,9 @@ See [docs/technical/templates.md](../technical/templates.md) for the live refere
 
 See the full v0.5 spec for §16 (open questions) and §17 (risks). Highlights:
 
-- **Product name.** Ledger Clarity (lean) vs Ledger Transparency.
+- ~~**Product name.**~~ Decided 2026-10-21: **Reconciliation**.
 - **Acceptance expiry behaviour.** Alert reopens **in place** (same id, status → OPEN) — the prior acceptance is preserved in the control-ledger log, the item's current `resolution` is cleared. Flapping stays visible via the event timeline.
-- **Scheduler host.** In-process vs Temporal. Lean Temporal; needs architecture review.
-- **CEL builtin naming review** before any post-GA exposure to customers.
+- ~~**Scheduler host.**~~ Settled: in-process. Several replicas are safe, since one capture lands per tick (RFC 0022); see [scheduler.md](../technical/scheduler.md).
 - **Notification fatigue** is the biggest product risk. Mitigation: stable alert per (rule, fingerprint), severity-aware delivery, digest mode default for low/medium.
 
 ---
@@ -233,14 +232,14 @@ migration — the Postgres storage layer and the three template evaluators — a
 - ✅ Storage layer for `Rule` / `Evaluation` / `Alert` / `AlertEvent` / `Resolution` — Postgres
   migrations in `internal/storage/migrations/migrations.go`, **deleted in `31c5ca60`**; storage is
   now accounts and typed metadata on the control ledger ([ledger-v3-storage.md](../technical/ledger-v3-storage.md))
-- ✅ Internal CEL kernel ([internal/engine/](../../internal/engine/))
+- ✅ Internal CEL kernel — **removed** by [ADR-006](./adr-006-templates-without-cel.md); templates evaluate in Go, and [internal/engine/](../../internal/engine/) keeps only resolvers and limits
 - ✅ Three V1 GA template evaluators — `source_parity`, `ledger_invariant`, `account_threshold` — on a shared `Source` primitive ([internal/templates/](../../internal/templates/)). **All three since retired**; see §6.1 for the six that ship.
 - ✅ Service layer — rule / evaluation / alert orchestration + resolution paths + append-only event log
 - ✅ API endpoints + OpenAPI
 - ✅ End-to-end demo UI (`formancehq/poc-reconciliation-demo`, a separate repo) — replaces the planned dockertest harness
-- ✅ Period-scoped alert identity (rule `periodType`: continuous / daily / weekly / monthly) + webhook event publication on alert transitions
-- ✅ In-process cron scheduler (single-instance MVP — see [scheduler.md](../technical/scheduler.md))
-- 🚧 Remaining V1 GA additions: email digest, fctl, EE gating, usage metering · scheduler multi-replica safety (advisory-lock / Temporal)
+- ✅ Period-scoped alert identity (rule `periodType`: continuous / daily / weekly / monthly) + event publication on alert transitions — **now** through Reconciliation's own relay to the broker, not the Ledger events sink
+- ✅ In-process cron scheduler (single-instance MVP — **since** safe on several replicas, see [scheduler.md](../technical/scheduler.md))
+- 🚧 Remaining V1 GA additions: email digest, fctl, EE gating, usage metering
 
 ---
 

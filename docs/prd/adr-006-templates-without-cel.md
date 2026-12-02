@@ -57,3 +57,15 @@ ADR-001 stays the record of why CEL was the best language for that future mode (
 - **Product.** The PRD rule "no raw-CEL public API at GA" still holds. Power mode moves from "behind a feature flag after GA" to "after GA, with a new ADR".
 - **ADR-003.** Its statements that `compiledCEL` stays in evidence and that `eng.Compile` runs at rule creation (§4 and §9, item 2) no longer apply to v3. Its read model is unchanged.
 - **Docs.** `docs/technical/architecture.md` and `docs/technical/templates.md` describe the CEL kernel. They are rewritten with S5, when the code changes.
+
+## Amendment (2026-12-02)
+
+**Status: implemented on `spike/control-ledger-layout` on 2026-12-01** (commit `897bed30`). This
+record stays as decided. What the code does:
+
+- `github.com/google/cel-go` is gone from `go.mod`.
+- `Compile`, `Evaluate`, the CEL builtins and the CEL value types are removed from `internal/engine`.
+- Templates have no `Explain` and no expression renderer. Rules and evidence carry no `compiledCEL`.
+- The evaluation limits did not move to the template framework: they stay in
+  `internal/engine/budget.go` (`MaxAccountsScanned`).
+- [templates.md](../technical/templates.md) is rewritten without CEL.
