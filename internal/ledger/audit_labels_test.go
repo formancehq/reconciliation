@@ -111,3 +111,74 @@ func TestListAuditEntriesLabelsEachWrite(t *testing.T) {
 		require.Empty(t, entries[2].Actions)
 	})
 }
+
+// recordTx is a control-ledger-layout transaction carrying one record.
+func recordTx(ruleID, kind, fields string) *servicepb.Request {
+	return &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: auditLedger,
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{CreateTransaction: &servicepb.CreateTransactionPayload{
+			ScriptReference: &servicepb.ScriptReference{Name: "cs_write", Version: "1.0.0"},
+			Metadata: metadataValues(map[string]string{
+				"cs_subject":            "x",
+				schema.RecordMetaRule:   ruleID,
+				schema.RecordMetaKind:   kind,
+				schema.RecordMetaFields: fields,
+			}),
+		}}},
+	}}}
+}
+
+func TestListAuditEntriesLabelsControlLedgerRecords(t *testing.T) {
+	t.Parallel()
+
+	ruleID := "28839b29-69b7-4855-b71d-1ffa625ebe3a"
+	at := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	capture := `{"at":"2026-12-02T09:00:00Z","contractVersion":"2","evaluation":"0193","verdict":"fail"}`
+	opened := `{"action":"alert.opened","at":"2026-12-02T09:00:00Z","evaluation":"0193","toStatus":"open"}`
+
+	// An evaluation: the alert's write sorts before the sequence's, so the
+	// capture is not the first request of the batch.
+	evaluation := signedBatchEntry(t, 40, recordTx(ruleID, "activity", opened), recordTx(ruleID, "capture", capture))
+	change := signedBatchEntry(t, 41, recordTx(ruleID, "activity", `{"action":"rule.updated","at":"2026-12-02T09:00:00Z","revision":"sha256:ab"}`))
+	// No record at all: a precondition, for example.
+	guard := signedBatchEntry(t, 42, &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: auditLedger,
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{CreateTransaction: &servicepb.CreateTransactionPayload{
+			Metadata: metadataValues(map[string]string{"cs_subject": "x", schema.RecordMetaRule: ruleID}),
+		}}},
+	}}})
+
+	entries, err := dialBufconn(t, &auditServer{entries: []*auditpb.AuditEntry{evaluation, change, guard}}).
+		ListAuditEntries(context.Background(), auditLedger, AuditScopeAll, 10)
+	require.NoError(t, err)
+	require.Len(t, entries, 3)
+
+	t.Run("an evaluation is labelled by its capture", func(t *testing.T) {
+		t.Parallel()
+
+		require.Equal(t, &AuditActivity{
+			Kind:            "evaluation.completed",
+			RuleID:          ruleID,
+			ContractVersion: 2,
+			OccurredAt:      at,
+			CorrelationID:   "0193",
+			Payload:         json.RawMessage(capture),
+		}, entries[0].Activity)
+		require.Len(t, entries[0].Actions, 2)
+	})
+
+	t.Run("a rule change is labelled by its action", func(t *testing.T) {
+		t.Parallel()
+
+		require.Equal(t, "rule.updated", entries[1].Activity.Kind)
+		require.Equal(t, ruleID, entries[1].Activity.RuleID)
+		require.Equal(t, 2, entries[1].Activity.ContractVersion, "the layout has no V1 records")
+		require.Equal(t, at, entries[1].Activity.OccurredAt)
+	})
+
+	t.Run("a write without a record has no activity", func(t *testing.T) {
+		t.Parallel()
+
+		require.Nil(t, entries[2].Activity)
+	})
+}

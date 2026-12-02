@@ -9,6 +9,7 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
+	"github.com/formancehq/reconciliation/internal/ledgerschema"
 )
 
 // Layout maps the port's keys to ledger accounts: where an entity lives,
@@ -224,7 +225,7 @@ func (r Recon) TxMetadata(k controlstate.Key) map[string]string {
 	if err != nil {
 		return nil
 	}
-	return map[string]string{"rule": rule}
+	return map[string]string{ledgerschema.RecordMetaRule: rule}
 }
 
 func (Recon) AccountTypes() map[string]*commonpb.AccountType {
@@ -252,4 +253,6 @@ func (Recon) AccountTypes() map[string]*commonpb.AccountType {
 func (Recon) AccountIndexes() []string {
 	return []string{"template", "enabled", "state", "id", "status", "rule", "period", "fingerprint"}
 }
-func (Recon) TxIndexes() []string { return []string{"rule", "cs_record_kind"} }
+func (Recon) TxIndexes() []string {
+	return []string{ledgerschema.RecordMetaRule, ledgerschema.RecordMetaKind}
+}

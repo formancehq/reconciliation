@@ -337,10 +337,9 @@ type AuditEntryInfo struct {
 	Activity *AuditActivity
 }
 
-// AuditActivity is the activity envelope the prototype store stamped on every
-// control-ledger transaction (rule change, evaluation, alert transition), as
-// signed. The controlstate layout writes no activity_* metadata, so it is nil
-// for its writes.
+// AuditActivity is the reconciliation action a control-ledger write records,
+// as signed: the record of the control-ledger layout (a capture or an
+// activity), or the activity envelope the prototype store stamped.
 type AuditActivity struct {
 	// Kind is the activity kind, e.g. "rule.created" or "alert.acknowledged".
 	Kind            string
@@ -717,8 +716,15 @@ func decodeSignedBatch(payload []byte) ([]AuditAction, *AuditActivity, bool) {
 	)
 	for _, req := range batch.GetRequests() {
 		actions = append(actions, requestAction(req))
+		md := req.GetApply().GetAction().GetCreateTransaction().GetMetadata()
 		if activity == nil {
-			activity = activityOf(req.GetApply().GetAction().GetCreateTransaction().GetMetadata())
+			activity = activityOf(md)
+		}
+		// A unit of work of the control-ledger layout is labelled by its
+		// capture when it has one: an evaluation, whatever the transitions
+		// it also writes. Otherwise by its first record.
+		if rec := recordActivity(md); rec != nil && (activity == nil || rec.Kind == captureActivityKind && activity.Kind != captureActivityKind) {
+			activity = rec
 		}
 	}
 
@@ -786,6 +792,46 @@ func activityOf(md map[string]*commonpb.MetadataValue) *AuditActivity {
 	// Served as raw JSON, so only when it is JSON.
 	if payload := md[schema.ActivityMetaPayload].GetStringValue(); json.Valid([]byte(payload)) {
 		activity.Payload = json.RawMessage(payload)
+	}
+
+	return activity
+}
+
+// captureActivityKind labels a capture, as the rule timeline does.
+const captureActivityKind = "evaluation.completed"
+
+// recordActivity reads the record a control-ledger-layout transaction carries
+// (RFC 0022): a capture labels as evaluation.completed, an activity by its
+// action. Its fields are the payload. Nil when the transaction carries none.
+func recordActivity(md map[string]*commonpb.MetadataValue) *AuditActivity {
+	kind := md[schema.RecordMetaKind].GetStringValue()
+	if kind == "" {
+		return nil
+	}
+	raw := md[schema.RecordMetaFields].GetStringValue()
+	fields := map[string]string{}
+	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+		return nil
+	}
+
+	activity := &AuditActivity{
+		Kind:            fields["action"],
+		RuleID:          md[schema.RecordMetaRule].GetStringValue(),
+		ContractVersion: 2,
+		CorrelationID:   fields["evaluation"],
+		Payload:         json.RawMessage(raw),
+	}
+	if kind == "capture" {
+		activity.Kind = captureActivityKind
+	}
+	if activity.Kind == "" {
+		activity.Kind = kind
+	}
+	if v, err := strconv.Atoi(fields["contractVersion"]); err == nil && v > 0 {
+		activity.ContractVersion = v
+	}
+	if at, err := time.Parse(time.RFC3339Nano, fields["at"]); err == nil {
+		activity.OccurredAt = at.UTC()
 	}
 
 	return activity

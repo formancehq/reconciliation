@@ -55,8 +55,8 @@ const (
 	metaFields        = "cs_fields"
 	metaKey           = "cs_key"
 	metaSubject       = "cs_subject"
-	metaRecordKind    = "cs_record_kind"
-	metaRecordFields  = "cs_record_fields"
+	metaRecordKind    = ledgerschema.RecordMetaKind
+	metaRecordFields  = ledgerschema.RecordMetaFields
 	liveMetaPrefix    = "live."
 	idempotencyPrefix = "cs2:"
 )
