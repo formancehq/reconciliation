@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,8 +46,8 @@ type signingKeysResponse struct {
 // "verify it yourself" panel: the UI shows the public key and a verification
 // recipe so an auditor never has to trust our own verification endpoint.
 //
-// Best-effort, matching the other ledger-introspection handlers: on a read error
-// it returns an empty set (debug-logged) rather than failing the page.
+// A read error answers 503 or 500, never an empty set an auditor would read as
+// "no key".
 func listSigningKeysHandler(client ledgerIntrospector) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := validateQueryParams(r.URL.RawQuery); err != nil {
@@ -58,8 +59,7 @@ func listSigningKeysHandler(client ledgerIntrospector) http.HandlerFunc {
 
 		keys, err := client.ListSigningKeys(r.Context())
 		if err != nil {
-			v5log.FromContext(r.Context()).Debugf("list signing keys for the audit panel failed; returning empty: %v", err)
-			api.Ok(w, resp)
+			writeLedgerReadError(w, r, "list signing keys", err)
 			return
 		}
 
@@ -140,8 +140,8 @@ func prettyFailureReason(reason string) string {
 // `scope` picks the view: `actions` (default: rule changes, evaluations, alert
 // transitions), `system` (provisioning) or `all`.
 //
-// Best-effort, matching the other ledger-introspection handlers: on a read error
-// it returns an empty set (debug-logged) rather than failing the page.
+// A read error answers 503 or 500, never an empty list an auditor would read as
+// "no entries".
 func listAuditEntriesHandler(client ledgerIntrospector, control ControlLedger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := validateQueryParams(r.URL.RawQuery, QueryKeyLimit, QueryKeyScope); err != nil {
@@ -153,9 +153,12 @@ func listAuditEntriesHandler(client ledgerIntrospector, control ControlLedger) h
 
 		limit := defaultAuditEntriesLimit
 		if v := r.URL.Query().Get(QueryKeyLimit); v != "" {
-			if n, err := strconv.Atoi(v); err == nil && n > 0 {
-				limit = n
+			n, err := strconv.Atoi(v)
+			if err != nil || n <= 0 {
+				api.BadRequest(w, ErrValidation, fmt.Errorf("invalid %q: a positive integer", QueryKeyLimit))
+				return
 			}
+			limit = n
 		}
 		if limit > maxAuditEntriesLimit {
 			limit = maxAuditEntriesLimit
@@ -173,8 +176,7 @@ func listAuditEntriesHandler(client ledgerIntrospector, control ControlLedger) h
 
 		entries, err := client.ListAuditEntries(r.Context(), string(control), scope, limit)
 		if err != nil {
-			v5log.FromContext(r.Context()).Debugf("list audit entries for the audit tab failed; returning empty: %v", err)
-			api.Ok(w, resp)
+			writeLedgerReadError(w, r, "list audit entries", err)
 			return
 		}
 
@@ -186,11 +188,12 @@ func listAuditEntriesHandler(client ledgerIntrospector, control ControlLedger) h
 	}
 }
 
-// getAuditEntryHandler serves one audit entry by sequence, with the detail the
-// list omits — the failure reason/message on a rejected write. Backs the audit
-// tab's expand-a-row interaction. Best-effort: a read error is a 404-ish empty
-// (debug-logged) rather than a page failure.
-func getAuditEntryHandler(client ledgerIntrospector) http.HandlerFunc {
+// getAuditEntryHandler serves one audit entry of the control ledger by
+// sequence, with the detail the list omits: the failure reason and message of
+// a rejected write. The sequence is bucket-wide, so an entry that does not
+// touch the control ledger answers 404: this route never serves another
+// ledger's audit trail with Reconciliation's credentials.
+func getAuditEntryHandler(client ledgerIntrospector, control ControlLedger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		seq, err := strconv.ParseUint(chi.URLParam(r, "sequence"), 10, 64)
 		if err != nil {
@@ -200,8 +203,11 @@ func getAuditEntryHandler(client ledgerIntrospector) http.HandlerFunc {
 
 		entry, err := client.GetAuditEntry(r.Context(), seq)
 		if err != nil {
-			v5log.FromContext(r.Context()).Debugf("get audit entry %d failed: %v", seq, err)
-			api.NotFound(w, fmt.Errorf("audit entry %d not found", seq))
+			writeLedgerReadError(w, r, fmt.Sprintf("audit entry %d", seq), err)
+			return
+		}
+		if !slices.Contains(entry.Ledgers, string(control)) {
+			api.NotFound(w, fmt.Errorf("audit entry %d: not found", seq))
 			return
 		}
 
@@ -227,12 +233,12 @@ func getAuditEntryByTransactionHandler(client ledgerIntrospector, control Contro
 			// The ledger's audit entry for this write signs different bytes: an
 			// integrity anomaly, never served as a proof.
 			v5log.FromContext(r.Context()).Errorf("audit entry for tx %d does not carry it: %v", txID, err)
-			api.NotFound(w, fmt.Errorf("no audit entry for transaction %d", txID))
+			api.WriteErrorResponse(w, http.StatusInternalServerError, "INTERNAL",
+				fmt.Errorf("the audit entry of transaction %d does not match it", txID))
 			return
 		}
 		if err != nil {
-			v5log.FromContext(r.Context()).Debugf("resolve audit entry for tx %d failed: %v", txID, err)
-			api.NotFound(w, fmt.Errorf("no audit entry for transaction %d", txID))
+			writeLedgerReadError(w, r, fmt.Sprintf("audit entry of transaction %d", txID), err)
 			return
 		}
 		if !found {

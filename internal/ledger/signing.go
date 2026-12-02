@@ -68,11 +68,6 @@ func SigningKeyFromSeed(encoded string) (SigningKey, error) {
 	return SigningKey{ID: SigningKeyID(pub), Public: pub, Private: priv}, nil
 }
 
-// SigningKeyFromPublic builds a verify-only key — what an auditor holds.
-func SigningKeyFromPublic(pub ed25519.PublicKey) SigningKey {
-	return SigningKey{ID: SigningKeyID(pub), Public: pub}
-}
-
 // SigningKeyID is the first 16 hex characters of the public key's SHA-256 digest
 // — short enough to quote in a report, long enough not to collide in practice.
 // It is the key_id the ledger indexes registered keys by.
@@ -92,28 +87,10 @@ func (k SigningKey) Sign(payload []byte) ([]byte, error) {
 	return ed25519.Sign(k.Private, payload), nil
 }
 
-// Verify checks a signature over serialized ApplyBatch bytes. This is exactly
-// the check an external auditor performs against the public key.
-func (k SigningKey) Verify(payload, signature []byte) bool {
-	if len(k.Public) != ed25519.PublicKeySize {
-		return false
-	}
-	return ed25519.Verify(k.Public, payload, signature)
-}
-
 // PublicKeyBase64 renders the public key for publication — the value an auditor
 // is given, and the only value they need.
 func (k SigningKey) PublicKeyBase64() string {
 	return base64.StdEncoding.EncodeToString(k.Public)
-}
-
-// SeedBase64 renders the private seed so a generated key can be exported once
-// and thereafter supplied by configuration. Empty for a verify-only key.
-func (k SigningKey) SeedBase64() string {
-	if !k.CanSign() {
-		return ""
-	}
-	return base64.StdEncoding.EncodeToString(k.Private.Seed())
 }
 
 // decodeKeyMaterial accepts the common encodings an operator might paste: base64

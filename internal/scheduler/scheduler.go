@@ -151,15 +151,28 @@ func (s *Scheduler) tick(ctx context.Context, last, now time.Time) {
 		s.inFlight.Add(1)
 		go func() {
 			defer s.inFlight.Done()
-			if n, err := ts.ExpireAcceptances(ctx, r.ID); err != nil {
-				s.logger.Errorf("scheduler: expire acceptances of rule %s: %s", r.ID, err)
-			} else if n > 0 {
-				s.logger.Infof("scheduler: rule %s: %d expired acceptances reopened", r.ID, n)
+			if r.MayHoldAccepted {
+				if n, err := ts.ExpireAcceptances(ctx, r.ID); err != nil {
+					s.logger.Errorf("scheduler: expire acceptances of rule %s: %s", r.ID, err)
+				} else if n > 0 {
+					s.logger.Infof("scheduler: rule %s: %d expired acceptances reopened", r.ID, n)
+				}
 			}
 			if !r.Enabled {
 				return
 			}
-			at, due, err := dueAt(r.Schedule, last, now)
+			if r.ScheduleErr != nil {
+				s.logger.Errorf("scheduler: rule %s cannot be scheduled: %s", r.ID, r.ScheduleErr)
+				return
+			}
+			// The window starts at the rule's last captured tick when it is
+			// known, so a scheduler that was down runs the latest firing it
+			// missed, once; tick.Commit drops it if another replica did.
+			from := last
+			if !r.Since.IsZero() && r.Since.Before(from) {
+				from = r.Since
+			}
+			at, due, err := dueAt(r.Schedule, from, now)
 			if err != nil {
 				s.logger.Errorf("scheduler: rule %s has invalid cron %q: %s", r.ID, cronExpr(r.Schedule), err)
 				return

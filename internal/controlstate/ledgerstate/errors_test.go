@@ -47,6 +47,11 @@ func TestMapErrorClassifiesEveryKind(t *testing.T) {
 		{codes.NotFound, "LEDGER_NOT_FOUND", "", controlstate.ErrRejected},
 		{codes.PermissionDenied, "", "missing required scope", controlstate.ErrRejected},
 		{codes.FailedPrecondition, "", "legacy", controlstate.ErrConflict},
+		// A transport failure with no reason may have landed: retry with the
+		// same key (a landed batch replays), never "rejected".
+		{codes.Internal, "", "stream reset", controlstate.ErrUnavailable},
+		{codes.Unknown, "", "", controlstate.ErrUnavailable},
+		{codes.Internal, "SOME_REASON", "", controlstate.ErrRejected},
 	} {
 		got := mapError(ledgerErr(t, tc.code, tc.reason, tc.msg))
 		assert.ErrorIs(t, got, tc.want, "%s %s", tc.code, tc.reason)

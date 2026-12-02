@@ -15,12 +15,13 @@ import (
 var nonNegativeIntegerPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 
 // BalanceEquationSpec asserts that a signed, integer-weighted sum of named
-// balances is zero within an absolute tolerance. A+B=C is represented by
-// coefficients +1,+1,-1.
+// balances is zero within the absolute tolerance of each asset, in minor
+// units (an asset without an entry is checked exactly). A+B=C is represented
+// by coefficients +1,+1,-1.
 type BalanceEquationSpec struct {
-	Sources   []V2NamedSource       `json:"sources"`
-	Terms     []BalanceEquationTerm `json:"terms"`
-	Tolerance string                `json:"tolerance"`
+	Sources    []V2NamedSource       `json:"sources"`
+	Terms      []BalanceEquationTerm `json:"terms"`
+	Tolerances Tolerances            `json:"tolerances,omitempty"`
 }
 
 type BalanceEquationTerm struct {
@@ -65,7 +66,7 @@ func (t *BalanceEquation) Validate(raw json.RawMessage) error {
 			return fmt.Errorf("%w: balance_equation sources must declare the same asset (field: sources[%d].asset)", ErrInvalidSpec, i)
 		}
 	}
-	if _, err := parseNonNegativeInteger(spec.Tolerance, "tolerance"); err != nil {
+	if _, err := parseTolerances(spec.Tolerances, asset); err != nil {
 		return err
 	}
 	return nil
@@ -87,14 +88,17 @@ func (t *BalanceEquation) Evaluate(ctx context.Context, raw json.RawMessage, eng
 	if err := requireResolvers(resolvers, "ledger"); err != nil {
 		return nil, err
 	}
-	tolerance, err := parseNonNegativeInteger(spec.Tolerance, "tolerance")
+	if len(spec.Sources) == 0 {
+		return nil, fmt.Errorf("%w: sources are required", ErrInvalidSpec)
+	}
+	tolerances, err := parseTolerances(spec.Tolerances, spec.Sources[0].Asset)
 	if err != nil {
 		return nil, err
 	}
 
-	// One outcome per asset. A fixed-asset spec has an asset universe of one, so
-	// this is unchanged for it; a wildcard spec fans out the way a V1 rule with a
-	// per-asset tolerance map always did.
+	// One outcome per asset, each checked against its own tolerance entry (0
+	// without one). A fixed-asset spec has an asset universe of one; a wildcard
+	// spec fans out per asset held.
 	return evaluatePerAsset(ctx, spec.Sources, resolvers, eng.MaxAccountsScanned(),
 		func(asset string, resolved map[string]resolvedV2Source) (Outcome, error) {
 			residual := new(big.Int)
@@ -109,6 +113,7 @@ func (t *BalanceEquation) Evaluate(ctx context.Context, raw json.RawMessage, eng
 				sourceEvidence = append(sourceEvidence, evidence)
 			}
 			absResidual := new(big.Int).Abs(new(big.Int).Set(residual))
+			tolerance := toleranceFor(tolerances, asset)
 			return Outcome{
 				Fingerprint: fingerprintFor("asset", asset),
 				Passed:      absResidual.Cmp(tolerance) <= 0,

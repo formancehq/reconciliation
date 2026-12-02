@@ -42,10 +42,9 @@ func (f *orchestrationLedger) ListAccounts(context.Context, string, json.RawMess
 // tolerance per asset, as a balance_equation with two wildcard sources.
 func paritySpec(t *testing.T, leftLedger, rightLedger, query string, tol map[string]int64) json.RawMessage {
 	t.Helper()
-	tolerance := "0"
-	for _, v := range tol {
-		tolerance = strconv.FormatInt(v, 10)
-		break
+	tolerances := templates.Tolerances{}
+	for asset, v := range tol {
+		tolerances[asset] = strconv.FormatInt(v, 10)
 	}
 	spec := templates.BalanceEquationSpec{
 		Sources: []templates.V2NamedSource{
@@ -56,7 +55,7 @@ func paritySpec(t *testing.T, leftLedger, rightLedger, query string, tol map[str
 			{Source: "left", Coefficient: 1},
 			{Source: "right", Coefficient: -1},
 		},
-		Tolerance: tolerance,
+		Tolerances: tolerances,
 	}
 	b, err := json.Marshal(spec)
 	require.NoError(t, err)

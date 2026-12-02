@@ -13,6 +13,8 @@ import (
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // fakeIntrospector is an in-memory ledgerIntrospector for the ledger-meta
@@ -208,7 +210,7 @@ func TestListLedgerAccountsHandler(t *testing.T) {
 
 	t.Run("a read error with a filter is surfaced, not swallowed", func(t *testing.T) {
 		t.Parallel()
-		fake := &fakeIntrospector{accountsErr: errors.New("metadata field \"desk\" is not indexed")}
+		fake := &fakeIntrospector{accountsErr: status.Error(codes.FailedPrecondition, "metadata field \"desk\" is not indexed")}
 		rec := serve(fake, `/ledgers/demo/accounts?filter=`+url.QueryEscape(`{"$match":{"metadata[desk]":"ops1"}}`))
 
 		require.Equal(t, http.StatusBadRequest, rec.Code)

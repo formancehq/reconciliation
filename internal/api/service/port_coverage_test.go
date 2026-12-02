@@ -161,7 +161,8 @@ func TestPortEvaluationErrors(t *testing.T) {
 		var evidence map[string]string
 		require.NoError(t, json.Unmarshal(ev.Evidence, &evidence))
 		assert.Equal(t, ev.Error, evidence["error"])
-		assert.NotZero(t, ev.CaptureTransactionID)
+		assert.NotZero(t, ev.TransactionID)
+		assert.Equal(t, "read", ev.FailedStage)
 		requireOneCaptureAndAMetaAlert(t, f, r.ID, ev)
 	})
 	t.Run("the template kind is unknown", func(t *testing.T) {
@@ -171,16 +172,18 @@ func TestPortEvaluationErrors(t *testing.T) {
 		ev := f.evaluate(r.ID)
 		assert.Equal(t, models.EvaluationError, ev.Result)
 		assert.Contains(t, ev.Error, "is not available in this build")
+		assert.Equal(t, "evaluate", ev.FailedStage)
 		requireOneCaptureAndAMetaAlert(t, f, r.ID, ev)
 	})
 }
 
-func requireOneCaptureAndAMetaAlert(t *testing.T, f *portFixture, ruleID uuid.UUID, ev *models.Evaluation) {
+func requireOneCaptureAndAMetaAlert(t *testing.T, f *portFixture, ruleID uuid.UUID, ev *models.Capture) {
 	t.Helper()
 	caps, err := f.svc.ListCaptures(t.Context(), ruleID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
 	require.NoError(t, err)
 	require.Len(t, caps.Data, 1)
-	assert.Equal(t, ev.ID, caps.Data[0].EvaluationID)
+	assert.Equal(t, ev.EvaluationID, caps.Data[0].EvaluationID)
+	assert.Equal(t, ev.FailedStage, caps.Data[0].FailedStage, "the capture records the failing stage")
 	a := f.onlyAlert(ruleID)
 	assert.Equal(t, models.AlertOpen, a.Status)
 	assert.NotEqual(t, "asset:USD/2", a.Fingerprint, "the meta-alert, not a data break")
@@ -432,4 +435,31 @@ func TestPortAlertCountsIncludeAcceptedAlerts(t *testing.T) {
 	counts, err = f.svc.AlertCountsByRule(ctx, []uuid.UUID{a.RuleID})
 	require.NoError(t, err)
 	require.Equal(t, models.AlertCounts{Accepted: 1}, counts[a.RuleID], "an accepted alert is still live: it reopens when the gap moves or the acceptance expires")
+}
+
+// The timeline tells a person's checked resolution from one the evaluation
+// made by itself, though both land with a capture.
+func TestPortTimelineNamesWhoResolved(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	a := f.openAlert()
+	failing := new(big.Int).Set(f.l.balances["control"]["USD/2"])
+	f.l.balances["control"]["USD/2"] = big.NewInt(100)
+	_, err := f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{By: "ops", Note: "booked"})
+	require.NoError(t, err, "a person's checked resolution")
+
+	f.l.balances["control"]["USD/2"] = failing
+	f.evaluate(a.RuleID) // reopens
+	f.l.balances["control"]["USD/2"] = big.NewInt(100)
+	f.evaluate(a.RuleID) // the gap is gone: the evaluation resolves it
+
+	acts, err := f.svc.ListRuleActivities(ctx, a.RuleID, store.NewGetRuleActivitiesQuery(store.NewPaginatedQueryOptions(store.RuleActivitiesFilters{})))
+	require.NoError(t, err)
+	var kinds []string
+	for _, act := range acts.Data {
+		if act.Kind == "alert.resolved" || act.Kind == "alert.auto_resolved" {
+			kinds = append(kinds, act.Kind)
+		}
+	}
+	assert.ElementsMatch(t, []string{"alert.resolved", "alert.auto_resolved"}, kinds)
 }

@@ -51,7 +51,7 @@ func (s *PortService) Recover(ctx context.Context) (Recovery, error) {
 				if known && c[alertlife.AssetAccepted] == 0 {
 					continue
 				}
-				n, err := alertlife.ExpireAcceptances(ctx, s.cs, e.Key.ID, at, s.attempts)
+				n, err := alertlife.ExpireAcceptances(ctx, s.cs, e.Key.ID, at, s.attempts, episodeFields...)
 				if err != nil {
 					return fmt.Errorf("expire the acceptances of rule %s: %w", e.Key.ID, err)
 				}

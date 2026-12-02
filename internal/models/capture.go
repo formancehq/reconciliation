@@ -35,4 +35,6 @@ type Capture struct {
 	StartedAt       time.Time        `json:"startedAt,omitempty"`
 	Result          EvaluationResult `json:"result,omitempty"`
 	Error           string           `json:"error,omitempty"`
+	// FailedStage is where a failed evaluation stopped: read or evaluate.
+	FailedStage string `json:"failedStage,omitempty"`
 }

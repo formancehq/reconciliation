@@ -1,10 +1,13 @@
 package templates
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -98,14 +101,56 @@ func requireResolvers(r engine.Resolvers, needs ...string) error {
 	return nil
 }
 
-// unmarshalSpec is a thin wrapper that returns ErrInvalidSpec-wrapped errors so
-// every template's Validate produces a uniform error class.
+// unmarshalSpec decodes a template spec strictly and returns ErrInvalidSpec-
+// wrapped errors so every template's Validate produces a uniform error class.
+// An unknown field is refused and named: a misspelled or retired field would
+// otherwise be dropped silently and the rule would check something else than
+// what its author wrote.
 func unmarshalSpec(raw json.RawMessage, into any) error {
 	if len(raw) == 0 {
 		return fmt.Errorf("%w: spec is empty", ErrInvalidSpec)
 	}
-	if err := json.Unmarshal(raw, into); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(into); err != nil {
+		if field, ok := unknownField(err); ok {
+			if field == "tolerance" && hasJSONField(into, "tolerances") {
+				return fmt.Errorf("%w: tolerance was replaced by tolerances, a map of asset to an integer in minor units (field: tolerance)", ErrInvalidSpec)
+			}
+			return fmt.Errorf("%w: unknown field %q", ErrInvalidSpec, field)
+		}
 		return fmt.Errorf("%w: %v", ErrInvalidSpec, err)
 	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("%w: spec must be a single JSON value", ErrInvalidSpec)
+	}
 	return nil
+}
+
+// unknownField extracts the field name from encoding/json's unknown-field
+// error, which has no typed form.
+func unknownField(err error) (string, bool) {
+	rest, ok := strings.CutPrefix(err.Error(), "json: unknown field ")
+	if !ok {
+		return "", false
+	}
+	return strings.Trim(rest, `"`), true
+}
+
+// hasJSONField reports whether the struct v points to has a field encoded
+// under name.
+func hasJSONField(v any, name string) bool {
+	t := reflect.TypeOf(v)
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil || t.Kind() != reflect.Struct {
+		return false
+	}
+	for f := range t.Fields() {
+		if tag, _, _ := strings.Cut(f.Tag.Get("json"), ","); tag == name {
+			return true
+		}
+	}
+	return false
 }

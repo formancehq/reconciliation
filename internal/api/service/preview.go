@@ -63,10 +63,10 @@ func (s *Service) PreviewRule(ctx context.Context, req *PreviewRuleRequest) (*Ru
 		return nil, err
 	}
 
-	preview := &RulePreview{PIT: time.Now().UTC()}
-	preview.StartedAt = time.Now().UTC()
+	preview := &RulePreview{PIT: s.now()}
+	preview.StartedAt = s.now()
 	outcomes, evalErr := ev.Evaluate(ctx, req.TemplateSpec, s.engine, s.resolvers, engine.EvalInput{PIT: preview.PIT})
-	preview.EndedAt = time.Now().UTC()
+	preview.EndedAt = s.now()
 
 	if evalErr != nil {
 		preview.Result = models.EvaluationError

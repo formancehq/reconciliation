@@ -36,6 +36,8 @@ const (
 	// ErrUnavailable answers a request that needs the monitored ledgers when
 	// they cannot be read, such as the check of a resolution.
 	ErrUnavailable = "SERVICE_UNAVAILABLE"
+	// ErrInternal is a fault of the service; its cause is in the logs only.
+	ErrInternal = "INTERNAL"
 	// ErrTransactionRefMismatch answers a resolution whose transaction
 	// reference is well formed but does not back it: missing, reverted, on
 	// another ledger, or older than the alert.
@@ -123,14 +125,31 @@ func handleServiceErrors(w http.ResponseWriter, r *http.Request, err error) {
 		api.WriteErrorResponse(w, http.StatusConflict, ErrInvalidTransition, err)
 	case errors.Is(err, service.ErrResolutionNotChecked), errors.Is(err, service.ErrUnavailable),
 		errors.Is(err, controlstate.ErrUnavailable): // a read that portErr did not wrap
-
-		api.WriteErrorResponse(w, http.StatusServiceUnavailable, ErrUnavailable, err)
+		// The cause names the Ledger's internals: it goes to the logs, and the
+		// caller gets what it can act on.
+		v5log.FromContext(r.Context()).Errorf("unavailable: %v", err)
+		api.WriteErrorResponse(w, http.StatusServiceUnavailable, ErrUnavailable, unavailableMessage(err))
 	// V1 error classes
 	case errors.Is(err, templates.ErrInvalidSpec):
 		api.BadRequest(w, ErrValidation, err)
 	case errors.Is(err, templates.ErrUnknownTemplate):
 		api.BadRequest(w, ErrValidation, err)
 	default:
-		api.InternalServerError(w, r, err)
+		v5log.FromContext(r.Context()).Errorf("internal error: %v", err)
+		api.WriteErrorResponse(w, http.StatusInternalServerError, ErrInternal, errors.New("internal error"))
 	}
+}
+
+// unavailableMessage is what a 503 tells the caller: that the request can be
+// retried, and whether a write it made is already recorded.
+func unavailableMessage(err error) error {
+	switch {
+	case errors.Is(err, service.ErrRecordedReadFailed):
+		return errors.New("the action was recorded, but reading the alert back failed; reload the alert instead of retrying the action")
+	case errors.Is(err, service.ErrSweepPending):
+		return errors.New("the rule is deleted, but resolving its alerts did not finish; send the DELETE again to finish it")
+	case errors.Is(err, service.ErrResolutionNotChecked):
+		return errors.New("the resolution could not be checked against the ledgers; retry it")
+	}
+	return errors.New("the control ledger or a data ledger is unavailable; retry the request")
 }

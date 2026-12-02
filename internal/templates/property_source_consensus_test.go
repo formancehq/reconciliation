@@ -11,12 +11,13 @@ import (
 )
 
 // refSourceConsensus is the documented definition: every source present AND
-// max - min <= tolerance; ties for min or max go to the first source in
-// request order; missingSources lists absent sources in request order.
-func refSourceConsensus(p *sourcePlan, sources []V2NamedSource, tolerance string) []refOutcome {
-	tol, _ := new(big.Int).SetString(tolerance, 10)
+// max - min <= tolerances[asset] (0 without an entry); ties for min or max go
+// to the first source in request order; missingSources lists absent sources in
+// request order.
+func refSourceConsensus(p *sourcePlan, sources []V2NamedSource, tolerances Tolerances) []refOutcome {
 	var out []refOutcome
 	for _, asset := range p.universe() {
+		tol := refTolerance(tolerances, asset)
 		evidence := make([]map[string]any, 0, len(sources))
 		missing := []string{}
 		minI, maxI := 0, 0
@@ -88,18 +89,18 @@ func TestProperty_SourceConsensus(t *testing.T) {
 		}
 		sources := p.register(w)
 
-		spread := new(big.Int)
-		if u := p.universe(); len(u) > 0 {
-			spread, _ = new(big.Int).SetString(refSourceConsensus(p, sources, "0")[r.IntN(len(u))].evidence["spread"].(string), 10)
+		spreads := map[string]*big.Int{}
+		for _, o := range refSourceConsensus(p, sources, nil) {
+			spreads[o.evidence["asset"].(string)], _ = new(big.Int).SetString(o.evidence["spread"].(string), 10)
 		}
-		tolerance := randToleranceNear(r, spread)
+		tolerances := randTolerances(r, p, spreads)
 
-		spec := mustJSON(t, SourceConsensusSpec{Sources: sources, Tolerance: tolerance})
+		spec := mustJSON(t, SourceConsensusSpec{Sources: sources, Tolerances: tolerances})
 		got, ok := evalTwice(t, f, ev, spec, w, ctx)
 		if !ok {
 			continue
 		}
-		if !compareOutcomes(t, f, ctx, spec, got, refSourceConsensus(p, sources, tolerance)) {
+		if !compareOutcomes(t, f, ctx, spec, got, refSourceConsensus(p, sources, tolerances)) {
 			continue
 		}
 		for _, o := range got {
@@ -113,6 +114,9 @@ func TestProperty_SourceConsensus(t *testing.T) {
 			if len(got) > 1 {
 				stats["wildcard fan-out"]++
 			}
+			if _, ok := tolerances[o.Evidence["asset"].(string)]; !ok {
+				stats["asset without entry"]++
+			}
 			s := o.Evidence["spread"].(string)
 			if GapAmount(o.Evidence) != s {
 				f.fail("%s: gap %q, want the spread %q", ctx, GapAmount(o.Evidence), s)
@@ -125,7 +129,7 @@ func TestProperty_SourceConsensus(t *testing.T) {
 			}
 		}
 	}
-	stats.report(t, "passed=true", "passed=false", "spread == tolerance", "missing", "wildcard fan-out")
+	stats.report(t, "passed=true", "passed=false", "spread == tolerance", "missing", "wildcard fan-out", "asset without entry")
 }
 
 func TestEdge_SourceConsensus(t *testing.T) {
@@ -156,7 +160,7 @@ func TestEdge_SourceConsensus(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			out := edgeEval(t, ev, SourceConsensusSpec{Sources: three("USD/2"), Tolerance: tc.tolerance}, edgeLedger(t, tc.reads))
+			out := edgeEval(t, ev, SourceConsensusSpec{Sources: three("USD/2"), Tolerances: Tolerances{"USD/2": tc.tolerance}}, edgeLedger(t, tc.reads))
 			require.Len(t, out, 1)
 			require.Equal(t, "asset:USD/2", out[0].Fingerprint)
 			require.Equal(t, tc.passed, out[0].Passed)
@@ -169,18 +173,18 @@ func TestEdge_SourceConsensus(t *testing.T) {
 
 	for _, pair := range [][2]string{{"USD/2", "USD/4"}, {"USD", "USD/2"}, {"BTC/8", "BTC/18"}} {
 		err := ev.Validate(mustJSON(t, SourceConsensusSpec{
-			Sources: []V2NamedSource{edgeSource("a", pair[0]), edgeSource("b", pair[1])}, Tolerance: "0",
+			Sources: []V2NamedSource{edgeSource("a", pair[0]), edgeSource("b", pair[1])},
 		}))
 		require.ErrorIs(t, err, ErrInvalidSpec, "%s vs %s", pair[0], pair[1])
 	}
 	for _, bad := range []string{"-1", "1.5", "1e2", strings.Repeat("1", 79), ""} {
-		err := ev.Validate(mustJSON(t, SourceConsensusSpec{Sources: three("USD/2"), Tolerance: bad}))
+		err := ev.Validate(mustJSON(t, SourceConsensusSpec{Sources: three("USD/2"), Tolerances: Tolerances{"USD/2": bad}}))
 		require.ErrorIs(t, err, ErrInvalidSpec, "tolerance %q", bad)
 	}
 
 	// Wildcard: USD/2 and USD/4 are two outcomes; 1.00 USD/2 never meets
 	// 1.0000 USD/4.
-	out := edgeEval(t, ev, SourceConsensusSpec{Sources: three("*"), Tolerance: "0"}, edgeLedger(t, map[string]map[string]string{
+	out := edgeEval(t, ev, SourceConsensusSpec{Sources: three("*")}, edgeLedger(t, map[string]map[string]string{
 		"a": {"USD/2": "100", "USD/4": "10000"},
 		"b": {"USD/2": "100", "USD/4": "10000"},
 		"c": {"USD/4": "10000", "USD/2": "100"},

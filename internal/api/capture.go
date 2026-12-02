@@ -31,6 +31,7 @@ type captureResponse struct {
 	StartedAt       *time.Time      `json:"startedAt,omitempty"`
 	Result          string          `json:"result,omitempty"`
 	Error           string          `json:"error,omitempty"`
+	FailedStage     string          `json:"failedStage,omitempty"`
 }
 
 func renderCapture(c *models.Capture) *captureResponse {
@@ -52,6 +53,7 @@ func renderCapture(c *models.Capture) *captureResponse {
 		response.StartedAt = &c.StartedAt
 		response.Result = string(c.Result)
 		response.Error = c.Error
+		response.FailedStage = c.FailedStage
 	}
 	return response
 }

@@ -1,14 +1,19 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"math/big"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/store"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -180,4 +185,73 @@ func TestEventRelayPublishesAlertsClosedByARuleDeletion(t *testing.T) {
 	assert.Equal(t, last.Payload.Event.ID, last.ID)
 	require.NotNil(t, last.Payload.Event.PrevStatus)
 	assert.Equal(t, "OPEN", *last.Payload.Event.PrevStatus)
+}
+
+// One record whose alert cannot be read into the API's model is skipped and
+// reported; it does not hold back every later event.
+func TestEventRelaySkipsAMalformedAlertRecord(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	r := f.rule(true)
+
+	// An alert written without its API id, with an event on it.
+	bad := alertlife.AlertKey(r.ID.String(), "continuous", "broken")
+	_, err := f.cs.Commit(ctx, controlstate.UnitOfWork{
+		IdempotencyKey: "malformed-alert",
+		Expect:         []controlstate.Precondition{{Key: bad, Version: controlstate.Absent}},
+		Put:            []controlstate.Write{{Key: bad, Fields: map[string]string{alertlife.FieldStatus: alertlife.StatusOpen}}},
+		Records: []controlstate.Record{{Kind: "activity", Subject: bad, Fields: map[string]string{
+			"action": "alert.opened", "event": uuid.Must(uuid.NewV7()).String(), "toStatus": alertlife.StatusOpen,
+		}}},
+	})
+	require.NoError(t, err)
+	f.evaluate(r.ID) // a well-formed alert opens after it
+
+	broker := &fakeBroker{}
+	relay := NewEventRelay(f.cs, broker, f.svc)
+	n, err := relay.Drain(ctx)
+	require.Error(t, err, "the skip is reported")
+	assert.Contains(t, err.Error(), "skipped")
+	assert.Equal(t, 1, n, "the later event is published")
+	require.Len(t, broker.published(t), 1)
+
+	n, err = relay.Drain(ctx)
+	require.NoError(t, err, "the cursor moved past the bad record")
+	assert.Zero(t, n)
+}
+
+// Run publishes a commit at once, on the service's nudge, without waiting for
+// its poll; a broker failure goes to report, and the next nudge recovers.
+func TestEventRelayRunDrainsOnNudge(t *testing.T) {
+	f := newPortFixture(t)
+	broker := &fakeBroker{fail: errors.New("broker down")}
+	relay := NewEventRelay(f.cs, broker, f.svc)
+	relay.interval = time.Hour // only a nudge can wake it
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	reports := make(chan error, 4)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		relay.Run(ctx, func(err error) { reports <- err })
+	}()
+
+	r := f.rule(true)
+	f.evaluate(r.ID) // the commit nudges the relay; the broker refuses
+	select {
+	case err := <-reports:
+		require.ErrorContains(t, err, "broker down")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the nudge did not wake the relay")
+	}
+
+	broker.mu.Lock()
+	broker.fail = nil
+	broker.mu.Unlock()
+	f.evaluate(r.ID) // an occurrence: nudges again
+	require.Eventually(t, func() bool { return len(broker.published(t)) == 2 }, 5*time.Second, 10*time.Millisecond,
+		"the open (republished) and the occurrence")
+	cancel()
+	<-done
 }

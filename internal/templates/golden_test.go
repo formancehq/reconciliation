@@ -4,21 +4,17 @@ package templates
 //
 // The cases describe the target semantics of reconciliation v3, independent
 // of any implementation: the re-implementation (S5, S6) reuses the JSON files
-// with its own harness. This harness adapts them to this package: it turns
-// the per-asset `tolerances` entries (minor units, an asset without an entry
-// being exact) into the single minor-unit `tolerance` string the templates
-// read, and skips the cases that need different tolerances per asset.
+// with its own harness. Every case runs natively: the spec is passed to the
+// template as written, per-asset `tolerances` included.
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"math/big"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/formancehq/reconciliation/internal/engine"
@@ -33,13 +29,12 @@ type goldenFile struct {
 }
 
 type goldenCase struct {
-	Name            string                     `json:"name"`
-	Requires        []string                   `json:"requires"`
-	Spec            map[string]json.RawMessage `json:"spec"`
-	Reads           map[string]goldenRead      `json:"reads"`
-	Expect          []map[string]any           `json:"expect"`
-	Invalid         bool                       `json:"invalid"`
-	EvaluationError bool                       `json:"evaluationError"`
+	Name            string                `json:"name"`
+	Spec            json.RawMessage       `json:"spec"`
+	Reads           map[string]goldenRead `json:"reads"`
+	Expect          []map[string]any      `json:"expect"`
+	Invalid         bool                  `json:"invalid"`
+	EvaluationError bool                  `json:"evaluationError"`
 }
 
 type goldenRead struct {
@@ -48,11 +43,6 @@ type goldenRead struct {
 		Address  string            `json:"address"`
 		Metadata map[string]string `json:"metadata"`
 	} `json:"accounts"`
-}
-
-// goldenUnsupported lists the semantics this package does not implement yet.
-var goldenUnsupported = map[string]string{
-	"v3-tolerances": "per-asset tolerances (review decision 12c) come with S5",
 }
 
 func TestGolden(t *testing.T) {
@@ -79,14 +69,7 @@ func TestGolden(t *testing.T) {
 }
 
 func runGoldenCase(t *testing.T, evaluator Evaluator, tc goldenCase) {
-	for _, feature := range tc.Requires {
-		if reason, unsupported := goldenUnsupported[feature]; unsupported {
-			t.Skipf("needs %s: %s", feature, reason)
-		}
-	}
-
-	spec, err := singleToleranceSpec(tc)
-	require.NoError(t, err)
+	spec := tc.Spec
 
 	if err := evaluator.Validate(spec); err != nil {
 		require.ErrorIs(t, err, ErrInvalidSpec)
@@ -133,77 +116,6 @@ func runGoldenCase(t *testing.T, evaluator Evaluator, tc goldenCase) {
 			assert.JSONEq(t, string(wantJSON), string(gotJSON), "%s: evidence %s", o.Fingerprint, field)
 		}
 	}
-}
-
-// singleToleranceSpec turns the v3 `tolerances` (per-asset entries in minor units,
-// an asset without an entry being exact) into the templates' single
-// minor-unit `tolerance`. Every asset the case touches must resolve to the same
-// value: a case that needs more is marked v3-tolerances. A key that is not an
-// asset code is passed on as an invalid tolerance, so the template rejects it.
-func singleToleranceSpec(tc goldenCase) (json.RawMessage, error) {
-	spec := maps.Clone(tc.Spec)
-	tolerances := map[string]string{}
-	if raw, ok := spec["tolerances"]; ok {
-		if err := json.Unmarshal(raw, &tolerances); err != nil {
-			return nil, err
-		}
-		delete(spec, "tolerances")
-	}
-	_, hasSources := spec["sources"]
-	_, hasRate := spec["rate"]
-	_, hasRatio := spec["ratio"]
-	if !hasSources || hasRate || hasRatio { // balance_bounds and the ratio templates have no tolerance
-		return json.Marshal(spec)
-	}
-	for key := range tolerances {
-		if !engine.ValidAssetCode(key) {
-			spec["tolerance"], _ = json.Marshal("invalid-key:" + key)
-			return json.Marshal(spec)
-		}
-	}
-	assets, err := caseAssets(tc)
-	if err != nil {
-		return nil, err
-	}
-	effective := ""
-	for _, asset := range assets {
-		value, ok := tolerances[asset]
-		if !ok {
-			value = "0"
-		}
-		if effective != "" && value != effective {
-			return nil, fmt.Errorf("case %s needs per-asset tolerances: mark it v3-tolerances", tc.Name)
-		}
-		effective = value
-	}
-	if effective == "" {
-		effective = "0"
-	}
-	spec["tolerance"], _ = json.Marshal(effective)
-	return json.Marshal(spec)
-}
-
-// caseAssets returns the assets a case evaluates: the declared assets of a
-// fixed-asset spec, or the expected assets of a wildcard spec.
-func caseAssets(tc goldenCase) ([]string, error) {
-	var sources []V2NamedSource
-	if raw, ok := tc.Spec["sources"]; ok {
-		if err := json.Unmarshal(raw, &sources); err != nil {
-			return nil, err
-		}
-	}
-	var assets []string
-	for _, s := range sources {
-		if s.Asset != AssetWildcard && !slices.Contains(assets, s.Asset) {
-			assets = append(assets, s.Asset)
-		}
-	}
-	for _, e := range tc.Expect {
-		if a, _ := e["asset"].(string); a != "" && !slices.Contains(assets, a) {
-			assets = append(assets, a)
-		}
-	}
-	return assets, nil
 }
 
 // goldenLedger serves each source's reads, keyed by ledger and compacted query.

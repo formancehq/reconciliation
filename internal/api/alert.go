@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -11,7 +12,6 @@ import (
 	"github.com/formancehq/go-libs/bun/bunpaginate"
 	"github.com/formancehq/reconciliation/internal/api/backend"
 	"github.com/formancehq/reconciliation/internal/api/service"
-	"github.com/formancehq/reconciliation/internal/contractversion"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/go-chi/chi/v5"
@@ -59,27 +59,16 @@ func setAlertETag(w http.ResponseWriter, a *models.Alert) {
 	}
 }
 
-// checkAlertIfMatch answers 409 CONFLICT, with the current ETag, when the
-// caller's If-Match no longer matches the alert, and reports whether the action
-// may go on. The service checks it again inside the write, so a race still
-// answers 409.
-func checkAlertIfMatch(w http.ResponseWriter, r *http.Request, b backend.Backend, id uuid.UUID) bool {
-	want := r.Header.Get("If-Match")
-	if want == "" || want == "*" {
-		return true
+// alertActionError answers a failed alert action. A lost If-Match, which the
+// service checks inside the write, answers 409 CONFLICT with the alert's
+// current ETag, so the caller can reload and retry.
+func alertActionError(w http.ResponseWriter, r *http.Request, b backend.Backend, id uuid.UUID, err error) {
+	if errors.Is(err, service.ErrConflict) {
+		if current, gerr := b.GetService().GetAlert(r.Context(), id); gerr == nil {
+			setAlertETag(w, current)
+		}
 	}
-	current, err := b.GetService().GetAlert(r.Context(), id)
-	if err != nil {
-		handleServiceErrors(w, r, err)
-		return false
-	}
-	if tag := `"` + alertVersion(current) + `"`; tag != want {
-		setAlertETag(w, current)
-		api.WriteErrorResponse(w, http.StatusConflict, ErrConflict,
-			fmt.Errorf("alert %s changed since it was read: If-Match %s, current %s", id, want, tag))
-		return false
-	}
-	return true
+	handleServiceErrors(w, r, err)
 }
 
 func renderAlert(a *models.Alert) *alertResponse {
@@ -199,13 +188,9 @@ func listAlertsHandler(b backend.Backend) http.HandlerFunc {
 			handleServiceErrors(w, r, err)
 			return
 		}
-		if version, _ := contractversion.FromContext(r.Context()); version == models.ContractVersionV2 {
-			api.RenderCursor(w, *bunpaginate.MapCursor(cursor, func(alert models.Alert) *alertResponse {
-				return renderAlert(&alert)
-			}))
-			return
-		}
-		api.RenderCursor(w, *cursor)
+		api.RenderCursor(w, *bunpaginate.MapCursor(cursor, func(alert models.Alert) *alertResponse {
+			return renderAlert(&alert)
+		}))
 	}
 }
 
@@ -263,16 +248,13 @@ func ackAlertHandler(b backend.Backend) http.HandlerFunc {
 			return
 		}
 		var req service.AckAlertRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := decodeStrict(r, &req); err != nil {
 			api.BadRequest(w, ErrMissingOrInvalidBody, err)
-			return
-		}
-		if !checkAlertIfMatch(w, r, b, id) {
 			return
 		}
 		alert, err := b.GetService().AckAlert(r.Context(), id, &req)
 		if err != nil {
-			handleServiceErrors(w, r, err)
+			alertActionError(w, r, b, id, err)
 			return
 		}
 		setAlertETag(w, alert)
@@ -288,16 +270,13 @@ func resolveAlertHandler(b backend.Backend) http.HandlerFunc {
 			return
 		}
 		var req service.ResolveAlertRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := decodeStrict(r, &req); err != nil {
 			api.BadRequest(w, ErrMissingOrInvalidBody, err)
-			return
-		}
-		if !checkAlertIfMatch(w, r, b, id) {
 			return
 		}
 		alert, err := b.GetService().ResolveAlert(r.Context(), id, &req)
 		if err != nil {
-			handleServiceErrors(w, r, err)
+			alertActionError(w, r, b, id, err)
 			return
 		}
 		setAlertETag(w, alert)
@@ -313,16 +292,13 @@ func acceptAlertHandler(b backend.Backend) http.HandlerFunc {
 			return
 		}
 		var req service.AcceptAlertRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := decodeStrict(r, &req); err != nil {
 			api.BadRequest(w, ErrMissingOrInvalidBody, err)
-			return
-		}
-		if !checkAlertIfMatch(w, r, b, id) {
 			return
 		}
 		alert, err := b.GetService().AcceptAlert(r.Context(), id, &req)
 		if err != nil {
-			handleServiceErrors(w, r, err)
+			alertActionError(w, r, b, id, err)
 			return
 		}
 		setAlertETag(w, alert)
@@ -338,16 +314,13 @@ func snoozeAlertHandler(b backend.Backend) http.HandlerFunc {
 			return
 		}
 		var req service.SnoozeAlertRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := decodeStrict(r, &req); err != nil {
 			api.BadRequest(w, ErrMissingOrInvalidBody, err)
-			return
-		}
-		if !checkAlertIfMatch(w, r, b, id) {
 			return
 		}
 		alert, err := b.GetService().SnoozeAlert(r.Context(), id, &req)
 		if err != nil {
-			handleServiceErrors(w, r, err)
+			alertActionError(w, r, b, id, err)
 			return
 		}
 		setAlertETag(w, alert)
@@ -363,16 +336,13 @@ func unsnoozeAlertHandler(b backend.Backend) http.HandlerFunc {
 			return
 		}
 		var req service.UnsnoozeAlertRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := decodeStrict(r, &req); err != nil {
 			api.BadRequest(w, ErrMissingOrInvalidBody, err)
-			return
-		}
-		if !checkAlertIfMatch(w, r, b, id) {
 			return
 		}
 		alert, err := b.GetService().UnsnoozeAlert(r.Context(), id, &req)
 		if err != nil {
-			handleServiceErrors(w, r, err)
+			alertActionError(w, r, b, id, err)
 			return
 		}
 		setAlertETag(w, alert)

@@ -161,18 +161,17 @@ type Rule struct {
 	// StateVersion is the rule's version on the control ledger (its V
 	// balance, RFC 0022), which the API serves as its ETag. Zero on a store
 	// that has no versions.
-	StateVersion  uint64            `json:"-"`
-	Name          string            `json:"name"`
-	TemplateKind  TemplateKind      `json:"templateKind"`
-	TemplateSpec  json.RawMessage   `json:"templateSpec"`
-	Enabled       bool              `json:"enabled"`
-	Severity      Severity          `json:"severity"`
-	PeriodType    PeriodType        `json:"periodType"`
-	Schedule      *Schedule         `json:"schedule,omitempty"`
-	Notifications []string          `json:"notifications,omitempty"`
-	Labels        map[string]string `json:"labels,omitempty"`
-	CreatedAt     time.Time         `json:"createdAt"`
-	UpdatedAt     time.Time         `json:"updatedAt"`
+	StateVersion uint64            `json:"-"`
+	Name         string            `json:"name"`
+	TemplateKind TemplateKind      `json:"templateKind"`
+	TemplateSpec json.RawMessage   `json:"templateSpec"`
+	Enabled      bool              `json:"enabled"`
+	Severity     Severity          `json:"severity"`
+	PeriodType   PeriodType        `json:"periodType"`
+	Schedule     *Schedule         `json:"schedule,omitempty"`
+	Labels       map[string]string `json:"labels,omitempty"`
+	CreatedAt    time.Time         `json:"createdAt"`
+	UpdatedAt    time.Time         `json:"updatedAt"`
 
 	// LastEvaluatedAt and LastVerdict are derived, read-only liveness fields:
 	// the rule's own writes never set them, each evaluation stamps them onto the

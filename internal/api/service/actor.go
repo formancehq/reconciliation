@@ -2,7 +2,7 @@ package service
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/formancehq/reconciliation/internal/models"
@@ -27,6 +27,20 @@ func SubjectFromContext(ctx context.Context) (string, bool) {
 	return s, ok && s != ""
 }
 
+// authEnforcedCtxKey marks a request that went through enforced token
+// authentication: its actor must come from the token, never from `by`.
+type authEnforcedCtxKey struct{}
+
+// WithAuthEnforced marks the context of a request authenticated upstream.
+func WithAuthEnforced(ctx context.Context) context.Context {
+	return context.WithValue(ctx, authEnforcedCtxKey{}, true)
+}
+
+func authEnforced(ctx context.Context) bool {
+	on, _ := ctx.Value(authEnforcedCtxKey{}).(bool)
+	return on
+}
+
 // resolveActor decides the authoritative actor for a lifecycle transition and
 // records its provenance (EN-1930, P1.2). When the caller is authenticated the
 // verified subject is authoritative and any self-declared name is demoted to a
@@ -47,8 +61,13 @@ func resolveActor(ctx context.Context, declaredBy string) (string, *models.Actor
 		}, nil
 	}
 
+	if authEnforced(ctx) {
+		// An authenticated token that names no subject: a declared `by` would
+		// let it name anyone, so the action is refused.
+		return "", nil, fmt.Errorf("%w: the access token names no subject (sub or client_id), so the action cannot be attributed", ErrValidation)
+	}
 	if declaredBy == "" {
-		return "", nil, errors.New("'by' is required when the caller is not authenticated")
+		return "", nil, fmt.Errorf("%w: 'by' is required when the caller is not authenticated", ErrValidation)
 	}
 
 	return declaredBy, &models.Actor{

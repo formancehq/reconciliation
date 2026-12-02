@@ -81,9 +81,6 @@ func New(client *ledger.Client, ledgerName string, layout Layout) *Store {
 	return &Store{client: client, ledger: ledgerName, layout: layout, limits: DefaultLimits}
 }
 
-// Layout returns the store's account layout.
-func (s *Store) Layout() Layout { return s.layout }
-
 // Provision declares the account types the layout needs that the ledger does
 // not have yet, and the indexes the store reads through. It is idempotent.
 func (s *Store) Provision(ctx context.Context) error {
@@ -669,6 +666,12 @@ func mapError(err error) error {
 		return fmt.Errorf("%w: %s", controlstate.ErrConflict, st.Message())
 	case unavailableReasons[reason], reason == "" && transientCodes[st.Code()]:
 		return fmt.Errorf("%w (%s): %s", controlstate.ErrUnavailable, cmp.Or(reason, st.Code().String()), st.Message())
+	case reason == "" && (st.Code() == codes.Internal || st.Code() == codes.Unknown):
+		// No reason: a transport failure such as a stream reset, whose batch
+		// may or may not have landed. Retrying with the same key is what
+		// resolves it (a landed batch replays), so it is unavailable, not a
+		// rejection.
+		return fmt.Errorf("%w (%s): %s", controlstate.ErrUnavailable, st.Code(), st.Message())
 	case reason == "" && (st.Code() == codes.FailedPrecondition || st.Code() == codes.AlreadyExists):
 		// No ErrorInfo, from a ledger that predates it: keep the earlier mapping.
 		return fmt.Errorf("%w: %s", controlstate.ErrConflict, st.Message())
@@ -809,7 +812,7 @@ func (s *Store) Gauges(ctx context.Context, keys ...controlstate.Key) (map[contr
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("gauges: %w", err)
+		return nil, mapReadError(fmt.Errorf("gauges: %w", err))
 	}
 	return out, nil
 }

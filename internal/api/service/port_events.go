@@ -114,9 +114,13 @@ func (r *EventRelay) Run(ctx context.Context, report func(error)) {
 
 // Drain publishes every event after the cursor and returns how many it
 // published. It stops at the first broker failure, with the cursor where
-// the last fully published page left it.
+// the last fully published page left it. An event whose alert cannot be
+// read into the API's model is skipped, not retried for ever: one bad record
+// must not stop every later event. The skips are returned once the feed is
+// drained, so Run reports them.
 func (r *EventRelay) Drain(ctx context.Context) (int, error) {
 	total := 0
+	var skipped []error
 	for {
 		snap, err := r.cs.Load(ctx, relayCursor)
 		if err != nil {
@@ -132,9 +136,9 @@ func (r *EventRelay) Drain(ctx context.Context) (int, error) {
 			return total, err
 		}
 		if len(page) == 0 {
-			return total, nil
+			return total, errors.Join(skipped...)
 		}
-		n, err := r.publish(ctx, page)
+		n, skips, err := r.publish(ctx, page)
 		if err != nil {
 			return total, err
 		}
@@ -153,6 +157,7 @@ func (r *EventRelay) Drain(ctx context.Context) (int, error) {
 			return total, err
 		}
 		total += n
+		skipped = append(skipped, skips...)
 	}
 }
 
@@ -168,7 +173,7 @@ func cursorOf(e controlstate.Entry) (uint64, error) {
 }
 
 // publish sends the alert events of one page of records, in order.
-func (r *EventRelay) publish(ctx context.Context, page []controlstate.Recorded) (int, error) {
+func (r *EventRelay) publish(ctx context.Context, page []controlstate.Recorded) (int, []error, error) {
 	var events []controlstate.Recorded
 	var keys []controlstate.Key
 	seen := map[controlstate.Key]bool{}
@@ -183,17 +188,20 @@ func (r *EventRelay) publish(ctx context.Context, page []controlstate.Recorded) 
 		}
 	}
 	if len(events) == 0 {
-		return 0, nil
+		return 0, nil, nil
 	}
 	snap, err := r.cs.Load(ctx, keys...)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
+	published := 0
+	var skips []error
 	for _, rec := range events {
 		e := snap.Get(rec.Subject)
 		alert, err := alertOf(e)
 		if err != nil {
-			return 0, fmt.Errorf("event %s: alert %s: %w", rec.Fields["event"], rec.Subject, err)
+			skips = append(skips, fmt.Errorf("event %s skipped: alert %s: %w", rec.Fields["event"], rec.Subject, err))
+			continue
 		}
 		ev := alertEventOf(alert.ID, rec)
 		id := rec.Fields["event"]
@@ -207,8 +215,9 @@ func (r *EventRelay) publish(ctx context.Context, page []controlstate.Recorded) 
 		})
 		msg.UUID = id
 		if err := r.pub.Publish(EventTopic, msg); err != nil {
-			return 0, fmt.Errorf("publish %s %s: %w", strings.ToLower(eventTypes[rec.Fields["action"]]), id, err)
+			return 0, nil, fmt.Errorf("publish %s %s: %w", strings.ToLower(eventTypes[rec.Fields["action"]]), id, err)
 		}
+		published++
 	}
-	return len(events), nil
+	return published, skips, nil
 }

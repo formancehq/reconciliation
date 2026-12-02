@@ -41,7 +41,9 @@ func addLedgerFlags(flags *pflag.FlagSet) {
 	flags.String(ledgerTLSServerNameFlag, "", "Override the TLS server name for the ledger handshake")
 	flags.Bool(ledgerTLSSkipVerifyFlag, false, "Disable ledger TLS certificate verification (dev only)")
 	flags.Bool(ledgerInsecureFlag, false, "Allow a plaintext, unauthenticated ledger connection (local/dev only)")
-	flags.String(auditSigningKeySeedFlag, "", "Ed25519 seed (base64 or hex) for signing control-ledger writes; empty generates one at boot and logs its seed")
+	flags.String(auditSigningKeySeedFlag, "", "Ed25519 seed (base64 or hex) for signing control-ledger writes; prefer the AUDIT_SIGNING_KEY_SEED environment variable or --"+auditSigningKeySeedFileFlag+" to keeping it in the command line")
+	flags.String(auditSigningKeySeedFileFlag, "", "Path to a file holding the Ed25519 seed (base64 or hex) for signing control-ledger writes")
+	flags.Bool(auditSigningKeyEphemeralFlag, false, "Development only: sign with a key generated at boot when no seed is set; its signatures cannot be verified after a restart")
 	flags.String(controlLedgerV3Flag, "recon-control", "Name of the control ledger of the v3 store; created STRICT with its chart when absent")
 	flags.String(controlScriptsFlag, "stored", "How the v3 store sends Numscript: stored (programs saved at a pinned version, run by reference: 36% smaller batches), vars (constant programs with variables) or inline")
 }
@@ -89,20 +91,26 @@ func ledgerClientModule(cmd *cobra.Command) fx.Option {
 			// key recon signs every control-ledger write with, and attach it before
 			// the client is shared. Registration with the ledger happens in the
 			// provisioning hook below, before the first signed batch.
-			signingKey, err := auditSigningKey(flagStr(cmd, auditSigningKeySeedFlag))
+			seed, err := auditSigningSeed(flagStr(cmd, auditSigningKeySeedFlag), flagStr(cmd, auditSigningKeySeedFileFlag))
+			if err != nil {
+				return nil, err
+			}
+			ephemeral, _ := cmd.Flags().GetBool(auditSigningKeyEphemeralFlag)
+			if seed == "" && !ephemeral {
+				return nil, fmt.Errorf("audit signing key: set AUDIT_SIGNING_KEY_SEED or --%s (any 32-byte base64 or hex value, e.g. `openssl rand -base64 32`); --%s allows a key that changes on every restart, for development only",
+					auditSigningKeySeedFileFlag, auditSigningKeyEphemeralFlag)
+			}
+			signingKey, err := auditSigningKey(seed)
 			if err != nil {
 				return nil, err
 			}
 			client.UseSigningKey(&signingKey)
-			if flagStr(cmd, auditSigningKeySeedFlag) == "" {
-				// No pinned seed: a fresh key every boot, so entries signed now
-				// cannot be verified after a restart. Warn — but NEVER log the seed:
-				// the private half in centralized logs, next to the openly-served
-				// public key, would let anyone with log access forge signed entries
-				// and defeat the whole non-repudiation guarantee. Pin a key by
-				// supplying --audit-signing-key-seed from a secrets manager (any
-				// 32-byte base64/hex value, e.g. `openssl rand -base64 32`).
-				logger.Infof("audit: generated an EPHEMERAL signing key %q (public key %s); it will not survive a restart — set --audit-signing-key-seed to pin one", signingKey.ID, signingKey.PublicKeyBase64())
+			if seed == "" {
+				// Development only: a fresh key every boot, so entries signed now
+				// cannot be verified after a restart. Never log the seed: the
+				// private half in centralized logs, next to the openly served
+				// public key, would let anyone with log access forge signed entries.
+				logger.Infof("audit: generated an EPHEMERAL signing key %q (public key %s) because --%s is set; it will not survive a restart", signingKey.ID, signingKey.PublicKeyBase64(), auditSigningKeyEphemeralFlag)
 			} else {
 				logger.Infof("audit: signing control-ledger writes with key %q (public key %s)", signingKey.ID, signingKey.PublicKeyBase64())
 			}
@@ -258,10 +266,29 @@ func instanceName() string {
 	return fmt.Sprintf("%s-%d", cmp.Or(host, "recon"), os.Getpid())
 }
 
+// auditSigningSeed returns the configured seed: the flag or its environment
+// variable, or the content of the seed file. Setting both is refused.
+func auditSigningSeed(seed, file string) (string, error) {
+	if file == "" {
+		return seed, nil
+	}
+	if seed != "" {
+		return "", fmt.Errorf("audit signing key: set the seed or --%s, not both", auditSigningKeySeedFileFlag)
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return "", fmt.Errorf("audit signing key: read --%s: %w", auditSigningKeySeedFileFlag, err)
+	}
+	s := strings.TrimSpace(string(b))
+	if s == "" {
+		return "", fmt.Errorf("audit signing key: %s is empty", file)
+	}
+	return s, nil
+}
+
 // auditSigningKey resolves the Ed25519 key recon signs control-ledger writes
-// with: rebuilt from the operator-supplied seed when set, otherwise freshly
-// generated (dev/demo convenience — the caller logs the seed so it can be
-// pinned).
+// with: rebuilt from the seed when set, otherwise freshly generated, which the
+// caller allows only with --audit-signing-key-ephemeral.
 func auditSigningKey(seed string) (ledger.SigningKey, error) {
 	if seed != "" {
 		key, err := ledger.SigningKeyFromSeed(seed)

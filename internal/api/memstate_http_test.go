@@ -1,0 +1,162 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+
+	sharedapi "github.com/formancehq/go-libs/api"
+	"github.com/formancehq/go-libs/auth"
+	"github.com/formancehq/go-libs/v5/pkg/audit"
+	"github.com/formancehq/go-libs/v5/pkg/messaging/publish"
+	"github.com/formancehq/reconciliation/internal/api/backend"
+	"github.com/formancehq/reconciliation/internal/api/service"
+	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
+	"github.com/formancehq/reconciliation/internal/engine"
+	"github.com/formancehq/reconciliation/internal/templates"
+	"github.com/stretchr/testify/require"
+)
+
+// balances is a data-ledger resolver whose balances a test can move.
+type balances struct {
+	mu sync.Mutex
+	by map[string]*big.Int // ledger → USD/2 balance
+}
+
+func (b *balances) set(ledger string, v int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.by[ledger] = big.NewInt(v)
+}
+
+func (b *balances) AggregateBalance(_ context.Context, ledger string, _ json.RawMessage) (map[string]*big.Int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return map[string]*big.Int{"USD/2": new(big.Int).Set(b.by[ledger])}, nil
+}
+
+func (b *balances) ListAccounts(context.Context, string, json.RawMessage, int) ([]engine.Account, error) {
+	return nil, errors.New("not used")
+}
+
+// memstateRouter is the real wiring without a Ledger: router → PortService →
+// memstate. Unlike the handler tests, nothing is mocked between the request
+// and the write, so If-Match, error mapping and rendering are proven together.
+func memstateRouter(t *testing.T) (http.Handler, *balances) {
+	t.Helper()
+	l := &balances{by: map[string]*big.Int{"sub": big.NewInt(100), "control": big.NewInt(50)}}
+	res := engine.Resolvers{Ledger: l}
+	eng, err := engine.New(res, engine.DefaultLimits)
+	require.NoError(t, err)
+	svc := service.NewPortService(memstate.New(), eng, templates.DefaultRegistry(), res)
+	return newRouter(backend.NewDefaultBackend(svc), sharedapi.ServiceInfo{}, ModuleInfo{}, nil, ControlLedger(""),
+		auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}), l
+}
+
+func do(t *testing.T, h http.Handler, method, path, body string, header ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+	for i := 0; i+1 < len(header); i += 2 {
+		r.Header.Set(header[i], header[i+1])
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	return rec
+}
+
+const parityRule = `{"name":"parity","templateKind":"balance_equation","severity":"high","templateSpec":{
+	"sources":[{"id":"sub","ledger":"sub","query":{"$match":{"address":"a"}},"asset":"USD/2"},
+	           {"id":"control","ledger":"control","query":{"$match":{"address":"a"}},"asset":"USD/2"}],
+	"terms":[{"source":"sub","coefficient":1},{"source":"control","coefficient":-1}]}}`
+
+func TestHTTPOnMemstate(t *testing.T) {
+	t.Parallel()
+	h, l := memstateRouter(t)
+
+	created := do(t, h, http.MethodPost, "/rules", parityRule)
+	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+	require.Equal(t, `"1"`, created.Header().Get("ETag"), "a new rule answers its version")
+	var rule sharedapi.BaseResponse[ruleResponse]
+	sharedapi.Decode(t, created.Body, &rule)
+
+	t.Run("a stale If-Match on a rule reaches the write and answers 409 with the current ETag", func(t *testing.T) {
+		rec := do(t, h, http.MethodPatch, "/rules/"+rule.Data.ID, `{"name":"renamed"}`, "If-Match", `"7"`)
+		require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+		require.Equal(t, `"1"`, rec.Header().Get("ETag"))
+	})
+
+	ev := do(t, h, http.MethodPost, "/rules/"+rule.Data.ID+"/evaluate", "")
+	require.Equal(t, http.StatusOK, ev.Code, ev.Body.String())
+	var capture sharedapi.BaseResponse[captureResponse]
+	sharedapi.Decode(t, ev.Body, &capture)
+	require.Equal(t, "fail", capture.Data.Verdict, "evaluate returns the capture it committed")
+	require.NotZero(t, capture.Data.TransactionID)
+
+	list := do(t, h, http.MethodGet, "/alerts", "")
+	require.Equal(t, http.StatusOK, list.Code)
+	var alerts sharedapi.BaseResponse[alertResponse]
+	sharedapi.Decode(t, list.Body, &alerts)
+	require.Len(t, alerts.Cursor.Data, 1)
+	alert := alerts.Cursor.Data[0]
+
+	t.Run("a dated evaluation is refused", func(t *testing.T) {
+		rec := do(t, h, http.MethodPost, "/rules/"+rule.Data.ID+"/evaluate", `{"at":"2026-01-01T00:00:00Z"}`)
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+	})
+
+	t.Run("a stale If-Match on an alert answers 409 with the current ETag", func(t *testing.T) {
+		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/ack", `{"by":"ops"}`, "If-Match", `"9"`)
+		require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+		require.Equal(t, `"`+alert.Version+`"`, rec.Header().Get("ETag"))
+	})
+
+	t.Run("a weak or bare If-Match that matches is accepted", func(t *testing.T) {
+		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/ack", `{"by":"ops"}`, "If-Match", `W/"`+alert.Version+`"`)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	})
+
+	t.Run("an action without by answers 400, not 500", func(t *testing.T) {
+		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/snooze", `{"until":"2099-01-01T00:00:00Z"}`)
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	})
+
+	t.Run("an unknown field answers 400", func(t *testing.T) {
+		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/snooze", `{"by":"ops","untill":"2099-01-01T00:00:00Z"}`)
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.Contains(t, rec.Body.String(), "untill")
+	})
+
+	t.Run("the rules list counts the alert from the rule's state", func(t *testing.T) {
+		rec := do(t, h, http.MethodGet, "/rules", "")
+		require.Equal(t, http.StatusOK, rec.Code)
+		var rules sharedapi.BaseResponse[ruleResponse]
+		sharedapi.Decode(t, rec.Body, &rules)
+		require.Len(t, rules.Cursor.Data, 1)
+		require.Equal(t, int64(1), rules.Cursor.Data[0].Alerts.Acknowledged)
+	})
+
+	t.Run("a filter on an unknown severity answers 400", func(t *testing.T) {
+		rec := do(t, h, http.MethodGet, `/alerts?query={"$match":{"severity":"urgent"}}`, "")
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+	})
+
+	l.set("control", 100)
+	ev = do(t, h, http.MethodPost, "/rules/"+rule.Data.ID+"/evaluate", "")
+	require.Equal(t, http.StatusOK, ev.Code)
+	sharedapi.Decode(t, ev.Body, &capture)
+	require.Equal(t, "pass", capture.Data.Verdict)
+
+	t.Run("a deleted rule answers 404, and a second DELETE finishes its sweep", func(t *testing.T) {
+		require.Equal(t, http.StatusNoContent, do(t, h, http.MethodDelete, "/rules/"+rule.Data.ID, "").Code)
+		require.Equal(t, http.StatusNotFound, do(t, h, http.MethodGet, "/rules/"+rule.Data.ID, "").Code)
+		require.Equal(t, http.StatusNoContent, do(t, h, http.MethodDelete, "/rules/"+rule.Data.ID, "").Code)
+		require.Equal(t, http.StatusOK, do(t, h, http.MethodGet, "/rules/"+rule.Data.ID+"/captures", "").Code,
+			"a deleted rule's captures stay readable")
+	})
+}

@@ -21,7 +21,8 @@ type Limits struct {
 	ValueBytes       uint64
 	EntityBytes      uint64
 	CommandBytes     uint64
-	// IdempotencyTTL is how long the ledger replays a key; 0 means forever.
+	// IdempotencyTTL is how long the ledger replays a key. A policy that
+	// leaves it at 0 keeps the default, like the other limits.
 	IdempotencyTTL time.Duration
 }
 
@@ -79,7 +80,9 @@ func limitsOf(p *commonpb.ClusterPolicy) Limits {
 	set(&l.ValueBytes, p.GetMetadataMaxValueBytes())
 	set(&l.EntityBytes, p.GetMetadataMaxEntityBytes())
 	set(&l.CommandBytes, p.GetMetadataMaxCommandBytes())
-	l.IdempotencyTTL = time.Duration(p.GetIdempotencyTtlMicros()) * time.Microsecond
+	if ttl := p.GetIdempotencyTtlMicros(); ttl > 0 {
+		l.IdempotencyTTL = time.Duration(ttl) * time.Microsecond
+	}
 	return l
 }
 

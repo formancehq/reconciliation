@@ -15,6 +15,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestListSigningKeysHandler(t *testing.T) {
@@ -38,16 +40,14 @@ func TestListSigningKeysHandler(t *testing.T) {
 		require.Equal(t, "6d00a939e0c68f7a", got.Data.Keys[1].ParentKeyID)
 	})
 
-	t.Run("best-effort: a read error yields an empty set, not a failure", func(t *testing.T) {
+	t.Run("an outage answers 503, never an empty set read as no key", func(t *testing.T) {
 		t.Parallel()
 		rec := httptest.NewRecorder()
-		listSigningKeysHandler(&fakeIntrospector{signingErr: errors.New("ledger down")}).
+		listSigningKeysHandler(&fakeIntrospector{signingErr: status.Error(codes.Unavailable, "ledger down")}).
 			ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/audit/signing-keys", nil))
 
-		require.Equal(t, http.StatusOK, rec.Code)
-		var got sharedapi.BaseResponse[signingKeysResponse]
-		sharedapi.Decode(t, rec.Body, &got)
-		require.Empty(t, got.Data.Keys)
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		require.NotContains(t, rec.Body.String(), "ledger down", "the ledger's own message stays in the logs")
 	})
 }
 
@@ -109,16 +109,32 @@ func TestListAuditEntriesHandler(t *testing.T) {
 		assert.Equal(t, maxAuditEntriesLimit, fake.auditLimit)
 	})
 
-	t.Run("best-effort: a read error yields an empty set, not a failure", func(t *testing.T) {
+	t.Run("an outage answers 503, never an empty list read as no entries", func(t *testing.T) {
 		t.Parallel()
 		rec := httptest.NewRecorder()
-		listAuditEntriesHandler(&fakeIntrospector{auditErr: errors.New("ledger down")}, "reconciliation").
+		listAuditEntriesHandler(&fakeIntrospector{auditErr: status.Error(codes.Unavailable, "ledger down")}, "reconciliation").
 			ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/audit/entries", nil))
 
-		require.Equal(t, http.StatusOK, rec.Code)
-		var got sharedapi.BaseResponse[auditEntriesResponse]
-		sharedapi.Decode(t, rec.Body, &got)
-		require.Empty(t, got.Data.Entries)
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	})
+
+	t.Run("any other read error answers 500", func(t *testing.T) {
+		t.Parallel()
+		rec := httptest.NewRecorder()
+		listAuditEntriesHandler(&fakeIntrospector{auditErr: errors.New("boom")}, "reconciliation").
+			ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/audit/entries", nil))
+
+		require.Equal(t, http.StatusInternalServerError, rec.Code)
+		require.NotContains(t, rec.Body.String(), "boom")
+	})
+
+	t.Run("a limit that is not a positive integer answers 400", func(t *testing.T) {
+		t.Parallel()
+		rec := httptest.NewRecorder()
+		listAuditEntriesHandler(&fakeIntrospector{}, "reconciliation").
+			ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/audit/entries?limit=abc", nil))
+
+		require.Equal(t, http.StatusBadRequest, rec.Code)
 	})
 
 	t.Run("serves the action a write records and the actions it requested", func(t *testing.T) {
@@ -216,16 +232,44 @@ func TestGetAuditEntryByTransactionHandler(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, rec.Code)
 	})
 
-	t.Run("404, never a proof, when the entry's signed payload does not carry the transaction", func(t *testing.T) {
+	t.Run("an integrity anomaly answers 500, never a proof and never a plain 404", func(t *testing.T) {
 		t.Parallel()
 		mismatch := fmt.Errorf("%w: entry 41, transaction 38", ledger.ErrAuditEntryMismatch)
 		rec := serve(&fakeIntrospector{auditErr: mismatch}, "/audit/entries/by-transaction/38")
-		require.Equal(t, http.StatusNotFound, rec.Code)
+		require.Equal(t, http.StatusInternalServerError, rec.Code)
 	})
 
-	t.Run("404 on a resolver read error (best-effort, no 500)", func(t *testing.T) {
+	t.Run("an outage answers 503", func(t *testing.T) {
 		t.Parallel()
-		rec := serve(&fakeIntrospector{auditErr: errors.New("ledger unreachable")}, "/audit/entries/by-transaction/38")
+		rec := serve(&fakeIntrospector{auditErr: status.Error(codes.Unavailable, "ledger unreachable")}, "/audit/entries/by-transaction/38")
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	})
+}
+
+// The sequence of GET /audit/entries/{sequence} is bucket-wide: an entry that
+// does not touch the control ledger is another ledger's, and answers 404.
+func TestGetAuditEntryIsScopedToTheControlLedger(t *testing.T) {
+	t.Parallel()
+
+	serve := func(fake *fakeIntrospector, target string) *httptest.ResponseRecorder {
+		r := chi.NewRouter()
+		r.Get("/audit/entries/{sequence}", getAuditEntryHandler(fake, ControlLedger("reconciliation")))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		return rec
+	}
+
+	t.Run("an entry of the control ledger is served", func(t *testing.T) {
+		t.Parallel()
+		fake := &fakeIntrospector{auditItems: []ledger.AuditEntryInfo{{Sequence: 7, Ledgers: []string{"reconciliation"}, Outcome: "success"}}}
+		require.Equal(t, http.StatusOK, serve(fake, "/audit/entries/7").Code)
+	})
+
+	t.Run("another ledger's entry answers 404", func(t *testing.T) {
+		t.Parallel()
+		fake := &fakeIntrospector{auditItems: []ledger.AuditEntryInfo{{Sequence: 8, Ledgers: []string{"payments"}, Outcome: "success"}}}
+		rec := serve(fake, "/audit/entries/8")
 		require.Equal(t, http.StatusNotFound, rec.Code)
+		require.NotContains(t, rec.Body.String(), "payments")
 	})
 }

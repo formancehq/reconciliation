@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -28,7 +29,6 @@ const (
 	ruleSeverity      = "severity"
 	rulePeriodType    = "periodType"
 	ruleSchedule      = "schedule"
-	ruleNotifications = "notifications"
 	ruleLabels        = "labels"
 	ruleCreatedAt     = "createdAt"
 	ruleUpdatedAt     = "updatedAt"
@@ -47,9 +47,6 @@ func ruleFields(r *models.Rule) map[string]string {
 	}
 	if r.Schedule != nil {
 		f[ruleSchedule] = encodeJSON(r.Schedule)
-	}
-	if len(r.Notifications) > 0 {
-		f[ruleNotifications] = encodeJSON(r.Notifications)
 	}
 	if len(r.Labels) > 0 {
 		f[ruleLabels] = encodeJSON(r.Labels)
@@ -70,7 +67,7 @@ func ruleOf(id uuid.UUID, e, seq controlstate.Entry) (*models.Rule, error) {
 	if v, err := strconv.Atoi(f[ruleContract]); err == nil {
 		r.ContractVersion = models.ContractVersion(v)
 	}
-	for field, dst := range map[string]any{ruleSchedule: &r.Schedule, ruleNotifications: &r.Notifications, ruleLabels: &r.Labels} {
+	for field, dst := range map[string]any{ruleSchedule: &r.Schedule, ruleLabels: &r.Labels} {
 		if raw := f[field]; raw != "" {
 			if err := json.Unmarshal([]byte(raw), dst); err != nil {
 				return nil, fmt.Errorf("rule %s: %s: %w", id, field, err)
@@ -111,7 +108,7 @@ func ruleSnapshot(r *models.Rule) string {
 	return encodeJSON(map[string]any{
 		"id": r.ID, "name": r.Name, "templateKind": r.TemplateKind, "templateSpec": r.TemplateSpec,
 		"enabled": r.Enabled, "severity": r.Severity, "periodType": r.PeriodType, "schedule": r.Schedule,
-		"notifications": r.Notifications, "labels": r.Labels, "createdAt": r.CreatedAt, "updatedAt": r.UpdatedAt,
+		"labels": r.Labels, "createdAt": r.CreatedAt, "updatedAt": r.UpdatedAt,
 	})
 }
 
@@ -140,10 +137,10 @@ func (s *PortService) CreateRule(ctx context.Context, req *CreateRuleRequest) (*
 	}
 	now := s.now()
 	r := &models.Rule{
-		ID: uuid.New(), ContractVersion: version, Name: req.Name, TemplateKind: req.TemplateKind,
+		ID: uuid.Must(uuid.NewV7()), ContractVersion: version, Name: req.Name, TemplateKind: req.TemplateKind,
 		TemplateSpec: req.TemplateSpec, Enabled: req.Enabled == nil || *req.Enabled,
 		Severity: cmp.Or(req.Severity, models.SeverityMedium), PeriodType: cmp.Or(req.PeriodType, models.PeriodTypeContinuous),
-		Schedule: req.Schedule, Notifications: req.Notifications, Labels: req.Labels, CreatedAt: now, UpdatedAt: now,
+		Schedule: req.Schedule, Labels: req.Labels, CreatedAt: now, UpdatedAt: now,
 	}
 	r.Revision = ruleRevision(r)
 	versions, err := rulelife.CreateWith(ctx, s.cs, r.ID.String(), ruleFields(r), "rule.create:"+r.ID.String(), map[string]string{
@@ -262,11 +259,11 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 	if patch.Schedule != nil {
 		next.Schedule = patch.Schedule
 	}
-	if patch.Notifications != nil {
-		next.Notifications = *patch.Notifications
-	}
 	if patch.Labels != nil {
 		next.Labels = *patch.Labels
+	}
+	if err := validatePatch(&next); err != nil {
+		return fmt.Errorf("%w: %v", templates.ErrInvalidSpec, err)
 	}
 	if patch.TemplateKind != nil || patch.TemplateSpec != nil {
 		ev, err := s.templates.Get(next.TemplateKind)
@@ -295,7 +292,7 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 	}
 	if current.Enabled != next.Enabled && current.Revision == ruleRevision(&models.Rule{
 		Name: next.Name, TemplateKind: next.TemplateKind, TemplateSpec: next.TemplateSpec, Enabled: current.Enabled,
-		Severity: next.Severity, PeriodType: next.PeriodType, Schedule: next.Schedule, Notifications: next.Notifications, Labels: next.Labels,
+		Severity: next.Severity, PeriodType: next.PeriodType, Schedule: next.Schedule, Labels: next.Labels,
 	}) {
 		activity["toggle"] = strconv.FormatBool(next.Enabled)
 	}
@@ -304,19 +301,22 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 }
 
 // DeleteRule deletes the rule (a rule change), then resolves its open and
-// acknowledged alerts with the sweep. A sweep cut short is finished by the
-// startup recovery or the next deletion attempt.
+// acknowledged alerts with the sweep. Deleting a rule that is already deleted
+// only runs the sweep again and succeeds, so a client that retries after a
+// sweep cut short finishes it; the startup recovery finishes it too.
 func (s *PortService) DeleteRule(ctx context.Context, id uuid.UUID) error {
 	if _, _, err := s.loadRule(ctx, id); err != nil {
-		return err
-	}
-	now := stamp(s.now())
-	if _, err := rulelife.Delete(ctx, s.cs, id.String(), ifMatch(ctx), now, s.attempts); err != nil {
+		if !errors.Is(err, store.ErrNotFound) || s.ruleHistoryVisible(ctx, id) != nil {
+			return err
+		}
+		// Deleted already: finish its sweep.
+	} else if _, err := rulelife.Delete(ctx, s.cs, id.String(), ifMatch(ctx), stamp(s.now()), s.attempts); err != nil {
 		return portErr(err)
 	}
-	if _, err := rulelife.CloseAlerts(ctx, s.cs, id.String(), now, s.attempts); err != nil {
-		return fmt.Errorf("rule %s deleted, its alerts are not all resolved yet: %w", id, err)
+	if _, err := rulelife.CloseAlerts(ctx, s.cs, id.String(), stamp(s.now()), s.attempts); err != nil {
+		return fmt.Errorf("%w: %w: rule %s: %w", ErrUnavailable, ErrSweepPending, id, err)
 	}
+	s.committed()
 	return nil
 }
 

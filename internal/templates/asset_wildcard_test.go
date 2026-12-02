@@ -34,8 +34,7 @@ func TestAssetWildcard_FansOutPerAsset(t *testing.T) {
 			v2LedgerSource("book", "book", `{}`, AssetWildcard),
 			v2LedgerSource("mirror", "mirror", `{}`, AssetWildcard),
 		},
-		Terms:     []BalanceEquationTerm{{Source: "book", Coefficient: 1}, {Source: "mirror", Coefficient: -1}},
-		Tolerance: "0",
+		Terms: []BalanceEquationTerm{{Source: "book", Coefficient: 1}, {Source: "mirror", Coefficient: -1}},
 	})
 	if err := NewBalanceEquation().Validate(spec); err != nil {
 		t.Fatalf("a wildcard spec must validate: %v", err)
@@ -89,8 +88,7 @@ func TestAssetWildcard_AssetMissingOnOneSource(t *testing.T) {
 			v2LedgerSource("book", "book", `{}`, AssetWildcard),
 			v2LedgerSource("mirror", "mirror", `{}`, AssetWildcard),
 		},
-		Terms:     []BalanceEquationTerm{{Source: "book", Coefficient: 1}, {Source: "mirror", Coefficient: -1}},
-		Tolerance: "0",
+		Terms: []BalanceEquationTerm{{Source: "book", Coefficient: 1}, {Source: "mirror", Coefficient: -1}},
 	})
 	outcomes, err := NewBalanceEquation().Evaluate(context.Background(), spec, eng, resolvers, engine.EvalInput{})
 	if err != nil {
@@ -118,8 +116,7 @@ func TestAssetWildcard_Validation(t *testing.T) {
 				v2LedgerSource("a", "l", `{}`, AssetWildcard),
 				v2LedgerSource("b", "l", `{}`, "USD/2"),
 			},
-			Terms:     []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
-			Tolerance: "0",
+			Terms: []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 		})
 		err := NewBalanceEquation().Validate(spec)
 		if err == nil || !strings.Contains(err.Error(), "no defined alignment") {
@@ -136,8 +133,7 @@ func TestAssetWildcard_Validation(t *testing.T) {
 					Query: json.RawMessage(`{}`), MetadataKey: "reported", Asset: AssetWildcard,
 				},
 			},
-			Terms:     []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
-			Tolerance: "0",
+			Terms: []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 		})
 		err := NewBalanceEquation().Validate(spec)
 		if err == nil || !strings.Contains(err.Error(), "declares the one asset its key represents") {
@@ -171,8 +167,7 @@ func TestAssetWildcard_MatchesRetiredMultiAssetParity(t *testing.T) {
 			v2LedgerSource("sub", "sub", `{}`, AssetWildcard),
 			v2LedgerSource("control", "control", `{}`, AssetWildcard),
 		},
-		Terms:     []BalanceEquationTerm{{Source: "sub", Coefficient: 1}, {Source: "control", Coefficient: -1}},
-		Tolerance: "0",
+		Terms: []BalanceEquationTerm{{Source: "sub", Coefficient: 1}, {Source: "control", Coefficient: -1}},
 	})
 	outcomes, err := NewBalanceEquation().Evaluate(context.Background(), spec, eng, resolvers, engine.EvalInput{})
 	if err != nil {

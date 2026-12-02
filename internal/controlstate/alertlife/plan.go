@@ -90,6 +90,8 @@ const (
 	LiveLastAmount       = "lastAmount"
 	LiveLastEvent        = "lastEvent"
 	LiveLastEvaluation   = "lastEvaluation"
+	// LiveEpisode is the openedAt of the episode an occurrence belongs to.
+	LiveEpisode = "episode"
 )
 
 // Resolutions and reopen reasons the planner writes.
@@ -146,7 +148,7 @@ type Run struct {
 	NewEventID func() string
 	// Resolve, when set, is a person's resolution checked by this
 	// evaluation: the alert is resolved by hand only if the evaluation does
-	// not find it failing (see ResolveChecked).
+	// not find it failing (see ResolveCheckedRun).
 	Resolve *Action
 	// Capture holds extra fields of the capture record, such as the
 	// evidence of every outcome. The planner's own fields win.
@@ -158,6 +160,9 @@ type Run struct {
 	// transition it records; empty means none.
 	EvaluationID string
 }
+
+// FieldFailedStage is the stage an evaluation failed at: read or evaluate.
+const FieldFailedStage = "failedStage"
 
 // FieldEvidence is the Outcome.Extra field the capture collects: the
 // evidence of each outcome, as JSON.
@@ -176,6 +181,9 @@ type CapturedTransition struct {
 	From        string `json:"from,omitempty"`
 	To          string `json:"to"`
 	Event       string `json:"event,omitempty"`
+	// Resolution is how a resolved alert closed: auto, not_reported or
+	// manual (a checked resolution that lands with the capture).
+	Resolution string `json:"resolution,omitempty"`
 }
 
 // State is what the planner needs, loaded before the sources are read.
@@ -216,9 +224,15 @@ func AlertUUID(k controlstate.Key) string {
 }
 
 // LiveCurrent reports whether the alert's live fields belong to its current
-// episode: an occurrence set them at or after the alert last opened. Live
-// fields outlive a reopen, which writes fresh fields.
+// episode. Live fields outlive a reopen, which writes fresh fields, so an
+// occurrence stamps the episode it counted on: the openedAt it read. Comparing
+// times instead would be wrong when an evaluation's instant is earlier than a
+// reopen committed before it. Live fields written before the episode stamp
+// existed fall back to that time comparison.
 func LiveCurrent(e controlstate.Entry) bool {
+	if ep, ok := e.Live[LiveEpisode]; ok {
+		return ep == e.Fields[FieldOpenedAt]
+	}
 	seen, err1 := time.Parse(time.RFC3339Nano, e.Live[LiveLastSeenAt])
 	opened, err2 := time.Parse(time.RFC3339Nano, e.Fields[FieldOpenedAt])
 	return err1 == nil && (err2 != nil || !seen.Before(opened))
@@ -271,7 +285,8 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	failing := 0
 	if evalErr != nil {
 		sum.Verdict = "error"
-		p.fail(meta(MetaEvaluationFailed), MetaPeriod, Outcome{Fingerprint: MetaEvaluationFailed, Extra: metaExtra(run, map[string]string{"error": evalErr.Error()})}, &sum)
+		msg, stage := errorFacts(evalErr)
+		p.fail(meta(MetaEvaluationFailed), MetaPeriod, Outcome{Fingerprint: MetaEvaluationFailed, Extra: metaExtra(run, map[string]string{"error": msg, FieldFailedStage: stage})}, &sum)
 	} else {
 		seen := map[string]bool{}
 		data := &planner{run: p.run, at: p.at}
@@ -355,7 +370,7 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 		capture["tick"] = run.Tick
 	}
 	if evalErr != nil {
-		capture["error"] = evalErr.Error()
+		capture["error"], capture[FieldFailedStage] = errorFacts(evalErr)
 	}
 	if sum.Capped {
 		capture["capped"] = "true"
@@ -501,10 +516,14 @@ func (p *planner) write(e controlstate.Entry, fields map[string]string, move map
 		activity["reason"] = r
 	}
 	p.uow.Records = append(p.uow.Records, controlstate.Record{Kind: "activity", Subject: e.Key, Fields: activity})
-	p.transitions = append(p.transitions, CapturedTransition{
+	ct := CapturedTransition{
 		Action: transition, AlertID: fields[FieldID], Fingerprint: fields[FieldFingerprint], Period: fields[FieldPeriod],
 		From: status(e), To: fields[FieldStatus], Event: event,
-	})
+	}
+	if fields[FieldStatus] == StatusResolved {
+		ct.Resolution = fields[FieldResolution]
+	}
+	p.transitions = append(p.transitions, ct)
 }
 
 func (p *planner) bump(e controlstate.Entry, o Outcome) {
@@ -513,6 +532,7 @@ func (p *planner) bump(e controlstate.Entry, o Outcome) {
 		live = map[string]string{}
 	}
 	live[LiveLastSeenAt] = p.at
+	live[LiveEpisode] = e.Fields[FieldOpenedAt]
 	if o.Amount != "" {
 		live[LiveLastAmount] = o.Amount
 	}

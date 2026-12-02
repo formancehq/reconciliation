@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
@@ -77,4 +78,24 @@ func TestConcurrentEvaluationsReplanInsteadOfReusingTheKey(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, sum.Opened, "the first evaluation opened it; the re-plan counts an occurrence")
 	assert.Equal(t, int64(2), f.alert("a").Balances[alertlife.AssetOcc])
+}
+
+// The expiry sweep loses its write to a concurrent evaluation that resolves
+// the accepted alert: it re-reads instead of failing, and does not reopen an
+// alert that is no longer accepted.
+func TestExpireAcceptancesRetriesAfterAConcurrentChange(t *testing.T) {
+	f := newFixture(t)
+	f.eval(fail("a", "-1"))
+	soon := f.clock.Add(10 * time.Minute)
+	_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
+	require.NoError(t, err)
+
+	rs := &racingStore{Store: f.s}
+	rs.before = func() { f.eval(pass("a")) }
+	n, err := alertlife.ExpireAcceptances(t.Context(), rs, f.rule, f.clock.Add(time.Hour), 3)
+	require.NoError(t, err)
+	assert.Zero(t, n, "the re-read finds no accepted alert left")
+	a := f.alert("a")
+	assert.Equal(t, alertlife.StatusResolved, a.Fields[alertlife.FieldStatus])
+	assert.Empty(t, a.Balances["OPEN"]+a.Balances["ACCEPTED"], "no status unit: resolved once, not reopened")
 }

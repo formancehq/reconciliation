@@ -3,19 +3,16 @@ package service
 import (
 	"encoding/json"
 	"fmt"
-	"time"
 
 	"github.com/formancehq/reconciliation/internal/templates"
 )
 
-// EvaluateRuleRequest carries the PIT context for a rule evaluation.
-//   - PIT defaults to time.Now() when zero. It is the nominal instant used to
-//     derive the reconciliation period and as the Tier-2 (pool) audit timestamp;
-//     ledger reads are live (ADR-003).
+// EvaluateRuleRequest describes an on-demand evaluation. It runs at the
+// service's clock: ledger reads are live (ADR-003), so an evaluation belongs
+// to the period of its own run time and records it as its read time.
 //   - Trigger records what fired the evaluation on the capture record; defaults
 //     to manual.
 type EvaluateRuleRequest struct {
-	PIT     time.Time
 	Trigger string
 }
 

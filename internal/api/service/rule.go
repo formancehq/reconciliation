@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledger"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/templates"
@@ -66,10 +65,9 @@ type CreateRuleRequest struct {
 	// (default), daily, weekly or monthly. It scopes alerts into periods so each
 	// period is an independently-closable, immutable case. This is not how often
 	// the rule runs; that is Schedule. See models.PeriodType.
-	PeriodType    models.PeriodType `json:"periodType,omitempty"`
-	Notifications []string          `json:"notifications,omitempty"`
-	Labels        map[string]string `json:"labels,omitempty"`
-	Enabled       *bool             `json:"enabled,omitempty"`
+	PeriodType models.PeriodType `json:"periodType,omitempty"`
+	Labels     map[string]string `json:"labels,omitempty"`
+	Enabled    *bool             `json:"enabled,omitempty"`
 }
 
 // Validate is invoked at the API boundary; surface the result as 400 VALIDATION.
@@ -86,23 +84,54 @@ func (r *CreateRuleRequest) Validate() error {
 	if r.PeriodType != "" && !r.PeriodType.Valid() {
 		return fmt.Errorf("periodType must be one of continuous, daily, weekly, monthly (got %q)", r.PeriodType)
 	}
-	// Fail fast on a bad cron schedule at create time rather than letting the
-	// scheduler discover it (and skip the rule) at run time.
-	if r.Schedule != nil && r.Schedule.Kind == models.ScheduleCron {
-		if r.Schedule.Expr == "" {
-			return errors.New("schedule.expr is required for a cron schedule")
-		}
-		tz := r.Schedule.TZ
-		if tz == "" {
-			tz = "UTC"
-		}
-		if _, err := cron.ParseStandard(fmt.Sprintf("CRON_TZ=%s %s", tz, r.Schedule.Expr)); err != nil {
-			return fmt.Errorf("schedule.expr is not a valid cron expression: %v", err)
-		}
+	if r.Severity != "" && !validSeverity(r.Severity) {
+		return fmt.Errorf("severity must be one of info, low, medium, high, critical (got %q)", r.Severity)
+	}
+	return validateSchedule(r.Schedule)
+}
+
+func validSeverity(s models.Severity) bool {
+	switch s {
+	case models.SeverityInfo, models.SeverityLow, models.SeverityMedium, models.SeverityHigh, models.SeverityCritical:
+		return true
+	}
+	return false
+}
+
+// validateSchedule fails fast on a bad schedule, at create and at patch,
+// rather than letting the scheduler discover it (and skip the rule) at run
+// time.
+func validateSchedule(s *models.Schedule) error {
+	if s == nil {
+		return nil
+	}
+	switch s.Kind {
+	case models.ScheduleOnDemand:
+		return nil
+	case models.ScheduleCron:
+	default:
+		return fmt.Errorf("schedule.kind must be one of on_demand, cron (got %q)", s.Kind)
+	}
+	if s.Expr == "" {
+		return errors.New("schedule.expr is required for a cron schedule")
+	}
+	tz := s.TZ
+	if tz == "" {
+		tz = "UTC"
+	}
+	if _, err := cron.ParseStandard(fmt.Sprintf("CRON_TZ=%s %s", tz, s.Expr)); err != nil {
+		return fmt.Errorf("schedule.expr is not a valid cron expression: %v", err)
 	}
 	return nil
 }
 
-// Compile-time guarantee: the resolvers field is engine.Resolvers and the
-// engine field is *engine.Engine; this avoids accidental shadowing.
-var _ engine.Resolvers = (engine.Resolvers{})
+// validatePatch checks the fields a patch changes, as create checks them.
+func validatePatch(next *models.Rule) error {
+	if next.Name == "" {
+		return errors.New("name cannot be empty")
+	}
+	if !validSeverity(next.Severity) {
+		return fmt.Errorf("severity must be one of info, low, medium, high, critical (got %q)", next.Severity)
+	}
+	return validateSchedule(next.Schedule)
+}

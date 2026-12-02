@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strconv"
+	"unicode/utf8"
 )
 
 // Evidence budgets (RFC 0022, Evaluation behavior that changes: Evidence).
@@ -118,4 +120,44 @@ func boundCapture(capture map[string]string) {
 		capture["transitions"] = string(b)
 		capture["transitionsListed"] = strconv.Itoa(len(listed))
 	}
+}
+
+// Stages at which an evaluation fails, recorded as failedStage on the
+// capture and on the evaluation.failed meta-alert (RFC 0022).
+const (
+	StageRead     = "read"
+	StageEvaluate = "evaluate"
+)
+
+// StageError is an evaluation failure with the stage it failed at.
+type StageError struct {
+	Stage string
+	Err   error
+}
+
+func (e *StageError) Error() string { return e.Err.Error() }
+func (e *StageError) Unwrap() error { return e.Err }
+
+// ErrorBytes bounds the error message a capture and a meta-alert keep: an
+// unbounded message would push the batch past the Ledger's metadata limit, so
+// the failure would record nothing.
+const ErrorBytes = 1024
+
+// errorFacts returns the bounded message of an evaluation failure and its
+// stage ("evaluate" when the evaluator did not say).
+func errorFacts(err error) (msg, stage string) {
+	msg = err.Error()
+	if len(msg) > ErrorBytes {
+		cut := ErrorBytes
+		for cut > 0 && !utf8.RuneStart(msg[cut]) {
+			cut--
+		}
+		msg = msg[:cut] + "…"
+	}
+	stage = StageEvaluate
+	var se *StageError
+	if errors.As(err, &se) && se.Stage != "" {
+		stage = se.Stage
+	}
+	return msg, stage
 }

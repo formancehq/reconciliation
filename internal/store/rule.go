@@ -8,12 +8,11 @@ import (
 // left unchanged. Mutating template_kind or template_spec requires re-validation
 // by the service layer before this is called.
 type RulePatch struct {
-	Name          *string
-	TemplateKind  *models.TemplateKind
-	TemplateSpec  []byte
-	Enabled       *bool
-	Severity      *models.Severity
-	Schedule      *models.Schedule
-	Notifications *[]string
-	Labels        *map[string]string
+	Name         *string
+	TemplateKind *models.TemplateKind
+	TemplateSpec []byte
+	Enabled      *bool
+	Severity     *models.Severity
+	Schedule     *models.Schedule
+	Labels       *map[string]string
 }

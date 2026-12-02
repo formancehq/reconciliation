@@ -223,6 +223,12 @@ func (u UnitOfWork) Validate() error {
 			if err := validAsset(b.Hold); err != nil {
 				return err
 			}
+			// Adapters order a held bump differently against a write to the
+			// same entity (memstate checks the state before the unit, the
+			// ledger after the write), so the combination is refused.
+			if written[b.Key] {
+				return fmt.Errorf("%w: bump of %s holds a status the same unit writes", ErrInvalid, b.Key)
+			}
 		}
 	}
 	// An absent precondition only guards a create. A ledger can prove that an

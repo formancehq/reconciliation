@@ -22,7 +22,7 @@ type Service interface {
 	AlertCountsByRule(ctx context.Context, ruleIDs []uuid.UUID) (map[uuid.UUID]models.AlertCounts, error)
 	PatchRule(ctx context.Context, id uuid.UUID, patch store.RulePatch) error
 	DeleteRule(ctx context.Context, id uuid.UUID) error
-	EvaluateRule(ctx context.Context, id uuid.UUID, req service.EvaluateRuleRequest) (*models.Evaluation, error)
+	EvaluateRule(ctx context.Context, id uuid.UUID, req service.EvaluateRuleRequest) (*models.Capture, error)
 	// PreviewRule evaluates a rule configuration on the current balances
 	// without writing anything.
 	PreviewRule(ctx context.Context, req *service.PreviewRuleRequest) (*service.RulePreview, error)

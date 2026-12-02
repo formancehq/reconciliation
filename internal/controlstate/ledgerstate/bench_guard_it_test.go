@@ -28,7 +28,7 @@ func TestIntegration_BenchOccurrenceGuard(t *testing.T) {
 	if os.Getenv("RECON_BENCH") == "" {
 		t.Skip("set RECON_BENCH=1")
 	}
-	store, _, _ := newStore(t, ledgerstate.Generic{NS: "gb"}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
+	store, _, _ := newStore(t, Generic{NS: "gb"}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
 	ctx := t.Context()
 	reps := envInt("RECON_BENCH_REPS", 30)
 	for _, k := range []int{1, 20, 100} {
@@ -81,7 +81,7 @@ func TestIntegration_BenchOccurrenceGuardLoad(t *testing.T) {
 	if os.Getenv("RECON_BENCH") == "" {
 		t.Skip("set RECON_BENCH=1")
 	}
-	store, _, _ := newStore(t, ledgerstate.Generic{NS: "gl"}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
+	store, _, _ := newStore(t, Generic{NS: "gl"}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
 	ctx := t.Context()
 	workers, reps, k := envInt("RECON_BENCH_WORKERS", 16), envInt("RECON_BENCH_REPS", 30), 20
 	for _, mode := range []string{"none", "hold", "guard"} {
@@ -160,7 +160,7 @@ func TestIntegration_BenchScriptModes(t *testing.T) {
 	for _, mode := range []string{"inline", "vars", "stored", "inline", "vars", "stored"} {
 		m, err := ledgerstate.ParseScriptMode(mode)
 		require.NoError(t, err)
-		store, _, _ := newStore(t, ledgerstate.Generic{NS: "sm"}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
+		store, _, _ := newStore(t, Generic{NS: "sm"}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
 		store.SetScriptMode(m)
 		require.NoError(t, store.Provision(ctx))
 		type rule struct {

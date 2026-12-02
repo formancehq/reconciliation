@@ -23,8 +23,7 @@ func TestBalanceEquation_Validate(t *testing.T) {
 			v2LedgerSource("a", "ledger", `{}`, "USD/2"),
 			v2LedgerSource("b", "ledger", `{}`, "USD/2"),
 		},
-		Terms:     []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
-		Tolerance: "0",
+		Terms: []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 	}
 	if err := tmpl.Validate(mustJSON(t, valid)); err != nil {
 		t.Fatalf("valid spec rejected: %v", err)
@@ -57,7 +56,7 @@ func TestBalanceEquation_Validate(t *testing.T) {
 		}(),
 		"negative tolerance": func() BalanceEquationSpec {
 			s := valid
-			s.Tolerance = "-1"
+			s.Tolerances = Tolerances{"USD/2": "-1"}
 			return s
 		}(),
 	}
@@ -95,7 +94,6 @@ func TestBalanceEquation_ExactBigInt(t *testing.T) {
 			{Source: "b", Coefficient: 1},
 			{Source: "c", Coefficient: -1},
 		},
-		Tolerance: "0",
 	}
 	raw := mustJSON(t, spec)
 	tmpl := NewBalanceEquation()
@@ -127,8 +125,7 @@ func TestBalanceEquation_MissingLedgerAssetIsExplicitZero(t *testing.T) {
 			v2LedgerSource("a", "books", q, "USD/2"),
 			v2LedgerSource("b", "empty", q, "USD/2"),
 		},
-		Terms:     []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
-		Tolerance: "0",
+		Terms: []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 	})
 	outcomes, err := NewBalanceEquation().Evaluate(context.Background(), raw, eng, resolvers, engine.EvalInput{})
 	if err != nil {

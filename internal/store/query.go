@@ -5,7 +5,6 @@ import (
 
 	"github.com/formancehq/go-libs/bun/bunpaginate"
 	"github.com/formancehq/go-libs/query"
-	"github.com/formancehq/reconciliation/internal/models"
 )
 
 type PaginatedQueryOptions[T any] struct {
@@ -66,9 +65,7 @@ func NewPaginatedQueryOptions[T any](options T) PaginatedQueryOptions[T] {
 	}
 }
 
-type RulesFilters struct {
-	ContractVersion *models.ContractVersion
-}
+type RulesFilters struct{}
 
 type GetRulesQuery bunpaginate.OffsetPaginatedQuery[PaginatedQueryOptions[RulesFilters]]
 
@@ -80,9 +77,7 @@ func NewGetRulesQuery(opts PaginatedQueryOptions[RulesFilters]) GetRulesQuery {
 	}
 }
 
-type AlertsFilters struct {
-	ContractVersion *models.ContractVersion
-}
+type AlertsFilters struct{}
 
 type GetAlertsQuery bunpaginate.OffsetPaginatedQuery[PaginatedQueryOptions[AlertsFilters]]
 
@@ -109,8 +104,7 @@ func NewGetAlertEventsQuery(opts PaginatedQueryOptions[AlertEventsFilters]) GetA
 // CapturesFilters scopes a rule's capture history. Period is optional: empty
 // lists every period of the rule; set, it scopes to that (rule, period) bucket.
 type CapturesFilters struct {
-	Period          string                  `json:"period"`
-	ContractVersion *models.ContractVersion `json:"-"`
+	Period string `json:"period"`
 }
 
 type GetCapturesQuery bunpaginate.OffsetPaginatedQuery[PaginatedQueryOptions[CapturesFilters]]

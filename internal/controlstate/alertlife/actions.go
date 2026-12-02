@@ -58,7 +58,7 @@ func Ack(ctx context.Context, cs controlstate.ControlState, a Action) (controlst
 // Resolve resolves an open or acknowledged alert by hand, with a note,
 // without checking the sources. It serves periodic rules after their
 // cut-off, which cannot be evaluated again, rules that are turned off, and
-// the meta-alerts. A continuous rule uses ResolveChecked.
+// the meta-alerts. A continuous rule uses ResolveCheckedRun.
 func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (controlstate.Versions, error) {
 	if a.Note == "" {
 		return nil, fmt.Errorf("%w: a resolution needs a note", controlstate.ErrInvalid)
@@ -77,7 +77,7 @@ func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (contr
 	})
 }
 
-// ResolveChecked resolves an alert of a continuous rule by hand, after an
+// ResolveCheckedRun resolves an alert of a continuous rule by hand, after an
 // evaluation run right now (RFC 0022, decision of 2026-10-12). If the
 // evaluation still finds the alert failing, nothing is written and the
 // result is ErrStillFailing, which the API answers with 409. Otherwise the
@@ -85,11 +85,8 @@ func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (contr
 // resolution carries the evidence that the gap is gone. A rule that is turned
 // off cannot be evaluated: its alerts, like the meta-alerts, are resolved
 // without the check.
-func ResolveChecked(ctx context.Context, s Store, a Action, eval Evaluator, maxAttempts int) (Summary, error) {
-	return ResolveCheckedRun(ctx, s, a, eval, maxAttempts, Run{})
-}
-
-// ResolveCheckedRun is ResolveChecked with the caller's run as a template for
+//
+// base is the caller's run, a template for
 // the checking evaluation: its evaluation ID, capture and meta-alert fields.
 // The rule, period, time, trigger and resolution are the action's.
 func ResolveCheckedRun(ctx context.Context, s Store, a Action, eval Evaluator, maxAttempts int, base Run) (Summary, error) {
@@ -375,7 +372,12 @@ func AcceptanceExpired(e controlstate.Entry, at time.Time) bool {
 // not evaluated any more would otherwise keep them accepted for good: the
 // planner only reopens them on the next failure. The scheduler runs it on
 // every tick of every rule, evaluated or not. It can run again at any time.
-func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time, maxAttempts int) (int, error) {
+//
+// keep names the fields of the episode that the reopened alert carries on,
+// as the planner's reopen does with the outcome's fields (severity, labels,
+// evidence…): each takes its current value, the latest occurrence's when it
+// belongs to this episode.
+func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time, maxAttempts int, keep ...string) (int, error) {
 	stamp := at.UTC().Format(time.RFC3339Nano)
 	reopened := 0
 	for range maxAttempts {
@@ -392,7 +394,17 @@ func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time
 				if LiveCurrent(e) {
 					amt = cmp.Or(e.Live[LiveLastAmount], amt)
 				}
-				f := Reopened(e, stamp, ReasonAcceptanceExpiry, amt, nil)
+				carried := map[string]string{}
+				for _, k := range keep {
+					v, ok := e.Fields[k]
+					if lv, live := e.Live[k]; live && LiveCurrent(e) {
+						v, ok = lv, true
+					}
+					if ok {
+						carried[k] = v
+					}
+				}
+				f := Reopened(e, stamp, ReasonAcceptanceExpiry, amt, carried)
 				uow.Expect = append(uow.Expect, controlstate.Expect(e))
 				uow.Put = append(uow.Put, controlstate.Write{Key: e.Key, Fields: f, Move: map[string]int64{AssetAccepted: -1, AssetOpen: 1}})
 				uow.Records = append(uow.Records, controlstate.Record{Kind: "activity", Subject: e.Key, Fields: map[string]string{

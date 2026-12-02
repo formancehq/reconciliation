@@ -58,9 +58,6 @@ type PortOption func(*PortService)
 // WithPortInstance names this replica in the scheduler's idempotency keys.
 func WithPortInstance(name string) PortOption { return func(s *PortService) { s.instance = name } }
 
-// WithPortClock replaces time.Now, for tests.
-func WithPortClock(now func() time.Time) PortOption { return func(s *PortService) { s.now = now } }
-
 // WithTransactionChecker checks the transaction references of a resolution.
 func WithTransactionChecker(c TransactionChecker) PortOption {
 	return func(s *PortService) { s.refs = c }
@@ -81,6 +78,7 @@ func NewPortService(cs controlstate.Store, eng *engine.Engine, reg *templates.Re
 	for _, opt := range opts {
 		opt(s)
 	}
+	s.base.now = s.now
 	return s
 }
 
@@ -91,6 +89,15 @@ var ErrConflict = errors.New("the entity changed since it was read")
 // ErrUnavailable means the control ledger could not be reached or refused
 // for a transient cause; the request can be retried. The API answers 503.
 var ErrUnavailable = errors.New("the control ledger is unavailable")
+
+// ErrRecordedReadFailed means an action committed but reading its result
+// back failed: the caller reloads instead of repeating the action. It comes
+// with ErrUnavailable.
+var ErrRecordedReadFailed = errors.New("the action was recorded, but reading the result back failed")
+
+// ErrSweepPending means a rule is deleted but resolving its alerts did not
+// finish: sending the DELETE again finishes it. It comes with ErrUnavailable.
+var ErrSweepPending = errors.New("the rule is deleted, but resolving its alerts did not finish")
 
 // ErrInvalidTransition means the entity's state forbids the action, such as
 // acknowledging a resolved alert. The API answers 409 INVALID_TRANSITION.
@@ -175,16 +182,15 @@ func ruleRevision(r *models.Rule) string {
 		spec = json.RawMessage(`null`)
 	}
 	b, _ := json.Marshal(struct {
-		Name          string              `json:"name"`
-		TemplateKind  models.TemplateKind `json:"templateKind"`
-		TemplateSpec  json.RawMessage     `json:"templateSpec"`
-		Enabled       bool                `json:"enabled"`
-		Severity      models.Severity     `json:"severity"`
-		PeriodType    models.PeriodType   `json:"periodType"`
-		Schedule      *models.Schedule    `json:"schedule,omitempty"`
-		Notifications []string            `json:"notifications,omitempty"`
-		Labels        map[string]string   `json:"labels,omitempty"`
-	}{r.Name, r.TemplateKind, spec, r.Enabled, r.Severity, r.PeriodType, r.Schedule, r.Notifications, r.Labels})
+		Name         string              `json:"name"`
+		TemplateKind models.TemplateKind `json:"templateKind"`
+		TemplateSpec json.RawMessage     `json:"templateSpec"`
+		Enabled      bool                `json:"enabled"`
+		Severity     models.Severity     `json:"severity"`
+		PeriodType   models.PeriodType   `json:"periodType"`
+		Schedule     *models.Schedule    `json:"schedule,omitempty"`
+		Labels       map[string]string   `json:"labels,omitempty"`
+	}{r.Name, r.TemplateKind, spec, r.Enabled, r.Severity, r.PeriodType, r.Schedule, r.Labels})
 	sum := sha256.Sum256(b)
 	return "sha256:" + hex.EncodeToString(sum[:])
 }

@@ -36,7 +36,7 @@ func TestCreateRule_Nominal(t *testing.T) {
 	req := &service.CreateRuleRequest{
 		Name:         "buildr-trust",
 		TemplateKind: models.TemplateBalanceEquation,
-		TemplateSpec: json.RawMessage(`{"terms":[],"tolerance":{}}`),
+		TemplateSpec: json.RawMessage(`{"terms":[],"tolerances":{}}`),
 		Severity:     models.SeverityHigh,
 	}
 	resp := &models.Rule{
@@ -136,12 +136,11 @@ func TestEvaluateRule_Nominal(t *testing.T) {
 	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, nil, ControlLedger(""), auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
 
 	id := uuid.New()
-	resp := &models.Evaluation{
-		ID:        uuid.New(),
-		RuleID:    id,
-		StartedAt: time.Now().UTC(),
-		EndedAt:   time.Now().UTC(),
-		Result:    models.EvaluationPass,
+	resp := &models.Capture{
+		TransactionID: 12, EvaluationID: uuid.New(), RuleID: id, PeriodID: "continuous",
+		TemplateKind: "balance_equation", Verdict: "pass", Trigger: "manual",
+		CapturedAt: time.Now().UTC(), StartedAt: time.Now().UTC(), Result: models.EvaluationPass,
+		ContractVersion: models.ContractVersionV2,
 	}
 	mockSvc.EXPECT().EvaluateRule(gomock.Any(), id, gomock.Any()).Return(resp, nil)
 
@@ -150,9 +149,11 @@ func TestEvaluateRule_Nominal(t *testing.T) {
 	router.ServeHTTP(rec, r)
 
 	require.Equal(t, http.StatusOK, rec.Code)
-	var got sharedapi.BaseResponse[evaluationResponse]
+	var got sharedapi.BaseResponse[captureResponse]
 	sharedapi.Decode(t, rec.Body, &got)
-	require.Equal(t, string(models.EvaluationPass), got.Data.Result)
+	require.Equal(t, string(models.EvaluationPass), got.Data.Result, "evaluate returns the capture it committed")
+	require.Equal(t, uint64(12), got.Data.TransactionID)
+	require.Equal(t, "continuous", got.Data.PeriodID)
 }
 
 func TestEvaluateRule_DisabledRuleConflicts(t *testing.T) {
@@ -645,16 +646,19 @@ func TestPatchRule_InvalidBody(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
-// The rule's ETag is its version on the control ledger. A PATCH whose If-Match
-// is stale answers 409 CONFLICT with the current ETag and writes nothing.
+// The rule's ETag is its version on the control ledger. The service checks
+// If-Match inside the write; a stale one answers 409 CONFLICT with the
+// current ETag. TestHTTPOnMemstate proves the header reaches the write.
 func TestPatchRule_IfMatchStale(t *testing.T) {
 	t.Parallel()
 	b, mockSvc := newTestingBackend(t)
 	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, nil, ControlLedger(""), auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
 
 	id := uuid.New()
-	mockSvc.EXPECT().GetRule(gomock.Any(), id).Return(&models.Rule{ID: id, Name: "r", Revision: "rev-2", StateVersion: 2}, nil)
-	// No PatchRule call: the stale write is refused before it reaches the store.
+	gomock.InOrder(
+		mockSvc.EXPECT().PatchRule(gomock.Any(), id, gomock.Any()).Return(fmt.Errorf("%w: rule changed", service.ErrConflict)),
+		mockSvc.EXPECT().GetRule(gomock.Any(), id).Return(&models.Rule{ID: id, Name: "r", Revision: "rev-2", StateVersion: 2}, nil),
+	)
 
 	r := httptest.NewRequest(http.MethodPatch, "/rules/"+id.String(), bytes.NewReader([]byte(`{"name":"mine"}`)))
 	r.Header.Set("If-Match", `"1"`)
@@ -673,7 +677,6 @@ func TestPatchRule_IfMatchCurrent(t *testing.T) {
 
 	id := uuid.New()
 	gomock.InOrder(
-		mockSvc.EXPECT().GetRule(gomock.Any(), id).Return(&models.Rule{ID: id, Name: "r", Revision: "rev-1", StateVersion: 1}, nil),
 		mockSvc.EXPECT().PatchRule(gomock.Any(), id, gomock.Any()).Return(nil),
 		mockSvc.EXPECT().GetRule(gomock.Any(), id).Return(&models.Rule{ID: id, Name: "mine", Revision: "rev-2", StateVersion: 2}, nil),
 	)
@@ -741,8 +744,10 @@ func TestAckAlert_StaleIfMatchConflicts(t *testing.T) {
 	id := uuid.New()
 	current := &models.Alert{ID: id, RuleID: uuid.New(), Status: models.AlertAcknowledged,
 		Ack: &models.Ack{By: "someone-else", At: time.Now()}, LastEvaluationID: uuid.New(), StateVersion: 2}
-	mockSvc.EXPECT().GetAlert(gomock.Any(), id).Return(current, nil)
-	// No AckAlert expectation: gomock fails the test if the action runs.
+	gomock.InOrder(
+		mockSvc.EXPECT().AckAlert(gomock.Any(), id, gomock.Any()).Return(nil, fmt.Errorf("%w: alert changed", service.ErrConflict)),
+		mockSvc.EXPECT().GetAlert(gomock.Any(), id).Return(current, nil),
+	)
 
 	r := httptest.NewRequest(http.MethodPost, "/alerts/"+id.String()+"/ack", strings.NewReader(`{"by":"ops"}`))
 	r.Header.Set("If-Match", `"1"`)
@@ -769,7 +774,6 @@ func TestAckAlert_CurrentIfMatchApplies(t *testing.T) {
 	after.StateVersion = 2
 	after.Status = models.AlertAcknowledged
 	after.Ack = &models.Ack{By: "ops", At: time.Now()}
-	mockSvc.EXPECT().GetAlert(gomock.Any(), id).Return(before, nil)
 	mockSvc.EXPECT().AckAlert(gomock.Any(), id, gomock.Any()).Return(&after, nil)
 
 	r := httptest.NewRequest(http.MethodPost, "/alerts/"+id.String()+"/ack", strings.NewReader(`{"by":"ops"}`))

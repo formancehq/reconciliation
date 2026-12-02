@@ -137,7 +137,15 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/EvaluateRuleRequest' }
       responses:
-        '200': { $ref: '#/components/responses/Evaluation' }
+        '200':
+          description: The capture the evaluation committed (RFC 0022, evaluate returns a capture).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Capture' }
         '409':
           description: The rule is turned off (`INVALID_TRANSITION`). Turn it on to evaluate it.
           content:
@@ -633,11 +641,6 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/RulesCursorResponse' }
-    Evaluation:
-      description: OK
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/EvaluationResponse' }
     Alert:
       description: OK. The `ETag` header carries the alert's version.
       headers:
@@ -1046,6 +1049,15 @@ components:
         expr: { type: string, example: "*/15 * * * *" }
         tz: { type: string, example: "UTC" }
 
+    Tolerances:
+      type: object
+      maxProperties: 256
+      description: >-
+        Per-asset tolerances, in minor units of each asset (`USD/2`: 150 is $1.50). The key is an
+        asset code, never `*`; an asset without an entry is checked exactly, and there is no
+        default. With a source naming a fixed asset, a key for any other asset is refused. The
+        former scalar `tolerance` is refused with a message naming its replacement.
+      additionalProperties: { $ref: '#/components/schemas/UnsignedIntegerString' }
     UnsignedIntegerString:
       type: string
       pattern: '^(0|[1-9][0-9]*)$'
@@ -1134,8 +1146,8 @@ components:
             - { type: integer, format: int64, minimum: 1 }
     BalanceEquationSpec:
       type: object
-      description: Checks `abs(sum(coefficient * balance)) <= tolerance` for sources declaring the same asset.
-      required: [sources, terms, tolerance]
+      description: Checks `abs(sum(coefficient * balance)) <= tolerances[asset]` for sources declaring the same asset; an asset without an entry is checked exactly.
+      required: [sources, terms]
       properties:
         sources:
           type: array
@@ -1149,7 +1161,7 @@ components:
           maxItems: 32
           items: { $ref: '#/components/schemas/BalanceEquationTerm' }
           description: Each source ID must be referenced exactly once.
-        tolerance: { $ref: '#/components/schemas/UnsignedIntegerString' }
+        tolerances: { $ref: '#/components/schemas/Tolerances' }
     ExplicitRateBounds:
       type: object
       required: [min, max]
@@ -1188,8 +1200,8 @@ components:
         rate: { $ref: '#/components/schemas/ExchangeRate' }
     SourceConsensusSpec:
       type: object
-      description: Checks that every source is present and `max(balance) - min(balance) <= tolerance` for one shared asset.
-      required: [sources, tolerance]
+      description: Checks that every source is present and `max(balance) - min(balance) <= tolerances[asset]` for one shared asset; an asset without an entry is checked exactly.
+      required: [sources]
       properties:
         sources:
           type: array
@@ -1197,7 +1209,7 @@ components:
           maxItems: 32
           items: { $ref: '#/components/schemas/NamedSource' }
           description: Ordered independent records with unique IDs. Every source must declare the same asset.
-        tolerance: { $ref: '#/components/schemas/UnsignedIntegerString' }
+        tolerances: { $ref: '#/components/schemas/Tolerances' }
     CoverageRatioBoundsSpec:
       type: object
       description: Checks the exact ratio of two signed, same-asset portfolios against inclusive bounds.
@@ -1368,9 +1380,6 @@ components:
         severity: { $ref: '#/components/schemas/Severity' }
         periodType: { $ref: '#/components/schemas/PeriodType' }
         schedule: { $ref: '#/components/schemas/Schedule' }
-        notifications:
-          type: array
-          items: { type: string }
         labels:
           type: object
           additionalProperties: { type: string }
@@ -1457,9 +1466,6 @@ components:
         enabled: { type: boolean }
         severity: { $ref: '#/components/schemas/Severity' }
         schedule: { $ref: '#/components/schemas/Schedule' }
-        notifications:
-          type: array
-          items: { type: string }
         labels:
           type: object
           additionalProperties: { type: string }
@@ -1476,9 +1482,6 @@ components:
         severity: { $ref: '#/components/schemas/Severity' }
         periodType: { $ref: '#/components/schemas/PeriodType' }
         schedule: { $ref: '#/components/schemas/Schedule' }
-        notifications:
-          type: array
-          items: { type: string }
         labels:
           type: object
           additionalProperties: { type: string }
@@ -1625,7 +1628,9 @@ components:
           items: { $ref: '#/components/schemas/BalanceEquationEvidenceSource' }
         residual: { $ref: '#/components/schemas/SignedIntegerString' }
         absoluteResidual: { $ref: '#/components/schemas/UnsignedIntegerString' }
-        tolerance: { $ref: '#/components/schemas/UnsignedIntegerString' }
+        tolerance:
+          allOf: [{ $ref: '#/components/schemas/UnsignedIntegerString' }]
+          description: The tolerance applied to this outcome's asset, from `tolerances`; "0" when it has no entry.
     RationalRate:
       type: object
       required: [numerator, denominator]
@@ -1673,7 +1678,9 @@ components:
         maximumSource: { $ref: '#/components/schemas/SourceID' }
         maximumBalance: { $ref: '#/components/schemas/SignedIntegerString' }
         spread: { $ref: '#/components/schemas/UnsignedIntegerString' }
-        tolerance: { $ref: '#/components/schemas/UnsignedIntegerString' }
+        tolerance:
+          allOf: [{ $ref: '#/components/schemas/UnsignedIntegerString' }]
+          description: The tolerance applied to this outcome's asset, from `tolerances`; "0" when it has no entry.
         missingSources:
           type: array
           items: { $ref: '#/components/schemas/SourceID' }
@@ -1734,31 +1741,10 @@ components:
 
     EvaluateRuleRequest:
       type: object
-      properties:
-        at: { type: string, format: date-time, description: "Point in time for the evaluation. Defaults to now." }
-    Evaluation:
-      type: object
-      required: [id, contractVersion, ruleID, startedAt, endedAt, result, createdAt]
-      properties:
-        id: { type: string, format: uuid }
-        contractVersion: { $ref: '#/components/schemas/ContractVersion' }
-        ruleID: { type: string, format: uuid }
-        startedAt: { type: string, format: date-time }
-        endedAt: { type: string, format: date-time }
-        result: { type: string, enum: [PASS, FAIL, ERROR] }
-        evidence:
-          oneOf:
-            - type: array
-              items: { $ref: '#/components/schemas/Outcome' }
-            - type: object
-              additionalProperties: true
-        error: { type: string }
-        costUnits: { type: integer, format: int64 }
-        createdAt: { type: string, format: date-time }
-        captureTransactionID:
-          type: integer
-          format: int64
-          description: The control-ledger transaction of the capture this evaluation wrote, from the commit's response.
+      additionalProperties: false
+      description: >-
+        No field. An evaluation reads its sources live and belongs to the period of its own run
+        time, so it cannot be dated (RFC 0022). A body naming a field answers 400.
     RulePreviewRequest:
       type: object
       description: The template and its spec, as a create or an edit sends them. Other rule fields are ignored.
@@ -1794,12 +1780,6 @@ components:
       required: [data]
       properties:
         data: { $ref: '#/components/schemas/RulePreview' }
-    EvaluationResponse:
-      type: object
-      required: [data]
-      properties:
-        data: { $ref: '#/components/schemas/Evaluation' }
-
     Ack:
       type: object
       required: [by, at]
@@ -1900,6 +1880,10 @@ components:
         startedAt: { type: string, format: date-time }
         result: { type: string, enum: [PASS, FAIL, ERROR] }
         error: { type: string }
+        failedStage:
+          type: string
+          enum: [read, evaluate]
+          description: Where a failed evaluation stopped, reading the sources or evaluating them.
         evidence:
           oneOf:
             - type: array

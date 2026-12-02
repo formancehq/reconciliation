@@ -39,8 +39,9 @@ type AuthConfig struct {
 // so an auditor could not tell the forgery from a real one. When auth is off
 // this middleware therefore binds nothing.
 //
-// No subject — auth disabled, a public call, or no token — means the write path
-// falls back to the self-declared `by`, tagged as unverified.
+// With auth enforced, the request is marked so: a token with neither `sub`
+// nor `client_id` cannot fall back to the self-declared `by`. With auth off,
+// the write path falls back to `by`, tagged as unverified.
 func subjectMiddleware(authEnabled bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if !authEnabled {
@@ -48,9 +49,11 @@ func subjectMiddleware(authEnabled bool) func(http.Handler) http.Handler {
 		}
 
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := service.WithAuthEnforced(r.Context())
 			if subject := subjectFromAuthHeader(r.Header.Get("Authorization")); subject != "" {
-				r = r.WithContext(service.WithSubject(r.Context(), subject))
+				ctx = service.WithSubject(ctx, subject)
 			}
+			r = r.WithContext(ctx)
 
 			next.ServeHTTP(w, r)
 		})
@@ -79,11 +82,18 @@ func subjectFromAuthHeader(header string) string {
 	}
 
 	var claims struct {
-		Sub string `json:"sub"`
+		Sub      string `json:"sub"`
+		ClientID string `json:"client_id"`
 	}
 	if err := json.Unmarshal(payload, &claims); err != nil {
 		return ""
 	}
-
-	return claims.Sub
+	if claims.Sub != "" {
+		return claims.Sub
+	}
+	// A client-credentials token names its client, not a person.
+	if claims.ClientID != "" {
+		return "client:" + claims.ClientID
+	}
+	return ""
 }

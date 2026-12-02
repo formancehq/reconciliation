@@ -415,6 +415,11 @@ func testInvalidUnitOfWork(t *testing.T, s Store) {
 		"record without kind": {
 			Records: []controlstate.Record{{Subject: a}},
 		},
+		"held bump on a key the unit writes": {
+			Expect: []controlstate.Precondition{controlstate.ExpectAbsent(a)},
+			Put:    []controlstate.Write{put(a)},
+			Bumps:  []controlstate.Bump{{Key: a, Add: map[string]int64{"OCC": 1}, Hold: "OPEN"}},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			key := newIdemKey()

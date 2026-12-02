@@ -107,7 +107,7 @@ func listLedgerMetaFieldsHandler(client ledgerIntrospector) http.HandlerFunc {
 
 		info, err := client.GetLedgerInfo(r.Context(), name)
 		if err != nil {
-			api.InternalServerError(w, r, err)
+			writeLedgerReadError(w, r, fmt.Sprintf("ledger %q", name), err)
 			return
 		}
 		if info == nil {
@@ -201,9 +201,12 @@ func listLedgerAccountsHandler(client ledgerIntrospector) http.HandlerFunc {
 
 		limit := 50
 		if v := r.URL.Query().Get(QueryKeyLimit); v != "" {
-			if n, err := strconv.Atoi(v); err == nil && n > 0 {
-				limit = n
+			n, err := strconv.Atoi(v)
+			if err != nil || n <= 0 {
+				api.BadRequest(w, ErrValidation, fmt.Errorf("invalid %q: a positive integer", QueryKeyLimit))
+				return
 			}
+			limit = n
 		}
 		if limit > 500 {
 			limit = 500
@@ -231,7 +234,7 @@ func listLedgerAccountsHandler(client ledgerIntrospector) http.HandlerFunc {
 				// The caller ran a specific query. Surface why it failed — an
 				// unindexed metadata key is the common case, and the ledger's own
 				// message names the offending field.
-				api.BadRequest(w, ErrValidation, fmt.Errorf("query accounts on %q: %w", name, err))
+				writeLedgerReadError(w, r, fmt.Sprintf("query accounts on %q", name), err)
 
 				return
 			}

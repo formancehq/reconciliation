@@ -33,9 +33,14 @@ func TestResolveActor(t *testing.T) {
 		assert.Equal(t, "ops@acme.com", actor.Declared)
 	})
 
-	t.Run("unauthenticated and unattributed is rejected", func(t *testing.T) {
+	t.Run("unauthenticated and unattributed is a validation error, so 400", func(t *testing.T) {
 		_, _, err := resolveActor(context.Background(), "   ")
-		require.Error(t, err)
+		require.ErrorIs(t, err, ErrValidation)
 		assert.Contains(t, err.Error(), "not authenticated")
+	})
+
+	t.Run("an authenticated token without a subject cannot declare an actor", func(t *testing.T) {
+		_, _, err := resolveActor(WithAuthEnforced(context.Background()), "ceo@acme.com")
+		require.ErrorIs(t, err, ErrValidation)
 	})
 }

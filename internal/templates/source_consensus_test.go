@@ -19,7 +19,7 @@ func TestSourceConsensus_Validate(t *testing.T) {
 			v2LedgerSource("bank", "bank", `{}`, "USD/2"),
 			v2LedgerSource("processor", "processor", `{}`, "USD/2"),
 		},
-		Tolerance: "10",
+		Tolerances: Tolerances{"USD/2": "10"},
 	}
 	requireValidSpec(t, NewSourceConsensus(), valid)
 
@@ -31,7 +31,7 @@ func TestSourceConsensus_Validate(t *testing.T) {
 	}
 
 	negativeTolerance := valid
-	negativeTolerance.Tolerance = "-1"
+	negativeTolerance.Tolerances = Tolerances{"USD/2": "-1"}
 	if err := NewSourceConsensus().Validate(mustJSON(t, negativeTolerance)); !errors.Is(err, ErrInvalidSpec) {
 		t.Fatalf("negative tolerance: expected ErrInvalidSpec, got %v", err)
 	}
@@ -57,7 +57,7 @@ func TestSourceConsensus_ExactSpread(t *testing.T) {
 			v2LedgerSource("bank", "bank", qB, "USD/2"),
 			v2LedgerSource("processor", "proc", qC, "USD/2"),
 		},
-		Tolerance: "6",
+		Tolerances: Tolerances{"USD/2": "6"},
 	}
 	raw := mustJSON(t, spec)
 	tmpl := NewSourceConsensus()
@@ -87,7 +87,6 @@ func TestSourceConsensus_MissingSourceFails(t *testing.T) {
 			v2LedgerSource("book", "books", q, "USD/2"),
 			v2LedgerSource("bank", "bank", q, "USD/2"),
 		},
-		Tolerance: "0",
 	}
 	raw := mustJSON(t, spec)
 	tmpl := NewSourceConsensus()
@@ -117,7 +116,6 @@ func TestSourceConsensus_EmptyMetadataQueryIsMissing(t *testing.T) {
 			{ID: "book", Kind: SourceAccountMetadata, Ledger: "book", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 			{ID: "bank", Kind: SourceAccountMetadata, Ledger: "bank", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 		},
-		Tolerance: "0",
 	}
 	outcomes, err := NewSourceConsensus().Evaluate(context.Background(), mustJSON(t, spec), eng, resolvers, engine.EvalInput{})
 	if err != nil {
@@ -145,7 +143,6 @@ func TestSourceConsensus_MissingSourceStillResolvesLaterInvalidSource(t *testing
 			{ID: "book", Kind: SourceAccountMetadata, Ledger: "book", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 			{ID: "bank", Kind: SourceAccountMetadata, Ledger: "bank", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 		},
-		Tolerance: "0",
 	}
 	raw := mustJSON(t, spec)
 	tmpl := NewSourceConsensus()
@@ -171,7 +168,6 @@ func TestV2MetadataSourcesShareEvaluationAccountBudget(t *testing.T) {
 			{ID: "book", Kind: SourceAccountMetadata, Ledger: "book", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 			{ID: "bank", Kind: SourceAccountMetadata, Ledger: "bank", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 		},
-		Tolerance: "0",
 	}
 	_, err = NewSourceConsensus().Evaluate(context.Background(), mustJSON(t, spec), eng, resolvers, engine.EvalInput{})
 	if err == nil || !strings.Contains(err.Error(), "budget") {
@@ -196,7 +192,6 @@ func TestV2MetadataSourcesAllowZeroMatchAtExhaustedBudget(t *testing.T) {
 			{ID: "book", Kind: SourceAccountMetadata, Ledger: "book", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 			{ID: "bank", Kind: SourceAccountMetadata, Ledger: "bank", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 		},
-		Tolerance: "0",
 	}
 
 	outcomes, err := NewSourceConsensus().Evaluate(context.Background(), mustJSON(t, spec), eng, resolvers, engine.EvalInput{})

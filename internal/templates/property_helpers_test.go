@@ -557,6 +557,43 @@ func randToleranceNear(r *rand.Rand, gap *big.Int) string {
 	return tol.String()
 }
 
+// randTolerances draws per-asset tolerances for plan p: each asset of the
+// universe gets either no entry, so it is checked exactly, or a tolerance near
+// its own gap. Under the wildcard an entry may also name an asset no source
+// holds, which must not create an outcome.
+func randTolerances(r *rand.Rand, p *sourcePlan, gapOf map[string]*big.Int) Tolerances {
+	if r.IntN(8) == 0 {
+		return nil
+	}
+	out := Tolerances{}
+	for _, a := range p.universe() {
+		if r.IntN(4) == 0 {
+			continue
+		}
+		out[a] = randToleranceNear(r, gapOf[a])
+	}
+	if p.wildcard && r.IntN(4) == 0 {
+		if a := randAsset(r); !slices.Contains(p.universe(), a) {
+			out[a] = randMagnitude(r, 20).String()
+		}
+	}
+	return out
+}
+
+// refTolerance is the documented lookup: the asset's own entry, or 0 (exact)
+// when it has none.
+func refTolerance(tolerances Tolerances, asset string) *big.Int {
+	v, ok := tolerances[asset]
+	if !ok {
+		return new(big.Int)
+	}
+	n, ok := new(big.Int).SetString(v, 10)
+	if !ok {
+		panic("refTolerance: " + v)
+	}
+	return n
+}
+
 // --- source plans ------------------------------------------------------------
 
 // sourcePlan is the reference's description of a set of sources, drawn before

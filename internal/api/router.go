@@ -136,7 +136,7 @@ func newRouter(
 		r.Get("/audit/signing-keys", listSigningKeysHandler(ledgerClient))
 		r.Get("/audit/entries", listAuditEntriesHandler(ledgerClient, controlLedger))
 		r.Get("/audit/entries/by-transaction/{transactionId}", getAuditEntryByTransactionHandler(ledgerClient, controlLedger))
-		r.Get("/audit/entries/{sequence}", getAuditEntryHandler(ledgerClient))
+		r.Get("/audit/entries/{sequence}", getAuditEntryHandler(ledgerClient, controlLedger))
 	})
 
 	return r

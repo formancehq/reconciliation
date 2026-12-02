@@ -1,6 +1,6 @@
 {
   "template": "source_consensus",
-  "about": "Golden cases for source_consensus: template inputs, resolved source reads, and the expected verdict per asset. They describe the target semantics of reconciliation v3 (RFC 0022, ADR-006) and are independent of any implementation. Amounts are integer strings in minor units of the asset (USD/2 counts cents). Tolerances follow review decision 12c: 'tolerances' holds per-asset entries in minor units, and an asset without an entry is checked exactly. There is no default and nothing is ever converted or rounded. A case listing 'v3-tolerances' in 'requires' needs per-asset tolerances that the spike's templates, with one tolerance, cannot express. 'expect' lists one entry per outcome, sorted by asset, and names only the decisive values: a port maps them to its own evidence fields. 'invalid' means the spec must be rejected at rule creation. 'evaluationError' means evaluation must fail as a whole.",
+  "about": "Golden cases for source_consensus: template inputs, resolved source reads, and the expected verdict per asset. They describe the target semantics of reconciliation v3 (RFC 0022, ADR-006) and are independent of any implementation. Amounts are integer strings in minor units of the asset (USD/2 counts cents). Tolerances follow review decision 12c: 'tolerances' holds per-asset entries in minor units, and an asset without an entry is checked exactly. There is no default and nothing is ever converted or rounded. With a wildcard source, each asset's outcome uses that asset's own entry. 'expect' lists one entry per outcome, sorted by asset, and names only the decisive values: a port maps them to its own evidence fields. 'invalid' means the spec must be rejected at rule creation. 'evaluationError' means evaluation must fail as a whole.",
   "cases": [
     {
       "name": "all_equal",
@@ -676,9 +676,6 @@
     },
     {
       "name": "unlisted_asset_is_exact",
-      "requires": [
-        "v3-tolerances"
-      ],
       "description": "An asset without a tolerance entry is checked exactly: USD/2 tolerates 100, JPY has no entry and fails at a spread of 2.",
       "spec": {
         "sources": [
@@ -856,6 +853,49 @@
             "asset": "USD/2"
           }
         ]
+      },
+      "reads": {},
+      "invalid": true
+    },
+    {
+      "name": "invalid_tolerance_other_asset",
+      "description": "The sources declare USD/2, so a tolerance on EUR/2 would never apply: a mistyped key would leave USD/2 checked exactly. Refused.",
+      "spec": {
+        "sources": [
+          {
+            "id": "bank",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "bank:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "book",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "book:"
+              }
+            },
+            "asset": "USD/2"
+          },
+          {
+            "id": "psp",
+            "ledger": "main",
+            "query": {
+              "$match": {
+                "address": "psp:"
+              }
+            },
+            "asset": "USD/2"
+          }
+        ],
+        "tolerances": {
+          "EUR/2": "5"
+        }
       },
       "reads": {},
       "invalid": true

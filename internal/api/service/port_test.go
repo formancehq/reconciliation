@@ -85,7 +85,7 @@ func (f *portFixture) rule(enabled bool) *models.Rule {
 	return r
 }
 
-func (f *portFixture) evaluate(id uuid.UUID) *models.Evaluation {
+func (f *portFixture) evaluate(id uuid.UUID) *models.Capture {
 	f.t.Helper()
 	ev, err := f.svc.EvaluateRule(f.t.Context(), id, EvaluateRuleRequest{})
 	require.NoError(f.t, err)
@@ -169,7 +169,7 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	assert.Equal(t, "asset:USD/2", a.Fingerprint)
 	assert.Equal(t, models.SeverityHigh, a.Severity)
 	assert.Equal(t, int64(1), a.OccurrenceCount)
-	assert.Equal(t, ev.ID, a.LastEvaluationID)
+	assert.Equal(t, ev.EvaluationID, a.LastEvaluationID)
 	assert.Contains(t, string(a.Evidence), `"residual":"50"`)
 	version := a.StateVersion
 
@@ -181,7 +181,7 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	a = f.onlyAlert(r.ID)
 	assert.Equal(t, int64(2), a.OccurrenceCount)
 	assert.Equal(t, version, a.StateVersion, "an occurrence keeps the version")
-	assert.Equal(t, ev2.ID, a.LastEvaluationID, "the live fields follow the latest run")
+	assert.Equal(t, ev2.EvaluationID, a.LastEvaluationID, "the live fields follow the latest run")
 
 	_, err = f.svc.AckAlert(ifMatchCtx(ctx, version+1), a.ID, &AckAlertRequest{By: "ops"})
 	require.ErrorIs(t, err, ErrConflict)
@@ -208,8 +208,8 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	require.Len(t, caps.Data, 3, "the checked resolution lands with its capture")
 	assert.Equal(t, "resolve", caps.Data[0].Trigger)
 	assert.Equal(t, "pass", caps.Data[0].Verdict)
-	assert.Equal(t, ev.ID, caps.Data[2].EvaluationID)
-	assert.Equal(t, ev.CaptureTransactionID, caps.Data[2].TransactionID, "the evaluation names its capture without a read")
+	assert.Equal(t, ev.EvaluationID, caps.Data[2].EvaluationID)
+	assert.Equal(t, ev.TransactionID, caps.Data[2].TransactionID, "the evaluation names its capture without a read")
 	assert.Equal(t, r.Revision, caps.Data[2].RuleRevision)
 
 	events, err := f.svc.ListAlertEvents(ctx, a.ID, store.NewGetAlertEventsQuery(store.NewPaginatedQueryOptions(store.AlertEventsFilters{})))
@@ -229,7 +229,7 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	for _, act := range acts.Data {
 		if act.Kind == "alert.opened" {
 			opened = true
-			assert.Equal(t, ev.ID.String(), act.CorrelationID, "grouped under its evaluation")
+			assert.Equal(t, ev.EvaluationID.String(), act.CorrelationID, "grouped under its evaluation")
 			assert.Contains(t, string(act.Payload), a.ID.String())
 		}
 	}

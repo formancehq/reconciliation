@@ -54,7 +54,7 @@ func TestIntegration_ControlStateContract(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			m, err := ledgerstate.ParseScriptMode(mode)
 			require.NoError(t, err)
-			store, _, _ := newStore(t, ledgerstate.Generic{NS: "cs", Project: map[string][]string{
+			store, _, _ := newStore(t, Generic{NS: "cs", Project: map[string][]string{
 				"rule":  {"state", "enabled"},
 				"alert": {"status", "rule"},
 			}}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
@@ -73,7 +73,7 @@ func TestIntegration_ReconChart(t *testing.T) {
 	rid := uuid.NewString()
 	rule := controlstate.Key{Kind: ledgerstate.KindRule, ID: rid}
 	eval := controlstate.Key{Kind: ledgerstate.KindEval, ID: rid}
-	alert := controlstate.Key{Kind: ledgerstate.KindAlert, ID: ledgerstate.AlertID(rid, "2026-11", "9c4e1a7b3f20d5e8")}
+	alert := controlstate.Key{Kind: ledgerstate.KindAlert, ID: alertID(rid, "2026-11", "9c4e1a7b3f20d5e8")}
 	commit := func(uow controlstate.UnitOfWork) {
 		t.Helper()
 		uow.IdempotencyKey = uuid.NewString()
@@ -132,7 +132,7 @@ func TestIntegration_ReconChart(t *testing.T) {
 	assert.Equal(t, "", md["period"], "a projected field the write dropped is cleared, not left stale")
 
 	// STRICT: an address outside the chart is refused.
-	bad := controlstate.Key{Kind: ledgerstate.KindAlert, ID: ledgerstate.AlertID(rid, "2026_11", "9c4e")}
+	bad := controlstate.Key{Kind: ledgerstate.KindAlert, ID: alertID(rid, "2026_11", "9c4e")}
 	_, err = store.Commit(ctx, controlstate.UnitOfWork{
 		IdempotencyKey: uuid.NewString(),
 		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(bad)},
@@ -228,7 +228,7 @@ func TestIntegration_ReconRuleDeletion(t *testing.T) {
 	_, seq := rulelife.Keys(rid)
 	snap, err := store.Load(ctx, seq)
 	require.NoError(t, err)
-	alert := controlstate.Key{Kind: ledgerstate.KindAlert, ID: ledgerstate.AlertID(rid, "2026-11", "9c4e1a7b3f20d5e8")}
+	alert := controlstate.Key{Kind: ledgerstate.KindAlert, ID: alertID(rid, "2026-11", "9c4e1a7b3f20d5e8")}
 	_, err = store.Commit(ctx, controlstate.UnitOfWork{
 		IdempotencyKey: uuid.NewString(),
 		Expect:         []controlstate.Precondition{controlstate.Expect(snap.Get(seq)), controlstate.ExpectAbsent(alert)},
@@ -368,9 +368,9 @@ func TestIntegration_ReconCheckedResolveAndExpiry(t *testing.T) {
 		return alertlife.Action{Key: alertlife.AlertKey(rid, "2026-11", fp), Actor: "ops@acme", Note: "booked", At: clock}
 	}
 
-	_, err = alertlife.ResolveChecked(ctx, store, act("a"), found(alertlife.Outcome{Fingerprint: "a", Amount: "-1"}, alertlife.Outcome{Fingerprint: "b", Amount: "-2"}), 3)
+	_, err = alertlife.ResolveCheckedRun(ctx, store, act("a"), found(alertlife.Outcome{Fingerprint: "a", Amount: "-1"}, alertlife.Outcome{Fingerprint: "b", Amount: "-2"}), 3, alertlife.Run{})
 	require.ErrorIs(t, err, alertlife.ErrStillFailing)
-	_, err = alertlife.ResolveChecked(ctx, store, act("a"), found(alertlife.Outcome{Fingerprint: "a", Passed: true}, alertlife.Outcome{Fingerprint: "b", Amount: "-2"}), 3)
+	_, err = alertlife.ResolveCheckedRun(ctx, store, act("a"), found(alertlife.Outcome{Fingerprint: "a", Passed: true}, alertlife.Outcome{Fingerprint: "b", Amount: "-2"}), 3, alertlife.Run{})
 	require.NoError(t, err)
 	assert.Equal(t, alertlife.ResolutionManual, load("a").Fields[alertlife.FieldResolution])
 

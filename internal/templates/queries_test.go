@@ -33,8 +33,7 @@ var queriesCases = map[models.TemplateKind]struct {
 				{ID: "a", Ledger: "ledger-a", Query: json.RawMessage(`{"$match":{"address":"assets:*"}}`), Asset: "USD/2"},
 				{ID: "b", Ledger: "ledger-b", Query: json.RawMessage(`{}`), Asset: "USD/2"},
 			},
-			Terms:     []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
-			Tolerance: "0",
+			Terms: []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 		}),
 		want: []SourceSpec{
 			{Ledger: "ledger-a", Query: json.RawMessage(`{"$match":{"address":"assets:*"}}`), Asset: "USD/2"},
@@ -63,7 +62,7 @@ var queriesCases = map[models.TemplateKind]struct {
 				{ID: "bank", Ledger: "bank", Query: json.RawMessage(`{"$match":{"address":"bank:*"}}`), Asset: "USD/2"},
 				{ID: "processor", Ledger: "processor", Query: json.RawMessage(`{}`), Asset: "USD/2"},
 			},
-			Tolerance: "10",
+			Tolerances: Tolerances{"USD/2": "10"},
 		}),
 		want: []SourceSpec{
 			{Ledger: "books", Query: json.RawMessage(`{}`), Asset: "USD/2"},

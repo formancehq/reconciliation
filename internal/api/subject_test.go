@@ -41,6 +41,7 @@ func TestSubjectFromAuthHeader(t *testing.T) {
 		"two segments only":   {"Bearer a.b", ""},
 		"bad base64 payload":  {"Bearer a.!!!.c", ""},
 		"payload without sub": {"Bearer " + threeSeg(map[string]string{"aud": "x"}), ""},
+		"client credentials":  {"Bearer " + threeSeg(map[string]string{"client_id": "ci-bot"}), "client:ci-bot"},
 	}
 
 	for name, tc := range cases {

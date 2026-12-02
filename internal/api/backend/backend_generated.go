@@ -120,10 +120,10 @@ func (mr *MockServiceMockRecorder) DeleteRule(ctx, id any) *gomock.Call {
 }
 
 // EvaluateRule mocks base method.
-func (m *MockService) EvaluateRule(ctx context.Context, id uuid.UUID, req service.EvaluateRuleRequest) (*models.Evaluation, error) {
+func (m *MockService) EvaluateRule(ctx context.Context, id uuid.UUID, req service.EvaluateRuleRequest) (*models.Capture, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "EvaluateRule", ctx, id, req)
-	ret0, _ := ret[0].(*models.Evaluation)
+	ret0, _ := ret[0].(*models.Capture)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }

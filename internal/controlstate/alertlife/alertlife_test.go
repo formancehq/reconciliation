@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -495,10 +496,10 @@ func TestPlanIsPure(t *testing.T) {
 
 func (f *fixture) checkedResolve(outcomes []alertlife.Outcome, evalErr error) (alertlife.Summary, error) {
 	f.t.Helper()
-	return alertlife.ResolveChecked(f.t.Context(), f.s, f.action("a"), func(context.Context) ([]alertlife.Outcome, error) {
+	return alertlife.ResolveCheckedRun(f.t.Context(), f.s, f.action("a"), func(context.Context) ([]alertlife.Outcome, error) {
 		f.reads++
 		return outcomes, evalErr
-	}, 3)
+	}, 3, alertlife.Run{})
 }
 
 func captures(t *testing.T, f *fixture) []map[string]string {
@@ -552,7 +553,7 @@ func TestResolveCheckedNeedsAConclusiveEvaluation(t *testing.T) {
 
 	act := f.action("a")
 	act.IfMatch = f.alert("a").Version + 1
-	_, err = alertlife.ResolveChecked(t.Context(), f.s, act, func(context.Context) ([]alertlife.Outcome, error) { return nil, nil }, 3)
+	_, err = alertlife.ResolveCheckedRun(t.Context(), f.s, act, func(context.Context) ([]alertlife.Outcome, error) { return nil, nil }, 3, alertlife.Run{})
 	require.ErrorIs(t, err, controlstate.ErrConflict)
 }
 
@@ -754,4 +755,77 @@ func TestOversizedEvidenceIsTruncatedDeterministically(t *testing.T) {
 	assert.Equal(t, ev, again, "the same evidence truncates to the same bytes")
 	small := `{"residual":"1"}`
 	assert.Equal(t, small, alertlife.TruncateEvidence(small, alertlife.OutcomeEvidenceBytes), "evidence within budget is untouched")
+}
+
+// An acceptance that expires reopens the alert with the fields of its episode,
+// as the planner's own reopen does: severity, labels and evidence, the latest
+// occurrence's when it wrote them.
+func TestExpiredAcceptanceKeepsTheEpisodeFields(t *testing.T) {
+	f := newFixture(t)
+	withExtra := func(evidence string) alertlife.Outcome {
+		o := fail("a", "-1")
+		o.Extra = map[string]string{"severity": "high", alertlife.FieldEvidence: evidence, "labels": `{"team":"ops"}`}
+		return o
+	}
+	f.eval(withExtra(`{"residual":"-1","n":1}`))
+	f.eval(withExtra(`{"residual":"-1","n":2}`)) // an occurrence: live fields
+	soon := f.clock.Add(10 * time.Minute)
+	_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
+	require.NoError(t, err)
+
+	n, err := alertlife.ExpireAcceptances(t.Context(), f.s, f.rule, f.clock.Add(time.Hour), 3, "severity", alertlife.FieldEvidence, "labels")
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	a := f.alert("a")
+	assert.Equal(t, alertlife.StatusOpen, a.Fields[alertlife.FieldStatus])
+	assert.Equal(t, "high", a.Fields["severity"])
+	assert.Equal(t, `{"team":"ops"}`, a.Fields["labels"])
+	assert.Equal(t, `{"residual":"-1","n":2}`, a.Fields[alertlife.FieldEvidence], "the latest occurrence's evidence")
+	assert.Empty(t, a.Fields["acceptedBy"], "the acceptance goes")
+}
+
+// Whether live fields belong to the current episode follows the episode the
+// occurrence counted on, not the clock: an evaluation whose instant is
+// earlier than the reopen it builds on still counts.
+func TestLiveFieldsFollowTheEpisodeNotTheClock(t *testing.T) {
+	f := newFixture(t)
+	f.eval(fail("a", "-100"))
+	f.eval(pass("a"))
+	f.eval(fail("a", "-100")) // reopened: a new episode
+	reopened := f.alert("a").Fields[alertlife.FieldOpenedAt]
+
+	early := alertlife.Run{RuleID: f.rule, Period: period, At: t0, Trigger: "manual"}
+	_, err := alertlife.Evaluate(t.Context(), f.s, early, func(context.Context) ([]alertlife.Outcome, error) {
+		return []alertlife.Outcome{fail("a", "-100")}, nil
+	}, 3)
+	require.NoError(t, err)
+	a := f.alert("a")
+	require.Equal(t, reopened, a.Live[alertlife.LiveEpisode])
+	assert.True(t, alertlife.LiveCurrent(a), "an occurrence stamped before the reopen's time still belongs to it")
+}
+
+// A capture whose listed transitions alone pass CaptureBytes keeps fewer of
+// them: transitionsListed says how many, transitionCount still counts all,
+// and the same plan keeps the same number.
+func TestOversizedCaptureListsFewerTransitions(t *testing.T) {
+	fp := func(i int) string { return fmt.Sprintf("asset:%s:%03d", strings.Repeat("x", 300), i) }
+	var outcomes []alertlife.Outcome
+	for i := range 45 {
+		outcomes = append(outcomes, fail(fp(i), "-1"))
+	}
+	run := func() map[string]string {
+		f := newFixture(t)
+		f.eval(outcomes...)
+		return captures(t, f)[0]
+	}
+	c := run()
+	encoded, err := json.Marshal(c)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(encoded), alertlife.CaptureBytes)
+	assert.Equal(t, "45", c["transitionCount"])
+	listed, err := strconv.Atoi(c["transitionsListed"])
+	require.NoError(t, err)
+	assert.Less(t, listed, 45)
+	assert.Positive(t, listed)
+	assert.Equal(t, c["transitionsListed"], run()["transitionsListed"], "the same plan keeps the same number (event IDs differ by design)")
 }

@@ -24,7 +24,7 @@ func cronSched(expr string) *models.Schedule {
 func testLogger() v5log.Logger { return v5log.NewDefaultLogger(io.Discard, false, false, false) }
 
 func rule(enabled bool, sched *models.Schedule) service.ScheduledRule {
-	return service.ScheduledRule{ID: uuid.New(), Enabled: enabled, Schedule: sched}
+	return service.ScheduledRule{ID: uuid.New(), Enabled: enabled, Schedule: sched, MayHoldAccepted: true}
 }
 
 func TestDueAt(t *testing.T) {
@@ -166,6 +166,54 @@ func TestTick_EvaluatesTheCronInstantNotTheWallClock(t *testing.T) {
 	s.inFlight.Wait()
 
 	require.Equal(t, []time.Time{time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)}, svc.evaluatedAt(r.ID))
+}
+
+// A scheduler that was down runs the latest firing it missed, once: the
+// window starts at the rule's last captured tick, not at the scheduler's start.
+func TestTick_RunsTheLatestMissedFiringOnce(t *testing.T) {
+	t.Parallel()
+
+	r := rule(true, cronSched("0 * * * *")) // hourly
+	r.Since = time.Date(2026, 3, 15, 6, 0, 0, 0, time.UTC)
+	svc := &fakeTickSvc{rules: []service.ScheduledRule{r}}
+	s := New(svc, time.Minute, testLogger())
+
+	// The first tick after a restart at 09:30: 07:00, 08:00 and 09:00 were missed.
+	s.tick(context.Background(), time.Date(2026, 3, 15, 9, 29, 0, 0, time.UTC), time.Date(2026, 3, 15, 9, 30, 0, 0, time.UTC))
+	s.inFlight.Wait()
+
+	require.Equal(t, []time.Time{time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)}, svc.evaluatedAt(r.ID))
+}
+
+// The expiry sweep runs only for a rule whose gauge counts an accepted alert.
+func TestTick_SweepsOnlyRulesThatHoldAnAcceptance(t *testing.T) {
+	t.Parallel()
+
+	none := rule(true, cronSched("0 10 * * *"))
+	none.MayHoldAccepted = false
+	some := rule(true, cronSched("0 10 * * *"))
+	svc := &fakeTickSvc{rules: []service.ScheduledRule{none, some}}
+	s := New(svc, time.Minute, testLogger())
+
+	s.tick(context.Background(), time.Date(2026, 3, 15, 8, 59, 0, 0, time.UTC), time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC))
+	s.inFlight.Wait()
+
+	require.Equal(t, []uuid.UUID{some.ID}, svc.sweptIDs())
+}
+
+// A schedule that does not decode is reported, and the rule is not evaluated.
+func TestTick_SkipsARuleWhoseScheduleDoesNotDecode(t *testing.T) {
+	t.Parallel()
+
+	bad := rule(true, nil)
+	bad.ScheduleErr = errors.New("decode the schedule: unexpected end of JSON input")
+	svc := &fakeTickSvc{rules: []service.ScheduledRule{bad}}
+	s := New(svc, time.Minute, testLogger())
+
+	s.tick(context.Background(), time.Date(2026, 3, 15, 8, 59, 0, 0, time.UTC), time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC))
+	s.inFlight.Wait()
+
+	require.Empty(t, svc.evaluatedAt(bad.ID))
 }
 
 // A failed list starts nothing: no evaluation, no sweep.

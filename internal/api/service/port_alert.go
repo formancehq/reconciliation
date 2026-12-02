@@ -34,6 +34,10 @@ const (
 	alertResolveActor = "resolveActor"
 )
 
+// episodeFields are the fields an evaluation writes on a failing alert
+// (Outcome.Extra): a reopen carries them on.
+var episodeFields = []string{alertlife.FieldEvidence, alertSeverity, alertLabels, alertContract, alertEvaluation}
+
 // current returns a field of the alert's current episode: its live value
 // when an occurrence wrote it since the alert last opened, else its field.
 func current(e controlstate.Entry, k string) string {
@@ -200,6 +204,9 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 				return nil, fmt.Errorf("%w: unknown alert status %q", store.ErrInvalidQuery, v)
 			}
 		case "severity":
+			if !validSeverity(models.Severity(v)) {
+				return nil, fmt.Errorf("%w: unknown severity %q", store.ErrInvalidQuery, v)
+			}
 		default:
 			return nil, fmt.Errorf("%w: unknown alert filter key %q", store.ErrInvalidQuery, k)
 		}
@@ -325,9 +332,17 @@ func (s *PortService) actOn(ctx context.Context, key controlstate.Key, err error
 		return nil, portErr(err)
 	}
 	s.committed()
-	snap, err := s.cs.Load(ctx, key)
+	// The action is committed: a failed read-back must not read as a failed
+	// action, which a retry would then repeat. Read again before giving up.
+	var snap controlstate.Snapshot
+	for attempt := range 3 {
+		if snap, err = s.cs.Load(ctx, key); err == nil || ctx.Err() != nil {
+			break
+		}
+		time.Sleep(time.Duration(attempt+1) * 100 * time.Millisecond)
+	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w: %w", ErrUnavailable, ErrRecordedReadFailed, err)
 	}
 	return alertOf(snap.Get(key))
 }

@@ -15,13 +15,13 @@ import (
 func evaluationUOW() controlstate.UnitOfWork {
 	rule := "0193c5a2-7f2b-7c3e-9f00-2a6b4c8d1e7f"
 	seq := controlstate.Key{Kind: KindEval, ID: rule}
-	moving := controlstate.Key{Kind: KindAlert, ID: AlertID(rule, "continuous", "9c4e1a7b3f20d5e8")}
+	moving := controlstate.Key{Kind: KindAlert, ID: alertID(rule, "continuous", "9c4e1a7b3f20d5e8")}
 	u := controlstate.UnitOfWork{IdempotencyKey: "k",
 		Expect:  []controlstate.Precondition{{Key: seq, Version: 7}, {Key: moving, Version: 2}},
 		Put:     []controlstate.Write{{Key: seq, Fields: map[string]string{"last": "capture"}}, {Key: moving, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"ACCEPTED": -1, "OPEN": 1, "OCC": 1}}},
 		Records: []controlstate.Record{{Kind: "capture", Subject: seq, Fields: map[string]string{"verdict": "fail"}}}}
 	for i := range 20 {
-		u.Bumps = append(u.Bumps, controlstate.Bump{Key: controlstate.Key{Kind: KindAlert, ID: AlertID(rule, "continuous", fmt.Sprintf("%016x", i))}, Add: map[string]int64{"OCC": 1}, Hold: "OPEN"})
+		u.Bumps = append(u.Bumps, controlstate.Bump{Key: controlstate.Key{Kind: KindAlert, ID: alertID(rule, "continuous", fmt.Sprintf("%016x", i))}, Add: map[string]int64{"OCC": 1}, Hold: "OPEN"})
 	}
 	return u
 }
@@ -59,3 +59,6 @@ func TestWriteVarsFallsBackWhenTooManyAssets(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, map[string]string{"entity": "e", "gauge": "g", "out1": "ACCEPTED 1", "out2": "V 0", "in1": "OCC 1", "in2": "OPEN 1"}, v)
 }
+
+// alertID builds the key ID of an alert: rule, period, fingerprint hash.
+func alertID(ruleID, period, fpHash string) string { return ruleID + ":" + period + ":" + fpHash }

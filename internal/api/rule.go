@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -26,7 +27,6 @@ type ruleResponse struct {
 	Severity        string            `json:"severity"`
 	PeriodType      string            `json:"periodType"`
 	Schedule        *models.Schedule  `json:"schedule,omitempty"`
-	Notifications   []string          `json:"notifications,omitempty"`
 	Labels          map[string]string `json:"labels,omitempty"`
 	CreatedAt       time.Time         `json:"createdAt"`
 	UpdatedAt       time.Time         `json:"updatedAt"`
@@ -55,7 +55,6 @@ func renderRule(r *models.Rule) *ruleResponse {
 		Severity:        string(r.Severity),
 		PeriodType:      string(r.PeriodType),
 		Schedule:        r.Schedule,
-		Notifications:   r.Notifications,
 		Labels:          r.Labels,
 		CreatedAt:       r.CreatedAt,
 		UpdatedAt:       r.UpdatedAt,
@@ -75,7 +74,7 @@ func renderRule(r *models.Rule) *ruleResponse {
 func createRuleHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req service.CreateRuleRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := decodeStrict(r, &req); err != nil {
 			api.BadRequest(w, ErrMissingOrInvalidBody, err)
 			return
 		}
@@ -84,6 +83,7 @@ func createRuleHandler(b backend.Backend) http.HandlerFunc {
 			handleServiceErrors(w, r, err)
 			return
 		}
+		setRuleETag(w, rule)
 		api.Created(w, renderRule(rule))
 	}
 }
@@ -95,6 +95,17 @@ func ruleETag(rule *models.Rule) string {
 		return ""
 	}
 	return `"` + strconv.FormatUint(rule.StateVersion, 10) + `"`
+}
+
+// ruleWriteError answers a failed rule write; a lost If-Match answers 409
+// CONFLICT with the rule's current ETag.
+func ruleWriteError(w http.ResponseWriter, r *http.Request, b backend.Backend, id uuid.UUID, err error) {
+	if errors.Is(err, service.ErrConflict) {
+		if current, gerr := b.GetService().GetRule(r.Context(), id); gerr == nil {
+			setRuleETag(w, current)
+		}
+	}
+	handleServiceErrors(w, r, err)
 }
 
 func setRuleETag(w http.ResponseWriter, rule *models.Rule) {
@@ -128,7 +139,7 @@ func deleteRuleHandler(b backend.Backend) http.HandlerFunc {
 			return
 		}
 		if err := b.GetService().DeleteRule(r.Context(), id); err != nil {
-			handleServiceErrors(w, r, err)
+			ruleWriteError(w, r, b, id, err)
 			return
 		}
 		api.NoContent(w)
@@ -139,14 +150,13 @@ func deleteRuleHandler(b backend.Backend) http.HandlerFunc {
 // the on-wire shape matches the rest of the API. Missing fields are left
 // unchanged; an explicit `null` is treated as "unset" only for pointers.
 type patchRuleRequest struct {
-	Name          *string              `json:"name,omitempty"`
-	TemplateKind  *models.TemplateKind `json:"templateKind,omitempty"`
-	TemplateSpec  json.RawMessage      `json:"templateSpec,omitempty"`
-	Enabled       *bool                `json:"enabled,omitempty"`
-	Severity      *models.Severity     `json:"severity,omitempty"`
-	Schedule      *models.Schedule     `json:"schedule,omitempty"`
-	Notifications *[]string            `json:"notifications,omitempty"`
-	Labels        *map[string]string   `json:"labels,omitempty"`
+	Name         *string              `json:"name,omitempty"`
+	TemplateKind *models.TemplateKind `json:"templateKind,omitempty"`
+	TemplateSpec json.RawMessage      `json:"templateSpec,omitempty"`
+	Enabled      *bool                `json:"enabled,omitempty"`
+	Severity     *models.Severity     `json:"severity,omitempty"`
+	Schedule     *models.Schedule     `json:"schedule,omitempty"`
+	Labels       *map[string]string   `json:"labels,omitempty"`
 }
 
 func patchRuleHandler(b backend.Backend) http.HandlerFunc {
@@ -157,38 +167,23 @@ func patchRuleHandler(b backend.Backend) http.HandlerFunc {
 			return
 		}
 		var req patchRuleRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := decodeStrict(r, &req); err != nil {
 			api.BadRequest(w, ErrMissingOrInvalidBody, err)
 			return
 		}
 		patch := store.RulePatch{
-			Name:          req.Name,
-			TemplateKind:  req.TemplateKind,
-			TemplateSpec:  req.TemplateSpec,
-			Enabled:       req.Enabled,
-			Severity:      req.Severity,
-			Schedule:      req.Schedule,
-			Notifications: req.Notifications,
-			Labels:        req.Labels,
+			Name:         req.Name,
+			TemplateKind: req.TemplateKind,
+			TemplateSpec: req.TemplateSpec,
+			Enabled:      req.Enabled,
+			Severity:     req.Severity,
+			Schedule:     req.Schedule,
+			Labels:       req.Labels,
 		}
-		// If-Match: the caller's view of the rule must still be current. This
-		// early check answers with the current ETag; the service checks it
-		// again inside the write (reference v{n+1}), so a race still answers 409.
-		if want := r.Header.Get("If-Match"); want != "" && want != "*" {
-			current, err := b.GetService().GetRule(r.Context(), id)
-			if err != nil {
-				handleServiceErrors(w, r, err)
-				return
-			}
-			if tag := ruleETag(current); tag != want {
-				setRuleETag(w, current)
-				api.WriteErrorResponse(w, http.StatusConflict, ErrConflict,
-					fmt.Errorf("rule %s changed since it was read: If-Match %s, current %s", id, want, tag))
-				return
-			}
-		}
+		// If-Match is checked by the service inside the write (reference
+		// v{n+1}); a lost race answers 409 with the rule's current ETag.
 		if err := b.GetService().PatchRule(r.Context(), id, patch); err != nil {
-			handleServiceErrors(w, r, err)
+			ruleWriteError(w, r, b, id, err)
 			return
 		}
 		// Re-fetch so the caller gets the full post-patch document.
@@ -257,12 +252,11 @@ func listRulesHandler(b backend.Backend) http.HandlerFunc {
 	}
 }
 
-// evaluateRuleRequest is the API-shaped equivalent of service.EvaluateRuleRequest.
-// `at` defaults to "now". (The former `safetyMargin` was removed with the read
-// model change — ledger reads are live, not at a shifted PIT.)
-type evaluateRuleRequest struct {
-	At *time.Time `json:"at,omitempty"`
-}
+// evaluateRuleRequest is the body of POST /rules/{id}/evaluate: it has no
+// field. An evaluation reads its sources live and belongs to the period of its
+// own run time (RFC 0022: "No `at` parameter"), so a body naming a field, such
+// as the former `at`, is refused.
+type evaluateRuleRequest struct{}
 
 func evaluateRuleHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -272,21 +266,15 @@ func evaluateRuleHandler(b backend.Backend) http.HandlerFunc {
 			return
 		}
 		var req evaluateRuleRequest
-		if r.ContentLength > 0 {
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-				api.BadRequest(w, ErrMissingOrInvalidBody, err)
-				return
-			}
+		if err := decodeOptionalBody(r, &req); err != nil {
+			api.BadRequest(w, ErrMissingOrInvalidBody, err)
+			return
 		}
-		var svcReq service.EvaluateRuleRequest
-		if req.At != nil {
-			svcReq.PIT = *req.At
-		}
-		ev, err := b.GetService().EvaluateRule(r.Context(), id, svcReq)
+		ev, err := b.GetService().EvaluateRule(r.Context(), id, service.EvaluateRuleRequest{})
 		if err != nil {
 			handleServiceErrors(w, r, err)
 			return
 		}
-		api.Ok(w, renderEvaluation(ev))
+		api.Ok(w, renderCapture(ev))
 	}
 }

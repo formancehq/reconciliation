@@ -3,8 +3,6 @@ package cmd
 import (
 	"os"
 
-	"github.com/formancehq/go-libs/aws/iam"
-
 	"github.com/formancehq/go-libs/licence"
 
 	sharedapi "github.com/formancehq/go-libs/api"
@@ -37,7 +35,6 @@ func newServeCommand(version string) *cobra.Command {
 	otlptraces.AddFlags(cmd.Flags())
 	auth.AddFlags(cmd.Flags())
 	addLedgerFlags(cmd.Flags())
-	iam.AddFlags(cmd.Flags())
 	service.AddFlags(cmd.Flags())
 	licence.AddFlags(cmd.Flags())
 	publish.AddFlags(ServiceName, cmd.Flags())

@@ -11,10 +11,11 @@ import (
 )
 
 // SourceConsensusSpec checks that independent records of the same asset all
-// exist and agree within one symmetric max-minus-min tolerance.
+// exist and agree: the max-minus-min spread stays within the tolerance of the
+// asset, in minor units (an asset without an entry is checked exactly).
 type SourceConsensusSpec struct {
-	Sources   []V2NamedSource `json:"sources"`
-	Tolerance string          `json:"tolerance"`
+	Sources    []V2NamedSource `json:"sources"`
+	Tolerances Tolerances      `json:"tolerances,omitempty"`
 }
 
 type SourceConsensus struct{}
@@ -34,7 +35,7 @@ func (t *SourceConsensus) Validate(raw json.RawMessage) error {
 	if err := requireSameSourceAsset(spec.Sources, "source_consensus"); err != nil {
 		return err
 	}
-	_, err := parseNonNegativeInteger(spec.Tolerance, "tolerance")
+	_, err := parseTolerances(spec.Tolerances, spec.Sources[0].Asset)
 	return err
 }
 
@@ -54,19 +55,22 @@ func (t *SourceConsensus) Evaluate(ctx context.Context, raw json.RawMessage, eng
 	if err := requireResolvers(resolvers, "ledger"); err != nil {
 		return nil, err
 	}
-	tolerance, err := parseNonNegativeInteger(spec.Tolerance, "tolerance")
+	if len(spec.Sources) == 0 {
+		return nil, fmt.Errorf("%w: sources are required", ErrInvalidSpec)
+	}
+	tolerances, err := parseTolerances(spec.Tolerances, spec.Sources[0].Asset)
 	if err != nil {
 		return nil, err
 	}
 
 	return evaluatePerAsset(ctx, spec.Sources, resolvers, eng.MaxAccountsScanned(),
 		func(asset string, resolvedSources map[string]resolvedV2Source) (Outcome, error) {
-			return sourceConsensusOutcome(&spec, asset, resolvedSources, tolerance), nil
+			return sourceConsensusOutcome(&spec, asset, resolvedSources, toleranceFor(tolerances, asset)), nil
 		})
 }
 
 // sourceConsensusOutcome is the per-asset arithmetic: every source must be
-// present and the widest spread must stay within tolerance.
+// present and the widest spread must stay within the asset's tolerance.
 func sourceConsensusOutcome(
 	spec *SourceConsensusSpec,
 	asset string,
