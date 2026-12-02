@@ -219,9 +219,9 @@ func listAlertsHandler(b backend.Backend) http.HandlerFunc {
 
 // listAlertEventsHandler returns the append-only timeline for a single alert,
 // cursor-paginated (most-recent-first). Pagination is required: a long-lived
-// alert (rule with periodType continuous, engine.error meta-alert) accumulates one row
-// per failing evaluation indefinitely — suppression keeps those off the bus but
-// not out of the table — so an unbounded response could be enormous.
+// alert (rule with periodType continuous, evaluation.failed meta-alert) accumulates
+// one occurrence per failing evaluation indefinitely, so an unbounded response
+// could be enormous.
 func listAlertEventsHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := validateQueryParams(r.URL.RawQuery, QueryKeyCursor, QueryKeyPageSize); err != nil {

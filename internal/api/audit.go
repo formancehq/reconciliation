@@ -17,7 +17,7 @@ import (
 )
 
 // ControlLedger is the name of reconciliation's control ledger, injected from
-// the --ledger-control-name flag so the audit handlers can scope the ledger's
+// the --ledger-control-v3-name flag so the audit handlers can scope the ledger's
 // bucket-wide audit trail to recon's own entries.
 type ControlLedger string
 

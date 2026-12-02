@@ -239,7 +239,8 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 }
 
 // ListAlertEvents returns the alert's activity records, newest first. An
-// occurrence is a bump, not a record: it shows as the occurrence count.
+// occurrence records an alert.occurred activity on its bump, so it reads as a
+// fail event.
 func (s *PortService) ListAlertEvents(ctx context.Context, alertID uuid.UUID, q store.GetAlertEventsQuery) (*bunpaginate.Cursor[models.AlertEvent], error) {
 	e, _, err := s.loadAlert(ctx, alertID)
 	if err != nil {

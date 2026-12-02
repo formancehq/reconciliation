@@ -337,8 +337,10 @@ type AuditEntryInfo struct {
 	Activity *AuditActivity
 }
 
-// AuditActivity is the activity envelope recon stamps on every control-ledger
-// transaction (rule change, evaluation, alert transition), as signed.
+// AuditActivity is the activity envelope the prototype store stamped on every
+// control-ledger transaction (rule change, evaluation, alert transition), as
+// signed. The controlstate layout writes no activity_* metadata, so it is nil
+// for its writes.
 type AuditActivity struct {
 	// Kind is the activity kind, e.g. "rule.created" or "alert.acknowledged".
 	Kind            string

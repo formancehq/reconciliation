@@ -81,7 +81,7 @@ func (r *Reader) ListAccounts(ctx context.Context, ledgerName string, query json
 
 // Query-validation sentinels. ValidateQuery returns these so the API layer can
 // turn a bad data-ledger query into a 400 VALIDATION at rule create instead of
-// letting the rule ERROR (and open an engine.error alert) at evaluation.
+// letting the rule ERROR (and open the evaluation.failed meta-alert) at evaluation.
 var (
 	// ErrQueryUnsupported is a query the resolver cannot translate — an unknown
 	// key, an unsupported operator, or a value of the wrong shape.

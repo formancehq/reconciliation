@@ -25,11 +25,10 @@ import (
 // evaluations and alerts live on the control ledger in the layout of one
 // account per entity, and every write is one unit of work.
 //
-// It answers the same HTTP contract as Service, which runs on the prototype
-// store. The differences are in what the port makes atomic: an If-Match is
-// checked inside the write, an evaluation commits its capture and every alert
-// transition in one batch, and a resolution on a continuous rule lands with
-// the capture of the evaluation that checked it.
+// What the port makes atomic: an If-Match is checked inside the write, an
+// evaluation commits its capture and every alert transition in one batch, and
+// a resolution on a continuous rule lands with the capture of the evaluation
+// that checked it.
 type PortService struct {
 	cs        controlstate.Store
 	base      *Service // the template, engine and preview helpers

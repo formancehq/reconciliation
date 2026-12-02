@@ -244,7 +244,7 @@ func (t *StaleHolds) Evaluate(
 	if err != nil {
 		return nil, err
 	}
-	// The same path Explain and Queries render, so the query an evaluation runs
+	// The same path Queries renders, so the query an evaluation runs
 	// and the query the create-time probe validates cannot drift apart.
 	query, err := spec.effectiveQuery(window)
 	if err != nil {
@@ -619,7 +619,7 @@ func compactJSON(raw json.RawMessage) (json.RawMessage, error) {
 }
 
 // parseStaleHoldsSpec unmarshals, defaults and validates a spec in one step —
-// Evaluate, Explain and Queries all need a spec they can trust.
+// Evaluate and Queries both need a spec they can trust.
 func parseStaleHoldsSpec(raw json.RawMessage) (*StaleHoldsSpec, error) {
 	var spec StaleHoldsSpec
 	if err := unmarshalSpec(raw, &spec); err != nil {

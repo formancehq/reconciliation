@@ -87,7 +87,7 @@ func HTTPModule(serviceInfo api.ServiceInfo, moduleInfo ModuleInfo, bind string)
 		}),
 
 		// backend.Service comes from the storage wiring (cmd): the service on
-		// the controlstate port, or the prototype's on its store.
+		// the controlstate port.
 		fx.Provide(backend.NewDefaultBackend),
 		fx.Provide(newRouter),
 	)

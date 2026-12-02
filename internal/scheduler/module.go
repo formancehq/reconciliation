@@ -18,7 +18,7 @@ const (
 
 // AddFlags registers the scheduler's flags on the serve command.
 func AddFlags(flags *pflag.FlagSet) {
-	flags.Bool(enabledFlag, false, "Run the in-process cron scheduler. Single-instance only — see internal/scheduler.")
+	flags.Bool(enabledFlag, false, "Run the in-process cron scheduler and, with a broker, the alert event relay. Safe on several replicas; run it on one to avoid duplicate events.")
 	flags.Duration(intervalFlag, time.Minute, "Scheduler tick interval (cron is minute-granular)")
 }
 

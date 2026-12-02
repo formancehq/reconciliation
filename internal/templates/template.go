@@ -59,7 +59,7 @@ type Evaluator interface {
 	// Evaluate runs the full template flow against live resolvers. Returns
 	// one Outcome per fingerprint. Resolver errors
 	// are returned as a single non-nil error — the caller raises an
-	// engine.error meta-incident in that case.
+	// evaluation.failed meta-alert in that case.
 	Evaluate(
 		ctx context.Context,
 		spec json.RawMessage,

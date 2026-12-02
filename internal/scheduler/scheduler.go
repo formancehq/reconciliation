@@ -1,15 +1,15 @@
 // Package scheduler runs cron-scheduled rule evaluations in-process.
 //
-// V1 MVP / design-partner scope: a single goroutine ticks once a minute, lists
-// enabled rules with a cron schedule, and fires EvaluateRule for any whose cron
-// expression came due in the last tick window. It is the automated counterpart
-// to the on-demand POST /rules/{id}/evaluate.
+// A goroutine ticks once per interval, lists the rules that are not deleted,
+// reopens their expired acceptances, and evaluates each rule that is on and
+// whose cron expression came due in the last tick window, for the cron instant
+// it came due at. It is the automated counterpart to the on-demand
+// POST /rules/{id}/evaluate.
 //
-// SINGLE-ACTIVE-INSTANCE ASSUMPTION. This scheduler fires on every process it
-// runs in. With multiple replicas it would fire each schedule N times (N×
-// evaluations, N× webhooks). For V1 it must run on exactly one instance (or be
-// left disabled). Multi-replica safety — a Postgres advisory lock or a move to
-// Temporal schedules — is the planned follow-up; see docs/technical/scheduler.md.
+// Several replicas are safe: tick.Commit lands one capture per rule and tick,
+// whatever the number of schedulers. The event relay runs on the scheduler's
+// replica, so run it on one replica to avoid duplicate messages; see
+// docs/technical/scheduler.md.
 package scheduler
 
 import (
@@ -47,19 +47,15 @@ const rulesPageSize = 1000
 // arbitrary subset.
 const maxRulePages = 100
 
-// filterKeyEnabled is the rule-list filter key for the enabled flag, as the
-// store's rule leaf mapper spells it (internal/ledgerstore/filter.go).
+// filterKeyEnabled is the rule-list filter key for the enabled flag.
 const filterKeyEnabled = "enabled"
 
 // defaultShutdownGrace bounds how long a stopping scheduler waits for the
 // evaluations already in flight.
 //
-// It exists because an evaluation is not one atomic write. `Service.inTx` is a
-// passthrough — the control ledger has no cross-operation transaction — so a
-// single EvaluateRule records its capture and then opens or resolves each alert
-// as separate ledger transactions. Cancelling between those leaves the audit
-// record and the alert state disagreeing, and cancelling before the capture
-// loses the whole run: the control evaluated and reported nothing, which is the
+// An evaluation commits its capture and every alert transition in one unit of
+// work, so cancelling it leaves no partial state. It still loses the run: the
+// control read the ledgers and recorded nothing for that tick, which is the
 // silent-non-execution failure this product exists to catch.
 //
 // The value has to sit **below** fx's stop timeout, which is fx.DefaultTimeout
@@ -107,8 +103,8 @@ func New(svc RuleService, interval time.Duration, logger v5log.Logger) *Schedule
 //
 // Cancelling ctx stops the loop from starting new work; it does **not** cancel
 // the evaluations already running. Those hold a separate, deliberately detached
-// context so an evaluation that has already written its capture can finish
-// opening the alerts that capture claims. Run returns once they drain, or once
+// context so an evaluation already reading its sources can commit its capture
+// and transitions. Run returns once they drain, or once
 // the shutdown grace expires — so a caller that waits for Run to return has waited
 // for the drain. See defaultShutdownGrace for why the two contexts are split.
 func (s *Scheduler) Run(ctx context.Context) {
@@ -134,8 +130,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 
 // drain waits for the in-flight evaluations, bounded by s.shutdownGrace. On expiry
 // it returns and lets Run's deferred cancel unwind whatever is left — logged as
-// an error, because an evaluation cut off there may have recorded a capture
-// whose alerts were never opened.
+// an error, because an evaluation cut off there records nothing for its tick.
 //
 // The waiter goroutine outlives drain in that case, until the cancelled
 // evaluations unwind. That is bounded by how fast they honour cancellation, and
@@ -151,7 +146,7 @@ func (s *Scheduler) drain() {
 	case <-done:
 		s.logger.Infof("reconciliation scheduler stopped")
 	case <-time.After(s.shutdownGrace):
-		s.logger.Errorf("reconciliation scheduler: evaluations still running after %s — cancelling them; a capture may be left without its alerts", s.shutdownGrace)
+		s.logger.Errorf("reconciliation scheduler: evaluations still running after %s — cancelling them; their ticks record nothing", s.shutdownGrace)
 	}
 }
 
@@ -236,8 +231,8 @@ func (s *Scheduler) tickPort(ctx context.Context, ts TickService, last, now time
 }
 
 // fire runs one rule's evaluation. Errors are logged, not propagated — a single
-// rule's failure must not stop the scheduler (and EvaluateRule already raises an
-// engine.error meta-alert on engine-side failures).
+// rule's failure must not stop the scheduler (and EvaluateRule already raises the
+// evaluation.failed meta-alert on engine-side failures).
 func (s *Scheduler) fire(ctx context.Context, r models.Rule) {
 	// PIT defaults to now inside EvaluateRule; ledger reads are live (ADR-003), so
 	// a scheduled fire carries no extra read knobs. Trigger marks the capture record.

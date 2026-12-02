@@ -43,8 +43,8 @@ func mountRuleAndAlertRoutes(r chi.Router, b backend.Backend) {
 
 	r.Get("/alerts", listAlertsHandler(b))
 	r.Get("/alerts/{alertID}", getAlertHandler(b))
-	// The alert event log is projected from the control ledger's activity stream
-	// (ledgerstore.ListAlertEvents); each event carries the ledger sequence, so it
+	// The alert event log is the alert's activity records on the control ledger
+	// (PortService.ListAlertEvents); each event carries its transaction ID, so it
 	// cross-references to the signed audit chain.
 	r.Get("/alerts/{alertID}/events", listAlertEventsHandler(b))
 	r.Post("/alerts/{alertID}/ack", ackAlertHandler(b))
@@ -85,8 +85,8 @@ func newRouter(
 		})
 	})
 	// If-Match reaches the service, which checks it inside the write on the
-	// controlstate port (RFC 0022). The handlers still check it first, which
-	// is all the prototype store does.
+	// controlstate port (RFC 0022). The handlers also check it first, against
+	// the version they read.
 	r.Use(func(handler http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if tag := r.Header.Get("If-Match"); tag != "" {
