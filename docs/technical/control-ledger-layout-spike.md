@@ -432,6 +432,14 @@ Checked on 2026-12-01: `TestEventRelayPublishesEachAlertEventOnce` and `TestEven
 
 **One relay per Stack.** The relay runs on the replica that runs the scheduler (`--scheduler-enabled`, later the scheduler Lease of RFC 0022, One scheduler), and only with a broker. Another replica would read the same records and publish the same events again: harmless for Webhooks, which deduplicates on the message UUID, but N times the messages and the cursor conflicts. A commit made through the API on another replica is published at the relay's next poll, two seconds at most. Checked by `TestRelayRunsOnTheSchedulerReplicaWithABroker`, and live: the `:18081` replica with the scheduler runs the relay, a second replica without it logs that the relay is off.
 
+**Why not the Ledger events sink** (checked on Ledger `main` `c647e3bb3`, 2026-12-02). The sink would deliver the control ledger's writes too, but as the wrong events and with an identity a restore breaks:
+
+- **Scope.** `SinkConfig` has no ledger field; it filters on `event_types` only. A sink reads the global log of every ledger of the cluster, and a new sink starts at cursor 0, so it replays the whole history first (EN-2724 asks for a ledger filter and a start cursor).
+- **Format.** It publishes ledger log events (`COMMITTED_TRANSACTION`, `SAVED_METADATA`, `ACCOUNT_METADATA_UPDATED`…). Every consumer would decode Reconciliation's metadata, and the control ledger's layout would become a public format.
+- **After a restore.** The sink's config and cursor are in the Global zone (`dal.ZoneGlobal`, `SubGlobSinkCursor`), which a restore keeps: `attributes.PrepareForBackup` drops only the cluster-local zones. The sink resumes from the backup's cursor, re-sends up to the backup's last log, then the logs written after the restore take sequences the lost tail had already published. A sink event's only identity is `Event.LogSequence` (`events.LogToEvent`; the NATS sink sets no message ID), so a consumer that deduplicates on it would drop new events as duplicates. The relay's event ID is a UUIDv7 stored with the transition, so an event re-sent after a restore keeps its ID and a new one gets a new ID (RFC 0022 `8d32db6`, Geoffrey's review).
+
+The sink stays the right tool to export a ledger's raw history (ClickHouse, Databricks). The comparison is also on the scope page, tab "Alert events: sink vs relay".
+
 ## Code review of 2026-12-01
 
 An independent review of `638adf72..f03145bc`, on two axes (Formance engineering standards, and RFC 0022 with EN-2746), found these defects. Each is now covered by a test that fails without its fix.
