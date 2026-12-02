@@ -6,7 +6,7 @@ import type {
   Rule,
   TemplateKind,
 } from "./types"
-import { formatAmount } from "./display"
+import { formatAmount, formatTolerances } from "./display.ts"
 
 export const SOURCE_ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/
 export const UNSIGNED_INTEGER_PATTERN = /^(0|[1-9][0-9]{0,77})$/
@@ -132,7 +132,7 @@ export function describeRule(rule: Rule): string {
   switch (rule.templateKind) {
     case "balance_equation": {
       const spec = rule.templateSpec
-      return `${readableTerms(spec.sources, spec.terms)} = 0 · tolerance ${formatAmount(spec.tolerance, spec.sources[0]?.asset)}`
+      return `${readableTerms(spec.sources, spec.terms)} = 0 · ${formatTolerances(spec.tolerances, spec.sources[0]?.asset === "*")}`
     }
     case "exchange_rate_bounds": {
       const spec = rule.templateSpec
@@ -150,7 +150,7 @@ export function describeRule(rule: Rule): string {
     }
     case "source_consensus": {
       const spec = rule.templateSpec
-      return `highest − lowest balance ≤ ${formatAmount(spec.tolerance, spec.sources[0]?.asset)}`
+      return `highest − lowest balance · ${formatTolerances(spec.tolerances, spec.sources[0]?.asset === "*")}`
     }
     case "coverage_ratio_bounds": {
       const spec = rule.templateSpec

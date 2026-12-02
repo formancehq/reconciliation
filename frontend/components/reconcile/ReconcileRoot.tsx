@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Reconcile ("Ledger Clarity") root surface.
+ * Reconciliation root surface.
  *
  * Rendered by the `reconcile` feature (registry) as a standalone view — its own
  * mini-app with a top-level tab bar (Overview / Rules / Alerts), independent of

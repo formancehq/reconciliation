@@ -1,12 +1,10 @@
-/** Recon ("Ledger Clarity") data layer — barrel. */
+/** Reconciliation data layer — barrel. */
 export * from "./common"
-export * from "./client"
 export * from "./client"
 export * from "./types"
 export * from "./endpoint"
 export * from "./actor"
 export * from "./useRecon"
-export * from "./useReconAvailability"
 export * from "./format"
 export * from "./display"
 export * from "./captureEvidence"

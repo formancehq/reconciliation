@@ -11,17 +11,14 @@
  * from the shared ledger-client helpers so it matches the explorer's builder.
  * (The recon resolver validates key/index/type at rule create — see the 400.)
  */
-import { useCallback } from 'react';
 import { Plus, Trash2, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   metadataOperatorsForKind, V3_OPERATOR_LABELS,
-  type FilterOperator, type MetaValueKind, type V3GrpcLedgerClient,
+  type FilterOperator, type MetaValueKind,
 } from '@/lib/ledger-filter';
-import { ValueCombobox } from '@/components/explorer-v3/ValueCombobox';
-import { useV3Adapter } from '@/lib/connection/provider';
 import { useLedgerMetaFields } from './useLedgerMetaFields';
 import {
   emptyMetaRule,
@@ -42,7 +39,6 @@ export function MetaFilterBuilder({ ledger, rules, setRules, combinator, setComb
   combinator: MetaCombinator;
   setCombinator: (c: MetaCombinator) => void;
 }) {
-  const adapter = useV3Adapter();
   const { fields, loading } = useLedgerMetaFields(ledger);
 
   const update = (i: number, patch: Partial<MetaRule>) => setRules(rules.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
@@ -102,11 +98,11 @@ export function MetaFilterBuilder({ ledger, rules, setRules, combinator, setComb
             </Select>
 
             {/* value(s) */}
-            <ValueInput rule={r} which="value" ledger={ledger} indexedReady={field?.ready === true} adapter={adapter} onChange={(v) => update(i, { value: v })} />
+            <ValueInput rule={r} which="value" onChange={(v) => update(i, { value: v })} />
             {r.op === 'between' && (
               <>
                 <span className="text-xs text-muted-foreground">and</span>
-                <ValueInput rule={r} which="value2" ledger={ledger} indexedReady={field?.ready === true} adapter={adapter} onChange={(v) => update(i, { value2: v })} />
+                <ValueInput rule={r} which="value2" onChange={(v) => update(i, { value2: v })} />
               </>
             )}
 
@@ -136,19 +132,12 @@ export function MetaFilterBuilder({ ledger, rules, setRules, combinator, setComb
   );
 }
 
-function ValueInput({ rule, which, ledger, indexedReady, adapter, onChange }: {
+function ValueInput({ rule, which, onChange }: {
   rule: MetaRule;
   which: 'value' | 'value2';
-  ledger: string;
-  indexedReady: boolean;
-  adapter: V3GrpcLedgerClient | null;
   onChange: (v: string) => void;
 }) {
   const v = which === 'value' ? rule.value : (rule.value2 ?? '');
-  const fetchValues = useCallback((search: string) => {
-    if (!adapter || !ledger.trim() || !rule.key.trim()) return Promise.resolve({ values: [], capped: false });
-    return adapter.distinctMetadataValues({ ledger: ledger.trim(), target: 'accounts', key: rule.key.trim(), search, checkpointId: 0n });
-  }, [adapter, ledger, rule.key]);
 
   if (rule.op === 'exists') return null;
   if (rule.kind === 'bool') {
@@ -166,16 +155,13 @@ function ValueInput({ rule, which, ledger, indexedReady, adapter, onChange }: {
     return <Input type="datetime-local" className="w-52" value={v} onChange={(e) => onChange(e.target.value)} />;
   }
   const numeric = rule.kind === 'int' || rule.kind === 'uint';
-  if (which === 'value' && rule.kind === 'string' && rule.op === '=' && indexedReady && adapter) {
-    return <ValueCombobox value={v} onChange={onChange} placeholder="value" className="w-40 font-mono" modal fetchValues={fetchValues} />;
-  }
   return (
     <Input
       className="w-40"
       inputMode={numeric ? 'numeric' : 'text'}
       value={v}
       onChange={(e) => onChange(e.target.value)}
-      placeholder={numeric ? 'value' : 'value'}
+      placeholder="value"
     />
   );
 }

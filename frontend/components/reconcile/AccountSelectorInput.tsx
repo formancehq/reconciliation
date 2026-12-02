@@ -14,12 +14,6 @@ import { Loader2 } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { useLedgerMetaFields } from "./useLedgerMetaFields"
 
-/** Reconciliation expresses an address prefix with a trailing `*`. */
-export function toReconAddressPrefix(prefix: string): string {
-  const value = prefix.trim().replace(/\*+$/, "")
-  return value ? `${value}*` : ""
-}
-
 export function AccountSelectorInput({
   ledger,
   value,

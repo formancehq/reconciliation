@@ -1,4 +1,4 @@
-// Reconciliation ("Ledger Clarity") REST API — TypeScript types.
+// Reconciliation REST API — TypeScript types.
 //
 // COPIED VERBATIM from `recon-api/types.ts` (the contract at repo root) so the
 // app owns a build-graph copy. Source of truth: `recon-api/openapi.yaml`
@@ -29,13 +29,6 @@ export interface Cursor<T> {
 
 export interface CursorResponse<T> {
   cursor: Cursor<T>;
-}
-
-/** Shape of any non-2xx body. */
-export interface ErrorResponse {
-  errorCode: string; // e.g. "VALIDATION", "NOT_FOUND", "INTERNAL"
-  errorMessage: string;
-  details?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -158,13 +151,9 @@ export interface Snooze {
 
 
 // ---------------------------------------------------------------------------
-// Evaluation (POST /rules/{id}/evaluate)
+// Evaluation (POST /rules/{id}/evaluate): no body; it returns the capture.
 // ---------------------------------------------------------------------------
 
-export interface EvaluateRuleRequest {
-  /** PIT for the evaluation. Defaults to now. */
-  at?: string;
-}
 
 
 // ---------------------------------------------------------------------------

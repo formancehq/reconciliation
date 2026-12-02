@@ -1,5 +1,5 @@
 /**
- * Server-side reverse proxy for the Reconciliation ("Ledger Clarity") REST API.
+ * Server-side reverse proxy for the Reconciliation REST API.
  *
  * The browser talks to `/api/recon/<...>` and this route forwards verbatim to
  * the recon server chosen by `RECON_API_URL` (default `http://localhost:8081`).

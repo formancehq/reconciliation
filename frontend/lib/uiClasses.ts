@@ -17,10 +17,3 @@ export const TABBAR_ICON = 'h-4 w-4 shrink-0';
 // ── Toolbars ────────────────────────────────────────────────────────────────
 /** Filter / action toolbar card sitting above a tab's content. */
 export const FILTER_TOOLBAR = 'flex flex-wrap items-center gap-3 rounded-md border p-3';
-
-// ── Explorer tab scrolling ──────────────────────────────────────────────────
-export const V3_VIEWPORT = 'h-[70vh] min-h-[480px]';
-export const V3_DESKTOP_VIEWPORT = '2xl:h-[70vh] 2xl:min-h-[480px]';
-
-// ── Semantic row highlights ─────────────────────────────────────────────────
-export const REVERSAL_ROW = 'bg-yellow-background/50';

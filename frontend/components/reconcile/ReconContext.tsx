@@ -1,7 +1,7 @@
 "use client"
 
 /**
- * Reconcile ("Ledger Clarity") navigation + backend-health context.
+ * Reconciliation navigation + backend-health context.
  *
  * The recon surface is its own mini-app inside the SPA: a top-level tab
  * (Overview / Rules / Alerts) plus master→detail drill-downs (a selected rule

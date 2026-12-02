@@ -103,7 +103,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 					<Brand stacked />
 				</div>
 				<nav className="flex-1 space-y-1 p-3">
-					<p className="px-3 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Ledger Clarity</p>
+					<p className="px-3 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Reconciliation</p>
 					{NAV.map((item) => (
 						<NavLink key={item.href} {...item} active={isActive(pathname, item.href)} />
 					))}

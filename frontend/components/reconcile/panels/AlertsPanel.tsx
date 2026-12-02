@@ -78,7 +78,6 @@ import {
   type AlertEvent,
   type Cursor,
 } from "@/lib/recon"
-import { getConnectedUserEmail } from "@/lib/formance/helpers"
 import { useReconNav } from "../ReconContext"
 import {
   Loading,
@@ -1616,9 +1615,7 @@ export function AlertActionDialog({
 }) {
   const meta = ACTION_META[kind]
   const n = targets.length
-  const [by, setBy] = useState(() =>
-    resolveReconActor(getConnectedUserEmail())
-  )
+  const [by, setBy] = useState(() => resolveReconActor())
   const [note, setNote] = useState("")
   const [refs, setRefs] = useState("")
   const [until, setUntil] = useState(defaultSnoozeUntil())

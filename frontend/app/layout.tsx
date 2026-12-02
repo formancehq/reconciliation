@@ -7,7 +7,7 @@ import { ThemeProvider } from '@/components/theme-provider'
 import { AppShell } from '@/components/app-shell'
 
 export const metadata: Metadata = {
-	title: 'Reconciliation · Ledger Clarity',
+	title: 'Reconciliation',
 	description: 'Business-facing reconciliation view for the Reconciliation module on Formance Ledger v3',
 }
 

@@ -21,22 +21,6 @@ export interface AccountTypeView {
   pattern: string;
 }
 
-/**
- * Minimal shape of the value-autosuggest adapter. In the console this was the
- * live gRPC client; the standalone app has no browser→ledger connection, so
- * `useV3Adapter()` returns null and the builder falls back to manual entry. The
- * type is retained so the builder compiles unchanged.
- */
-export interface V3GrpcLedgerClient {
-  distinctMetadataValues(opts: {
-    ledger: string;
-    target: string;
-    key: string;
-    search: string;
-    checkpointId: bigint;
-  }): Promise<{ values: string[]; capped: boolean }>;
-}
-
 export const V3_OPERATOR_LABELS: Record<FilterOperator, string> = {
   '=': '=',
   '<': '<',

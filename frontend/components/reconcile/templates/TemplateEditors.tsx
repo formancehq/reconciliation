@@ -22,6 +22,10 @@ import {
   type RateBoundsDraft,
   type RuleFormDraft,
   type StaleHoldsMode,
+  type ToleranceDraft,
+  declaredToleranceAmount,
+  setDeclaredToleranceAmount,
+  tolerancePath,
 } from "@/lib/recon"
 import { useLedgerMetaFields } from "../useLedgerMetaFields"
 
@@ -46,13 +50,11 @@ export function BalanceEquationEditor({
         onChange={onChange}
         backendError={backendError}
       />
-      <div className="max-w-xs">
-        <NonNegativeIntegerToleranceEditor
-          value={draft.tolerance}
-          onChange={(tolerance) => onChange({ ...draft, tolerance })}
-          backendError={backendError}
-        />
-      </div>
+      <TolerancesEditor
+        draft={draft}
+        onChange={onChange}
+        backendError={backendError}
+      />
     </Card>
   )
 }
@@ -116,13 +118,11 @@ export function SourceConsensusEditor({
           quorum, or ignore-missing mode.
         </p>
       </div>
-      <div className="max-w-xs">
-        <NonNegativeIntegerToleranceEditor
-          value={draft.tolerance}
-          onChange={(tolerance) => onChange({ ...draft, tolerance })}
-          backendError={backendError}
-        />
-      </div>
+      <TolerancesEditor
+        draft={draft}
+        onChange={onChange}
+        backendError={backendError}
+      />
     </Card>
   )
 }
@@ -257,27 +257,122 @@ export function SignedSourceTermsEditor({
   )
 }
 
-export function NonNegativeIntegerToleranceEditor({
-  value,
+/** The unit a tolerance is typed in: the asset's code without its precision. */
+function majorUnit(asset: string): string {
+  return asset.split("/")[0] || asset
+}
+
+function precisionHint(asset: string): string {
+  const precision = Number(asset.split("/")[1] ?? "0") || 0
+  return precision > 0 ? `up to ${precision} decimals` : "whole amounts"
+}
+
+/**
+ * Per-asset tolerances, typed in each asset's major units and sent in minor
+ * units. A named-asset rule has one amount for its asset; a rule checking
+ * every asset lists the assets it tolerates, and every other asset is exact.
+ */
+export function TolerancesEditor({
+  draft,
   onChange,
   backendError,
-}: {
-  value: string
-  onChange: (value: string) => void
-  backendError?: string
-}) {
+}: TemplateEditorProps) {
+  const declared = draft.sources[0]?.asset ?? ""
+  if (declared !== ASSET_WILDCARD) {
+    return (
+      <div className="max-w-xs space-y-1">
+        <Field
+          label={`Tolerance${declared ? ` (${majorUnit(declared)})` : ""}`}
+          error={
+            backendFieldPath(backendError, tolerancePath(declared)) ??
+            backendFieldPath(backendError, "tolerance")
+          }
+        >
+          <Input
+            value={declaredToleranceAmount(draft)}
+            onChange={(event) =>
+              onChange(setDeclaredToleranceAmount(draft, event.target.value))
+            }
+            placeholder="exact"
+            inputMode="decimal"
+            className="font-mono"
+          />
+        </Field>
+        <p className="text-xs text-muted-foreground">
+          In {majorUnit(declared) || "the asset"}, {precisionHint(declared)}.
+          Empty checks the amount exactly.
+        </p>
+      </div>
+    )
+  }
+
+  const setRows = (tolerances: ToleranceDraft[]) =>
+    onChange({ ...draft, tolerances })
+  const update = (index: number, patch: Partial<ToleranceDraft>) =>
+    setRows(
+      draft.tolerances.map((row, i) => (i === index ? { ...row, ...patch } : row))
+    )
+
   return (
-    <Field
-      label="Tolerance (minor units)"
-      error={backendFieldPath(backendError, "tolerance")}
-    >
-      <Input
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        inputMode="numeric"
-        className="font-mono"
-      />
-    </Field>
+    <div className="space-y-2">
+      <div>
+        <div className="text-xs font-medium">Tolerances per asset</div>
+        <p className="text-xs text-muted-foreground">
+          Each amount is in that asset&apos;s major units. An asset without a
+          tolerance is checked exactly: one number cannot mean the same amount
+          in USD and in JPY.
+        </p>
+      </div>
+      {draft.tolerances.map((row, index) => {
+        const asset = row.asset.trim()
+        return (
+          <div key={index} className="flex flex-wrap items-end gap-2">
+            <div className="w-28">
+              <Field
+                label={index === 0 ? "Asset" : ""}
+                error={asset ? backendFieldPath(backendError, tolerancePath(asset)) : undefined}
+              >
+                <Input
+                  value={row.asset}
+                  onChange={(event) => update(index, { asset: event.target.value })}
+                  placeholder="USD/2"
+                  className="font-mono"
+                />
+              </Field>
+            </div>
+            <div className="min-w-28 flex-1">
+              <Field label={index === 0 ? "Tolerance" : ""}>
+                <Input
+                  value={row.amount}
+                  onChange={(event) => update(index, { amount: event.target.value })}
+                  placeholder={asset ? `${majorUnit(asset)}, ${precisionHint(asset)}` : "amount"}
+                  inputMode="decimal"
+                  className="font-mono"
+                />
+              </Field>
+            </div>
+            <button
+              type="button"
+              className="mb-1.5 text-xs text-muted-foreground hover:text-destructive-foreground"
+              onClick={() => setRows(draft.tolerances.filter((_, i) => i !== index))}
+            >
+              Remove
+            </button>
+          </div>
+        )
+      })}
+      {backendFieldPath(backendError, "tolerances") &&
+        !draft.tolerances.some((row) =>
+          backendFieldPath(backendError, tolerancePath(row.asset.trim()))
+        ) && <FieldError error={backendError ?? ""} />}
+      <button
+        type="button"
+        className="text-xs font-medium text-muted-foreground hover:text-foreground"
+        onClick={() => setRows([...draft.tolerances, { asset: "", amount: "" }])}
+      >
+        + Tolerate an asset
+      </button>
+    </div>
   )
 }
 

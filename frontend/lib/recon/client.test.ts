@@ -1,0 +1,102 @@
+import { afterEach, test } from "node:test"
+import assert from "node:assert/strict"
+import { ReconError, reconClient } from "./client.ts"
+
+interface Call {
+  url: string
+  method: string
+  headers: Record<string, string>
+  body: unknown
+}
+
+const realFetch = globalThis.fetch
+let calls: Call[] = []
+
+function stubFetch(status: number, body: unknown) {
+  calls = []
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    calls.push({
+      url: String(input),
+      method: init?.method ?? "GET",
+      headers: (init?.headers ?? {}) as Record<string, string>,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    })
+    return new Response(body === undefined ? null : JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    })
+  }) as typeof fetch
+}
+
+afterEach(() => {
+  globalThis.fetch = realFetch
+})
+
+const alertActions = [
+  ["ack", (v?: string) => reconClient.ackAlert("a/1", { by: "ops" }, v)],
+  ["resolve", (v?: string) => reconClient.resolveAlert("a/1", { by: "ops" }, v)],
+  ["accept", (v?: string) => reconClient.acceptAlert("a/1", { by: "ops", note: "known" }, v)],
+  ["snooze", (v?: string) => reconClient.snoozeAlert("a/1", { by: "ops", until: "2030-01-01T00:00:00Z" }, v)],
+  ["unsnooze", (v?: string) => reconClient.unsnoozeAlert("a/1", { by: "ops" }, v)],
+] as const
+
+for (const [name, call] of alertActions) {
+  test(`${name} sends the version as a quoted If-Match`, async () => {
+    stubFetch(200, { data: { id: "a/1" } })
+    await call("7")
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].method, "POST")
+    assert.equal(calls[0].url, `/api/recon/alerts/a%2F1/${name}`)
+    assert.equal(calls[0].headers["If-Match"], '"7"')
+    assert.equal(calls[0].headers["Content-Type"], "application/json")
+  })
+
+  test(`${name} without a version sends no If-Match`, async () => {
+    stubFetch(200, { data: { id: "a/1" } })
+    await call()
+    assert.equal(calls[0].headers["If-Match"], undefined)
+  })
+}
+
+test("patchRule sends the version as a quoted If-Match", async () => {
+  stubFetch(200, { data: { id: "r1" } })
+  const rule = await reconClient.patchRule("r1", { name: "renamed" }, "12")
+  assert.deepEqual(rule, { id: "r1" })
+  assert.equal(calls[0].method, "PATCH")
+  assert.equal(calls[0].url, "/api/recon/rules/r1")
+  assert.equal(calls[0].headers["If-Match"], '"12"')
+  assert.deepEqual(calls[0].body, { name: "renamed" })
+})
+
+async function rejection(promise: Promise<unknown>): Promise<ReconError> {
+  try {
+    await promise
+  } catch (err) {
+    assert.ok(err instanceof ReconError)
+    return err
+  }
+  assert.fail("expected a ReconError")
+}
+
+test("409 CONFLICT is a conflict, not an invalid transition", async () => {
+  stubFetch(409, { errorCode: "CONFLICT", errorMessage: "alert changed" })
+  const err = await rejection(reconClient.ackAlert("a1", { by: "ops" }, "3"))
+  assert.equal(err.status, 409)
+  assert.equal(err.message, "alert changed")
+  assert.equal(err.isConflict, true)
+  assert.equal(err.isInvalidTransition, false)
+})
+
+test("409 INVALID_TRANSITION is an invalid transition, not a conflict", async () => {
+  stubFetch(409, { errorCode: "INVALID_TRANSITION", errorMessage: "gap still there" })
+  const err = await rejection(reconClient.resolveAlert("a1", { by: "ops" }, "3"))
+  assert.equal(err.isInvalidTransition, true)
+  assert.equal(err.isConflict, false)
+})
+
+test("a body-less error still throws a ReconError with the status", async () => {
+  stubFetch(502, undefined)
+  const err = await rejection(reconClient.getRule("r1"))
+  assert.equal(err.errorCode, "UNKNOWN")
+  assert.equal(err.isUnreachable, true)
+})

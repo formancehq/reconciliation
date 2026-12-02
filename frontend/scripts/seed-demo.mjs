@@ -71,7 +71,7 @@ const RULES = [
           { source: 'interest', coefficient: 1 },
           { source: 'zero', coefficient: -1 },
         ],
-        tolerance: '0',
+        tolerances: {},
       },
       severity: 'low',
       periodType: 'continuous',
@@ -127,7 +127,7 @@ const RULES = [
           { source: 'company', coefficient: 1 },
           { source: 'investor', coefficient: -1 },
         ],
-        tolerance: '0',
+        tolerances: {},
       },
       severity: 'medium',
       periodType: 'continuous',
@@ -150,7 +150,7 @@ const RULES = [
           { source: 'repaid', coefficient: 1 },
           { source: 'principal', coefficient: -1 },
         ],
-        tolerance: '100',
+        tolerances: { [ASSET]: '100' },
       },
       severity: 'medium',
       periodType: 'continuous',
@@ -254,7 +254,7 @@ async function main() {
   // Health check first — fail fast with a helpful message.
   try {
     await api('GET', '/_healthcheck');
-  } catch (e) {
+  } catch {
     console.error(`\n✗ Recon backend not reachable at ${BASE}.`);
     console.error(`  Start it:  cd reconciliation && go run . serve --ledger-grpc-address 127.0.0.1:8888 --ledger-insecure --listen :8081\n`);
     process.exit(1);

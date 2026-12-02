@@ -1,11 +1,6 @@
 'use client'
 
-/* eslint-disable react/no-unescaped-entities, react/jsx-key --
- * Guide prose ported from the console (draft-formance-poc components/guide/v3):
- * quote characters render as-is, and GuideTable row-cell nodes render inside
- * keyed <td> elements (no missing-key at runtime). Both rules are noise here. */
-
-// The reconciliation ("Ledger Clarity") User Guide.
+// The Reconciliation User Guide.
 //
 // Ported verbatim from the console shell's reconcile guide sections
 // (draft-formance-poc apps/web/components/guide/v3/content.tsx) when
@@ -38,7 +33,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 				id="overview"
 				eyebrow="Reconciliation"
 				title="Reconcile"
-				intro="Reconcile (“Ledger Clarity”) watches the balances and relationships that must always hold across your ledgers, records every check it runs, flags the ones that break, and helps you resolve or accept each break. It is a business process (observe, detect, resolve), not only a rules engine."
+				intro="Reconciliation watches the balances and relationships that must always hold across your ledgers, records every check it runs, flags the ones that break, and helps you resolve or accept each break. It is a business process (observe, detect, resolve), not only a rules engine."
 			>
 				<SubHeading id="v3-rec-where">Where it lives</SubHeading>
 				<P>

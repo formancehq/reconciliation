@@ -27,6 +27,22 @@ export function formatAmount(value: string | number | bigint | undefined | null,
   return code ? `${number} ${code}` : number
 }
 
+/**
+ * A rule's per-asset tolerances, each in its asset's major units: "tolerance
+ * 0.05 USD", or "tolerance 0.05 USD, 10 JPY · other assets exact" when the
+ * rule checks every asset. Without an entry an asset is checked exactly, so a
+ * rule without tolerances reads "exact".
+ */
+export function formatTolerances(
+  tolerances: Record<string, string> | undefined,
+  everyAsset = false
+): string {
+  const entries = Object.entries(tolerances ?? {}).sort(([a], [b]) => a.localeCompare(b))
+  if (entries.length === 0) return "exact"
+  const list = entries.map(([asset, minor]) => formatAmount(minor, asset)).join(", ")
+  return everyAsset ? `tolerance ${list} · other assets exact` : `tolerance ${list}`
+}
+
 const PRESET_LABELS: Record<string, string> = {
   "*/5 * * * *": "every 5 minutes",
   "*/15 * * * *": "every 15 minutes",

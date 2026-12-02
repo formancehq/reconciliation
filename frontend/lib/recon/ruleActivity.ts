@@ -60,7 +60,6 @@ const CONFIGURATION_FIELDS = [
   "severity",
   "periodType",
   "schedule",
-  "notifications",
   "labels",
 ] as const
 

@@ -6,7 +6,6 @@ import type {
   AlertStatus,
   CursorResponse,
   Data,
-  EvaluateRuleRequest,
   EvaluationResult,
   PeriodType,
   Resolution,
@@ -56,10 +55,17 @@ export interface BalanceEquationTerm {
   coefficient: number
 }
 
+/**
+ * Per-asset tolerances: asset code → non-negative integer string in minor
+ * units of that asset ({"USD/2": "5"} tolerates 5 cents). An asset without an
+ * entry is checked exactly; there is no default and no "*" key.
+ */
+export type Tolerances = Record<string, string>
+
 export interface BalanceEquationSpec {
   sources: NamedSource[]
   terms: BalanceEquationTerm[]
-  tolerance: string
+  tolerances?: Tolerances
 }
 
 export interface ExplicitRateBounds {
@@ -83,7 +89,7 @@ export interface ExchangeRateBoundsSpec {
 
 export interface SourceConsensusSpec {
   sources: NamedSource[]
-  tolerance: string
+  tolerances?: Tolerances
 }
 
 export interface CoverageRatioBoundsSpec {
@@ -158,7 +164,6 @@ interface RuleCommon {
   severity: Severity
   periodType: PeriodType
   schedule?: Schedule
-  notifications?: string[]
   labels?: Record<string, string>
   createdAt: string
   updatedAt: string
@@ -208,7 +213,6 @@ interface RuleRequestCommon {
   severity?: Severity
   periodType?: PeriodType
   schedule?: Schedule
-  notifications?: string[]
   labels?: Record<string, string>
   enabled?: boolean
 }
@@ -246,7 +250,6 @@ export interface RulePatchRequest {
   enabled?: boolean
   severity?: Severity
   schedule?: Schedule
-  notifications?: string[]
   labels?: Record<string, string>
 }
 
@@ -401,19 +404,6 @@ export interface Outcome {
   evidence: Evidence
 }
 
-export interface Evaluation {
-  id: string
-  contractVersion: 2
-  ruleID: string
-  startedAt: string
-  endedAt: string
-  result: EvaluationResult
-  evidence?: Outcome[] | Record<string, unknown>
-  error?: string
-  costUnits?: number
-  createdAt: string
-}
-
 /** POST /rules/preview: the template and spec to test, as a create sends them. */
 export interface RulePreviewRequest {
   templateKind: TemplateKind
@@ -449,6 +439,8 @@ export interface Capture {
   startedAt?: string
   result?: EvaluationResult
   error?: string
+  /** Where a failed evaluation stopped: reading the sources or evaluating them. */
+  failedStage?: "read" | "evaluate"
   evidence?: Outcome[] | Record<string, unknown>
 }
 
@@ -477,7 +469,7 @@ export interface Alert {
 
 export type RuleResponse = Data<Rule>
 export type RulesResponse = CursorResponse<Rule>
-export type EvaluationResponse = Data<Evaluation>
+export type EvaluationResponse = Data<Capture>
 export type CapturesResponse = CursorResponse<Capture>
 export type RuleActivitiesResponse = CursorResponse<RuleActivity>
 export type AlertResponse = Data<Alert>
@@ -487,7 +479,6 @@ export type AlertEventsResponse = CursorResponse<AlertEvent>
 export type {
   AckAlertRequest,
   AcceptAlertRequest,
-  EvaluateRuleRequest,
   ResolveAlertRequest,
   SnoozeAlertRequest,
   UnsnoozeAlertRequest,

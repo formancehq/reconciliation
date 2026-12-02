@@ -52,7 +52,6 @@ import {
   type TemplateKind,
 } from "@/lib/recon"
 import { ruleETag } from "@/lib/recon/resources"
-import { useChartStore } from "@/stores/chartStore"
 import { NamedSourcesEditor } from "../NamedSourcesEditor"
 import {
   BalanceBoundsEditor,
@@ -113,12 +112,10 @@ function CreateRuleDialogOpen({
   const seed = editRule ?? duplicateRule
   const isEdit = !!editRule
   const isDuplicate = !editRule && !!duplicateRule
-  const activeLedger = useChartStore((state) => state.selectedLedger).trim()
   const [draft, setDraft] = useState<RuleFormDraft>(() =>
     createRuleFormDraft({
       rule: seed,
       duplicate: isDuplicate,
-      activeLedger,
     })
   )
   const [submitting, setSubmitting] = useState(false)
@@ -177,7 +174,7 @@ function CreateRuleDialogOpen({
   }
 
   const changeKind = (kind: TemplateKind) => {
-    setDraft((current) => changeRuleTemplate(current, kind, activeLedger))
+    setDraft((current) => changeRuleTemplate(current, kind))
     setServerError(null)
   }
 

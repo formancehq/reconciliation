@@ -60,15 +60,6 @@ export function P({ children }: { children: React.ReactNode }) {
 	return <p className="leading-relaxed">{children}</p>
 }
 
-export function Lead({ children }: { children: React.ReactNode }) {
-	return <p className="text-base leading-relaxed text-muted-foreground">{children}</p>
-}
-
-/** Emphasis for a domain term inline. */
-export function Term({ children }: { children: React.ReactNode }) {
-	return <strong className="font-semibold text-foreground">{children}</strong>
-}
-
 /** Inline monospace code / identifier. */
 export function Code({ children }: { children: React.ReactNode }) {
 	return <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{children}</code>
@@ -134,24 +125,5 @@ export function AppLink({ href, children }: { href: string; children: React.Reac
 		<Link href={href} className="font-medium text-primary underline underline-offset-4 hover:opacity-80">
 			{children}
 		</Link>
-	)
-}
-
-/** An ordered set of steps (for the walkthrough). */
-export function Steps({ items }: { items: { title: React.ReactNode; body: React.ReactNode }[] }) {
-	return (
-		<ol className="space-y-4">
-			{items.map((s, i) => (
-				<li key={i} className="flex gap-3">
-					<span className="flex size-6 shrink-0 items-center justify-center bg-primary text-xs font-semibold text-primary-foreground">
-						{i + 1}
-					</span>
-					<div className="space-y-1 pt-0.5">
-						<div className="font-medium">{s.title}</div>
-						<div className="text-sm text-muted-foreground">{s.body}</div>
-					</div>
-				</li>
-			))}
-		</ol>
 	)
 }

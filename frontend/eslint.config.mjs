@@ -9,6 +9,10 @@ const compat = new FlatCompat({
 	baseDirectory: __dirname,
 })
 
-const eslintConfig = [...compat.extends('next/core-web-vitals', 'next/typescript')]
+const eslintConfig = [
+	// Generated files: the build output and Next's own type stub.
+	{ ignores: ['.next/**', 'next-env.d.ts'] },
+	...compat.extends('next/core-web-vitals', 'next/typescript'),
+]
 
 export default eslintConfig

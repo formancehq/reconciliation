@@ -15,13 +15,13 @@ function browserSessionStorage(): ActorStorage | null {
   }
 }
 
-/** Resolve the audit actor without deriving identity from an unverified token. */
+/**
+ * The actor remembered for this tab, to prefill the `by` field of alert
+ * actions. The standalone app has no signed-in user, so the operator types it.
+ */
 export function resolveReconActor(
-  connectedUserEmail: string,
   storage: ActorStorage | null = browserSessionStorage()
 ): string {
-  const authenticated = connectedUserEmail.trim()
-  if (authenticated) return authenticated
   try {
     return storage?.getItem(ACTOR_KEY)?.trim() || ""
   } catch {

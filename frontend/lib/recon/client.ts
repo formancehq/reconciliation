@@ -1,5 +1,5 @@
 /**
- * Typed client for the Reconciliation ("Ledger Clarity") REST API.
+ * Typed client for the Reconciliation REST API.
  *
  * Talks to the same-origin proxy at `/api/recon/*` (see
  * app/api/recon/[[...path]]/route.ts), which forwards to `RECON_API_URL`. This
@@ -11,8 +11,8 @@
  *                        `data: null` for an empty page; normalized to `[]`)
  *   - any non-2xx     → `{ errorCode, errorMessage, details }` → throws ReconError
  */
-import { getReconEndpoint } from "./endpoint"
-import { collectReconPages } from "./pagination"
+import { getReconEndpoint } from "./endpoint.ts"
+import { collectReconPages } from "./pagination.ts"
 import type {
   AcceptAlertRequest,
   AckAlertRequest,
@@ -21,7 +21,6 @@ import type {
   AuditEntryResponse,
   AuditScope,
   Cursor,
-  EvaluateRuleRequest,
   ResolveAlertRequest,
   SigningKey,
   SigningKeysResponse,
@@ -64,7 +63,6 @@ export class ReconError extends Error {
     this.details = details
   }
 
-  /** True when the entity changed since the caller read it (If-Match stale). */
   /** The entity changed since it was read (If-Match no longer matches). */
   get isConflict(): boolean {
     return this.status === 409 && this.errorCode === "CONFLICT"
@@ -282,11 +280,11 @@ export const reconClient = {
     )
     return response.data
   },
-  async evaluateRule(id: string, body?: EvaluateRuleRequest) {
+  /** Evaluates the rule now and returns the capture it committed. */
+  async evaluateRule(id: string) {
     const response = await reconRequest<EvaluationResponse>(
       "POST",
-      `/rules/${encodeURIComponent(id)}/evaluate`,
-      { body: body ?? {} }
+      `/rules/${encodeURIComponent(id)}/evaluate`
     )
     return response.data
   },
@@ -393,5 +391,3 @@ export const reconClient = {
     return response.data
   },
 }
-
-export type ReconClient = typeof reconClient

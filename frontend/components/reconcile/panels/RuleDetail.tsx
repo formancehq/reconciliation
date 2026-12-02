@@ -132,7 +132,7 @@ export function RuleDetail({
           intervalMs: 350,
           until: (page) =>
             (page.data ?? []).some(
-              (activity) => activity.correlationID === evaluation.id
+              (activity) => activity.correlationID === evaluation.evaluationID
             ),
         }
       )

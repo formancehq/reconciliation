@@ -1,6 +1,6 @@
 import type { Alert, Capture } from "./types"
-import { contractVersionOf } from "./resources"
-import { formatAmount } from "./display"
+import { contractVersionOf } from "./resources.ts"
+import { formatAmount } from "./display.ts"
 
 export interface CaptureEvidenceOutcome {
   fingerprint: string
@@ -88,16 +88,16 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" || typeof value === "number" ? String(value) : undefined
 }
 
-/**
- * One business sentence for an outcome: how far the checked value is from
- * what the rule allows, in major units. Undefined when the evidence does not
- * carry the figures.
- */
 /** A gap in basis points, unsigned: "68 bps". */
 export function formatBps(value: string): string {
   return `${value.replace(/^-/, "")} bps`
 }
 
+/**
+ * One business sentence for an outcome: how far the checked value is from
+ * what the rule allows, in major units. Undefined when the evidence does not
+ * carry the figures.
+ */
 export function outcomeGap(evidence: Record<string, unknown>): string | undefined {
   const asset = text(evidence.asset)
   switch (evidence.operation) {

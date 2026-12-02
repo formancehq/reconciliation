@@ -9,7 +9,7 @@
  * The V1/V2 unions that used to live here collapsed to the single types they
  * now name, and the vestigial V2 suffix went with them.
  */
-import { reconClient } from "./client"
+import { reconClient } from "./client.ts"
 import type {
   AcceptAlertRequest,
   AckAlertRequest,
