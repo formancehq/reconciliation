@@ -126,6 +126,8 @@ Reconciliation compares amounts exactly, the way the Ledger keeps them. Checked 
 - **Colors are summed.** A Ledger color is a sub-bucket of the same asset. Reconciliation asks for `collapse_colors`, so an account's balance in `USD/2` includes all its colors.
 - **A malformed amount stops the evaluation.** An aggregated volume whose input or output is not a canonical big integer, or which has no asset, makes the read fail (`ERROR`, meta-alert `evaluation.failed`). It is never read as zero.
 - **Metadata sources** (`account_metadata`) sum integer metadata values that the source declares to be minor units of its asset. A missing or non-integer value is an error, not zero.
+- **Tolerances are per asset.** `balance_equation` and `source_consensus` take `tolerances`, a map of asset code to a non-negative integer string in minor units of that asset: `{"USD/2": "5"}` tolerates 5 cents. An asset without an entry is checked exactly. There is no default tolerance and no `*` key: one number cannot mean the same amount on assets of different precision or value. With a fixed-asset source, an entry for any other asset is refused, so a mistyped key cannot leave the asset checked exactly. Under a wildcard, each outcome looks up its own asset, and its evidence reports the `tolerance` applied (`"0"` without an entry). The ratio templates keep their basis-point `toleranceBps`.
+- **Specs are decoded strictly.** An unknown field, at the top level or inside a source, is refused at rule creation with `unknown field "<name>"`. The scalar `tolerance` of earlier specs is refused with `tolerance was replaced by tolerances, a map of asset to an integer in minor units`.
 
 ## Catalog
 
@@ -165,17 +167,18 @@ Each V2 spec accepts at most 32 sources and at least two unless the template is 
 > resolves to the total of the uncolored bucket and every colored one. Two consequences worth
 > knowing before writing a rule: a control over one segregated bucket (safeguarded client money,
 > say) is **not expressible today**, and because each `(asset, color)` is its own conservation
-> universe, a `tolerance: "0"` equation is satisfied by a surplus in one bucket offsetting a
+> universe, an equation without tolerances is satisfied by a surplus in one bucket offsetting a
 > deficit in another. Neither shows up as an `ERROR` — they pass. See
 > [color-of-money.md](./color-of-money.md) for the read paths, what it does not affect, and what a
 > bucket-aware source would take.
 
 ### 1. `balance_equation`
 
-Asserts that a signed sum of named source balances is within a minor-unit tolerance:
+Asserts that a signed sum of named source balances is within the tolerance of its asset, in minor
+units:
 
 ```text
-abs(sum(coefficient_i * balance_i)) <= tolerance
+abs(sum(coefficient_i * balance_i)) <= tolerances[asset]   (0 when the asset has no entry)
 ```
 
 The following rule expresses `receivable + cash = obligation`:
@@ -208,7 +211,7 @@ The following rule expresses `receivable + cash = obligation`:
     { "source": "cash", "coefficient": 1 },
     { "source": "obligation", "coefficient": -1 }
   ],
-  "tolerance": "0"
+  "tolerances": { "USD/2": "0" }
 }
 ```
 
@@ -217,7 +220,9 @@ The following rule expresses `receivable + cash = obligation`:
 - Every source is referenced exactly once by `terms`; unknown, duplicate, or unused source IDs are rejected.
 - `coefficient` is a non-zero signed integer.
 - All sources declare the same asset.
-- `tolerance` is a non-negative base-10 integer string of at most 78 digits, in that asset's minor units.
+- `tolerances` is optional. Each key is a valid asset code, never `*`, and is the declared asset unless the
+  sources are wildcards; each value is a non-negative base-10 integer string of at most 78 digits, in that
+  asset's minor units. At most 256 entries. An asset without an entry is checked exactly.
 - Validation details identify the source for people and retain a machine path, for example:
   `Source "obligation" requires an asset (field: sources[2].asset)`.
 
@@ -263,6 +268,23 @@ The following rule expresses `receivable + cash = obligation`:
   "residual": "50",
   "absoluteResidual": "50",
   "tolerance": "0"
+}
+```
+
+`tolerance` in the evidence is the entry applied to this outcome's asset, `"0"` when it has none. A
+wildcard equation tolerating 5 cents on `USD/2` and nothing on `JPY` reads:
+
+```json
+{
+  "sources": [
+    { "id": "book", "ledger": "main", "query": { "$match": { "address": "book:*" } }, "asset": "*" },
+    { "id": "bank", "ledger": "bank", "query": { "$match": { "address": "statement:*" } }, "asset": "*" }
+  ],
+  "terms": [
+    { "source": "book", "coefficient": 1 },
+    { "source": "bank", "coefficient": -1 }
+  ],
+  "tolerances": { "USD/2": "5" }
 }
 ```
 
@@ -389,7 +411,7 @@ V2 templates use exact `big.Int` / `big.Rat` arithmetic; no binary floating poin
 Checks that several independent records of the same asset all exist and agree symmetrically:
 
 ```text
-all sources present AND max(balance_i) - min(balance_i) <= tolerance
+all sources present AND max(balance_i) - min(balance_i) <= tolerances[asset]   (0 without an entry)
 ```
 
 This is useful for a subledger, custodian mirror, processor report, and bank-reported value that
@@ -403,14 +425,14 @@ based on the widest disagreement across every source.
     { "id": "processor", "label": "Processor report", "kind": "account_metadata", "ledger": "processor", "query": { "$match": { "address": "reported:balance" } }, "metadataKey": "reported_balance", "asset": "USD/2" },
     { "id": "bank", "label": "Bank statement", "kind": "account_metadata", "ledger": "bank", "query": { "$match": { "address": "statement:closing" } }, "metadataKey": "closing_balance", "asset": "USD/2" }
   ],
-  "tolerance": "100"
+  "tolerances": { "USD/2": "100" }
 }
 ```
 
 **Validation and verdict**
 
 - Two through 32 sources, all declaring the same asset.
-- `tolerance` is a non-negative integer string in that asset's minor units.
+- `tolerances` follows the rule of `balance_equation`: per asset, in minor units, exact without an entry.
 - A missing ledger asset is explicit evidence (`present: false`) and fails the outcome even when its
   zero value would otherwise fall inside the spread.
 - There is no quorum or “ignore missing” mode. All declared records participate.
@@ -419,7 +441,7 @@ based on the widest disagreement across every source.
 **Fingerprint** — `asset:<asset>`
 
 Evidence includes the ordered source snapshots, `minimumSource`, `minimumBalance`, `maximumSource`,
-`maximumBalance`, `spread`, `tolerance`, and `missingSources`.
+`maximumBalance`, `spread`, `tolerance` (the entry applied to the outcome's asset), and `missingSources`.
 
 ### 4. `coverage_ratio_bounds`
 

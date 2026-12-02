@@ -63,8 +63,7 @@ shares (severity, period type, schedule) are in [Rules](#rules).
       { "source": "cash", "coefficient": 1 },
       { "source": "receivable", "coefficient": 1 },
       { "source": "obligation", "coefficient": -1 }
-    ],
-    "tolerance": "0"
+    ]
   },
   "severity": "high",
   "periodType": "daily"
@@ -73,7 +72,17 @@ shares (severity, period type, schedule) are in [Rules](#rules).
 
 The `201` rule contains `contractVersion: 2`. Evaluation evidence uses
 `schemaVersion: 2`, `operation: "balance_equation"`, named source values/contributions, residual,
-absolute residual, and tolerance.
+absolute residual, and the tolerance applied to that asset.
+
+**Tolerances.** `balance_equation` and `source_consensus` take `tolerances`, a map from an asset
+code to an integer in that asset's minor units (`{"USD/2": "100"}` is $1.00). An asset without an
+entry is checked exactly, and there is no default (RFC 0022). The key is never `*`; with a source
+naming a fixed asset, a key for any other asset is refused. The former scalar `tolerance` is
+refused with a message naming its replacement.
+
+**Strict bodies.** Every request body and template spec refuses a field it does not know
+(`400`), so a misspelled or retired field fails instead of being ignored. A body above 1 MiB is
+refused too.
 
 ### Create exchange-rate bounds
 
@@ -114,13 +123,13 @@ converted to binary floating point. A zero base produces a normal failed outcome
       { "id": "processor", "kind": "account_metadata", "ledger": "processor", "query": { "$match": { "address": "reported:balance" } }, "metadataKey": "reported_balance", "asset": "USD/2" },
       { "id": "bank", "kind": "account_metadata", "ledger": "bank", "query": { "$match": { "address": "statement:closing" } }, "metadataKey": "closing_balance", "asset": "USD/2" }
     ],
-    "tolerance": "100"
+    "tolerances": { "USD/2": "100" }
   }
 }
 ```
 
 Consensus passes only when every declared source is present and the widest balance spread is within
-tolerance. Evidence names the minimum and maximum sources and lists missing source IDs.
+tolerance of its asset. Evidence names the minimum and maximum sources and lists missing source IDs.
 
 ### Create portfolio coverage bounds
 
@@ -180,7 +189,7 @@ that same object.
 
 The routes are in [`internal/api/router.go`](../../internal/api/router.go) and
 [`openapi.yaml`](../../openapi.yaml). The models are in [models/rule.go](../../internal/models/rule.go),
-[models/evaluation.go](../../internal/models/evaluation.go) and
+[models/capture.go](../../internal/models/capture.go) and
 [models/alert.go](../../internal/models/alert.go).
 
 > Handler tests are in [handlers_test.go](../../internal/api/handlers_test.go). The service tests
@@ -191,11 +200,13 @@ The routes are in [`internal/api/router.go`](../../internal/api/router.go) and
 ### Versions, ETags and If-Match
 
 Rules and alerts carry a `version`: their version on the control ledger, an integer as a string.
-It is also the `ETag` of `GET`, `PATCH` and every alert action, quoted (`"7"`). Send it back in
-`If-Match` on `PATCH /rules/{id}`, `DELETE /rules/{id}` and the alert actions.
+It is also the `ETag` of `POST /rules`, `GET`, `PATCH` and every alert action, quoted (`"7"`).
+Send it back in `If-Match` on `PATCH /rules/{id}`, `DELETE /rules/{id}` and the alert actions.
 
-- The handler compares `If-Match` with the current ETag first. The service checks it again inside
-  the write, so a write that lost a race also answers `409 CONFLICT`.
+- Only the service checks `If-Match`, inside the write: the handlers do not check it first. A stale
+  tag, or a write that lost a race to a concurrent one, answers `409 CONFLICT` with the current
+  `ETag`, so the caller can reload and retry.
+- A weak tag (`W/"3"`) and a bare one (`3`) are accepted like `"3"`.
 - `If-Match: *` or no header skips the check. A `PATCH` without `If-Match` still expects the
   version it was built on, so a concurrent change answers `409` and is never overwritten.
 - A tag that is not a version never matches.
@@ -253,21 +264,21 @@ filter, so later pages stay filtered. When you pass `cursor`, the server ignores
     "terms": [
       { "source": "held",       "coefficient":  1 },
       { "source": "obligation", "coefficient": -1 }
-    ],
-    "tolerance": "0"
+    ]
   },
   "schedule": { "kind": "on_demand" },
   "severity": "high",
   "periodType": "monthly",
-  "notifications": ["wh_xyz", "email:ops@buildr.com"],
   "labels": { "team": "treasury", "env": "prod" }
 }
 ```
 
-Returns `201` and the rule, with its `id` and `version`. A rule is on unless `enabled` is `false`.
-`severity` defaults to `medium`. Validation failures return `400 VALIDATION` (for example an
-unknown `templateKind` or an invalid spec); a body that is not JSON returns
-`400 MISSING_OR_INVALID_BODY`.
+Returns `201` and the rule, with its `id` (a UUIDv7), its `version` and its `ETag`. A rule is on
+unless `enabled` is `false`. `severity` defaults to `medium`. Validation failures return
+`400 VALIDATION`, for example an unknown `templateKind` or an invalid spec. Create and `PATCH`
+share the rule checks: `name` is not empty, `severity` is one of `info`, `low`, `medium`, `high`,
+`critical`, and `schedule.kind` is `on_demand` or `cron`, with a valid cron `expr`. A body that is
+not JSON, or that names a field the rule does not have, returns `400 MISSING_OR_INVALID_BODY`.
 
 The rule and its sequence (`eval:rule:{id}`) are created in one unit of work
 (`rulelife.CreateWith`), with a `rule.created` record that carries the revision and a snapshot.
@@ -349,9 +360,10 @@ Returns the rule with its `ETag`. A deleted rule returns `404`.
 
 #### `PATCH /rules/{id}` — partial update
 
-Changes `name`, `templateKind`, `templateSpec`, `enabled`, `severity`, `schedule`,
-`notifications` or `labels`. `periodType` is not editable: the field is ignored. A new `templateKind` or `templateSpec` is
-validated as on create. Turning a rule on or off is an edit like the others.
+Changes `name`, `templateKind`, `templateSpec`, `enabled`, `severity`, `schedule` or `labels`.
+`periodType` is not editable: the field is ignored. The rule as patched is checked as on create:
+a new `templateKind` or `templateSpec`, an empty `name`, an unknown `severity` or a bad `schedule`
+return `400 VALIDATION`. Turning a rule on or off is an edit like the others.
 
 The edit is a rule change (`rulelife.Update`, option B): it writes the rule and claims the next
 version of its sequence, with a `rule.updated` record that carries the new revision, the previous
@@ -367,9 +379,11 @@ Returns `204`. The deletion is a rule change (`rulelife.Delete`): the rule and i
 `state=deleted` and a `rule.deleted` record, and evaluations stop. Then a sweep
 (`rulelife.CloseAlerts`) resolves the rule's open and acknowledged alerts with the resolution
 `rule_deleted`, in batches of 100, and clears their snooze. Accepted and resolved alerts stay as
-they are. A sweep cut short is finished at the next startup (`PortService.Recover`).
+they are. A sweep cut short answers `503`, with a message that says the rule is deleted: send the
+`DELETE` again to finish the sweep. The next startup finishes it too (`PortService.Recover`).
 
-`DELETE` takes `If-Match`. Deleting an unknown or deleted rule returns `404`. After the deletion,
+`DELETE` takes `If-Match`. Deleting an unknown rule returns `404`. Deleting a rule that is already
+deleted runs the sweep again and returns `204`. After the deletion,
 `GET /rules/{id}` returns `404` and the list leaves the rule out, but its captures, its timeline and
 its alerts stay readable.
 
@@ -377,39 +391,39 @@ its alerts stay readable.
 
 #### `POST /rules/{id}/evaluate` — run now
 
-```json
-{
-  "at": "2026-06-17T15:00:00Z"
-}
-```
-
-The body is optional. `at` (default: now) picks the reconciliation period and stamps the capture.
-The sources are read **live** whatever `at` says (ADR-003): each source is one internally consistent
-aggregate, and the template's `tolerance` absorbs the skew between ledgers.
+The request has no body field. There is no `at` parameter (RFC 0022): the sources are read
+**live** (ADR-003), so the evaluation is dated by the service's clock, which is its read time, and
+belongs to that time's period. A body that names a field, such as the former `at`, returns
+`400 MISSING_OR_INVALID_BODY`. Each source is one internally consistent aggregate, and the
+template's per-asset `tolerances` absorb the skew between ledgers.
 
 The evaluation commits its capture and every alert transition in one unit of work
-(`alertlife.Evaluate`). It returns `200` and the evaluation:
+(`alertlife.Evaluate`). It returns `200` and the capture it committed, in the shape of
+[`GET /rules/{id}/captures`](#get-rulesidcaptures--evaluation-history-captures):
 
 ```json
 {
-  "id":                   "0193…",
-  "ruleID":               "…",
-  "startedAt":            "…",
-  "endedAt":              "…",
-  "result":               "PASS" | "FAIL" | "ERROR",
-  "evidence":             [ { "fingerprint": "asset:USD/2", "passed": false, "evidence": {…} }, … ],
-  "error":                "",
-  "costUnits":            0,
-  "createdAt":            "…",
-  "contractVersion":      2,
-  "captureTransactionID": 4213
+  "transactionID":   4213,
+  "ruleID":          "…",
+  "periodID":        "2026-06",
+  "evaluationID":    "0193…",
+  "templateKind":    "balance_equation",
+  "verdict":         "fail",
+  "trigger":         "manual",
+  "capturedAt":      "…",
+  "contractVersion": 2,
+  "ruleRevision":    "sha256:…",
+  "pit":             "…",
+  "startedAt":       "…",
+  "result":          "PASS" | "FAIL" | "ERROR",
+  "evidence":        [ { "fingerprint": "asset:USD/2", "passed": false, "evidence": {…} }, … ]
 }
 ```
 
 `evidence` lists every passing and failing fingerprint with the values used for its verdict.
-`captureTransactionID` is the control-ledger transaction of the capture this evaluation wrote. A
-failure to read or evaluate the sources is not an HTTP error: the result is `ERROR`, the capture
-records the error, and the `evaluation.failed` meta-alert opens.
+`transactionID` is the control-ledger transaction of the capture. A failure to read or evaluate the
+sources is not an HTTP error: the result is `ERROR`, the capture records `error` and
+`failedStage`, and the `evaluation.failed` meta-alert opens.
 
 A rule that is turned off returns `409 INVALID_TRANSITION`. A deleted rule returns `404`.
 
@@ -451,7 +465,8 @@ Optional `?period=` keeps one reconciliation period. A deleted rule's captures s
 `transactionID` is the control-ledger transaction of the capture. An outcome's evidence above
 4 KiB is kept as a summary: `evidenceTruncated`, `evidenceDigest` (SHA-256 of the full evidence),
 `evidenceBytes`, and the top-level values that fit. A capture of an `ERROR` evaluation carries
-`error`.
+`error`, cut to 1 KiB (`alertlife.ErrorBytes`), and `failedStage`: `read` when a ledger read
+failed, `evaluate` otherwise. The `evaluation.failed` meta-alert records the same two fields.
 
 #### `GET /rules/{id}/timeline` — rule history
 
@@ -483,7 +498,7 @@ Sorted by `lastSeenAt`, newest first. Filter the list with the `query` parameter
 | `status` | on the ledger | `OPEN`, `ACKNOWLEDGED`, or `RESOLVED`. Values are case-sensitive. `RESOLVED` returns resolved and accepted alerts. |
 | `fingerprint` | on the ledger | A fingerprint, for example `asset:USD/2`. |
 | `periodID` | on the ledger | A period, for example `2026-03`, `continuous` or `meta`. |
-| `severity` | in memory | `info`, `low`, `medium`, `high`, or `critical`. |
+| `severity` | in memory | `info`, `low`, `medium`, `high`, or `critical`. Another value returns `400 VALIDATION`. |
 
 There is no datetime key. This filter returns the open alerts of March 2026:
 
@@ -562,7 +577,9 @@ sequence that indexes `GET /audit/entries`. `notify` is always `true`.
 ```
 
 `OPEN → ACKNOWLEDGED`. Any other status returns `409 INVALID_TRANSITION`. With auth on, the actor
-is the token's subject and `by` is kept as declared; without auth, `by` is required.
+is the token's subject and `by` is kept as declared. A token without `sub` falls back to its
+`client_id`, as `client:<id>`; a token with neither is refused (`400 VALIDATION`), and the action
+is never attributed to the declared `by`. Without auth, `by` is required (`400 VALIDATION`).
 
 #### `POST /alerts/{id}/resolve`
 
@@ -673,7 +690,8 @@ The control ledger's audit entries, newest first.
 | `scope` | `actions`: reconciliation actions (rule changes, evaluations, alert transitions) · `system`: provisioning (the ledger, its chart of accounts, metadata types, indexes, numscripts) · `all` | `actions` |
 | `limit` | 1–500 | 50 |
 
-An unknown `scope`, or a parameter other than `scope` and `limit`, returns `400 VALIDATION`. The ledger applies the scope, and a rejected write appears in the scope of what it tried to do.
+An unknown `scope`, a `limit` that is not a positive integer, or a parameter other than `scope`
+and `limit`, returns `400 VALIDATION`. The ledger applies the scope, and a rejected write appears in the scope of what it tried to do.
 
 Each entry carries:
 
@@ -682,15 +700,17 @@ Each entry carries:
 - `outcome` (`success` or `failure`), with `failureReason` and `failureMessage` on a failure.
 - `payload` and `signature` (base64), `keyId` and `signed`. The check is `ed25519.Verify(publicKey, payload, signature)`.
 - `actions`, read from the signed payload: what the batch requested, for example `{"kind": "Create index", "detail": "transaction address"}`.
-- `activity`, on an action only: what reconciliation recorded, read from the signed payload. It has the `kind` (the rule timeline's kinds, for example `alert.acknowledged`), `ruleId`, `contractVersion`, `occurredAt`, `correlationId` and the kind's `payload`.
+- `activity`, on an action only: what reconciliation recorded, read from the batch record in the signed payload. It has the `kind` (the rule timeline's kinds, for example `alert.acknowledged`), `ruleId`, `contractVersion`, `occurredAt`, `correlationId` and the kind's `payload`.
 
 #### `GET /audit/entries/{sequence}` — one entry
 
-The same fields. For an unsigned entry, `actions` come from the ledger's per-order items, which only this read carries.
+The same fields. For an unsigned entry, `actions` come from the ledger's per-order items, which only this read carries. The sequence is bucket-wide, so an entry that does not touch the control ledger returns `404`: this route never serves another ledger's audit trail.
 
 #### `GET /audit/entries/by-transaction/{transactionId}` — the proof of one write
 
-The entry that committed a control-ledger transaction, such as an alert event's `transactionId`. Returns `404` when no entry matches. It also returns `404`, and logs an error, when the entry's signed payload does not carry that transaction. See [audit-chain-v3.md §10](./audit-chain-v3.md#10-per-event-verification--resolving-an-alert-event-to-its-audit-entry).
+The entry that committed a control-ledger transaction, such as an alert event's `transactionId`. Returns `404` when no entry matches. When the entry's signed payload does not carry that transaction, it returns `500 INTERNAL` and logs an error: that is an integrity anomaly, not a missing entry.
+
+**Ledger errors.** The audit and introspection routes map a failed Ledger read: unavailable `503 SERVICE_UNAVAILABLE`, not found `404`, a query the Ledger refuses `400 VALIDATION`, anything else `500 INTERNAL` (the cause is in the logs). An outage never answers an empty `200` list, which an auditor would read as "no entries". See [audit-chain-v3.md §10](./audit-chain-v3.md#10-per-event-verification--resolving-an-alert-event-to-its-audit-entry).
 
 ---
 
@@ -703,8 +723,8 @@ contract.
 | Route | Returns |
 |---|---|
 | `GET /ledgers` | The cluster's ledger names. An unreachable ledger gives an empty list. |
-| `GET /ledgers/{ledger}/meta-fields` | The ledger's indexed account-metadata keys and their kinds. An unknown ledger gives an empty set. |
-| `GET /ledgers/{ledger}/accounts` | Accounts with their balances per asset. Takes `prefix`, `limit` (default 50, at most 500) and `filter`. |
+| `GET /ledgers/{ledger}/meta-fields` | The ledger's indexed account-metadata keys and their kinds. A failed read answers as in [Ledger errors](#get-auditentriesby-transactiontransactionid--the-proof-of-one-write). |
+| `GET /ledgers/{ledger}/accounts` | Accounts with their balances per asset. Takes `prefix`, `limit` (default 50, at most 500; not a positive integer: `400 VALIDATION`) and `filter`. |
 
 ### Listing the accounts behind an alert
 
@@ -721,7 +741,7 @@ The parameter also changes the failure contract, deliberately. Without it this e
 builder's autosuggest, where an unreachable ledger degrades to an empty list; with it the caller
 asked a specific question, so a malformed query, an unsupported predicate, or a read the ledger
 rejects (an unindexed metadata key, most often) all return `400` with the reason — a silent empty
-answer would read as "nothing matched".
+answer would read as "nothing matched". An unavailable ledger returns `503`.
 
 It does not reproduce the evaluation that recorded the query: a deadline cutoff inside a stored
 query is a literal and stays fixed, but balances are always read live (ADR-003), so the answer is
@@ -758,10 +778,12 @@ Every item uses a common envelope:
 |---|---|---|
 | `rule` | `rule.created`, `rule.updated`, `rule.deleted` | `snapshot` of the rule, `previousRevision` on an update |
 | `evaluation` | `evaluation.completed` | the capture |
-| `alert` | `alert.opened`, `alert.occurred`, `alert.reopened`, `alert.auto_resolved` | `alertID`, `prevStatus`, `newStatus`, `fingerprint`, `periodID` |
+| `alert` | `alert.opened`, `alert.occurred`, `alert.reopened`, `alert.auto_resolved`, `alert.resolved` | `alertID`, `prevStatus`, `newStatus`, `fingerprint`, `periodID`, `resolution` on a resolution |
 
 `sequence` is the control-ledger transaction of the record. The alert items of one evaluation
-share its `correlationID` and `sequence`. A capture lists at most 50 transitions; the alert's own
+share its `correlationID` and `sequence`. A resolution that lands with a capture is
+`alert.resolved` when it is a person's checked resolution (`resolution: "manual"`), and
+`alert.auto_resolved` otherwise. A capture lists at most 50 transitions; the alert's own
 events list them all. `revision` on the current rule and `ruleRevision` on an evaluation identify
 the configuration it ran.
 
@@ -778,6 +800,8 @@ use the Ledger events sink. Why is in
   it, and it also polls every 2 seconds.
 - **Identity.** Each transition stores a UUIDv7 event ID when it is written. The message UUID and
   the idempotency key are that ID, so a re-send keeps it, even after a restore.
+- **A bad record.** An event whose alert cannot be read into the API model is skipped and
+  reported in the logs. It does not block the events after it.
 - **At least once.** A broker failure, or a crash between publish and cursor, publishes the same
   events again with the same IDs. Webhooks deduplicates on the message UUID.
 - **Where it runs.** On the replica that runs the scheduler (`--scheduler-enabled`), and only with
@@ -836,8 +860,8 @@ All endpoints share the `ErrorResponse` shape. The mapping is in
 
 | HTTP | `errorCode` | When |
 |---|---|---|
-| 400 | `VALIDATION`                | Unknown templateKind, invalid spec, invalid list filter, unknown query parameter, a missing note, an invalid `expiresAt`, `until` or transaction reference |
-| 400 | `MISSING_OR_INVALID_BODY`   | The request body is missing or is not valid JSON |
+| 400 | `VALIDATION`                | Unknown templateKind, invalid spec, invalid list filter, unknown query parameter, a missing note, a missing `by` (auth off) or a token that names no subject, an invalid `expiresAt`, `until` or transaction reference |
+| 400 | `MISSING_OR_INVALID_BODY`   | The request body is missing, is not valid JSON, names an unknown field, or is above 1 MiB |
 | 400 | `INVALID_ID`                | Path UUID malformed |
 | 401 | `UNAUTHORIZED`              | Missing/invalid token |
 | 403 | `FORBIDDEN`                 | Token lacks the required scope |
@@ -846,7 +870,11 @@ All endpoints share the `ErrorResponse` shape. The mapping is in
 | 409 | `INVALID_TRANSITION`        | The entity's state forbids the action: evaluating a rule that is off, acknowledging an alert that is not open, resolving, accepting or snoozing a closed alert, resolving a continuous rule's alert that still fails |
 | 409 | `TRANSACTION_REF_MISMATCH`  | A transaction reference does not back the resolution |
 | 503 | `SERVICE_UNAVAILABLE`       | The control ledger or the data ledgers cannot be read; the check of a resolution could not run |
-| 500 | `INTERNAL`                  | Anything else |
+| 500 | `INTERNAL`                  | Anything else. The message is generic; the cause is in the logs |
+
+A `503` message is generic too: retry the request. Two cases have their own message. An action
+that was recorded but whose result could not be read back says so: reload the alert, do not repeat
+the action. A rule deleted whose alert sweep did not finish says so: send the `DELETE` again.
 
 A failure to read or evaluate a rule's sources is not an HTTP error: the evaluation answers `200`
 with `result: "ERROR"` and the `evaluation.failed` meta-alert opens.

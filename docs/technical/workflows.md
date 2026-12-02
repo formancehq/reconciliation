@@ -45,17 +45,19 @@ sequenceDiagram
     Svc->>Reg: evaluator.Queries(spec) → validate each query against its ledger
     Svc->>L: rulelife.CreateWith: rule:{id} + eval:rule:{id} + rule.created record (one unit of work)
     L-->>Svc: versions
-    Svc-->>U: 201 Created { rule, version }
+    Svc-->>U: 201 Created { rule, version } + ETag
 ```
 
 **Notes**
 
-- The rule is the account `rule:{id}`, its configuration in metadata. Its sequence
+- The rule ID is a UUIDv7. The rule is the account `rule:{id}`, its configuration in metadata. Its sequence
   `eval:rule:{id}` is created with it, in one unit of work; both start with `state=active`.
 - The rule is stamped with contract version 2. A rule of another contract version reads as not
   found on every route.
 - The `rule.created` record carries the rule's revision (a SHA-256 of its configuration) and a
   snapshot. It starts the rule's timeline.
+- Create and `PATCH` share the rule checks: `name` is not empty, `severity` is a known level, and
+  `schedule.kind` is `on_demand` or `cron`, with a valid cron expression.
 - The template validates the spec in Go. Nothing parses or stores an expression
   ([ADR-006](../prd/adr-006-templates-without-cel.md)).
 - Every later rule change (`PATCH`, `DELETE`) also claims the next version of the sequence
@@ -75,7 +77,7 @@ sequenceDiagram
     participant Data as Data ledgers
     participant L    as Control ledger
 
-    Trig->>Svc: evaluate(rule, at)
+    Trig->>Svc: evaluate(rule) at the service's clock (a tick also names its cron instant)
     Svc->>AL: Evaluate (on demand) · tick.Commit + TickPlan (scheduled)
     AL->>L: Load sequence + 2 meta-alerts, list the period's alerts
     Note over AL: rule deleted → 404 / RuleDeleted<br/>rule off → 409 / RuleDisabled
@@ -91,17 +93,18 @@ sequenceDiagram
         L-->>AL: ErrConflict → load, read the sources and plan again
     end
     L-->>AL: receipt (capture transaction ID)
-    Svc-->>Trig: evaluation { result, evidence, captureTransactionID }
+    Svc-->>Trig: the capture { transactionID, verdict, result, evidence, failedStage }
 ```
 
 **Notes**
 
 - **Live reads, no checkpoint** (ADR-003). Each source is one `AggregateVolumes`, an internally
   consistent server-side snapshot, so a **single-ledger** rule is skew-free. **Cross-ledger** rules
-  read each source separately; the template's `tolerance` absorbs the skew. Typed templates use
+  read each source separately; the template's per-asset `tolerances` absorb the skew. Typed templates use
   **`big.Int` / `big.Rat` math**, without binary floating point.
 - **The period.** `PortService.run` derives the period from the rule's period type and the
-  evaluation instant (`rule.PeriodType.PeriodID(at)`). Only that period's alerts move. See
+  evaluation instant (`rule.PeriodType.PeriodID(at)`). That instant is the service's clock, which
+  is the read time; a caller cannot set it (no `at` parameter, RFC 0022). Only that period's alerts move. See
   [alert-period-model.md](./alert-period-model.md).
 - **One unit of work.** `alertlife.Plan` is a pure function. From the state loaded before the
   sources were read and what the evaluation found, it builds the capture, which claims the next
@@ -118,9 +121,10 @@ sequenceDiagram
   evidence is summarised first, then it lists fewer transitions (`transitionsListed`).
 - **Scheduled runs.** `tick.Commit` commits the capture of a cron instant at most once, whatever
   the number of schedulers: the sequence keeps `lastTick`, and a tick already captured writes
-  nothing. Missed firings collapse into the latest. See [scheduler.md](./scheduler.md).
+  nothing. The cron instant only names the tick: the capture is dated by its read time. Missed
+  firings collapse into the latest. See [scheduler.md](./scheduler.md).
 - **Errors.** A read or evaluation failure moves no data alert. The capture records the error and
-  the `evaluation.failed` meta-alert opens (§6).
+  its `failedStage` (`read` or `evaluate`), and the `evaluation.failed` meta-alert opens (§6).
 - **The cap.** A plan with more alert transitions than the cap moves no data alert and opens the
   `alert.cap` meta-alert (§6b).
 
@@ -170,7 +174,8 @@ it left the result. Alerts of other periods never move.
 - **Versions.** Every transition except an occurrence expects the alert's version and takes the
   next one. A concurrent transition makes the commit conflict instead of being overwritten.
 - **Occurrences** add `OCC` and set live fields without a new version, so an acknowledgement
-  written meanwhile still lands. An occurrence also proves that the alert still holds its status
+  written meanwhile still lands. The live fields carry `episode`, the `openedAt` the occurrence counted
+  on; they belong to the current episode only when it matches (`alertlife.LiveCurrent`). An occurrence also proves that the alert still holds its status
   unit: a resolution or acceptance written while the evaluation read the sources makes the commit
   conflict, and the re-plan reopens the alert.
 - **Records.** Every transition, occurrences included, writes an `activity` record on the alert in
@@ -214,12 +219,15 @@ flowchart LR
 - **An acceptance** records the latest amount. In mode `exact` it holds for that amount; in mode
   `up_to` it holds up to a ceiling (`limit` or `marginBps`). `expiresAt` is required on a
   continuous rule (90 days at most) and refused on a periodic one.
-- **Expiry** does not wait for a failure. The scheduler runs `alertlife.ExpireAcceptances` for
-  every rule on every tick: it reopens the accepted alerts past their `expiresAt`, reason
-  `acceptance_expired`. Startup recovery runs it too.
+- **Expiry** does not wait for a failure. On every tick, the scheduler runs
+  `alertlife.ExpireAcceptances` for every rule whose gauge counts an accepted alert: it reopens
+  the accepted alerts past their `expiresAt`, reason `acceptance_expired`. The reopened alert keeps
+  the fields of its episode: severity, labels, evidence, contract version and evaluation, the
+  latest occurrence's when it wrote them. Startup recovery runs it too.
 - **A rule deletion** is a rule change, then a sweep (`rulelife.CloseAlerts`) that resolves the
   rule's open and acknowledged alerts in batches of 100. Accepted alerts stay accepted. A sweep cut
-  short is finished at the next startup (`PortService.Recover`), found through the rule's gauge.
+  short answers `503`; a second `DELETE` finishes it, and so does the next startup
+  (`PortService.Recover`), which finds the rule through its gauge.
 
 The *current* closure is on the alert's account; every earlier closure across reopens is in the
 alert's activity records.
@@ -273,7 +281,9 @@ flowchart TB
 A read or template failure (resolver timeout, accounts budget exceeded, a template kind this build
 does not have) is not a *financial* break. It opens the meta-alert `evaluation.failed` instead of
 moving a data alert. The meta-alert is an alert like the others: fingerprint `evaluation.failed`,
-period `meta`, severity `high`, and the error in its fields. A repeat failure is an occurrence. The
+period `meta`, severity `high`, and in its fields the error, cut to 1 KiB (`alertlife.ErrorBytes`),
+and `failedStage`: `read` when a ledger read failed, `evaluate` otherwise. A repeat failure is an
+occurrence. The
 evaluation returns `ERROR` and its capture records the error, in the same unit of work. The next
 successful run resolves the meta-alert (`auto`).
 
@@ -336,8 +346,9 @@ Reconciliation reads its data ledgers **live** — there are **no query checkpoi
 superseding the ADR-002 checkpoint anchor). Each source is one `AggregateVolumes`, an internally
 consistent server-side snapshot, so a **single-ledger** rule is skew-free. **Cross-ledger** rules
 read each source separately; the transient skew between the reads is absorbed by the template's
-`tolerance`, and continuous monitoring corrects itself on the next tick. The evaluation instant
-only picks the reconciliation period and stamps the capture.
+per-asset `tolerances`, and continuous monitoring corrects itself on the next tick. The evaluation instant
+only picks the reconciliation period and stamps the capture. It is the read time, never a
+caller's choice.
 
 There is no closing run in `v3.0.0`: a period is attested by its last capture before the cut-off,
 which records its read time. A monthly close read at a query checkpoint is planned for phase 4
@@ -354,7 +365,8 @@ describe:
 
 - **On the rule's sequence** (`eval:rule:{id}`): rule changes (`rule.created`, `rule.updated`,
   `rule.deleted`) and captures. `GET /rules/{id}/timeline` reads them, newest first, and shows each
-  capture followed by the alert transitions it lists.
+  capture followed by the alert transitions it lists. A resolution in a capture reads as
+  `alert.resolved` when it is a person's checked resolution, `alert.auto_resolved` otherwise.
 - **On each alert**: one `activity` record per transition, occurrences and actions included.
   `GET /alerts/{id}/events` reads them.
 
@@ -378,7 +390,8 @@ ledger's record feed after its cursor `relay:events`, publishes each alert trans
 
 The payload (version `v3`) is `{alert, alertVersion, event}`. The message UUID and its idempotency
 key are the event ID stored with the transition, so delivery is at least once and a consumer
-deduplicates on the UUID. The relay runs on the replica that runs the scheduler, and only with a
+deduplicates on the UUID. An event whose alert cannot be read into the API model is skipped and
+reported; it does not block later events. The relay runs on the replica that runs the scheduler, and only with a
 broker configured. Details: [api.md](./api.md#alert-events-on-the-broker).
 
 ---

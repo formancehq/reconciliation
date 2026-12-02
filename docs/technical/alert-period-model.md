@@ -81,11 +81,14 @@ a western zone buckets to April).
 `PortService.run` ([port_eval.go](../../internal/api/service/port_eval.go)) computes
 `rule.PeriodType.PeriodID(at)` once and puts it in the `alertlife.Run` of the
 evaluation, on demand (`alertlife.Evaluate`) and on a scheduled tick
-(`alertlife.TickPlan`). `at` is the **nominal evaluation instant**: it buckets the
-period and stamps the capture. The ledger reads themselves are **live**, not
-anchored on this instant (see
-[ADR-003](../prd/adr-003-checkpoint-anchor-and-crosscheck.md)). For a scheduled
-run, `at` is the cron instant the rule came due at.
+(`alertlife.TickPlan`). `at` is the service's clock when the evaluation runs,
+which is its **read time**: the ledger reads are **live** (see
+[ADR-003](../prd/adr-003-checkpoint-anchor-and-crosscheck.md)), so `at` buckets
+the period and stamps the capture. A caller cannot choose it:
+`POST /rules/{id}/evaluate` has no `at` parameter (RFC 0022). A scheduled run keeps the
+cron instant it came due at only as the tick's name (`lastTick`); its capture
+belongs to the period of its read time, even when a late tick runs after a
+cut-off.
 
 The planner (`alertlife.Plan`) loads only the rule's alerts **of that period** and
 plans against them:

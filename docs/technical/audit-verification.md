@@ -57,6 +57,15 @@ take the same raw public key, payload, and signature.
 - **Key rotation.** Retired public keys stay published and stay verifiable; an
   entry names the `keyId` that signed it, so historical entries verify against the
   key that was active when they were written.
+- **One key across restarts.** Reconciliation refuses to start without a signing
+  seed (`AUDIT_SIGNING_KEY_SEED`, `--audit-signing-key-seed` or
+  `--audit-signing-key-seed-file`), so it signs with the same key after a restart.
+  `--audit-signing-key-ephemeral` allows a key generated at boot, for development
+  only: that key changes on every restart, and a ledger that already holds a key
+  refuses the new one. The seed is never logged.
+- **Only the control ledger.** `GET /audit/entries/{sequence}` answers `404` for an
+  entry that does not touch the control ledger: the sequence is bucket-wide.
+  A Ledger outage answers `503`, never an empty list.
 - **Spot-check from the screen.** In the app, expanding any event on an alert's
   timeline resolves that action to its signed audit entry and verifies the
   signature in-browser — the same check as the script, per action. That path is a

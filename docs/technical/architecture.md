@@ -30,7 +30,8 @@ internal/
 │   ├── rulelife/          Rule creation, change, on/off, deletion and the sweep of a deleted rule's alerts
 │   ├── alertlife/         The evaluation planner and the alert actions (ack, resolve, accept, snooze)
 │   └── tick/              One capture per scheduled tick, whatever the number of schedulers
-├── ledgerpb/         Generated Ledger v3 gRPC protos (`just sync-ledger-proto`; see proto/ledger/README.md)
+├── ledgerpb/         Generated Ledger v3 gRPC protos, only those called: common, bucket, raft_cmd, audit,
+│                     signature (`just sync-ledger-proto`; see proto/ledger/README.md)
 │                     and grpcprotocol, the protocol revision declared on every RPC
 ├── ledger/           Ledger v3 gRPC client: transactions, accounts, logs, audit, request signing; live Reader
 ├── ledgerauth/       Ed25519 request signing and TLS; refuses an insecure transport by default
@@ -96,7 +97,7 @@ ledger values or decimal bounds to binary floating point. The catalogue is in
 
 Resolvers (ADR-003): reconciliation is strictly **ledger to ledger**. A ledger source reads
 **live**: a single `AggregateVolumes` is an internally consistent snapshot, and cross-ledger skew is
-absorbed by the template's `tolerance`.
+absorbed by the template's per-asset `tolerances`.
 
 Ledger v3 segregates balances by `(account, asset, color)`. Source contracts remain asset-based:
 aggregate reads request `collapse_colors`, and account reads sum all returned color rows for the
@@ -137,7 +138,8 @@ external and read-only to it. The layout is one account per entity (RFC 0022, ad
 - **Status.** An alert holds one unit of `OPEN`, `ACK` or `ACCEPTED`; a transition moves it. A
   resolved alert holds none. Giving back a unit the alert does not hold fails the whole batch.
 - **Occurrences.** An occurrence posts `OCC` and sets live metadata without a new version, so it
-  does not conflict with a concurrent acknowledgement. It also proves that the alert still holds
+  does not conflict with a concurrent acknowledgement. The live metadata names its episode (the
+  `openedAt` it counted on). It also proves that the alert still holds
   its status unit (the occurrence guard).
 - **Gauges.** `−balance(pool:rule:{id}, OPEN)` counts the rule's open alerts, and so on for each
   status: the rules list reads its counts in one call.
@@ -162,7 +164,7 @@ refused, and nothing is written to it.
 
 An evaluation reads its data ledgers **live** (ADR-003): each source is one `AggregateVolumes`, an
 internally consistent server-side snapshot, so a single-ledger rule is skew-free. Cross-ledger rules
-read each source separately; the template's `tolerance` absorbs the skew. A certifiable atomic
+read each source separately; the template's per-asset `tolerances` absorb the skew. A certifiable atomic
 multi-ledger read is a future Ledger primitive
 ([EN-1480](https://formance-team.atlassian.net/browse/EN-1480)).
 
@@ -173,7 +175,7 @@ values that fit). There is no closing run in `v3.0.0`: a period is attested by i
 before the cut-off, which records its read time.
 
 For V2, N sources are N separate live reads, so a multi-source equation widens the read-skew window;
-its tolerance must reflect acceptable ingestion skew. The capture freezes every source value used by
+its tolerances must reflect acceptable ingestion skew. The capture freezes every source value used by
 the verdict, so the decision stays reproducible after the ledgers move on.
 
 ---
@@ -199,7 +201,11 @@ Ledger events sink is not used is in
 - **Engine** is concurrency-safe and holds no mutable state.
 - **Writes** are guarded by version references on the control ledger, not by an application lock.
   A write that lost the race gets `ErrConflict`: the planner re-plans, and an API call with
-  `If-Match` answers `409 CONFLICT`.
+  `If-Match` answers `409 CONFLICT` with the current `ETag`. Only the service checks `If-Match`,
+  inside the write.
+- **Ledger errors.** A gRPC `Internal` or `Unknown` with no `ErrorInfo` reason, such as a stream
+  reset, may have landed: it is `ErrUnavailable`, retried with the same idempotency key (a landed
+  batch replays), never a rejection. A failed gauge read is classified like the other reads.
 - **Replicas** share the control ledger and hold no local state. Several schedulers are safe:
   `tick.Commit` lands one capture per scheduled tick (see [scheduler.md](./scheduler.md)).
 - **Recovery.** At startup `PortService.Recover` finishes the sweeps a crash cut short: closing a

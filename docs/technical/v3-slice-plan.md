@@ -85,10 +85,10 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 ### S13, EN-2763: scheduler, events, metrics
 
-- **Take:** `internal/scheduler` (`tickPort`), `internal/controlstate/tick` (a tick commits once, whatever the replicas); `api/service/port_events.go` (the event relay over `Feeder`, its cursor `relay:events` in the control ledger); `relayMode` in `cmd/ledger.go` (the relay runs where the scheduler runs, with a broker).
-- **Tests:** `tick` tests, `TestPortScheduledTickCommitsOnce`, `TestEventRelay*`, `TestIntegration_EventRelayOnTheControlLedger`, `TestRelayRunsOnTheSchedulerReplicaWithABroker`.
+- **Take:** `internal/scheduler` (on `TickService`), `internal/controlstate/tick` (a tick commits once, whatever the replicas); `api/service/port_events.go` (the event relay over `Feeder`, its cursor `relay:events` in the control ledger); `relayMode` in `cmd/ledger.go` (the relay runs where the scheduler runs, with a broker).
+- **Tests:** `tick` tests, `TestPortScheduledTickCommitsOnce`, `TestTick_*`, `TestEventRelay*`, `TestIntegration_EventRelayOnTheControlLedger`, `TestRelayRunsOnTheSchedulerReplicaWithABroker`.
 - **Ticket predates the spike:** "the event ID is the transaction ID" (it is a UUIDv7 stored with the transition, RFC 0022 `8d32db6`); `last_slot` on the rule (the sequence's `lastTick`); "a closing evaluation missed past its cut-off" (no closing run in `v3.0.0`).
-- **Not in the spike:** the OTel metrics; the scheduler election (RFC 0022 UQ8); the replay of the last missed slot when a replica takes over.
+- **Not in the spike:** the OTel metrics; the scheduler election (RFC 0022 UQ8). Since 2026-12-02 a scheduler's window starts at the rule's last captured tick, so the last missed slot runs once after a downtime or a takeover.
 
 ## Next steps
 

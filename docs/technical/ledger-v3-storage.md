@@ -127,7 +127,12 @@ references of bumps and records make the replay fail with `ErrConflict` instead 
 
 **Errors.** `mapError` classifies a refused batch by its Ledger `ErrorInfo` reason:
 `ErrConflict` (re-load and re-plan), `ErrUnavailable` (retry with the same key), `ErrKeyReused`, or
-`ErrRejected` (never retried).
+`ErrRejected` (never retried). A gRPC `Internal` or `Unknown` with no reason, such as a stream
+reset, may have landed: it is `ErrUnavailable`, and a retry with the same key replays a landed
+batch. A failed `Gauges` read is classified like the other reads.
+
+**Invalid units.** `UnitOfWork.Validate` refuses, with `ErrInvalid`, a unit that holds a bump on a
+key it also writes: the adapters would order the hold and the write differently.
 
 ### Stored programs
 
@@ -161,7 +166,12 @@ an inline script in every mode.
 | `cs_fields` | every write | Every field of the entity, as one JSON value |
 | `cs_key` | every write | The port key, `kind/id`, so a list can name the entity it finds |
 | projected fields | every write | One key per projected field, empty when the field is absent |
-| `live.<name>` | bumps | Live values of an occurrence (`lastSeenAt`, `lastAmount`, `lastEvent`, `lastEvaluation`) |
+| `live.<name>` | bumps | Live values of an occurrence (`lastSeenAt`, `lastAmount`, `lastEvent`, `lastEvaluation`, and the fields it carries, such as evidence) and `episode`: the `openedAt` it counted on |
+
+Live fields belong to the current episode only when their `episode` equals the alert's `openedAt`
+(`alertlife.LiveCurrent`). A reopen writes fresh fields and leaves the old live fields, which then
+no longer count. Comparing times instead would be wrong when an evaluation's instant is earlier than
+a reopen committed before it.
 
 The projected fields (`Recon.Projected`) are the fields lists filter on:
 
@@ -180,14 +190,17 @@ and `fingerprint`. A list that filters on a field that is not projected fails wi
 | `cs_record_kind` | yes | The record kind: `capture` or `activity` |
 | `cs_record_fields` | no | The record's fields, as one JSON value |
 
-A capture is a record of kind `capture` on `eval:rule:{rule}`. A rule change is a record of kind
+A capture is a record of kind `capture` on `eval:rule:{rule}`. A failed evaluation's capture
+carries `error`, cut to 1 KiB (`alertlife.ErrorBytes`), and `failedStage` (`read` or `evaluate`);
+the `evaluation.failed` meta-alert keeps the same two fields. A rule change is a record of kind
 `activity` on the same account. An alert transition is a record of kind `activity` on the alert.
 
 ### Limits
 
 The Ledger enforces metadata limits per command. `Discover` reads them from the cluster policy at
 startup. The defaults are 128 entries per entity, 256 bytes per key, 16 KiB per value, 64 KiB per
-entity and 1 MiB per command. The adapter checks every batch against them before it sends it, so a
+entity and 1 MiB per command. A policy that leaves a limit, or the idempotency retention, at 0
+keeps the default. The adapter checks every batch against them before it sends it, so a
 unit of work that breaks one fails with `ErrInvalid` and keeps its idempotency key free.
 
 Evidence is bounded before it reaches the adapter: above 4 KiB per outcome it becomes a summary,
@@ -226,7 +239,10 @@ every asset of every account, resolved history included.
 1. **`Discover`**: calls the Ledger's `Discovery`. A protocol other than the vendored
    `grpcprotocol.Version` fails startup with a clear message. It also reads the cluster's metadata
    limits and idempotency retention.
-2. **Signing key**: registers the audit signing key with the Ledger.
+2. **Signing key**: registers the audit signing key with the Ledger. The seed is required
+   (`AUDIT_SIGNING_KEY_SEED`, `--audit-signing-key-seed` or `--audit-signing-key-seed-file`);
+   without one, startup fails, unless `--audit-signing-key-ephemeral` allows a key generated at
+   boot, for development only.
 3. **`Claim`**: creates the control ledger when absent, with the chart in `STRICT` mode and the
    ledger metadata `reconciliation.control = rfc0022/v1`, in one command. It then reads the ledger
    back and accepts it only when it is live, normal, `STRICT` and carries that marker. A ledger

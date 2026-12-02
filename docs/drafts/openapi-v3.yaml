@@ -2429,6 +2429,8 @@ components:
         amount: `{"USD/2": "5"}` tolerates 5 cents. An asset without an entry is checked
         exactly, with a tolerance of 0. There is no default: one number cannot mean the same
         amount on assets of different precision or value. Keys are asset codes, never `*`.
+        With a source naming a fixed asset, a key for any other asset is refused, so a mistyped
+        key cannot leave the asset checked exactly without notice.
       additionalProperties:
         $ref: '#/components/schemas/UnsignedIntegerString'
       maxProperties: 256

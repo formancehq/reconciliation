@@ -12,8 +12,9 @@ and commits its capture and every alert transition in one unit of work, like a
 manual one (ADR-003), so detection, the period model, the alert lifecycle and
 event delivery behave the same.
 
-The cron expression is **validated at rule creation** (`POST /rules`): a bad
-expression is rejected up front, not discovered at run time.
+The schedule is **validated at rule creation and on `PATCH`**: `schedule.kind`
+is `on_demand` or `cron`, and a bad cron expression is rejected up front, not
+discovered at run time.
 
 ## How it works
 
@@ -21,15 +22,28 @@ A goroutine ([internal/scheduler/](../../internal/scheduler/)) ticks once per
 interval (cron is minute-granular). On each tick:
 
 1. It lists the rules that are not deleted, on or off
-   (`PortService.ActiveRules`, one list on `state=active`).
-2. For every rule, it reopens the accepted alerts whose `expiresAt` has passed
-   (`ExpireAcceptances`, reason `acceptance_expired`). This runs for rules that
-   are off too.
-3. For a rule that is on, it checks whether its cron expression came due in the
-   window since the previous tick (`dueAt`). If so, it evaluates the rule for
-   **the cron instant it came due at**, not for the wall clock
-   (`EvaluateScheduled`, which runs `tick.Commit` with `alertlife.TickPlan`).
-   Missed firings collapse into the latest.
+   (`PortService.ActiveRules`, one list on `state=active`). The same call reads
+   each rule's sequence and gauge: the last tick captured, and whether the rule
+   holds an accepted alert.
+2. For a rule whose gauge counts an accepted alert
+   (`ScheduledRule.MayHoldAccepted`), it reopens the accepted alerts whose
+   `expiresAt` has passed (`ExpireAcceptances`, reason `acceptance_expired`).
+   This runs for rules that are off too. A rule with no accepted alert costs no
+   sweep.
+3. A rule whose stored schedule does not decode is reported in the logs on every
+   tick and is not evaluated.
+4. For a rule that is on, it checks whether its cron expression came due in the
+   window (`dueAt`). The window starts at the rule's last captured tick, else
+   at its creation, when that is earlier than the previous tick. So a scheduler
+   that was down runs the latest missed firing once (RFC 0022, Failover).
+   Missed firings collapse into the latest. If one came due, it runs
+   `EvaluateScheduled`, which runs `tick.Commit` with `alertlife.TickPlan`.
+
+**Tick name and read time.** The cron instant names the tick (`lastTick`), so
+every scheduler names the same one. The evaluation itself is dated by the
+service's clock, which is when the sources are read: its capture records that
+read time and belongs to that time's period, even when a late tick runs after a
+cut-off.
 
 Each rule runs in its own goroutine. A failure is logged and never stops the
 loop; a read or engine failure on the data ledgers raises the
@@ -56,8 +70,11 @@ evaluation on the rule's sequence and the cron instant (`lastTick`):
 So one capture lands per tick, whatever the number of schedulers. A scheduler
 Lease (RFC 0022, Unresolved Question 8) would only save the duplicate reads;
 correctness comes from the sequence. Tests: the contract scenarios
-`TwoSchedulersCommitATickOnce` and `OlderTickStopsAfterANewerOne`, and
-`internal/controlstate/tick`.
+`TwoSchedulersCommitATickOnce` and `OlderTickStopsAfterANewerOne`,
+`internal/controlstate/tick`, and in `internal/scheduler`
+`TestTick_RunsTheLatestMissedFiringOnce`,
+`TestTick_SweepsOnlyRulesThatHoldAnAcceptance`,
+`TestTick_SkipsARuleWhoseScheduleDoesNotDecode` and `TestTickOnTheService`.
 
 Run the scheduler, and so the event relay, on one replica anyway: every other
 replica would publish the same events again. Webhooks deduplicates them on the
