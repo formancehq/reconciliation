@@ -342,8 +342,11 @@ export function RuleDetail({
               Delete rule &quot;{rule?.name ?? ruleId}&quot;?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              This removes the current configuration. Its immutable rule
-              activity timeline remains available as the control record.
+              The rule stops running and leaves the rules list. Its open and
+              acknowledged alerts are resolved as &quot;rule deleted&quot;; an
+              accepted alert stays accepted until its acceptance ends. The
+              rule&apos;s captures and timeline remain readable as the control
+              record.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -10,6 +10,7 @@ import type {
   Verdict,
 } from "./common"
 import type { Rule } from "./types"
+import { stringList } from "./timeline.ts"
 
 export interface RuleRunGroup {
   type: "run"
@@ -164,19 +165,21 @@ export function activityLabel(kind: RuleActivity["kind"]): string {
     "alert.auto_resolved": "Resolved automatically",
     "alert.snoozed": "Snoozed",
     "alert.unsnoozed": "Unsnoozed",
+    "events.published": "Alert events published",
   }[kind]
 }
 
 /** A one-line summary of an alert transition's payload: who, how many times, which bookings, and the note. */
 export function describeAlertPayload(payload: Record<string, unknown> | undefined): string | undefined {
   if (!payload) return undefined
+  // Older records nest the action (ack, resolution, snooze); the control
+  // ledger's records are flat: actor, note and transactionRefs (a JSON list).
   const nested = [payload.ack, payload.resolution, payload.snooze].find(isRecord)
-  const actor = typeof nested?.by === "string" ? nested.by : typeof payload.by === "string" ? payload.by : undefined
-  const note = typeof nested?.note === "string" ? nested.note : undefined
+  const text = (v: unknown) => (typeof v === "string" && v !== "" ? v : undefined)
+  const actor = text(nested?.by) ?? text(payload.by) ?? text(payload.actor)
+  const note = text(nested?.note) ?? text(payload.note)
   const count = typeof payload.occurrenceCount === "number" ? payload.occurrenceCount : undefined
-  const refs = Array.isArray(nested?.transactionRefs)
-    ? nested.transactionRefs.filter((value): value is string => typeof value === "string")
-    : []
+  const refs = stringList(nested?.transactionRefs ?? payload.transactionRefs)
   return [
     actor ? `by ${actor}` : undefined,
     count !== undefined ? `occurrence ${count}` : undefined,
@@ -277,7 +280,9 @@ export function activityDurationMs(
   if (!startedAt) return undefined
   const start = new Date(startedAt).getTime()
   const end = new Date(endedAt).getTime()
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start)
+  // A capture written before the read times were recorded carries the same
+  // instant twice: its duration is unknown, not zero.
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start)
     return undefined
   return end - start
 }

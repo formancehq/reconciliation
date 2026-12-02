@@ -178,7 +178,8 @@ export type RuleActivityKind =
   | "alert.accepted"
   | "alert.auto_resolved"
   | "alert.snoozed"
-  | "alert.unsnoozed";
+  | "alert.unsnoozed"
+  | "events.published";
 
 export type RuleActivityCategory = "rule" | "evaluation" | "alert";
 

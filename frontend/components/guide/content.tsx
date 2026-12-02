@@ -132,7 +132,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					as soon as you edit the configuration again.
 				</P>
 				<ul className="list-disc space-y-1 pl-5 text-sm">
-					<li><strong>You enter amounts as integers in the asset&apos;s minor units</strong> (for example, cents: <Code>1000</Code> for <Code>USD/2</Code> is 10.00 USD). Everywhere else the UI shows them in major units, such as <em>12,000.00 USD</em>; hover a balance to see the exact integer. A tolerance of <Code>0</Code> means an exact match.</li>
+					<li><strong>Tolerances are per asset, in the asset&apos;s major units</strong> (<em>10.00</em> for <Code>USD/2</Code>), and are stored exactly as integers in minor units. An asset without a tolerance is checked exactly; there is no default. <strong>Balance-bounds limits</strong>{' '}are entered as integers in minor units (cents: <Code>1000</Code> for <Code>USD/2</Code> is 10.00 USD). Everywhere else the UI shows amounts in major units, such as <em>12,000.00 USD</em>; hover a balance to see the exact integer.</li>
 					<li><strong>Accounts are chosen by an address selector.</strong>{' '}A trailing <Code>*</Code> matches by prefix (<Code>assets:cash:*</Code>); without it the address matches exactly. The selector cannot be empty or a bare <Code>*</Code>, which would read every account of the ledger.</li>
 					<li><strong>Metadata conditions</strong>{' '}narrow a source further: pick an indexed account-metadata key and an operator suited to its type. Use <em>equals</em> / <em>exists</em> for text and booleans, plus <em>&lt;</em> <em>≤</em> <em>&gt;</em> <em>≥</em> <em>between</em> for numbers and datetimes. Indexed keys are offered live, read through the reconciliation service&apos;s ledger connection.</li>
 				</ul>
@@ -397,7 +397,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					columns={['Alert', 'What it means', 'What to do']}
 					rows={[
 						[<strong key="err">evaluation.failed</strong>, 'The check could not run — a resolver timed out, a query failed, a budget ran out. It says nothing about the money.', 'Look at the rule’s configuration and the ledger connection. It clears itself once an evaluation completes. (The earlier store named it engine.error.)'],
-						[<strong key="cap">alert.cap</strong>, 'The check ran and found more new breaks than the module opens at once, so it opened none of them and raised this instead. The evaluation and its full evidence are still recorded.', 'Read the count and the sample it carries: this is one systemic failure, not hundreds of separate ones. Fix the cause or narrow the rule, and the next run alerts normally.'],
+						[<strong key="cap">alert.cap</strong>, 'The check ran and would have changed more alerts at once than the module allows (200 transitions, repeats included), so it changed none of them and raised this instead. The evaluation and its full evidence are still recorded.', 'Read the count and the sample it carries: this is one systemic failure, not hundreds of separate ones. Fix the cause or narrow the rule, and the next run alerts normally.'],
 					]}
 				/>
 				<Callout kind="info" title="Why none were opened rather than the first few">

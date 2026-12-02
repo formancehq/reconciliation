@@ -404,7 +404,9 @@ function describeEntry(
     const rule = rules.find(
       (r) => r.id === activity.ruleId && contractVersionOf(r) === contractVersionOf(activity)
     )
-    const transition = activity.kind.startsWith("alert.") ? activity.payload?.payload : undefined
+    const transition = activity.kind.startsWith("alert.")
+      ? (isRecord(activity.payload?.payload) ? activity.payload?.payload : activity.payload)
+      : undefined
     return {
       title: activityLabel(activity.kind) ?? activity.kind,
       subject: rule?.name ?? (activity.ruleId ? `rule ${activity.ruleId.slice(0, 8)}` : undefined),

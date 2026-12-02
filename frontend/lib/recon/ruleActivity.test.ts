@@ -1,0 +1,27 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { activityDurationMs, activityLabel, describeAlertPayload } from "./ruleActivity.ts"
+
+test("an audit row reads the control ledger's flat activity record", () => {
+  assert.equal(
+    describeAlertPayload({ action: "alert.resolved", actor: "ops@acme", note: "booked", transactionRefs: '["main#42"]' }),
+    "by ops@acme · booking refs main#42 · booked"
+  )
+  assert.equal(describeAlertPayload({ action: "alert.acknowledged", actor: "ops@acme" }), "by ops@acme")
+})
+
+test("older nested payloads still read", () => {
+  assert.equal(
+    describeAlertPayload({ resolution: { by: "ops", note: "n", transactionRefs: ["main#1"] } }),
+    "by ops · booking refs main#1 · n"
+  )
+})
+
+test("the relay's cursor move has a label", () => {
+  assert.equal(activityLabel("events.published"), "Alert events published")
+})
+
+test("a capture without read times has an unknown duration, not 0 ms", () => {
+  assert.equal(activityDurationMs("2026-12-02T16:52:01.907Z", "2026-12-02T16:52:01.927Z"), 20)
+  assert.equal(activityDurationMs("2026-12-02T16:52:01.907Z", "2026-12-02T16:52:01.907Z"), undefined)
+})

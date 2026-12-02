@@ -673,7 +673,7 @@ function shortID(value: string): string {
 }
 
 function formatDuration(value: number | undefined): string {
-  if (value === undefined) return "—"
+  if (value === undefined) return "not measured"
   if (value < 1_000) return `${value} ms`
   return `${(value / 1_000).toFixed(value < 10_000 ? 2 : 1)} s`
 }
