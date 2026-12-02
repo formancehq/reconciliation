@@ -2,17 +2,16 @@ package scheduler
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"io"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/formancehq/go-libs/bun/bunpaginate"
 	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/reconciliation/internal/api/service"
+	"github.com/formancehq/reconciliation/internal/controlstate/tick"
 	"github.com/formancehq/reconciliation/internal/models"
-	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
@@ -24,7 +23,11 @@ func cronSched(expr string) *models.Schedule {
 
 func testLogger() v5log.Logger { return v5log.NewDefaultLogger(io.Discard, false, false, false) }
 
-func TestDueInWindow(t *testing.T) {
+func rule(enabled bool, sched *models.Schedule) service.ScheduledRule {
+	return service.ScheduledRule{ID: uuid.New(), Enabled: enabled, Schedule: sched}
+}
+
+func TestDueAt(t *testing.T) {
 	t.Parallel()
 	last := time.Date(2026, 3, 15, 8, 59, 0, 0, time.UTC)
 	now := time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)
@@ -45,113 +48,95 @@ func TestDueInWindow(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			due, err := dueInWindow(tc.sched, last, now)
+			at, due, err := dueAt(tc.sched, last, now)
 			if tc.isErr {
 				require.Error(t, err)
 				return
 			}
 			require.NoError(t, err)
 			require.Equal(t, tc.due, due)
+			if due {
+				require.Equal(t, now, at, "the firing in the window is 09:00")
+			}
 		})
 	}
 }
 
-type fakeRuleSvc struct {
-	rules     []models.Rule
+// Missed firings collapse into the latest: a scheduler that slept evaluates
+// once, for the last instant that came due.
+func TestDueAt_CollapsesMissedFirings(t *testing.T) {
+	t.Parallel()
+
+	last := time.Date(2026, 3, 15, 8, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 3, 15, 9, 30, 0, 0, time.UTC)
+	at, due, err := dueAt(cronSched("*/15 * * * *"), last, now)
+	require.NoError(t, err)
+	require.True(t, due)
+	require.Equal(t, time.Date(2026, 3, 15, 9, 30, 0, 0, time.UTC), at)
+}
+
+type scheduled struct {
+	id uuid.UUID
+	at time.Time
+}
+
+// fakeTickSvc records what a tick asks of the service.
+type fakeTickSvc struct {
+	rules   []service.ScheduledRule
+	listErr error
+
 	mu        sync.Mutex
-	evaluated []uuid.UUID
-	queries   []store.GetRulesQuery
-	// pageSize, when > 0, is the page the fake serves regardless of what the
-	// caller asked for — a store may always return fewer rows than requested.
-	pageSize uint64
-	// alwaysMore models a store that never stops claiming another page.
-	alwaysMore bool
+	evaluated []scheduled
+	swept     []uuid.UUID
 }
 
-func (f *fakeRuleSvc) ListRules(_ context.Context, q store.GetRulesQuery) (*bunpaginate.Cursor[models.Rule], error) {
-	f.mu.Lock()
-	f.queries = append(f.queries, q)
-	f.mu.Unlock()
-
-	if f.alwaysMore {
-		return &bunpaginate.Cursor[models.Rule]{Data: f.rules, HasMore: true}, nil
-	}
-
-	size := f.pageSize
-	if size == 0 {
-		size = q.PageSize
-	}
-
-	total := uint64(len(f.rules))
-	if q.Offset >= total {
-		return &bunpaginate.Cursor[models.Rule]{}, nil
-	}
-
-	end := total
-	hasMore := false
-	if size > 0 && q.Offset+size < total {
-		end = q.Offset + size
-		hasMore = true
-	}
-
-	return &bunpaginate.Cursor[models.Rule]{Data: f.rules[q.Offset:end], HasMore: hasMore}, nil
+func (f *fakeTickSvc) ActiveRules(context.Context) ([]service.ScheduledRule, error) {
+	return f.rules, f.listErr
 }
 
-// filters returns the (operator, key, value) triples of the nth call's query
-// builder, so a test can assert what was pushed down to the store.
-func (f *fakeRuleSvc) filters(n int) []string {
+func (f *fakeTickSvc) EvaluateScheduled(_ context.Context, id uuid.UUID, at time.Time) (tick.Outcome, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.evaluated = append(f.evaluated, scheduled{id, at})
+	return tick.Committed, nil
+}
 
-	var out []string
-	qb := f.queries[n].Options.QueryBuilder
-	if qb == nil {
-		return nil
+func (f *fakeTickSvc) ExpireAcceptances(_ context.Context, id uuid.UUID) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.swept = append(f.swept, id)
+	return 0, nil
+}
+
+func (f *fakeTickSvc) evaluatedAt(id uuid.UUID) []time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []time.Time
+	for _, e := range f.evaluated {
+		if e.id == id {
+			out = append(out, e.at)
+		}
 	}
-	_ = qb.Walk(func(operator, key string, value any) error {
-		out = append(out, fmt.Sprintf("%s %s=%v", operator, key, value))
-		return nil
-	})
-
 	return out
 }
 
-func (f *fakeRuleSvc) calls() int {
+func (f *fakeTickSvc) sweptIDs() []uuid.UUID {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-
-	return len(f.queries)
-}
-func (f *fakeRuleSvc) EvaluateRule(_ context.Context, id uuid.UUID, _ service.EvaluateRuleRequest) (*models.Evaluation, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.evaluated = append(f.evaluated, id)
-	return &models.Evaluation{ID: uuid.New(), RuleID: id}, nil
-}
-func (f *fakeRuleSvc) fired(id uuid.UUID) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, e := range f.evaluated {
-		if e == id {
-			return true
-		}
-	}
-	return false
-}
-func (f *fakeRuleSvc) count() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.evaluated)
+	return append([]uuid.UUID(nil), f.swept...)
 }
 
-// tick fires only enabled, cron-scheduled, currently-due rules.
-func TestTick_FiresOnlyDueCronRules(t *testing.T) {
-	due := models.Rule{ID: uuid.New(), Enabled: true, Schedule: cronSched("* * * * *")}     // due
-	notDue := models.Rule{ID: uuid.New(), Enabled: true, Schedule: cronSched("0 10 * * *")} // not due at 09:00
-	onDemand := models.Rule{ID: uuid.New(), Enabled: true, Schedule: &models.Schedule{Kind: models.ScheduleOnDemand}}
-	disabled := models.Rule{ID: uuid.New(), Enabled: false, Schedule: cronSched("* * * * *")} // disabled
+// A tick evaluates only the rules that are on, cron-scheduled and due, and
+// sweeps the expired acceptances of every listed rule, on or off.
+func TestTick_EvaluatesDueRulesAndSweepsEveryRule(t *testing.T) {
+	t.Parallel()
 
-	svc := &fakeRuleSvc{rules: []models.Rule{due, notDue, onDemand, disabled}}
+	due := rule(true, cronSched("* * * * *"))
+	notDue := rule(true, cronSched("0 10 * * *"))
+	onDemand := rule(true, &models.Schedule{Kind: models.ScheduleOnDemand})
+	off := rule(false, cronSched("* * * * *"))
+
+	svc := &fakeTickSvc{rules: []service.ScheduledRule{due, notDue, onDemand, off}}
 	s := New(svc, time.Minute, testLogger())
 
 	last := time.Date(2026, 3, 15, 8, 59, 0, 0, time.UTC)
@@ -159,66 +144,62 @@ func TestTick_FiresOnlyDueCronRules(t *testing.T) {
 	s.tick(context.Background(), last, now)
 	s.inFlight.Wait()
 
-	require.True(t, svc.fired(due.ID), "the due cron rule should be evaluated")
-	require.False(t, svc.fired(notDue.ID), "rule not due this window")
-	require.False(t, svc.fired(onDemand.ID), "on-demand rule is never scheduled")
-	require.False(t, svc.fired(disabled.ID), "disabled rule is never scheduled")
-	require.Equal(t, 1, svc.count())
+	require.Len(t, svc.evaluatedAt(due.ID), 1, "the due cron rule is evaluated")
+	require.Empty(t, svc.evaluatedAt(notDue.ID), "not due this window")
+	require.Empty(t, svc.evaluatedAt(onDemand.ID), "an on-demand rule is never scheduled")
+	require.Empty(t, svc.evaluatedAt(off.ID), "a rule that is off is never scheduled")
+	require.ElementsMatch(t, []uuid.UUID{due.ID, notDue.ID, onDemand.ID, off.ID}, svc.sweptIDs(),
+		"an acceptance expires even on a rule that is off or not due")
 }
 
-// The enabled flag is pushed down to the store rather than filtered in Go: it is
-// an indexed metadata field, and a client-side filter spends the page budget on
-// rules that can never fire (EN-2239).
-func TestListCronRules_FiltersEnabledServerSide(t *testing.T) {
+// The evaluation names the cron instant, not the wall clock: two replicas
+// whose ticks land at different seconds name the same tick, so tick.Commit
+// lands one capture.
+func TestTick_EvaluatesTheCronInstantNotTheWallClock(t *testing.T) {
 	t.Parallel()
 
-	svc := &fakeRuleSvc{rules: []models.Rule{{ID: uuid.New(), Enabled: true, Schedule: cronSched("* * * * *")}}}
+	r := rule(true, cronSched("0 9 * * *"))
+	svc := &fakeTickSvc{rules: []service.ScheduledRule{r}}
 	s := New(svc, time.Minute, testLogger())
 
-	_, err := s.listCronRules(context.Background())
+	s.tick(context.Background(), time.Date(2026, 3, 15, 8, 59, 30, 0, time.UTC), time.Date(2026, 3, 15, 9, 0, 30, 0, time.UTC))
+	s.inFlight.Wait()
 
-	require.NoError(t, err)
-	require.Equal(t, 1, svc.calls())
-	require.Equal(t, []string{"$match enabled=true"}, svc.filters(0))
+	require.Equal(t, []time.Time{time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)}, svc.evaluatedAt(r.ID))
 }
 
-// Every page is drained: an enabled cron rule that sorts past the first page must
-// still fire. Before EN-2239 the scheduler read one page and logged.
-func TestListCronRules_DrainsEveryPage(t *testing.T) {
+// A failed list starts nothing: no evaluation, no sweep.
+func TestTick_ListErrorStartsNothing(t *testing.T) {
 	t.Parallel()
 
-	first := models.Rule{ID: uuid.New(), Enabled: true, Schedule: cronSched("* * * * *")}
-	second := models.Rule{ID: uuid.New(), Enabled: true, Schedule: cronSched("* * * * *")}
-	last := models.Rule{ID: uuid.New(), Enabled: true, Schedule: cronSched("* * * * *")}
-
-	svc := &fakeRuleSvc{rules: []models.Rule{first, second, last}, pageSize: 2}
+	svc := &fakeTickSvc{rules: []service.ScheduledRule{rule(true, cronSched("* * * * *"))}, listErr: errors.New("ledger down")}
 	s := New(svc, time.Minute, testLogger())
 
-	rules, err := s.listCronRules(context.Background())
+	s.tick(context.Background(), time.Date(2026, 3, 15, 8, 59, 0, 0, time.UTC), time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC))
+	s.inFlight.Wait()
 
-	require.NoError(t, err)
-	require.Len(t, rules, 3, "a rule on the second page must not be dropped")
-	require.Equal(t, last.ID, rules[2].ID)
-	require.Equal(t, 2, svc.calls())
+	require.Empty(t, svc.evaluated)
+	require.Empty(t, svc.sweptIDs())
 }
 
-// A store that never stops offering another page fails the tick rather than
-// firing whatever subset happened to be read — silently scheduling part of the
-// rule set is the failure mode this product exists to catch.
-func TestListCronRules_RefusesAPartialSet(t *testing.T) {
+// A rule whose cron expression does not parse is logged and skipped; the rest of
+// the tick still fires. cronExpr is the accessor that names it in that log line.
+func TestTick_SkipsAnUnparseableCronWithoutPoisoningTheTick(t *testing.T) {
 	t.Parallel()
 
-	svc := &fakeRuleSvc{
-		rules:      []models.Rule{{ID: uuid.New(), Enabled: true, Schedule: cronSched("* * * * *")}},
-		alwaysMore: true,
-	}
+	bad := rule(true, cronSched("not a cron"))
+	good := rule(true, cronSched("* * * * *"))
+
+	svc := &fakeTickSvc{rules: []service.ScheduledRule{bad, good}}
 	s := New(svc, time.Minute, testLogger())
 
-	rules, err := s.listCronRules(context.Background())
+	s.tick(context.Background(), time.Date(2026, 3, 15, 8, 59, 0, 0, time.UTC), time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC))
+	s.inFlight.Wait()
 
-	require.Error(t, err)
-	require.Nil(t, rules)
-	require.Equal(t, maxRulePages, svc.calls())
+	require.Empty(t, svc.evaluatedAt(bad.ID), "an unparseable cron is skipped")
+	require.Len(t, svc.evaluatedAt(good.ID), 1, "a bad neighbour must not poison the tick")
+	require.Equal(t, "not a cron", cronExpr(bad.Schedule))
+	require.Equal(t, "", cronExpr(nil))
 }
 
 // --- shutdown ----------------------------------------------------------------
@@ -241,66 +222,55 @@ func minuteSteppingClock() func() time.Time {
 	}
 }
 
-// blockingRuleSvc holds every evaluation open until release is closed, and
+// blockingTickSvc holds every evaluation open until release is closed, and
 // records the state of the context each one was handed at the moment it
 // finished. That recorded error is the whole assertion: if the scheduler passed
 // its loop context to the evaluation, cancelling the loop would show up here as
 // context.Canceled.
-type blockingRuleSvc struct {
-	rules   []models.Rule
+type blockingTickSvc struct {
+	fakeTickSvc
 	started chan struct{}
 	release chan struct{}
 
-	mu      sync.Mutex
+	errMu   sync.Mutex
 	ctxErrs []error
 	once    sync.Once
 }
 
-func newBlockingRuleSvc(rules ...models.Rule) *blockingRuleSvc {
-	return &blockingRuleSvc{
-		rules:   rules,
-		started: make(chan struct{}),
-		release: make(chan struct{}),
+func newBlockingTickSvc(rules ...service.ScheduledRule) *blockingTickSvc {
+	return &blockingTickSvc{
+		fakeTickSvc: fakeTickSvc{rules: rules},
+		started:     make(chan struct{}),
+		release:     make(chan struct{}),
 	}
 }
 
-func (f *blockingRuleSvc) ListRules(_ context.Context, q store.GetRulesQuery) (*bunpaginate.Cursor[models.Rule], error) {
-	if q.Offset > 0 {
-		return &bunpaginate.Cursor[models.Rule]{}, nil
-	}
-	return &bunpaginate.Cursor[models.Rule]{Data: f.rules}, nil
-}
-
-func (f *blockingRuleSvc) EvaluateRule(ctx context.Context, id uuid.UUID, _ service.EvaluateRuleRequest) (*models.Evaluation, error) {
+func (f *blockingTickSvc) EvaluateScheduled(ctx context.Context, _ uuid.UUID, _ time.Time) (tick.Outcome, error) {
 	f.once.Do(func() { close(f.started) })
 	<-f.release
 
-	f.mu.Lock()
+	f.errMu.Lock()
 	f.ctxErrs = append(f.ctxErrs, ctx.Err())
-	f.mu.Unlock()
+	f.errMu.Unlock()
 
-	return &models.Evaluation{ID: uuid.New(), RuleID: id}, nil
+	return tick.Committed, nil
 }
 
-func (f *blockingRuleSvc) contextErrors() []error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+func (f *blockingTickSvc) contextErrors() []error {
+	f.errMu.Lock()
+	defer f.errMu.Unlock()
 
 	return append([]error(nil), f.ctxErrs...)
 }
 
 // An evaluation already in flight when the loop is cancelled runs to completion
-// on a live context, and Run does not return until it has.
-//
-// This is the shutdown-safety property: EvaluateRule records the capture and
-// opens each alert as separate ledger writes (Service.inTx is a passthrough), so
-// cancelling between them would leave the audit record claiming breaks whose
-// alerts were never opened — and cancelling before the capture would lose the
-// run entirely.
+// on a live context, and Run does not return until it has. A cancelled
+// evaluation would record nothing for its tick: the silent non-execution this
+// product exists to catch, on every rolling deploy.
 func TestRun_DrainsInFlightEvaluationOnCancel(t *testing.T) {
 	t.Parallel()
 
-	svc := newBlockingRuleSvc(models.Rule{ID: uuid.New(), Enabled: true, Schedule: cronSched("* * * * *")})
+	svc := newBlockingTickSvc(rule(true, cronSched("* * * * *")))
 	s := New(svc, time.Millisecond, testLogger())
 	s.now = minuteSteppingClock()
 
@@ -337,10 +307,9 @@ func TestRun_DrainsInFlightEvaluationOnCancel(t *testing.T) {
 
 // The drain grace must stay strictly under fx's stop timeout. fx cancels the
 // OnStop context at its own deadline, so a grace at or above it is unreachable:
-// the drain gets cut short by fx and Run's expiry branch — the one whose log
-// names the risk to the capture — never runs, leaving an operator with fx's
-// generic timeout message. A first pass set 30s against fx's 15s and the branch
-// was dead in production.
+// the drain gets cut short by fx and Run's expiry branch never runs, leaving an
+// operator with fx's generic timeout message. A first pass set 30s against
+// fx's 15s and the branch was dead in production.
 func TestShutdownGraceFitsInsideFxStopTimeout(t *testing.T) {
 	t.Parallel()
 
@@ -352,7 +321,7 @@ func TestShutdownGraceFitsInsideFxStopTimeout(t *testing.T) {
 func TestRun_StopsWaitingAfterTheShutdownGrace(t *testing.T) {
 	t.Parallel()
 
-	svc := newBlockingRuleSvc(models.Rule{ID: uuid.New(), Enabled: true, Schedule: cronSched("* * * * *")})
+	svc := newBlockingTickSvc(rule(true, cronSched("* * * * *")))
 	s := New(svc, time.Millisecond, testLogger())
 	s.now = minuteSteppingClock()
 	s.shutdownGrace = 20 * time.Millisecond
@@ -374,26 +343,4 @@ func TestRun_StopsWaitingAfterTheShutdownGrace(t *testing.T) {
 	}
 
 	close(svc.release) // let the stuck goroutine unwind so the test does not leak it
-}
-
-// A rule whose cron expression does not parse is logged and skipped; the rest of
-// the tick still fires. cronExpr is the accessor that names it in that log line.
-func TestTick_SkipsAnUnparseableCronWithoutPoisoningTheTick(t *testing.T) {
-	t.Parallel()
-
-	bad := models.Rule{ID: uuid.New(), Enabled: true, Schedule: cronSched("not a cron")}
-	good := models.Rule{ID: uuid.New(), Enabled: true, Schedule: cronSched("* * * * *")}
-
-	svc := &fakeRuleSvc{rules: []models.Rule{bad, good}}
-	s := New(svc, time.Minute, testLogger())
-
-	last := time.Date(2026, 3, 15, 8, 59, 0, 0, time.UTC)
-	now := time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)
-	s.tick(context.Background(), last, now)
-	s.inFlight.Wait()
-
-	require.False(t, svc.fired(bad.ID), "an unparseable cron is skipped")
-	require.True(t, svc.fired(good.ID), "a bad neighbour must not poison the tick")
-	require.Equal(t, "not a cron", cronExpr(bad.Schedule))
-	require.Equal(t, "", cronExpr(nil))
 }

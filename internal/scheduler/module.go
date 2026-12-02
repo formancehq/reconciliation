@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
@@ -37,9 +38,12 @@ func FXModuleFromFlags(cmd *cobra.Command) fx.Option {
 		return fx.Options()
 	}
 	interval, _ := cmd.Flags().GetDuration(intervalFlag)
-	return fx.Invoke(func(lc fx.Lifecycle, svc backend.Service, logger v5log.Logger) {
-		// backend.Service is a superset of RuleService.
-		s := New(svc, interval, logger)
+	return fx.Invoke(func(lc fx.Lifecycle, svc backend.Service, logger v5log.Logger) error {
+		ts, ok := svc.(TickService)
+		if !ok {
+			return fmt.Errorf("scheduler: the service %T cannot run scheduled ticks", svc)
+		}
+		s := New(ts, interval, logger)
 		// Detached context: the loop lives for the app's lifetime, not the
 		// (short-lived) OnStart context. OnStop cancels it.
 		ctx, cancel := context.WithCancel(context.Background())
@@ -72,5 +76,6 @@ func FXModuleFromFlags(cmd *cobra.Command) fx.Option {
 				return nil
 			},
 		})
+		return nil
 	})
 }
