@@ -1505,12 +1505,12 @@ components:
       type: object
       readOnly: true
       description: >-
-        A rule's live alert tally, served on the rule **list** endpoint only. Read as one aggregate
-        over the control ledger's marker accounts, so its cost does not grow with the number of
-        alerts. Resolved and accepted alerts hold no marker and are counted in neither figure.
+        A rule's live alert tally, served on the rule **list** endpoint only. Read from the rule's
+        gauge account on the control ledger, so its cost does not grow with the number of alerts.
+        A resolved alert holds no status unit and is counted in no figure.
         Absent on the single-rule reads, where it would cost a round trip for a number `/alerts`
         already answers — absent means "not asked for", never zero.
-      required: [open, acknowledged]
+      required: [open, acknowledged, accepted]
       properties:
         open:
           type: integer
@@ -1520,6 +1520,10 @@ components:
           type: integer
           format: int64
           description: Alerts currently ACKNOWLEDGED for this rule, across every period.
+        accepted:
+          type: integer
+          format: int64
+          description: Alerts currently ACCEPTED for this rule, across every period.
     BalanceEquationRule:
       allOf:
         - $ref: '#/components/schemas/RuleCommon'

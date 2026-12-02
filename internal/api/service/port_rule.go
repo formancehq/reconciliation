@@ -343,7 +343,7 @@ func (s *PortService) AlertCountsByRule(ctx context.Context, ruleIDs []uuid.UUID
 		for _, id := range ruleIDs {
 			k, _ := rulelife.Keys(id.String())
 			c := counts[k]
-			out[id] = models.AlertCounts{Open: c[alertlife.AssetOpen], Acknowledged: c[alertlife.AssetAck]}
+			out[id] = models.AlertCounts{Open: c[alertlife.AssetOpen], Acknowledged: c[alertlife.AssetAck], Accepted: c[alertlife.AssetAccepted]}
 		}
 		return out, nil
 	}
@@ -356,6 +356,7 @@ func (s *PortService) AlertCountsByRule(ctx context.Context, ruleIDs []uuid.UUID
 		for _, a := range alerts {
 			c.Open += a.Balances[alertlife.AssetOpen]
 			c.Acknowledged += a.Balances[alertlife.AssetAck]
+			c.Accepted += a.Balances[alertlife.AssetAccepted]
 		}
 		out[id] = c
 	}

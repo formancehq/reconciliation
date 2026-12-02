@@ -813,22 +813,31 @@ function describeEvalError(error: string | undefined): string | undefined {
 }
 
 /**
- * A rule's live alerts on the list: open and acknowledged counts, served by
- * the rules endpoint in one read (RFC 0022: the rule's gauge account). Nothing
- * is shown when the rule has no live alert or the count was not served.
+ * A rule's live alerts on the list: open, acknowledged and accepted counts,
+ * served by the rules endpoint in one read (RFC 0022: the rule's gauge
+ * account). Nothing is shown when the rule has no live alert or the count was
+ * not served.
  */
 function AlertCountsBadge({ counts }: { counts?: Rule["alerts"] }) {
-  if (!counts || counts.open + counts.acknowledged === 0) return null
+  const accepted = counts?.accepted ?? 0
+  if (!counts || counts.open + counts.acknowledged + accepted === 0) return null
   const parts = [
     counts.open > 0 ? `${counts.open} open` : null,
     counts.acknowledged > 0 ? `${counts.acknowledged} acknowledged` : null,
+    accepted > 0 ? `${accepted} accepted` : null,
   ].filter(Boolean)
   return (
     <>
       <span aria-hidden="true">·</span>
       <span
         data-testid="rule-alert-counts"
-        className={counts.open > 0 ? "font-medium text-destructive-foreground" : "font-medium text-warning-foreground"}
+        className={
+          counts.open > 0
+            ? "font-medium text-destructive-foreground"
+            : counts.acknowledged > 0
+              ? "font-medium text-warning-foreground"
+              : "text-muted-foreground"
+        }
         title="Live alerts of this rule"
       >
         {parts.join(" · ")}

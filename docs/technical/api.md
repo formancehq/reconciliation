@@ -329,13 +329,14 @@ the list and compare on the client.
 `GET /rules` — the list only — also carries each rule's live alert counts:
 
 ```json
-"alerts": { "open": 3, "acknowledged": 1 }
+"alerts": { "open": 3, "acknowledged": 1, "accepted": 2 }
 ```
 
-Both figures span every period of the rule, meta-alerts included. They come from the rule's gauge
+The figures span every period of the rule, meta-alerts included. They come from the rule's gauge
 `pool:rule:{id}`: every status unit posted to the rule's alerts comes from it, so its balances count
 them. The whole page reads its gauges in one call (`ledgerstate.Store.Gauges`), whatever the number
-of alerts. Resolved and accepted alerts are in neither figure.
+of alerts. An accepted alert is still live (it reopens when its gap moves or its acceptance expires)
+and counts as `accepted`; a resolved alert is in no figure.
 
 `alerts` is **absent from `GET /rules/{id}`**, where it would buy a round trip for a number
 `GET /alerts` filtered on `ruleID` already answers. Absent therefore means *not asked for* — never

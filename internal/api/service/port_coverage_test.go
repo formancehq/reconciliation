@@ -415,3 +415,21 @@ func TestPortClosingAnAlertClearsItsSnooze(t *testing.T) {
 		assert.Nil(t, got.Snooze, "inside the old window, yet unmuted")
 	})
 }
+
+func TestPortAlertCountsIncludeAcceptedAlerts(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	a := f.openAlert()
+
+	_, err := f.svc.AckAlert(ctx, a.ID, &AckAlertRequest{By: "ops"})
+	require.NoError(t, err)
+	counts, err := f.svc.AlertCountsByRule(ctx, []uuid.UUID{a.RuleID})
+	require.NoError(t, err)
+	require.Equal(t, models.AlertCounts{Acknowledged: 1}, counts[a.RuleID])
+
+	_, err = f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo", Note: "known gap", ExpiresAt: new(f.clock.Add(time.Hour))})
+	require.NoError(t, err)
+	counts, err = f.svc.AlertCountsByRule(ctx, []uuid.UUID{a.RuleID})
+	require.NoError(t, err)
+	require.Equal(t, models.AlertCounts{Accepted: 1}, counts[a.RuleID], "an accepted alert is still live: it reopens when the gap moves or the acceptance expires")
+}

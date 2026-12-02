@@ -173,6 +173,8 @@ interface RuleCommon {
 export interface AlertCounts {
   open: number
   acknowledged: number
+  /** Absent from a server older than the accepted count. */
+  accepted?: number
 }
 
 export type Rule =
