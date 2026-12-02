@@ -7,6 +7,7 @@ package ledgerresolver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math/big"
 
 	"github.com/formancehq/reconciliation/internal/engine"
@@ -28,6 +29,22 @@ func New(reader *ledger.Reader) *Resolver {
 // aggregate as map[string]*big.Int (no engine type to convert).
 func (r *Resolver) AggregateBalance(ctx context.Context, ledgerName string, query json.RawMessage) (map[string]*big.Int, error) {
 	return r.reader.AggregateBalance(ctx, ledgerName, query)
+}
+
+// AggregateBalances reads every source against one ledger snapshot
+// (EN-1480), satisfying engine.SnapshotLedgerResolver.
+func (r *Resolver) AggregateBalances(ctx context.Context, reads []engine.SourceRead) ([]map[string]*big.Int, uint64, error) {
+	sources := make([]ledger.SourceQuery, len(reads))
+	for i, read := range reads {
+		sources[i] = ledger.SourceQuery{Ledger: read.Ledger, Query: read.Query}
+	}
+
+	balances, seq, err := r.reader.AggregateBalances(ctx, sources)
+	if errors.Is(err, ledger.ErrBatchAggregateUnsupported) {
+		return nil, 0, engine.ErrSnapshotReadUnsupported
+	}
+
+	return balances, seq, err
 }
 
 // ListAccounts reads each matched account live and maps the engine-free

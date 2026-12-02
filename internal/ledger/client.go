@@ -1358,15 +1358,74 @@ func (c *Client) AggregateVolumes(ctx context.Context, ledgerName string, filter
 		return nil, fmt.Errorf("aggregate volumes on %s: %w", ledgerName, err)
 	}
 
-	out := make(map[string]*big.Int, len(resp.GetVolumes()))
-	for _, v := range resp.GetVolumes() {
+	out, err := aggregateBalances(resp)
+	if err != nil {
+		return nil, fmt.Errorf("aggregate volumes on %s: %w", ledgerName, err)
+	}
+
+	return out, nil
+}
+
+// ErrBatchAggregateUnsupported reports a ledger that does not serve
+// BatchAggregateVolumes (a server older than EN-1480 answers Unimplemented).
+// Callers fall back to one AggregateVolumes call per source.
+var ErrBatchAggregateUnsupported = errors.New("ledger does not support BatchAggregateVolumes")
+
+// AggregateItem is one aggregate of a batched read.
+type AggregateItem struct {
+	Ledger string
+	Filter *commonpb.QueryFilter
+}
+
+// BatchAggregateVolumes reads every item against one server-side snapshot
+// (Ledger EN-1480): all balances reflect the same log sequence, which is
+// returned. Balances come back in item order.
+func (c *Client) BatchAggregateVolumes(ctx context.Context, items []AggregateItem) ([]map[string]*big.Int, uint64, error) {
+	req := &servicepb.BatchAggregateVolumesRequest{Items: make([]*servicepb.AggregateVolumesItem, 0, len(items))}
+	for _, item := range items {
+		req.Items = append(req.Items, &servicepb.AggregateVolumesItem{
+			Ledger:         item.Ledger,
+			Filter:         item.Filter,
+			CollapseColors: true,
+		})
+	}
+
+	resp, err := c.service.BatchAggregateVolumes(ctx, req)
+	if err != nil {
+		if status.Code(err) == codes.Unimplemented {
+			return nil, 0, ErrBatchAggregateUnsupported
+		}
+
+		return nil, 0, fmt.Errorf("batch aggregate volumes: %w", err)
+	}
+	if len(resp.GetResults()) != len(items) {
+		return nil, 0, fmt.Errorf("batch aggregate volumes: %d results for %d items", len(resp.GetResults()), len(items))
+	}
+
+	out := make([]map[string]*big.Int, len(items))
+	for i, result := range resp.GetResults() {
+		balances, err := aggregateBalances(result)
+		if err != nil {
+			return nil, 0, fmt.Errorf("batch aggregate volumes: item %d on %s: %w", i, items[i].Ledger, err)
+		}
+		out[i] = balances
+	}
+
+	return out, resp.GetLogSequence(), nil
+}
+
+// aggregateBalances folds an aggregate result into per-asset balances
+// (input − output).
+func aggregateBalances(result *commonpb.AggregateResult) (map[string]*big.Int, error) {
+	out := make(map[string]*big.Int, len(result.GetVolumes()))
+	for _, v := range result.GetVolumes() {
 		if v == nil {
 			continue
 		}
 
 		balance, err := volumeBalance(v)
 		if err != nil {
-			return nil, fmt.Errorf("aggregate volumes on %s: %w", ledgerName, err)
+			return nil, err
 		}
 		if out[v.GetAsset()] == nil {
 			out[v.GetAsset()] = new(big.Int)

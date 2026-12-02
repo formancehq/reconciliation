@@ -157,15 +157,26 @@ type resolvedV2Source struct {
 	Spec    V2NamedSource
 	Balance *big.Int
 	Present bool
+	// ReadSequence is the ledger log sequence of the snapshot this source was
+	// read at, or 0 when it was read on its own (EN-1480).
+	ReadSequence uint64
 }
 
 func resolveV2Sources(ctx context.Context, sources []V2NamedSource, resolvers engine.Resolvers, maxAccounts int) (map[string]resolvedV2Source, error) {
+	resolvers, seq, err := pinLedgerSources(ctx, v2Queries(sources), resolvers)
+	if err != nil {
+		return nil, err
+	}
+
 	resolved := make(map[string]resolvedV2Source, len(sources))
 	remaining := maxAccounts
 	for _, source := range sources {
 		value, scanned, err := resolveV2Source(ctx, source, resolvers, remaining)
 		if err != nil {
 			return nil, err
+		}
+		if source.sourceSpec().kind() == SourceLedger {
+			value.ReadSequence = seq
 		}
 		remaining -= scanned
 		resolved[source.ID] = value
@@ -229,6 +240,11 @@ func evaluatePerAsset(
 		return []Outcome{single}, nil
 	}
 
+	resolvers, seq, err := pinLedgerSources(ctx, v2Queries(sources), resolvers)
+	if err != nil {
+		return nil, err
+	}
+
 	balances, err := resolveV2SourceBalances(ctx, sources, resolvers, maxAccounts)
 	if err != nil {
 		return nil, err
@@ -249,11 +265,15 @@ func evaluatePerAsset(
 			// are about.
 			spec := source
 			spec.Asset = asset
-			resolved[source.ID] = resolvedV2Source{
+			entry := resolvedV2Source{
 				Spec:    spec,
 				Balance: new(big.Int).Set(zeroIfNil(value)),
 				Present: present,
 			}
+			if source.sourceSpec().kind() == SourceLedger {
+				entry.ReadSequence = seq
+			}
+			resolved[source.ID] = entry
 		}
 		next, err := outcome(asset, resolved)
 		if err != nil {
@@ -295,6 +315,9 @@ func (r resolvedV2Source) evidence() map[string]any {
 	}
 	if r.Spec.Label != "" {
 		out["label"] = r.Spec.Label
+	}
+	if r.ReadSequence != 0 {
+		out["readSequence"] = r.ReadSequence
 	}
 	return out
 }

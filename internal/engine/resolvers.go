@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math/big"
 )
 
@@ -24,6 +25,26 @@ type LedgerResolver interface {
 	// resolver errors rather than truncating past it.
 	ListAccounts(ctx context.Context, ledger string, query json.RawMessage, limit int) ([]Account, error)
 }
+
+// SourceRead names one ledger aggregate of a snapshot read.
+type SourceRead struct {
+	Ledger string
+	Query  json.RawMessage
+}
+
+// SnapshotLedgerResolver is the optional batched read (Ledger EN-1480): every
+// source is aggregated against one ledger snapshot, so sources on distinct
+// ledgers, or split by metadata on one ledger, are compared at one cut. It
+// returns the balances in source order and the ledger log sequence they all
+// reflect. A resolver that cannot serve it returns ErrSnapshotReadUnsupported
+// and the caller reads source by source (ADR-003).
+type SnapshotLedgerResolver interface {
+	AggregateBalances(ctx context.Context, reads []SourceRead) ([]map[string]*big.Int, uint64, error)
+}
+
+// ErrSnapshotReadUnsupported reports a ledger that cannot serve a snapshot
+// read; callers fall back to per-source reads.
+var ErrSnapshotReadUnsupported = errors.New("ledger snapshot read unsupported")
 
 // Resolvers groups the resolver impls injected into Engine at construction.
 // Optional resolvers (e.g. a future ExternalGL for heterogeneous sources, see

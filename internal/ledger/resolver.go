@@ -53,6 +53,29 @@ func (r *Reader) AggregateBalance(ctx context.Context, ledgerName string, query 
 	return r.client.AggregateVolumes(ctx, ledgerName, filter)
 }
 
+// SourceQuery names one ledger aggregate of a batched read.
+type SourceQuery struct {
+	Ledger string
+	Query  json.RawMessage
+}
+
+// AggregateBalances reads every source against one ledger snapshot (EN-1480)
+// and returns their per-asset balances in order, with the log sequence they
+// all reflect. It returns ErrBatchAggregateUnsupported when the ledger
+// predates the batched read.
+func (r *Reader) AggregateBalances(ctx context.Context, sources []SourceQuery) ([]map[string]*big.Int, uint64, error) {
+	items := make([]AggregateItem, 0, len(sources))
+	for _, source := range sources {
+		filter, err := schema.TranslateQuery(source.Query, dataLedgerLeaf)
+		if err != nil {
+			return nil, 0, fmt.Errorf("translate query for %s: %w", source.Ledger, err)
+		}
+		items = append(items, AggregateItem{Ledger: source.Ledger, Filter: filter})
+	}
+
+	return r.client.BatchAggregateVolumes(ctx, items)
+}
+
 // ListAccounts returns the accounts in ledgerName matching query, read live,
 // each carrying its per-asset balance. Used by per-account templates
 // (stale_holds, and any rule reading a source per account). It aborts with an error —
