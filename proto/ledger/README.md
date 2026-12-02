@@ -6,9 +6,10 @@ hand-edit them: any local change is silently overwritten by the next sync.
 
 | | |
 |---|---|
-| Source | `github.com/formancehq/ledger`, branch `release/v3.0` |
-| Synced at | `23ea97c7f`, tag `v3.0.0-beta.7` (2026-10-02) |
-| Protocol revision | `16` — see [internal/ledgerpb/grpcprotocol](../../internal/ledgerpb/grpcprotocol/protocol.go) |
+| Source | `github.com/formancehq/ledger`, branch `main` |
+| Synced at | `60ea68347` (2026-11-27, commit `2b023c79` here) |
+| Protocol revision | `40` — see [internal/ledgerpb/grpcprotocol](../../internal/ledgerpb/grpcprotocol/protocol.go) |
+| Generated | `common`, `bucket`, `raft_cmd`, `audit`, `signature`: the services and messages Reconciliation calls. The other files are kept as the vendored reference, without bindings. |
 
 ## Re-syncing
 

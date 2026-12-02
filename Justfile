@@ -40,30 +40,25 @@ sync-ledger-proto ledger_repo="../ledger":
     echo "^ if these differ, update internal/ledgerpb/grpcprotocol/protocol.go before shipping"
     just generate-ledger-proto
 
-# Generate the vendored Ledger v3 protobuf bindings
+# Generate the vendored Ledger v3 protobuf bindings: only the services and
+# messages Reconciliation calls (bucket, audit and their imports). The other
+# vendored .proto files stay as the reference the sync copies.
 generate-ledger-proto:
-    rm -f internal/ledgerpb/auditpb/*.pb.go internal/ledgerpb/clusterbootstrappb/*.pb.go internal/ledgerpb/clusterpb/*.pb.go internal/ledgerpb/commonpb/*.pb.go internal/ledgerpb/eventspb/*.pb.go internal/ledgerpb/proposalpb/*.pb.go internal/ledgerpb/raftcmdpb/*.pb.go internal/ledgerpb/rafttransportpb/*.pb.go internal/ledgerpb/restorepb/*.pb.go internal/ledgerpb/servicepb/*.pb.go internal/ledgerpb/signaturepb/*.pb.go internal/ledgerpb/snapshotpb/*.pb.go
+    rm -f internal/ledgerpb/auditpb/*.pb.go internal/ledgerpb/commonpb/*.pb.go internal/ledgerpb/raftcmdpb/*.pb.go internal/ledgerpb/servicepb/*.pb.go internal/ledgerpb/signaturepb/*.pb.go
     protoc --go_out=. --go_opt=module=github.com/formancehq/reconciliation \
         --go-grpc_out=. --go-grpc_opt=module=github.com/formancehq/reconciliation \
         --go-vtproto_out=. --go-vtproto_opt=module=github.com/formancehq/reconciliation \
         --go-vtproto_opt=features=marshal+unmarshal+size+clone+equal \
         -I proto/ledger \
-        proto/ledger/raft_transport.proto \
         proto/ledger/common.proto \
-        proto/ledger/cluster.proto \
-        proto/ledger/cluster_bootstrap.proto \
         proto/ledger/bucket.proto \
         proto/ledger/raft_cmd.proto \
-        proto/ledger/snapshot.proto \
         proto/ledger/audit.proto \
-        proto/ledger/signature.proto \
-        proto/ledger/events.proto \
-        proto/ledger/restore.proto \
-        proto/ledger/proposal.proto
+        proto/ledger/signature.proto
 
 # Run hermetic tests with race detector and coverage
 #
-# coverpkg excludes the 12 generated internal/ledgerpb/*pb packages: they are
+# coverpkg excludes the 5 generated internal/ledgerpb/*pb packages: they are
 # ~96% of the statements in this module and ~1.6% covered, so including them
 # reports 4.5% where the hand-written figure is ~74%. grpcprotocol lives under
 # the same tree but is hand-written, so the filter matches only the `*pb`
@@ -94,12 +89,17 @@ lettering-duckdb-tests:
 tests-integration:
     go test -race -covermode atomic -tags it -p 1 ./...
 
-# Ledger image the integration suite runs against in CI. Pin a tag, never a
-# branch head: its gRPC protocol revision must equal
+# Ledger image the integration suite runs against in CI. Pin an immutable tag,
+# never a moving one: its gRPC protocol revision must equal
 # internal/ledgerpb/grpcprotocol.Version, which
 # TestIntegration_ProtocolVersionMatchesServer checks. Bump it in the same commit
 # as `just sync-ledger-proto`.
-ledger_it_image := "ghcr.io/formancehq/ledger:v3.0.0-beta.7"
+#
+# Ledger main publishes nightly-<commit> (and vX.Y.Z-dev.N.g<sha>) on every
+# green push to main (its Release-Latest job), so CI can follow main: pick the
+# commit, check `just tests-integration-ephemeral` against it, bump here.
+# nightly-1b606067c is main of 2026-12-01, protocol 40; v3.0.0-rc.5 passes too.
+ledger_it_image := "ghcr.io/formancehq/ledger:nightly-1b606067c"
 
 # Run the integration suite against a throwaway single-node ledger of the pinned
 # tag, one per run, on a random local port. Data and WAL live on tmpfs: fast,

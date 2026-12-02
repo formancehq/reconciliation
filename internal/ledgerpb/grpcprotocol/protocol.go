@@ -24,8 +24,8 @@ import (
 
 const (
 	// Version is the ledger service protocol revision this build speaks. It
-	// tracks pkg/grpcprotocol.Version in the ledger repo — currently "16" at
-	// v3.0.0-beta.7 23ea97c7f — and is independent of the ledger's release
+	// tracks pkg/grpcprotocol.Version in the ledger repo — currently "40" on
+	// main (60ea68347, 1b606067c) and v3.0.0-rc.5 — and is independent of the ledger's release
 	// SemVer, its git SHA and reconciliation's own version.
 	Version = "40"
 
