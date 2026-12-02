@@ -4,10 +4,10 @@ package templates
 //
 // The cases describe the target semantics of reconciliation v3, independent
 // of any implementation: the re-implementation (S5, S6) reuses the JSON files
-// with its own harness. This harness adapts them to the prototype: it turns
+// with its own harness. This harness adapts them to this package: it turns
 // the per-asset `tolerances` entries (minor units, an asset without an entry
-// being exact) into the single minor-unit `tolerance` string the prototype
-// reads, and skips the cases that need different tolerances per asset.
+// being exact) into the single minor-unit `tolerance` string the templates
+// read, and skips the cases that need different tolerances per asset.
 
 import (
 	"context"
@@ -50,7 +50,7 @@ type goldenRead struct {
 	} `json:"accounts"`
 }
 
-// goldenUnsupported lists the semantics the prototype does not implement.
+// goldenUnsupported lists the semantics this package does not implement yet.
 var goldenUnsupported = map[string]string{
 	"v3-tolerances": "per-asset tolerances (review decision 12c) come with S5",
 }
@@ -85,7 +85,7 @@ func runGoldenCase(t *testing.T, evaluator Evaluator, tc goldenCase) {
 		}
 	}
 
-	spec, err := prototypeSpec(tc)
+	spec, err := singleToleranceSpec(tc)
 	require.NoError(t, err)
 
 	if err := evaluator.Validate(spec); err != nil {
@@ -135,12 +135,12 @@ func runGoldenCase(t *testing.T, evaluator Evaluator, tc goldenCase) {
 	}
 }
 
-// prototypeSpec turns the v3 `tolerances` (per-asset entries in minor units,
-// an asset without an entry being exact) into the prototype's single
+// singleToleranceSpec turns the v3 `tolerances` (per-asset entries in minor units,
+// an asset without an entry being exact) into the templates' single
 // minor-unit `tolerance`. Every asset the case touches must resolve to the same
 // value: a case that needs more is marked v3-tolerances. A key that is not an
-// asset code is passed on as an invalid tolerance, so the prototype rejects it.
-func prototypeSpec(tc goldenCase) (json.RawMessage, error) {
+// asset code is passed on as an invalid tolerance, so the template rejects it.
+func singleToleranceSpec(tc goldenCase) (json.RawMessage, error) {
 	spec := maps.Clone(tc.Spec)
 	tolerances := map[string]string{}
 	if raw, ok := spec["tolerances"]; ok {

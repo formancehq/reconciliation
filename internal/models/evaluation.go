@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/uptrace/bun"
 )
 
 // EvaluationResult is the outcome of a single rule execution. PASS / FAIL drive
@@ -25,19 +24,17 @@ const (
 // at the evaluation instant — a single aggregate is an internally consistent
 // snapshot (ADR-003).
 type Evaluation struct {
-	bun.BaseModel `bun:"reconciliations.evaluation" json:"-"`
-
-	ID              uuid.UUID        `bun:",pk,nullzero"                 json:"id"`
-	ContractVersion ContractVersion  `bun:"-" json:"-"`
-	RuleID          uuid.UUID        `bun:"rule_id,notnull"              json:"ruleID"`
-	StartedAt       time.Time        `bun:"started_at,notnull,nullzero"  json:"startedAt"`
-	EndedAt         time.Time        `bun:"ended_at,notnull,nullzero"    json:"endedAt"`
-	Result          EvaluationResult `bun:",notnull"                     json:"result"`
-	Evidence        json.RawMessage  `bun:",type:jsonb"                  json:"evidence,omitempty"`
-	Error           string           `bun:",nullzero"                    json:"error,omitempty"`
-	CostUnits       int64            `bun:"cost_units,notnull"           json:"costUnits"`
-	CreatedAt       time.Time        `bun:"created_at,notnull,nullzero"  json:"createdAt"`
+	ID              uuid.UUID        `json:"id"`
+	ContractVersion ContractVersion  `json:"-"`
+	RuleID          uuid.UUID        `json:"ruleID"`
+	StartedAt       time.Time        `json:"startedAt"`
+	EndedAt         time.Time        `json:"endedAt"`
+	Result          EvaluationResult `json:"result"`
+	Evidence        json.RawMessage  `json:"evidence,omitempty"`
+	Error           string           `json:"error,omitempty"`
+	CostUnits       int64            `json:"costUnits"`
+	CreatedAt       time.Time        `json:"createdAt"`
 	// CaptureTransactionID is the control-ledger transaction of the capture
-	// (RFC 0022), taken from the commit's response; 0 on the prototype store.
-	CaptureTransactionID uint64 `bun:"-" json:"-"`
+	// (RFC 0022), taken from the commit's response.
+	CaptureTransactionID uint64 `json:"-"`
 }

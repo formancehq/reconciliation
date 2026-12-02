@@ -34,18 +34,16 @@ func TestListAuditEntriesLabelsEachWrite(t *testing.T) {
 
 	occurredAt := time.Date(2026, 10, 2, 13, 30, 0, 0, time.UTC)
 	ruleID := "28839b29-69b7-4855-b71d-1ffa625ebe3a"
-	transition := `{"type":"reconciliation.alert.acknowledged","alertID":"b02f327f-e58c-4a45-b090-9f5b6733c56d","newStatus":"ACKNOWLEDGED"}`
+	transition := `{"action":"alert.acknowledged","at":"2026-10-02T13:30:00Z","contractVersion":"2","toStatus":"acknowledged"}`
 
 	ack := signedBatchEntry(t, 325, &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
 		Ledger: auditLedger,
 		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{CreateTransaction: &servicepb.CreateTransactionPayload{
-			ScriptReference: &servicepb.ScriptReference{Name: "alert_move", Version: "2.0.0"},
+			ScriptReference: &servicepb.ScriptReference{Name: "cs_write", Version: "1.0.0"},
 			Metadata: metadataValues(map[string]string{
-				schema.ActivityMetaKind:            "alert.acknowledged",
-				schema.ActivityMetaRule:            ruleID,
-				schema.ActivityMetaContractVersion: "2",
-				schema.ActivityMetaAt:              occurredAt.Format(time.RFC3339Nano),
-				schema.ActivityMetaPayload:         transition,
+				schema.RecordMetaKind:   "activity",
+				schema.RecordMetaRule:   ruleID,
+				schema.RecordMetaFields: transition,
 			}),
 		}}},
 	}}})
@@ -62,18 +60,10 @@ func TestListAuditEntriesLabelsEachWrite(t *testing.T) {
 
 	unsigned := &auditpb.AuditEntry{Sequence: 3, Ledgers: []string{auditLedger}, OrderCount: 1}
 
-	// An activity written before contract versions were stamped.
-	legacy := signedBatchEntry(t, 12, &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
-		Ledger: auditLedger,
-		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{CreateTransaction: &servicepb.CreateTransactionPayload{
-			Metadata: metadataValues(map[string]string{schema.ActivityMetaKind: "rule.created", schema.ActivityMetaRule: ruleID}),
-		}}},
-	}}})
-
-	entries, err := dialBufconn(t, &auditServer{entries: []*auditpb.AuditEntry{ack, provisioning, unsigned, legacy}}).
+	entries, err := dialBufconn(t, &auditServer{entries: []*auditpb.AuditEntry{ack, provisioning, unsigned}}).
 		ListAuditEntries(context.Background(), auditLedger, AuditScopeAll, 10)
 	require.NoError(t, err)
-	require.Len(t, entries, 4)
+	require.Len(t, entries, 3)
 
 	t.Run("an action carries its activity", func(t *testing.T) {
 		t.Parallel()
@@ -85,7 +75,7 @@ func TestListAuditEntriesLabelsEachWrite(t *testing.T) {
 			OccurredAt:      occurredAt,
 			Payload:         json.RawMessage(transition),
 		}, entries[0].Activity)
-		require.Equal(t, []AuditAction{{Kind: "Create transaction", Ledger: auditLedger, Detail: "alert_move v2.0.0"}}, entries[0].Actions)
+		require.Equal(t, []AuditAction{{Kind: "Create transaction", Ledger: auditLedger, Detail: "cs_write v1.0.0"}}, entries[0].Actions)
 	})
 
 	t.Run("a provisioning write names what it provisioned", func(t *testing.T) {
@@ -96,12 +86,6 @@ func TestListAuditEntriesLabelsEachWrite(t *testing.T) {
 			{Kind: "Create index", Ledger: auditLedger, Detail: "transaction address"},
 			{Kind: "Register numscript", Ledger: auditLedger, Detail: "capture v2.0.0"},
 		}, entries[1].Actions)
-	})
-
-	t.Run("an activity without a contract version is V1, as the timeline reads it", func(t *testing.T) {
-		t.Parallel()
-
-		require.Equal(t, 1, entries[3].Activity.ContractVersion)
 	})
 
 	t.Run("an unsigned entry has nothing to decode", func(t *testing.T) {

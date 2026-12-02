@@ -17,7 +17,7 @@ func TestResolutionKind_WireLiterals(t *testing.T) {
 }
 
 // TestAlertStatus_WireLiterals pins the on-the-wire string for every alert
-// status. The CHECK constraint in migration #6 hardcodes these values.
+// status: the API, the events and the console read these literals.
 func TestAlertStatus_WireLiterals(t *testing.T) {
 	require.Equal(t, AlertStatus("OPEN"), AlertOpen)
 	require.Equal(t, AlertStatus("ACKNOWLEDGED"), AlertAcknowledged)

@@ -23,7 +23,7 @@ type evaluationResponse struct {
 	CreatedAt       time.Time       `json:"createdAt"`
 	ContractVersion int             `json:"contractVersion,omitempty"`
 	// CaptureTransactionID is the control-ledger transaction of the capture
-	// this evaluation wrote; absent on the prototype store.
+	// this evaluation wrote.
 	CaptureTransactionID uint64 `json:"captureTransactionID,omitempty"`
 }
 

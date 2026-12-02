@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/uptrace/bun"
 )
 
 // ContractVersion identifies the public HTTP contract that owns a persisted
@@ -64,8 +63,7 @@ const (
 )
 
 // Severity is shared between Rule (declared severity at creation) and Alert
-// (inherited from the rule, possibly escalated). The CHECK constraint in the
-// migration mirrors this set verbatim.
+// (inherited from the rule, possibly escalated).
 type Severity string
 
 const (
@@ -157,26 +155,24 @@ type Schedule struct {
 
 // Rule is the customer-facing entity: a template + spec + schedule + delivery.
 type Rule struct {
-	bun.BaseModel `bun:"reconciliations.rule" json:"-"`
-
-	ID              uuid.UUID       `bun:",pk,nullzero"           json:"id"`
-	ContractVersion ContractVersion `bun:"-" json:"-"`
-	Revision        string          `bun:"-" json:"-"`
+	ID              uuid.UUID       `json:"id"`
+	ContractVersion ContractVersion `json:"-"`
+	Revision        string          `json:"-"`
 	// StateVersion is the rule's version on the control ledger (its V
 	// balance, RFC 0022), which the API serves as its ETag. Zero on a store
 	// that has no versions.
-	StateVersion  uint64            `bun:"-" json:"-"`
-	Name          string            `bun:",notnull"               json:"name"`
-	TemplateKind  TemplateKind      `bun:"template_kind,notnull"  json:"templateKind"`
-	TemplateSpec  json.RawMessage   `bun:"template_spec,type:jsonb,notnull" json:"templateSpec"`
-	Enabled       bool              `bun:",notnull"               json:"enabled"`
-	Severity      Severity          `bun:",notnull"               json:"severity"`
-	PeriodType    PeriodType        `bun:",notnull"               json:"periodType"`
-	Schedule      *Schedule         `bun:",type:jsonb"            json:"schedule,omitempty"`
-	Notifications []string          `bun:",type:jsonb"            json:"notifications,omitempty"`
-	Labels        map[string]string `bun:",type:jsonb"            json:"labels,omitempty"`
-	CreatedAt     time.Time         `bun:"created_at,notnull,nullzero" json:"createdAt"`
-	UpdatedAt     time.Time         `bun:"updated_at,notnull,nullzero" json:"updatedAt"`
+	StateVersion  uint64            `json:"-"`
+	Name          string            `json:"name"`
+	TemplateKind  TemplateKind      `json:"templateKind"`
+	TemplateSpec  json.RawMessage   `json:"templateSpec"`
+	Enabled       bool              `json:"enabled"`
+	Severity      Severity          `json:"severity"`
+	PeriodType    PeriodType        `json:"periodType"`
+	Schedule      *Schedule         `json:"schedule,omitempty"`
+	Notifications []string          `json:"notifications,omitempty"`
+	Labels        map[string]string `json:"labels,omitempty"`
+	CreatedAt     time.Time         `json:"createdAt"`
+	UpdatedAt     time.Time         `json:"updatedAt"`
 
 	// LastEvaluatedAt and LastVerdict are derived, read-only liveness fields:
 	// the rule's own writes never set them, each evaluation stamps them onto the
@@ -185,6 +181,6 @@ type Rule struct {
 	// the rules list alone, instead of one ListCaptures call per rule. Nil /
 	// empty means the rule has never been evaluated -- which is distinct from,
 	// and must not be rendered as, a passing rule.
-	LastEvaluatedAt *time.Time `bun:"-" json:"lastEvaluatedAt,omitempty"`
-	LastVerdict     string     `bun:"-" json:"lastVerdict,omitempty"` // "pass" | "fail" | "error"
+	LastEvaluatedAt *time.Time `json:"lastEvaluatedAt,omitempty"`
+	LastVerdict     string     `json:"lastVerdict,omitempty"` // "pass" | "fail" | "error"
 }

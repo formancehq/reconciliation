@@ -104,13 +104,11 @@ func WithIfMatch(ctx context.Context, tag string) context.Context {
 	return context.WithValue(ctx, ifMatchKey{}, tag)
 }
 
-// ifMatch returns the version the request read, or Absent when it sent none.
-// A tag that is not a version, such as a prototype revision, can never match:
-// it reads as a version no entity has.
 // neverMatches is the version no entity has: a tag that is not a version
 // reads as it, so the write fails its version check.
 const neverMatches = controlstate.Version(^uint64(0))
 
+// ifMatch returns the version the request read, or Absent when it sent none.
 func ifMatch(ctx context.Context) controlstate.Version {
 	tag, _ := ctx.Value(ifMatchKey{}).(string)
 	tag = strings.Trim(strings.TrimPrefix(tag, "W/"), `"`)
@@ -169,8 +167,8 @@ func encodeJSON(v any) string {
 	return string(b)
 }
 
-// ruleRevision is the content hash of a rule's configuration, as the
-// prototype store computes it: a capture names the revision it evaluated.
+// ruleRevision is the content hash of a rule's configuration: a capture names
+// the revision it evaluated.
 func ruleRevision(r *models.Rule) string {
 	spec := r.TemplateSpec
 	if len(spec) == 0 {

@@ -20,13 +20,10 @@ type TransactionRef struct {
 	Ledger        string  `json:"ledger"`
 	TransactionID *uint64 `json:"transactionID,omitempty"`
 	Reference     string  `json:"reference,omitempty"`
-	// raw is a reference sent as a plain string, as the prototype accepts.
+	// raw is a reference sent as a plain string. It is kept only so that
+	// validation can name it in its 400: a reference must be an object.
 	raw string
 }
-
-// RawTransactionRef is a reference given as a plain string, which only the
-// prototype store accepts.
-func RawTransactionRef(s string) TransactionRef { return TransactionRef{raw: s} }
 
 // String is the reference as the alert's resolution lists it: ledger#id or
 // ledger@reference.
@@ -40,8 +37,8 @@ func (r TransactionRef) String() string {
 	return r.Ledger + "@" + r.Reference
 }
 
-// UnmarshalJSON accepts the object {ledger, transactionID | reference}, and a
-// plain string, which only the prototype store accepts.
+// UnmarshalJSON reads the object {ledger, transactionID | reference}. A plain
+// string decodes too, so that validation refuses it with a message naming it.
 func (r *TransactionRef) UnmarshalJSON(b []byte) error {
 	if bytes.HasPrefix(bytes.TrimSpace(b), []byte(`"`)) {
 		*r = TransactionRef{}

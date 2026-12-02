@@ -16,10 +16,9 @@ const (
 	listenFlag = "listen"
 	uiURLFlag  = "ui-url"
 
-	// Control-ledger storage (ledger-native — replaces Postgres). The transport
+	// The Ledger v3 connection: control ledger and data ledgers. The transport
 	// refuses an insecure connection unless --ledger-insecure is set (F2).
 	ledgerAddressFlag       = "ledger-grpc-address"
-	ledgerControlNameFlag   = "ledger-control-name"
 	ledgerAuthKeyIDFlag     = "ledger-auth-key-id"
 	ledgerAuthKeyFileFlag   = "ledger-auth-key-file"
 	ledgerAuthSubjectFlag   = "ledger-auth-subject"

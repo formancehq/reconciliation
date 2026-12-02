@@ -32,8 +32,8 @@ const (
 	ScopeReadAccount      = "ledger:ReadAccount"      // GetAccount, ListAccounts, AggregateVolumes
 	ScopeWriteMetadata    = "ledger:WriteMetadata"    // SetMetadataFieldType, AddAccountType
 	ScopeReadAudit        = "ledger:ReadAudit"        // ListAuditEntries, GetAuditEntry
-	ScopeReadOps          = "ledger:ReadOps"          // GetLog, ListSigningKeys, GetEventsSinks
-	ScopeWriteOps         = "ledger:WriteOps"         // RegisterSigningKey, AddEventsSink
+	ScopeReadOps          = "ledger:ReadOps"          // GetLog, ListSigningKeys
+	ScopeWriteOps         = "ledger:WriteOps"         // RegisterSigningKey
 )
 
 // RuntimeScopes are what the service needs once provisioned: it writes the

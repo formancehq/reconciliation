@@ -59,10 +59,8 @@ func HTTPModule(serviceInfo api.ServiceInfo, moduleInfo ModuleInfo, bind string)
 		fx.Invoke(func(m *chi.Mux, lc fx.Lifecycle) {
 			lc.Append(httpserver.NewHook(m, httpserver.WithAddress(bind)))
 		}),
-		// service.Store is the control-ledger LedgerStore, provided by
-		// ledgerClientModule (cmd). Alert-event delivery is deferred to a ledger
-		// event sink (RFC §4.4, Phase 3) — the ledger-native store does not
-		// publish to the message bus.
+		// The service on the controlstate port and the alert event relay are
+		// provided by ledgerClientModule (cmd).
 		fx.Supply(serviceInfo),
 		// moduleInfo is served at /_info and advertises this module's standalone
 		// UI for the console shell to discover and embed (UI federation).

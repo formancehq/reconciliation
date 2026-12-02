@@ -11,8 +11,7 @@ Reconciliation has no database of its own. It uses:
   creates it and names it with `--ledger-control-v3-name` (default `recon-control`);
 - the **data ledgers** it reconciles. It reads them live and never writes to them.
 
-`--ledger-control-name` is deprecated and has no effect. It stays so that existing command lines
-still parse.
+The prototype's `--ledger-control-name` flag was removed on 2026-12-02.
 
 ```mermaid
 flowchart LR

@@ -31,8 +31,8 @@ func Enabled(cmd *cobra.Command) bool {
 }
 
 // FXModuleFromFlags wires the scheduler into the fx graph when --scheduler-enabled
-// is set; otherwise it is a no-op. Disabled by default so existing deployments
-// and the migrate path are unaffected.
+// is set; otherwise it is a no-op. Off by default: enable it on one replica,
+// which also runs the alert event relay.
 func FXModuleFromFlags(cmd *cobra.Command) fx.Option {
 	if !Enabled(cmd) {
 		return fx.Options()

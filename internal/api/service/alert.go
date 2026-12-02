@@ -18,8 +18,7 @@ type ResolveAlertRequest struct {
 	By   string `json:"by"`
 	Note string `json:"note,omitempty"`
 	// TransactionRefs cite the bookings that fixed the gap: objects
-	// {ledger, transactionID | reference}. The prototype store also takes
-	// plain strings and keeps them unchecked.
+	// {ledger, transactionID | reference}, checked against the ledgers.
 	TransactionRefs TransactionRefs `json:"transactionRefs,omitempty"`
 }
 

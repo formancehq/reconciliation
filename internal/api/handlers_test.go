@@ -272,7 +272,7 @@ func TestResolveAlert_FixedByBooking(t *testing.T) {
 	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, nil, ControlLedger(""), auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
 
 	id := uuid.New()
-	req := &service.ResolveAlertRequest{By: "ops", Note: "posted tx_abc", TransactionRefs: service.TransactionRefs{service.RawTransactionRef("tx_abc")}}
+	req := &service.ResolveAlertRequest{By: "ops", Note: "posted tx_abc", TransactionRefs: service.TransactionRefs{{Ledger: "main", TransactionID: new(uint64(42))}}}
 	resp := &models.Alert{
 		ID:               id,
 		RuleID:           uuid.New(),

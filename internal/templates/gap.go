@@ -1,9 +1,6 @@
 package templates
 
-import (
-	"encoding/json"
-	"math/big"
-)
+import "math/big"
 
 // gapKeys are the evidence keys that hold a template's signed gap: in minor
 // units, the residual of a balance equation, the excursion outside a balance
@@ -24,13 +21,4 @@ func GapAmount(evidence map[string]any) string {
 		}
 	}
 	return ""
-}
-
-// GapAmountJSON reads the gap of an outcome's evidence stored as JSON.
-func GapAmountJSON(raw json.RawMessage) string {
-	var evidence map[string]any
-	if len(raw) == 0 || json.Unmarshal(raw, &evidence) != nil {
-		return ""
-	}
-	return GapAmount(evidence)
 }

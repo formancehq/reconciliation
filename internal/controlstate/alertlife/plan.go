@@ -646,7 +646,7 @@ type Acceptance struct {
 // AcceptanceEnds returns why an acceptance ends on a failure that reports
 // amount at the given time, or "" while it holds: expiresAt ahead, and the
 // amount equal to the one accepted, or, up to, on the same side and within
-// the ceiling. Both the planner and the prototype service call it.
+// the ceiling. The planner calls it for every failure on an accepted alert.
 func AcceptanceEnds(a Acceptance, at time.Time, amount string) string {
 	if a.ExpiresAt != "" {
 		t, err := time.Parse(time.RFC3339Nano, a.ExpiresAt)

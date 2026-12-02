@@ -165,8 +165,8 @@ func (s *PortService) GetRule(ctx context.Context, id uuid.UUID) (*models.Rule, 
 
 // ListRules lists the active rules (deleted ones are left out) with one
 // exact-match list, then loads their sequences for the last evaluation. The
-// filters of the prototype are applied to that set; the page is a window of
-// it, newest first.
+// filters the ledger cannot match (id, name, last verdict) are applied to that
+// set; the page is a window of it, newest first.
 func (s *PortService) ListRules(ctx context.Context, q store.GetRulesQuery) (*bunpaginate.Cursor[models.Rule], error) {
 	conds, err := matchConditions(q.Options.QueryBuilder)
 	if err != nil {
@@ -363,7 +363,7 @@ func (s *PortService) AlertCountsByRule(ctx context.Context, ruleIDs []uuid.UUID
 	return out, nil
 }
 
-// PreviewRule writes nothing: it is the prototype's preview.
+// PreviewRule evaluates a rule that is not saved, and writes nothing.
 func (s *PortService) PreviewRule(ctx context.Context, req *PreviewRuleRequest) (*RulePreview, error) {
 	return s.base.PreviewRule(ctx, req)
 }

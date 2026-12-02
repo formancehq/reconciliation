@@ -9,15 +9,3 @@ const (
 	RecordMetaFields = "cs_record_fields"
 	RecordMetaRule   = "rule"
 )
-
-// Activity metadata keys the prototype store wrote on every control-ledger
-// transaction. The audit API still reads them, so entries written before the
-// prototype was removed (9d890450) keep their labels.
-const (
-	ActivityMetaKind            = "activity_kind"
-	ActivityMetaRule            = "activity_rule_id"
-	ActivityMetaAt              = "activity_occurred_at"
-	ActivityMetaContractVersion = "activity_contract_version"
-	ActivityMetaCorrelation     = "activity_correlation_id"
-	ActivityMetaPayload         = "activity_payload"
-)

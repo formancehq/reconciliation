@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/uptrace/bun"
 )
 
 // AlertStatus is the lifecycle state of an Alert. An alert is the stable
@@ -150,34 +149,32 @@ type AlertCounts struct {
 }
 
 type Alert struct {
-	bun.BaseModel `bun:"reconciliations.alert" json:"-"`
-
-	ID              uuid.UUID       `bun:",pk,nullzero"                  json:"id"`
-	ContractVersion ContractVersion `bun:"-" json:"-"`
-	RuleID          uuid.UUID       `bun:"rule_id,notnull"               json:"ruleID"`
-	Fingerprint     string          `bun:",notnull"                      json:"fingerprint"`
+	ID              uuid.UUID       `json:"id"`
+	ContractVersion ContractVersion `json:"-"`
+	RuleID          uuid.UUID       `json:"ruleID"`
+	Fingerprint     string          `json:"fingerprint"`
 	// PeriodID scopes the alert to a reconciliation period (e.g. "2026-03",
 	// or "continuous" for a live-monitoring rule). The dedup identity is
 	// (rule_id, fingerprint, period_id): a new period opens a fresh case
 	// rather than reopening a prior period's. See models.PeriodType.PeriodID.
-	PeriodID         string            `bun:"period_id,notnull"             json:"periodID"`
-	Status           AlertStatus       `bun:",notnull"                      json:"status"`
-	Severity         Severity          `bun:",notnull"                      json:"severity"`
-	FirstSeenAt      time.Time         `bun:"first_seen_at,notnull,nullzero" json:"firstSeenAt"`
-	LastSeenAt       time.Time         `bun:"last_seen_at,notnull,nullzero"  json:"lastSeenAt"`
-	OccurrenceCount  int64             `bun:"occurrence_count,notnull"       json:"occurrenceCount"`
-	LastEvaluationID uuid.UUID         `bun:"last_evaluation_id,notnull"     json:"lastEvaluationID"`
-	Evidence         json.RawMessage   `bun:",type:jsonb"                    json:"evidence,omitempty"`
-	Ack              *Ack              `bun:",type:jsonb"                    json:"ack,omitempty"`
-	Resolution       *Resolution       `bun:",type:jsonb"                    json:"resolution,omitempty"`
-	Snooze           *Snooze           `bun:",type:jsonb"                    json:"snooze,omitempty"`
-	Labels           map[string]string `bun:",type:jsonb"                    json:"labels,omitempty"`
-	CreatedAt        time.Time         `bun:"created_at,notnull,nullzero"    json:"createdAt"`
-	UpdatedAt        time.Time         `bun:"updated_at,notnull,nullzero"    json:"updatedAt"`
+	PeriodID         string            `json:"periodID"`
+	Status           AlertStatus       `json:"status"`
+	Severity         Severity          `json:"severity"`
+	FirstSeenAt      time.Time         `json:"firstSeenAt"`
+	LastSeenAt       time.Time         `json:"lastSeenAt"`
+	OccurrenceCount  int64             `json:"occurrenceCount"`
+	LastEvaluationID uuid.UUID         `json:"lastEvaluationID"`
+	Evidence         json.RawMessage   `json:"evidence,omitempty"`
+	Ack              *Ack              `json:"ack,omitempty"`
+	Resolution       *Resolution       `json:"resolution,omitempty"`
+	Snooze           *Snooze           `json:"snooze,omitempty"`
+	Labels           map[string]string `json:"labels,omitempty"`
+	CreatedAt        time.Time         `json:"createdAt"`
+	UpdatedAt        time.Time         `json:"updatedAt"`
 	// StateVersion is the alert's version on the control ledger (its V
 	// balance, RFC 0022), which an occurrence does not change; the API serves
 	// it as the ETag. Zero on a store that has no versions.
-	StateVersion uint64 `bun:"-" json:"-"`
+	StateVersion uint64 `json:"-"`
 }
 
 // AlertEventType discriminates the trigger of an event row. Reopen is not a
@@ -212,24 +209,22 @@ const (
 // may add a per-alert seq column + prev_hash/hash chain to make the log
 // independently verifiable, similar to how the Ledger logs transactions.
 type AlertEvent struct {
-	bun.BaseModel `bun:"reconciliations.alert_event" json:"-"`
-
-	ID           uuid.UUID       `bun:",pk,nullzero"          json:"id"`
-	AlertID      uuid.UUID       `bun:"alert_id,notnull"       json:"alertID"`
-	EvaluationID *uuid.UUID      `bun:"evaluation_id,nullzero" json:"evaluationID,omitempty"`
-	Type         AlertEventType  `bun:",notnull"                json:"type"`
-	PrevStatus   *AlertStatus    `bun:"prev_status,nullzero"    json:"prevStatus,omitempty"`
-	NewStatus    AlertStatus     `bun:"new_status,notnull"      json:"newStatus"`
-	Payload      json.RawMessage `bun:",type:jsonb"             json:"payload,omitempty"`
+	ID           uuid.UUID       `json:"id"`
+	AlertID      uuid.UUID       `json:"alertID"`
+	EvaluationID *uuid.UUID      `json:"evaluationID,omitempty"`
+	Type         AlertEventType  `json:"type"`
+	PrevStatus   *AlertStatus    `json:"prevStatus,omitempty"`
+	NewStatus    AlertStatus     `json:"newStatus"`
+	Payload      json.RawMessage `json:"payload,omitempty"`
 	// Notify is the notification decision for this row, computed once at write
 	// time. true (the default) → the transition is published to the message
 	// bus; false → it is recorded in the append-only log for audit but NOT
 	// paged. Only repeated, materially-identical fails are suppressed (see
 	// Storage.recordAlertEvent and docs/technical/notification-suppression.md);
 	// opens, reopens, evidence changes, and every manual transition stay true.
-	Notify    bool      `bun:"notify,notnull"              json:"notify"`
-	At        time.Time `bun:",notnull,nullzero"          json:"at"`
-	CreatedAt time.Time `bun:"created_at,notnull,nullzero" json:"createdAt"`
+	Notify    bool      `json:"notify"`
+	At        time.Time `json:"at"`
+	CreatedAt time.Time `json:"createdAt"`
 	// TransactionID is the control-ledger transaction id of the write that
 	// recorded this event — the identifier of the exact ledger write behind the
 	// transition. That write is covered by the ledger's signed audit chain (every
@@ -237,7 +232,7 @@ type AlertEvent struct {
 	// and verify it; note this is the transaction id, NOT the bucket-wide audit
 	// sequence that indexes GET /audit/entries. Projection-only: set by the
 	// ledger-backed reader, never persisted.
-	TransactionID string `bun:"-" json:"transactionId,omitempty"`
+	TransactionID string `json:"transactionId,omitempty"`
 }
 
 // IsReopen returns true when this fail event lands on a previously-resolved

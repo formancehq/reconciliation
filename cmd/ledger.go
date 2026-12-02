@@ -30,10 +30,6 @@ import (
 // addLedgerFlags registers the control-ledger transport + naming flags.
 func addLedgerFlags(flags *pflag.FlagSet) {
 	flags.String(ledgerAddressFlag, "127.0.0.1:8888", "Ledger v3 gRPC address (control-ledger + data-ledger reads)")
-	// The prototype store's control-ledger name, kept so existing command
-	// lines still parse; the v3 store reads --ledger-control-v3-name.
-	flags.String(ledgerControlNameFlag, "", "Deprecated: the prototype store is gone; use --"+controlLedgerV3Flag)
-	_ = flags.MarkDeprecated(ledgerControlNameFlag, "the prototype store is gone; use --"+controlLedgerV3Flag)
 	flags.String(ledgerAuthKeyIDFlag, "", "Ed25519 signing key ID (JWT kid) for ledger request signing")
 	flags.String(ledgerAuthKeyFileFlag, "", "Path to the Ed25519 seed file for ledger request signing")
 	flags.String(ledgerAuthSubjectFlag, "reconciliation", "JWT subject for ledger request signing")

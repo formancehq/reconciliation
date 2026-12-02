@@ -338,8 +338,7 @@ type AuditEntryInfo struct {
 }
 
 // AuditActivity is the reconciliation action a control-ledger write records,
-// as signed: the record of the control-ledger layout (a capture or an
-// activity), or the activity envelope the prototype store stamped.
+// as signed: the record it carries (a capture or an activity).
 type AuditActivity struct {
 	// Kind is the activity kind, e.g. "rule.created" or "alert.acknowledged".
 	Kind            string
@@ -716,13 +715,10 @@ func decodeSignedBatch(payload []byte) ([]AuditAction, *AuditActivity, bool) {
 	)
 	for _, req := range batch.GetRequests() {
 		actions = append(actions, requestAction(req))
+		// A unit of work is labelled by its capture when it has one: an
+		// evaluation, whatever the transitions it also writes. Otherwise by
+		// its first record.
 		md := req.GetApply().GetAction().GetCreateTransaction().GetMetadata()
-		if activity == nil {
-			activity = activityOf(md)
-		}
-		// A unit of work of the control-ledger layout is labelled by its
-		// capture when it has one: an evaluation, whatever the transitions
-		// it also writes. Otherwise by its first record.
 		if rec := recordActivity(md); rec != nil && (activity == nil || rec.Kind == captureActivityKind && activity.Kind != captureActivityKind) {
 			activity = rec
 		}
@@ -765,36 +761,6 @@ func requestAction(req *servicepb.Request) AuditAction {
 	default:
 		return AuditAction{Kind: "Ledger request"}
 	}
-}
-
-// activityOf reads recon's activity envelope from a transaction's metadata; nil
-// when the metadata carries none.
-func activityOf(md map[string]*commonpb.MetadataValue) *AuditActivity {
-	kind := md[schema.ActivityMetaKind].GetStringValue()
-	if kind == "" {
-		return nil
-	}
-
-	// An activity without a contract version predates its stamp: V1, as the
-	// rule timeline reads it (ledgerstore.activityFromTransaction).
-	activity := &AuditActivity{
-		Kind:            kind,
-		RuleID:          md[schema.ActivityMetaRule].GetStringValue(),
-		ContractVersion: 1,
-		CorrelationID:   md[schema.ActivityMetaCorrelation].GetStringValue(),
-	}
-	if v, err := strconv.Atoi(md[schema.ActivityMetaContractVersion].GetStringValue()); err == nil && v > 0 {
-		activity.ContractVersion = v
-	}
-	if at, err := time.Parse(time.RFC3339Nano, md[schema.ActivityMetaAt].GetStringValue()); err == nil {
-		activity.OccurredAt = at.UTC()
-	}
-	// Served as raw JSON, so only when it is JSON.
-	if payload := md[schema.ActivityMetaPayload].GetStringValue(); json.Valid([]byte(payload)) {
-		activity.Payload = json.RawMessage(payload)
-	}
-
-	return activity
 }
 
 // captureActivityKind labels a capture, as the rule timeline does.
@@ -1126,28 +1092,9 @@ func (c *Client) ListIndexIDs(ctx context.Context, ledger string) ([]*commonpb.I
 	}
 }
 
-// NumscriptVersions returns the stored versions of a library numscript; none
-// for a name the ledger does not know.
-func (c *Client) NumscriptVersions(ctx context.Context, ledger, name string) ([]string, error) {
-	resp, err := c.service.ListNumscriptVersions(ctx, &servicepb.ListNumscriptVersionsRequest{Ledger: ledger, Name: name})
-	if status.Code(err) == codes.NotFound {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("list versions of numscript %q: %w", name, err)
-	}
-
-	versions := make([]string, 0, len(resp.GetVersions()))
-	for _, v := range resp.GetVersions() {
-		versions = append(versions, v.GetVersion())
-	}
-
-	return versions, nil
-}
-
 // SaveNumscript registers a numscript in the ledger's library so transactions
 // can reference it by name+version instead of sending the source inline. Ignores
-// AlreadyExists. Reconciliation uses this for the alert-lifecycle transitions.
+// AlreadyExists. The control ledger's programs are stored this way.
 func (c *Client) SaveNumscript(ctx context.Context, ledger, name, content, version string) error {
 	_, err := c.Apply(ctx, &servicepb.Request{
 		Type: &servicepb.Request_SaveNumscript{
@@ -1231,11 +1178,6 @@ func (c *Client) CreateTransaction(ctx context.Context, in CreateTransactionInpu
 	return err
 }
 
-// SaveAccountMetadata saves string metadata on an account (no transaction).
-func (c *Client) SaveAccountMetadata(ctx context.Context, ledgerName, address string, metadata map[string]string) error {
-	return c.SaveAccountMetadataValues(ctx, ledgerName, address, commonpb.MetadataFromMap(metadata))
-}
-
 // SaveAccountMetadataValues saves typed metadata on an account (no transaction).
 // Setting metadata on a fresh address creates the account.
 func (c *Client) SaveAccountMetadataValues(ctx context.Context, ledgerName, address string, metadata map[string]*commonpb.MetadataValue) error {
@@ -1244,31 +1186,7 @@ func (c *Client) SaveAccountMetadataValues(ctx context.Context, ledgerName, addr
 	return err
 }
 
-// ApplyMetadata sets and/or deletes account metadata keys in one atomic batch —
-// the metadata-only counterpart to CreateTransaction's set+delete reconciliation
-// (used e.g. to record a transition and clear a snooze together). Deleting an
-// absent key fails the batch, so callers list only keys known to be present.
-func (c *Client) ApplyMetadata(ctx context.Context, ledgerName, address string, set map[string]*commonpb.MetadataValue, deleteKeys ...string) error {
-	reqs := make([]*servicepb.Request, 0, 1+len(deleteKeys))
-	if len(set) > 0 {
-		reqs = append(reqs, addMetadataRequest(ledgerName, address, set))
-	}
-
-	for _, k := range deleteKeys {
-		reqs = append(reqs, deleteMetadataRequest(ledgerName, address, k))
-	}
-
-	if len(reqs) == 0 {
-		return nil
-	}
-
-	_, err := c.Apply(ctx, reqs...)
-
-	return err
-}
-
-// addMetadataRequest builds a single AddMetadata action for an account. Shared by
-// SaveAccountMetadataValues and ApplyMetadata so the add shape lives in one place.
+// addMetadataRequest builds a single AddMetadata action for an account.
 func addMetadataRequest(ledgerName, address string, metadata map[string]*commonpb.MetadataValue) *servicepb.Request {
 	return &servicepb.Request{
 		Type: &servicepb.Request_Apply{
@@ -1291,26 +1209,8 @@ func addMetadataRequest(ledgerName, address string, metadata map[string]*commonp
 	}
 }
 
-// DeleteAccountMetadata deletes the given metadata keys from an account in a
-// single atomic batch (no-op if keys is empty).
-func (c *Client) DeleteAccountMetadata(ctx context.Context, ledgerName, address string, keys ...string) error {
-	if len(keys) == 0 {
-		return nil
-	}
-
-	reqs := make([]*servicepb.Request, 0, len(keys))
-	for _, k := range keys {
-		reqs = append(reqs, deleteMetadataRequest(ledgerName, address, k))
-	}
-
-	_, err := c.Apply(ctx, reqs...)
-
-	return err
-}
-
 // deleteMetadataRequest builds a single DeleteMetadata action for one account
-// key. Shared by DeleteAccountMetadata and CreateTransaction so the delete
-// shape lives in one place.
+// key.
 func deleteMetadataRequest(ledgerName, address, key string) *servicepb.Request {
 	return &servicepb.Request{
 		Type: &servicepb.Request_Apply{
@@ -1422,25 +1322,6 @@ func (c *Client) ListTransactionsFunc(ctx context.Context, ledgerName string, fi
 	}
 }
 
-// QueryAccounts streams every account matching filter and collects them. The
-// server-side filter keeps the collected set to the matches only, so this is
-// bounded by the query's selectivity (id lookup → ≤1; a rule/period sweep → its
-// active alerts). Callers that need a bounded scan should use QueryAccountsFunc
-// and stop from the callback instead of collecting unboundedly here.
-func (c *Client) QueryAccounts(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter) ([]*commonpb.Account, error) {
-	var accounts []*commonpb.Account
-
-	if err := c.QueryAccountsFunc(ctx, ledgerName, filter, func(acct *commonpb.Account) error {
-		accounts = append(accounts, acct)
-
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-
-	return accounts, nil
-}
-
 // nextCursorFromTrailer reads the opaque next-page token from a streamed list's
 // trailer (empty when the last page has been drained).
 func nextCursorFromTrailer(trailer metadata.MD) string {
@@ -1480,64 +1361,6 @@ func (c *Client) AggregateVolumes(ctx context.Context, ledgerName string, filter
 			out[v.GetAsset()] = new(big.Int)
 		}
 		out[v.GetAsset()].Add(out[v.GetAsset()], balance)
-	}
-
-	return out, nil
-}
-
-// AggregateVolumesGrouped aggregates volumes into one bucket per account prefix,
-// in a single call. filter selects the accounts the server iterates; prefixes
-// bucket them, first match wins, and an account matching none is excluded — so a
-// page of rules costs one round trip instead of one per rule.
-//
-// The grouped response arrives on a different field: the server fills
-// AggregateResult.Groups and leaves Volumes empty, which is why this cannot be
-// folded into AggregateVolumes above. Returns balances keyed by prefix, then by
-// asset; a prefix that matched nothing is absent rather than zero, so the caller
-// decides what absence means.
-func (c *Client) AggregateVolumesGrouped(
-	ctx context.Context,
-	ledgerName string,
-	filter *commonpb.QueryFilter,
-	prefixes []string,
-) (map[string]map[string]*big.Int, error) {
-	if len(prefixes) == 0 {
-		return map[string]map[string]*big.Int{}, nil
-	}
-
-	resp, err := c.service.AggregateVolumes(ctx, &servicepb.AggregateVolumesRequest{
-		Ledger:          ledgerName,
-		Filter:          filter,
-		GroupByPrefixes: prefixes,
-		CollapseColors:  true,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("aggregate volumes by prefix on %s: %w", ledgerName, err)
-	}
-
-	out := make(map[string]map[string]*big.Int, len(resp.GetGroups()))
-	for _, group := range resp.GetGroups() {
-		if group == nil {
-			continue
-		}
-
-		byAsset := make(map[string]*big.Int, len(group.GetVolumes()))
-		for _, v := range group.GetVolumes() {
-			if v == nil {
-				continue
-			}
-
-			balance, err := volumeBalance(v)
-			if err != nil {
-				return nil, fmt.Errorf("aggregate volumes by prefix on %s: %w", ledgerName, err)
-			}
-			if byAsset[v.GetAsset()] == nil {
-				byAsset[v.GetAsset()] = new(big.Int)
-			}
-			byAsset[v.GetAsset()].Add(byAsset[v.GetAsset()], balance)
-		}
-
-		out[group.GetPrefix()] = byAsset
 	}
 
 	return out, nil

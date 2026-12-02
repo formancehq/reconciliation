@@ -9,8 +9,8 @@ import (
 func TestFilterAddressPrefix(t *testing.T) {
 	t.Parallel()
 
-	f := schema.FilterAddressPrefix("alert:st:open:")
-	if got := f.GetAddress().GetHardcodedPrefix(); got != "alert:st:open:" {
+	f := schema.FilterAddressPrefix("alert:rule:")
+	if got := f.GetAddress().GetHardcodedPrefix(); got != "alert:rule:" {
 		t.Errorf("prefix: got %q", got)
 	}
 }

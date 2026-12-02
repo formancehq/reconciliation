@@ -1758,7 +1758,7 @@ components:
         captureTransactionID:
           type: integer
           format: int64
-          description: The control-ledger transaction of the capture this evaluation wrote, from the commit's response. Absent on the prototype store.
+          description: The control-ledger transaction of the capture this evaluation wrote, from the commit's response.
     RulePreviewRequest:
       type: object
       description: The template and its spec, as a create or an edit sends them. Other rule fields are ignored.
