@@ -33,8 +33,7 @@ type ruleResponse struct {
 	ContractVersion int               `json:"contractVersion,omitempty"`
 	Revision        string            `json:"revision,omitempty"`
 	// Version is the rule's version on the control ledger, its ETag; send it
-	// back quoted in If-Match. Absent on the prototype store, whose ETag is
-	// the revision.
+	// back quoted in If-Match.
 	Version string `json:"version,omitempty"`
 	// Read-only liveness fields, stamped by each evaluation. Both absent means
 	// the rule has never run — which a caller must read as "unknown", not "green".
@@ -90,17 +89,12 @@ func createRuleHandler(b backend.Backend) http.HandlerFunc {
 }
 
 // ruleETag is the rule's entity tag: its version on the control ledger (RFC
-// 0022). The prototype store has no such version, so it serves the revision,
-// the content hash of the configuration, which changes exactly when the
-// configuration does.
+// 0022). Empty when the service read no version.
 func ruleETag(rule *models.Rule) string {
-	if rule.StateVersion > 0 {
-		return `"` + strconv.FormatUint(rule.StateVersion, 10) + `"`
-	}
-	if rule.Revision == "" {
+	if rule.StateVersion == 0 {
 		return ""
 	}
-	return `"` + rule.Revision + `"`
+	return `"` + strconv.FormatUint(rule.StateVersion, 10) + `"`
 }
 
 func setRuleETag(w http.ResponseWriter, rule *models.Rule) {
@@ -177,9 +171,9 @@ func patchRuleHandler(b backend.Backend) http.HandlerFunc {
 			Notifications: req.Notifications,
 			Labels:        req.Labels,
 		}
-		// If-Match: the caller's view of the rule must still be current. The
-		// prototype checks then writes (not atomic); the control ledger design
-		// makes the check part of the write (reference v{n+1}).
+		// If-Match: the caller's view of the rule must still be current. This
+		// early check answers with the current ETag; the service checks it
+		// again inside the write (reference v{n+1}), so a race still answers 409.
 		if want := r.Header.Get("If-Match"); want != "" && want != "*" {
 			current, err := b.GetService().GetRule(r.Context(), id)
 			if err != nil {

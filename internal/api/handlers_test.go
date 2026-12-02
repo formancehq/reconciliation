@@ -645,24 +645,24 @@ func TestPatchRule_InvalidBody(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
-// The rule's ETag is its revision. A PATCH whose If-Match is stale answers
-// 409 CONFLICT with the current ETag and writes nothing.
+// The rule's ETag is its version on the control ledger. A PATCH whose If-Match
+// is stale answers 409 CONFLICT with the current ETag and writes nothing.
 func TestPatchRule_IfMatchStale(t *testing.T) {
 	t.Parallel()
 	b, mockSvc := newTestingBackend(t)
 	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, nil, ControlLedger(""), auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
 
 	id := uuid.New()
-	mockSvc.EXPECT().GetRule(gomock.Any(), id).Return(&models.Rule{ID: id, Name: "r", Revision: "rev-2"}, nil)
+	mockSvc.EXPECT().GetRule(gomock.Any(), id).Return(&models.Rule{ID: id, Name: "r", Revision: "rev-2", StateVersion: 2}, nil)
 	// No PatchRule call: the stale write is refused before it reaches the store.
 
 	r := httptest.NewRequest(http.MethodPatch, "/rules/"+id.String(), bytes.NewReader([]byte(`{"name":"mine"}`)))
-	r.Header.Set("If-Match", `"rev-1"`)
+	r.Header.Set("If-Match", `"1"`)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, r)
 
 	require.Equal(t, http.StatusConflict, rec.Code)
-	require.Equal(t, `"rev-2"`, rec.Header().Get("ETag"))
+	require.Equal(t, `"2"`, rec.Header().Get("ETag"))
 	require.Contains(t, rec.Body.String(), ErrConflict)
 }
 
@@ -673,18 +673,18 @@ func TestPatchRule_IfMatchCurrent(t *testing.T) {
 
 	id := uuid.New()
 	gomock.InOrder(
-		mockSvc.EXPECT().GetRule(gomock.Any(), id).Return(&models.Rule{ID: id, Name: "r", Revision: "rev-1"}, nil),
+		mockSvc.EXPECT().GetRule(gomock.Any(), id).Return(&models.Rule{ID: id, Name: "r", Revision: "rev-1", StateVersion: 1}, nil),
 		mockSvc.EXPECT().PatchRule(gomock.Any(), id, gomock.Any()).Return(nil),
-		mockSvc.EXPECT().GetRule(gomock.Any(), id).Return(&models.Rule{ID: id, Name: "mine", Revision: "rev-2"}, nil),
+		mockSvc.EXPECT().GetRule(gomock.Any(), id).Return(&models.Rule{ID: id, Name: "mine", Revision: "rev-2", StateVersion: 2}, nil),
 	)
 
 	r := httptest.NewRequest(http.MethodPatch, "/rules/"+id.String(), bytes.NewReader([]byte(`{"name":"mine"}`)))
-	r.Header.Set("If-Match", `"rev-1"`)
+	r.Header.Set("If-Match", `"1"`)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, r)
 
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, `"rev-2"`, rec.Header().Get("ETag"), "the response carries the new ETag")
+	require.Equal(t, `"2"`, rec.Header().Get("ETag"), "the response carries the new ETag")
 }
 
 // --- helpers ---------------------------------------------------------------
@@ -721,21 +721,14 @@ func TestRenderRule_Liveness(t *testing.T) {
 	require.NotContains(t, string(body), "lastVerdict")
 }
 
-// An alert's version follows its lifecycle only: another occurrence of the same
-// failure keeps it, an acknowledgement changes it.
-func TestAlertVersion_FollowsTheLifecycleOnly(t *testing.T) {
+// The ETags are the control-ledger versions, nothing else: no hash of the
+// lifecycle and no configuration revision stands in when a version is missing.
+func TestETagsAreTheControlLedgerVersions(t *testing.T) {
 	t.Parallel()
-	open := &models.Alert{ID: uuid.New(), Status: models.AlertOpen, OccurrenceCount: 1, LastSeenAt: time.Now()}
-	again := *open
-	again.OccurrenceCount = 2
-	again.LastSeenAt = open.LastSeenAt.Add(time.Minute)
-	again.Evidence = json.RawMessage(`{"residual":"60"}`)
-	require.Equal(t, alertVersion(open), alertVersion(&again), "an occurrence bump keeps the version")
-
-	acked := *open
-	acked.Status = models.AlertAcknowledged
-	acked.Ack = &models.Ack{By: "ops", At: time.Now()}
-	require.NotEqual(t, alertVersion(open), alertVersion(&acked), "a transition changes the version")
+	require.Equal(t, "7", alertVersion(&models.Alert{StateVersion: 7, Status: models.AlertOpen}))
+	require.Empty(t, alertVersion(&models.Alert{Status: models.AlertOpen}))
+	require.Equal(t, `"3"`, ruleETag(&models.Rule{StateVersion: 3, Revision: "sha256:ab"}))
+	require.Empty(t, ruleETag(&models.Rule{Revision: "sha256:ab"}))
 }
 
 // An alert action whose If-Match is stale answers 409 CONFLICT with the
@@ -747,12 +740,12 @@ func TestAckAlert_StaleIfMatchConflicts(t *testing.T) {
 
 	id := uuid.New()
 	current := &models.Alert{ID: id, RuleID: uuid.New(), Status: models.AlertAcknowledged,
-		Ack: &models.Ack{By: "someone-else", At: time.Now()}, LastEvaluationID: uuid.New()}
+		Ack: &models.Ack{By: "someone-else", At: time.Now()}, LastEvaluationID: uuid.New(), StateVersion: 2}
 	mockSvc.EXPECT().GetAlert(gomock.Any(), id).Return(current, nil)
 	// No AckAlert expectation: gomock fails the test if the action runs.
 
 	r := httptest.NewRequest(http.MethodPost, "/alerts/"+id.String()+"/ack", strings.NewReader(`{"by":"ops"}`))
-	r.Header.Set("If-Match", `"0000000000000000"`)
+	r.Header.Set("If-Match", `"1"`)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, r)
 
@@ -771,8 +764,9 @@ func TestAckAlert_CurrentIfMatchApplies(t *testing.T) {
 	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, nil, ControlLedger(""), auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
 
 	id := uuid.New()
-	before := &models.Alert{ID: id, RuleID: uuid.New(), Status: models.AlertOpen, LastEvaluationID: uuid.New()}
+	before := &models.Alert{ID: id, RuleID: uuid.New(), Status: models.AlertOpen, LastEvaluationID: uuid.New(), StateVersion: 1}
 	after := *before
+	after.StateVersion = 2
 	after.Status = models.AlertAcknowledged
 	after.Ack = &models.Ack{By: "ops", At: time.Now()}
 	mockSvc.EXPECT().GetAlert(gomock.Any(), id).Return(before, nil)

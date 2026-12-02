@@ -192,7 +192,7 @@ Limits on the prototype store, at the time (superseded by [The service on the po
 - The ETag was the rule's revision (content hash), not the `V` balance of the new layout. On the port it is `V`.
 - The `If-Match` check happened before the write. On the port it is also checked inside the write.
 - The server-side retry of option B needed the new storage; the port has it.
-- Still open: an `accepted` count. The gauge holds the accepted units, but `AlertCountsByRule` (`port_rule.go`) and `models.AlertCounts` serve only open and acknowledged.
+- An `accepted` count: served since 2026-12-02 from the gauge's accepted units (`AlertCountsByRule`, `models.AlertCounts.Accepted`); the rules list shows "N accepted".
 
 ## The console on the prototype store
 
@@ -474,6 +474,7 @@ A verification pass followed: it compared what the deleted tests proved with wha
 - **One bug found:** `ListRuleActivities` did not check the rule's contract version, so another contract's timeline was readable. It now returns not found, as every other read does.
 - **Dead code removed:** the prototype chart, metadata schema and indexes left in `ledgerschema/schema.go`. Only the activity keys the audit labels read remain.
 - **Behaviour changed with the prototype, on purpose:** the alert cap counts transitions (0 means the default, not "off"). The prototype cleared a snooze on a manual resolve only; since `3db3b180` every closing path clears it (manual and checked resolve, resolution by an evaluation, acceptance, rule deletion).
+- **Left by the prototype, found by the docs audit of 2026-12-02 and removed:** audit entries of v3 writes had no activity label (the audit read only the prototype's `activity_*` metadata; it now reads the record, and an evaluation's batch is labelled by its capture); the rules list served no `accepted` count (the gauge had it); the scheduler kept a path for a service without `TickService`, unreachable since the port, and its tests covered only that path (they now run on `TickService`: due rules, the cron instant, the sweep of every rule, drain and grace); the API kept prototype ETags (a revision for rules, a lifecycle hash for alerts) when no version was read. Tests: `TestListAuditEntriesLabelsControlLedgerRecords`, `TestPortAlertCountsIncludeAcceptedAlerts`, the `internal/scheduler` suite, `TestETagsAreTheControlLedgerVersions`.
 - **Console unit tests:** `frontend/lib/recon/format.test.ts` and `timeline.test.ts`, 14 tests, run by `npm test` (`node --test`). They cover the alert timeline and truncated evidence (`45c3392b`).
 - **Summarised evidence amounts** show in the asset's unit, with the exact minor-unit integer kept; a ratio template's basis points stay as they are (`a62f5de2`).
 
