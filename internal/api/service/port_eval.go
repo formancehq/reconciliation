@@ -31,8 +31,10 @@ type evalResult struct {
 }
 
 // evaluator reads the sources and runs the rule's template. It runs again on
-// every attempt of a re-plan; last keeps what the latest attempt found.
-func (s *PortService) evaluator(ctx context.Context, rule *models.Rule, last *evalResult) alertlife.Evaluator {
+// every attempt of a re-plan; last keeps what the latest attempt found, and
+// capture, the run's capture fields, takes the read's start and end, which
+// the planner writes into the capture after the read.
+func (s *PortService) evaluator(ctx context.Context, rule *models.Rule, last *evalResult, capture map[string]string) alertlife.Evaluator {
 	return func(ctx context.Context) ([]alertlife.Outcome, error) {
 		started := s.now()
 		var outcomes []templates.Outcome
@@ -54,8 +56,12 @@ func (s *PortService) evaluator(ctx context.Context, rule *models.Rule, last *ev
 				err = &alertlife.StageError{Stage: stage, Err: err}
 			}
 		}
+		ended := s.now()
+		if capture != nil {
+			capture[captureReadStartedAt], capture[captureReadEndedAt] = stamp(started), stamp(ended)
+		}
 		if last != nil {
-			*last = evalResult{outcomes: outcomes, err: err, started: started, ended: s.now()}
+			*last = evalResult{outcomes: outcomes, err: err, started: started, ended: ended}
 		}
 		if err != nil {
 			return nil, err
@@ -121,13 +127,20 @@ func (s *PortService) EvaluateRule(ctx context.Context, id uuid.UUID, req Evalua
 	}
 	run := s.run(rule, s.now(), cmp.Or(req.Trigger, TriggerManual), "")
 	var last evalResult
-	sum, err := alertlife.Evaluate(ctx, s.cs, run, withEvaluationID(s.evaluator(ctx, rule, &last), run.EvaluationID), s.attempts)
+	sum, err := alertlife.Evaluate(ctx, s.cs, run, withEvaluationID(s.evaluator(ctx, rule, &last, run.Capture), run.EvaluationID), s.attempts)
 	if err != nil {
 		return nil, portErr(err)
 	}
 	s.committed()
 	return captureOfRun(rule, run, sum, last)
 }
+
+// Capture fields of the read: when the evaluation started and finished
+// reading its sources. A capture written before they existed has only "at".
+const (
+	captureReadStartedAt = "readStartedAt"
+	captureReadEndedAt   = "readEndedAt"
+)
 
 // readTracker passes the reads through and remembers whether one failed, so
 // an evaluation failure can name its stage: read or evaluate.
@@ -154,7 +167,7 @@ func captureOfRun(rule *models.Rule, run alertlife.Run, sum alertlife.Summary, l
 	c := &models.Capture{
 		TransactionID: sum.CaptureSeq, ContractVersion: rule.ContractVersion.Effective(), RuleID: rule.ID,
 		PeriodID: run.Period, TemplateKind: string(rule.TemplateKind), Verdict: sum.Verdict, Trigger: run.Trigger,
-		CapturedAt: run.At, RuleRevision: rule.Revision, PIT: run.At, StartedAt: last.started,
+		CapturedAt: last.ended, RuleRevision: rule.Revision, PIT: run.At, StartedAt: last.started,
 	}
 	c.EvaluationID, _ = uuid.Parse(run.EvaluationID)
 	switch sum.Verdict {
@@ -213,7 +226,7 @@ func (s *PortService) EvaluateScheduled(ctx context.Context, id uuid.UUID, at ti
 	run := s.run(rule, s.now(), TriggerScheduled, stampTick)
 	_, seqKey := rulelife.Keys(rule.ID.String())
 	out, err := tick.Commit(ctx, s.cs, seqKey, stampTick, s.instance,
-		alertlife.TickPlan(s.cs, run, withEvaluationID(s.evaluator(ctx, rule, nil), run.EvaluationID)), s.attempts)
+		alertlife.TickPlan(s.cs, run, withEvaluationID(s.evaluator(ctx, rule, nil, run.Capture), run.EvaluationID)), s.attempts)
 	if err == nil {
 		s.committed()
 	}
@@ -301,8 +314,8 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) models.Capture {
 	f := r.Fields
 	c := models.Capture{
 		TransactionID: r.Seq, RuleID: ruleID, PeriodID: f["period"], TemplateKind: f["templateKind"],
-		Verdict: f["verdict"], Trigger: f["trigger"], CapturedAt: parseStamp(f["at"]), RuleRevision: f["ruleRevision"],
-		PIT: parseStamp(f["pit"]), StartedAt: parseStamp(f["at"]), Error: f["error"], FailedStage: f[alertlife.FieldFailedStage],
+		Verdict: f["verdict"], Trigger: f["trigger"], CapturedAt: parseStamp(cmp.Or(f[captureReadEndedAt], f["at"])), RuleRevision: f["ruleRevision"],
+		PIT: parseStamp(f["pit"]), StartedAt: parseStamp(cmp.Or(f[captureReadStartedAt], f["at"])), Error: f["error"], FailedStage: f[alertlife.FieldFailedStage],
 	}
 	c.EvaluationID, _ = uuid.Parse(f["evaluation"])
 	if v, err := strconv.Atoi(f["contractVersion"]); err == nil {

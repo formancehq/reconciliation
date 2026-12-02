@@ -463,3 +463,17 @@ func TestPortTimelineNamesWhoResolved(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"alert.resolved", "alert.auto_resolved"}, kinds)
 }
+
+// A capture records when its read started and ended, so the console shows a
+// real duration, not 0 ms; the evaluate response says the same.
+func TestPortCaptureRecordsItsReadTimes(t *testing.T) {
+	f := newPortFixture(t)
+	r := f.rule(true)
+	ev := f.evaluate(r.ID)
+	require.True(t, ev.CapturedAt.After(ev.StartedAt), "the read took time on the fixture's clock")
+	caps, err := f.svc.ListCaptures(t.Context(), r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	require.NoError(t, err)
+	require.Len(t, caps.Data, 1)
+	assert.Equal(t, ev.StartedAt, caps.Data[0].StartedAt)
+	assert.Equal(t, ev.CapturedAt, caps.Data[0].CapturedAt)
+}

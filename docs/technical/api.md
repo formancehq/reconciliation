@@ -421,7 +421,10 @@ The evaluation commits its capture and every alert transition in one unit of wor
 ```
 
 `evidence` lists every passing and failing fingerprint with the values used for its verdict.
-`transactionID` is the control-ledger transaction of the capture. A failure to read or evaluate the
+`transactionID` is the control-ledger transaction of the capture. `startedAt` and `capturedAt` are
+when the read of the sources started and ended (`readStartedAt`, `readEndedAt` on the record), so
+their difference is the read's duration; `pit` is the run's time, which names the period. A capture
+written before 2026-12-02 has only its run time in both. A failure to read or evaluate the
 sources is not an HTTP error: the result is `ERROR`, the capture records `error` and
 `failedStage`, and the `evaluation.failed` meta-alert opens.
 

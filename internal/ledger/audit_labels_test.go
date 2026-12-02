@@ -132,10 +132,25 @@ func TestListAuditEntriesLabelsControlLedgerRecords(t *testing.T) {
 		}}},
 	}}})
 
-	entries, err := dialBufconn(t, &auditServer{entries: []*auditpb.AuditEntry{evaluation, change, guard}}).
+	// The event relay's cursor move: no record, labelled by its subject.
+	cursor := signedBatchEntry(t, 43, &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: auditLedger,
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{CreateTransaction: &servicepb.CreateTransactionPayload{
+			Metadata: metadataValues(map[string]string{"cs_subject": "relay/events"}),
+		}}},
+	}}})
+
+	entries, err := dialBufconn(t, &auditServer{entries: []*auditpb.AuditEntry{evaluation, change, guard, cursor}}).
 		ListAuditEntries(context.Background(), auditLedger, AuditScopeAll, 10)
 	require.NoError(t, err)
-	require.Len(t, entries, 3)
+	require.Len(t, entries, 4)
+
+	t.Run("the relay's cursor move is labelled as events published", func(t *testing.T) {
+		t.Parallel()
+
+		require.NotNil(t, entries[3].Activity)
+		require.Equal(t, "events.published", entries[3].Activity.Kind)
+	})
 
 	t.Run("an evaluation is labelled by its capture", func(t *testing.T) {
 		t.Parallel()

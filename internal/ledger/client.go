@@ -722,6 +722,9 @@ func decodeSignedBatch(payload []byte) ([]AuditAction, *AuditActivity, bool) {
 		if rec := recordActivity(md); rec != nil && (activity == nil || rec.Kind == captureActivityKind && activity.Kind != captureActivityKind) {
 			activity = rec
 		}
+		if activity == nil && md[recordMetaSubject].GetStringValue() == relaySubject {
+			activity = &AuditActivity{Kind: relayActivityKind}
+		}
 	}
 
 	return actions, activity, true
@@ -765,6 +768,14 @@ func requestAction(req *servicepb.Request) AuditAction {
 
 // captureActivityKind labels a capture, as the rule timeline does.
 const captureActivityKind = "evaluation.completed"
+
+// The event relay's cursor carries no record: its move is labelled as the
+// publication of the alert events before it.
+const (
+	recordMetaSubject = "cs_subject"
+	relaySubject      = "relay/events"
+	relayActivityKind = "events.published"
+)
 
 // recordActivity reads the record a control-ledger-layout transaction carries
 // (RFC 0022): a capture labels as evaluation.completed, an activity by its

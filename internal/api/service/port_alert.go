@@ -417,7 +417,7 @@ func (s *PortService) ResolveAlert(ctx context.Context, id uuid.UUID, req *Resol
 		return s.actOn(ctx, e.Key, err)
 	}
 	run := s.run(rule, a.At, "resolve", "")
-	_, err = alertlife.ResolveCheckedRun(ctx, s.cs, a, withEvaluationID(s.evaluator(ctx, rule, nil), run.EvaluationID), s.attempts, run)
+	_, err = alertlife.ResolveCheckedRun(ctx, s.cs, a, withEvaluationID(s.evaluator(ctx, rule, nil, run.Capture), run.EvaluationID), s.attempts, run)
 	return s.actOn(ctx, e.Key, err)
 }
 
