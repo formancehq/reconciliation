@@ -239,10 +239,12 @@ every asset of every account, resolved history included.
 1. **`Discover`**: calls the Ledger's `Discovery`. A protocol other than the vendored
    `grpcprotocol.Version` fails startup with a clear message. It also reads the cluster's metadata
    limits and idempotency retention.
-2. **Signing key**: registers the audit signing key with the Ledger. The seed is required
-   (`AUDIT_SIGNING_KEY_SEED`, `--audit-signing-key-seed` or `--audit-signing-key-seed-file`);
-   without one, startup fails, unless `--audit-signing-key-ephemeral` allows a key generated at
-   boot, for development only.
+2. **Signing key**: signing is optional (RFC 0022, M1). Startup reads the cluster's signing
+   policy (`GetSigningConfig`, scope `ledger:ReadOps`). With a seed (`AUDIT_SIGNING_KEY_SEED`,
+   `--audit-signing-key-seed` or `--audit-signing-key-seed-file`) it registers the audit signing
+   key with the Ledger and signs every write. Without one, writes are unsigned, and startup fails
+   when the cluster requires signatures. `--audit-signing-key-ephemeral` signs with a key
+   generated at boot, for development only.
 3. **`Claim`**: creates the control ledger when absent, with the chart in `STRICT` mode and the
    ledger metadata `reconciliation.control = rfc0022/v1`, in one command. It then reads the ledger
    back and accepts it only when it is live, normal, `STRICT` and carries that marker. A ledger

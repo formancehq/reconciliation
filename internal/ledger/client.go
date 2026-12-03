@@ -98,6 +98,32 @@ type Client struct {
 // the first signed batch arrives. Passing nil leaves the client unsigned.
 func (c *Client) UseSigningKey(key *SigningKey) { c.signer = key }
 
+// Signs reports whether the client signs its writes.
+func (c *Client) Signs() bool { return c.signer != nil && c.signer.CanSign() }
+
+// ErrSignaturesRequired means the cluster rejects unsigned writes and the
+// client has no signing key.
+var ErrSignaturesRequired = errors.New("the Ledger cluster requires signed writes")
+
+// CheckSigningPolicy reads the cluster's write-signing policy
+// (GetSigningConfig, scope ledger:ReadOps) and fails when the cluster
+// requires signatures the client cannot give. The flag is cluster-wide, off
+// by default, and set by the Ledger operator.
+func (c *Client) CheckSigningPolicy(ctx context.Context) error {
+	resp, err := c.service.GetSigningConfig(ctx, &servicepb.GetSigningConfigRequest{})
+	if err != nil {
+		return fmt.Errorf("read the cluster's signing policy: %w", err)
+	}
+	return signingPolicy(resp.GetRequireSignatures(), c.Signs())
+}
+
+func signingPolicy(required, signs bool) error {
+	if required && !signs {
+		return fmt.Errorf("%w: configure a signing seed (AUDIT_SIGNING_KEY_SEED or --audit-signing-key-seed-file) and have the platform register its public key", ErrSignaturesRequired)
+	}
+	return nil
+}
+
 // NewClient creates a new ledger gRPC client. If creds is nil, insecure
 // credentials are used. Extra dial options can carry Ed25519 request-signing
 // per-RPC credentials, mTLS, etc.

@@ -43,7 +43,7 @@ func addLedgerFlags(flags *pflag.FlagSet) {
 	flags.Bool(ledgerInsecureFlag, false, "Allow a plaintext, unauthenticated ledger connection (local/dev only)")
 	flags.String(auditSigningKeySeedFlag, "", "Ed25519 seed (base64 or hex) for signing control-ledger writes; prefer the AUDIT_SIGNING_KEY_SEED environment variable or --"+auditSigningKeySeedFileFlag+" to keeping it in the command line")
 	flags.String(auditSigningKeySeedFileFlag, "", "Path to a file holding the Ed25519 seed (base64 or hex) for signing control-ledger writes")
-	flags.Bool(auditSigningKeyEphemeralFlag, false, "Development only: sign with a key generated at boot when no seed is set; its signatures cannot be verified after a restart")
+	flags.Bool(auditSigningKeyEphemeralFlag, false, "Development only: sign with a key generated at boot when no seed is set; its signatures cannot be verified after a restart. Without a seed or this flag, writes are unsigned")
 	flags.String(controlLedgerV3Flag, "recon-control", "Name of the control ledger of the v3 store; created STRICT with its chart when absent")
 	flags.String(controlScriptsFlag, "stored", "How the v3 store sends Numscript: stored (programs saved at a pinned version, run by reference: 36% smaller batches), vars (constant programs with variables) or inline")
 }
@@ -87,32 +87,34 @@ func ledgerClientModule(cmd *cobra.Command) fx.Option {
 				return nil, err
 			}
 
-			// Audit content-signing (EN-1930, Phase 1): load or mint the Ed25519
-			// key recon signs every control-ledger write with, and attach it before
-			// the client is shared. Registration with the ledger happens in the
-			// provisioning hook below, before the first signed batch.
+			// Audit content-signing (EN-1930) is optional (RFC 0022, M1): with a
+			// seed, every control-ledger write is signed; without one, writes
+			// are unsigned, which a cluster that requires signatures refuses at
+			// startup (CheckSigningPolicy in provisionV3). Registration with the
+			// ledger happens in the provisioning hook, before the first write.
 			seed, err := auditSigningSeed(flagStr(cmd, auditSigningKeySeedFlag), flagStr(cmd, auditSigningKeySeedFileFlag))
 			if err != nil {
 				return nil, err
 			}
 			ephemeral, _ := cmd.Flags().GetBool(auditSigningKeyEphemeralFlag)
-			if seed == "" && !ephemeral {
-				return nil, fmt.Errorf("audit signing key: set AUDIT_SIGNING_KEY_SEED or --%s (any 32-byte base64 or hex value, e.g. `openssl rand -base64 32`); --%s allows a key that changes on every restart, for development only",
-					auditSigningKeySeedFileFlag, auditSigningKeyEphemeralFlag)
-			}
-			signingKey, err := auditSigningKey(seed)
-			if err != nil {
-				return nil, err
-			}
-			client.UseSigningKey(&signingKey)
-			if seed == "" {
-				// Development only: a fresh key every boot, so entries signed now
-				// cannot be verified after a restart. Never log the seed: the
-				// private half in centralized logs, next to the openly served
-				// public key, would let anyone with log access forge signed entries.
-				logger.Infof("audit: generated an EPHEMERAL signing key %q (public key %s) because --%s is set; it will not survive a restart", signingKey.ID, signingKey.PublicKeyBase64(), auditSigningKeyEphemeralFlag)
-			} else {
-				logger.Infof("audit: signing control-ledger writes with key %q (public key %s)", signingKey.ID, signingKey.PublicKeyBase64())
+			switch {
+			case seed == "" && !ephemeral:
+				logger.Infof("audit: no signing seed, control-ledger writes are unsigned")
+			default:
+				signingKey, err := auditSigningKey(seed)
+				if err != nil {
+					return nil, err
+				}
+				client.UseSigningKey(&signingKey)
+				if seed == "" {
+					// Development only: a fresh key every boot, so entries signed now
+					// cannot be verified after a restart. Never log the seed: the
+					// private half in centralized logs, next to the openly served
+					// public key, would let anyone with log access forge signed entries.
+					logger.Infof("audit: generated an EPHEMERAL signing key %q (public key %s) because --%s is set; it will not survive a restart", signingKey.ID, signingKey.PublicKeyBase64(), auditSigningKeyEphemeralFlag)
+				} else {
+					logger.Infof("audit: signing control-ledger writes with key %q (public key %s)", signingKey.ID, signingKey.PublicKeyBase64())
+				}
 			}
 
 			lc.Append(fx.Hook{OnStop: func(context.Context) error { return client.Close() }})
@@ -221,9 +223,15 @@ func provisionV3(ctx context.Context, client *ledger.Client, st *ledgerstate.Sto
 	if err != nil {
 		return err
 	}
-	// Every write below is a signed batch: a scope-checking ledger refuses a
-	// batch signed by a key it does not know. Registering is idempotent, and
-	// the ledgerClientModule hook doing it too may run after this one.
+	// A cluster that requires signatures refuses every unsigned write: stop
+	// here with an actionable error rather than on the first write.
+	if err := client.CheckSigningPolicy(ctx); err != nil {
+		return err
+	}
+	// With a key, every write below is a signed batch: a scope-checking
+	// ledger refuses a batch signed by a key it does not know. Registering is
+	// idempotent, and the ledgerClientModule hook doing it too may run after
+	// this one. Without a key it does nothing.
 	if err := client.RegisterConfiguredSigningKey(ctx); err != nil {
 		if status.Code(err) == codes.Unauthenticated && strings.Contains(err.Error(), "missing signature") {
 			// The ledger takes an unsigned registration only while it has no
