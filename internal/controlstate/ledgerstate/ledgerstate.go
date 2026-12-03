@@ -672,10 +672,13 @@ func mapError(err error) error {
 		// resolves it (a landed batch replays), so it is unavailable, not a
 		// rejection.
 		return fmt.Errorf("%w (%s): %s", controlstate.ErrUnavailable, st.Code(), st.Message())
-	case reason == "" && (st.Code() == codes.FailedPrecondition || st.Code() == codes.AlreadyExists):
-		// No ErrorInfo, from a ledger that predates it: keep the earlier mapping.
-		return fmt.Errorf("%w: %s", controlstate.ErrConflict, st.Message())
 	default:
+		// Any other refusal, including one without a reason, is a rejection.
+		// A conflict always carries its reason on protocol 40 (ledger main
+		// e5484eac3, internal/domain/errors.go:745,872,1418), while refusals
+		// such as the protocol gate (internal/adapter/grpc/
+		// protocol_interceptor.go:32) carry none: re-planning them as a
+		// conflict would answer 409 for an incompatible Ledger.
 		return fmt.Errorf("%w (%s): %s", controlstate.ErrRejected, cmp.Or(reason, st.Code().String()), st.Message())
 	}
 }
@@ -793,18 +796,9 @@ func (s *Store) Gauges(ctx context.Context, keys ...controlstate.Key) (map[contr
 		filter = ledgerschema.FilterAny(filters...)
 	}
 	err := s.client.QueryAccountsFunc(ctx, s.ledger, filter, func(acct *commonpb.Account) error {
-		counts := map[string]int64{}
-		for _, v := range acct.GetVolumes() {
-			if v.GetColor() != "" {
-				continue
-			}
-			b, err := balanceOf(v.GetVolumes())
-			if err != nil {
-				return err
-			}
-			if b.Sign() < 0 && b.IsInt64() {
-				counts[v.GetAsset()] = -b.Int64()
-			}
+		counts, err := gaugeCounts(acct)
+		if err != nil {
+			return err
 		}
 		for _, k := range byGauge[acct.GetAddress()] {
 			out[k] = counts
@@ -815,6 +809,33 @@ func (s *Store) Gauges(ctx context.Context, keys ...controlstate.Key) (map[contr
 		return nil, mapReadError(fmt.Errorf("gauges: %w", err))
 	}
 	return out, nil
+}
+
+// gaugeCounts reads a gauge account's counts by asset. A gauge only gives
+// units away, so its balance is zero or negative. Anything else is a broken
+// invariant and an error, never a zero: a wrong zero would skip an expiry or
+// deletion sweep.
+func gaugeCounts(acct *commonpb.Account) (map[string]int64, error) {
+	counts := map[string]int64{}
+	for _, v := range acct.GetVolumes() {
+		if v.GetColor() != "" {
+			continue
+		}
+		b, err := balanceOf(v.GetVolumes())
+		if err != nil {
+			return nil, err
+		}
+		n := new(big.Int).Neg(b)
+		switch {
+		case n.Sign() < 0:
+			return nil, fmt.Errorf("gauge %s holds %s %s: a gauge never holds units", acct.GetAddress(), b, v.GetAsset())
+		case !n.IsInt64():
+			return nil, fmt.Errorf("gauge %s count of %s overflows int64: %s", acct.GetAddress(), v.GetAsset(), n)
+		case n.Sign() > 0:
+			counts[v.GetAsset()] = n.Int64()
+		}
+	}
+	return counts, nil
 }
 
 // balanceOf reads the balance the Ledger returns, or input minus output.

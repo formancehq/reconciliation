@@ -288,8 +288,9 @@ evaluation returns `ERROR` and its capture records the error, in the same unit o
 successful run resolves the meta-alert (`auto`).
 
 Each rule has two meta-alerts, both in the period `meta`: `evaluation.failed` and `alert.cap`
-(§6b). Being outside any reconciliation period, they never count against a period's status. They
-are resolved by hand without the check.
+(§6b). Being outside any reconciliation period, they never count against a period's status, and
+the evaluation's summary (opened, occurred) counts data alerts only. They are resolved by hand
+without the check.
 
 ---
 

@@ -208,8 +208,9 @@ Ledger events sink is not used is in
   batch replays), never a rejection. A failed gauge read is classified like the other reads.
 - **Replicas** share the control ledger and hold no local state. Several schedulers are safe:
   `tick.Commit` lands one capture per scheduled tick (see [scheduler.md](./scheduler.md)).
-- **Recovery.** At startup `PortService.Recover` finishes the sweeps a crash cut short: closing a
-  deleted rule's alerts and reopening expired acceptances.
+- **Recovery.** After startup `PortService.Recover` finishes, in the background, the sweeps a crash
+  cut short: closing a deleted rule's alerts and reopening expired acceptances. A failing rule does
+  not stop the others.
 - **Rule configuration identity** is a content-derived SHA-256 revision. Captures keep it, so an
   observation stays tied to the configuration evaluated.
 

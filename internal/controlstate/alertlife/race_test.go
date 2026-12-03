@@ -9,6 +9,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -98,4 +99,35 @@ func TestExpireAcceptancesRetriesAfterAConcurrentChange(t *testing.T) {
 	a := f.alert("a")
 	assert.Equal(t, alertlife.StatusResolved, a.Fields[alertlife.FieldStatus])
 	assert.Empty(t, a.Balances["OPEN"]+a.Balances["ACCEPTED"], "no status unit: resolved once, not reopened")
+}
+
+// A rule deleted while the expiry sweep runs: its deletion closes the
+// alert, and the sweep's commit, which expects the rule's version, loses.
+// The re-read finds the rule deleted and reopens nothing behind it.
+func TestExpiryNeverReopensAnAlertOfADeletedRule(t *testing.T) {
+	f := newFixture(t)
+	f.eval(fail("a", "-1"))
+	soon := f.clock.Add(10 * time.Minute)
+	_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
+	require.NoError(t, err)
+
+	at := f.clock.Add(time.Hour)
+	stamp := at.UTC().Format(time.RFC3339Nano)
+	rs := &racingStore{Store: f.s}
+	rs.before = func() {
+		_, err := rulelife.Delete(t.Context(), f.s, f.rule, controlstate.Absent, stamp, 3)
+		require.NoError(t, err)
+		_, err = rulelife.CloseAlerts(t.Context(), f.s, f.rule, stamp, 3)
+		require.NoError(t, err)
+	}
+	n, err := alertlife.ExpireAcceptances(t.Context(), rs, f.rule, at, 3)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	a := f.alert("a")
+	assert.NotEqual(t, alertlife.StatusOpen, a.Fields[alertlife.FieldStatus], "not reopened behind the deletion")
+	assert.Zero(t, a.Balances[alertlife.AssetOpen])
+
+	n, err = alertlife.ExpireAcceptances(t.Context(), f.s, f.rule, at, 3)
+	require.NoError(t, err)
+	assert.Zero(t, n, "a deleted rule is never swept")
 }

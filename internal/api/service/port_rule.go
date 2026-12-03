@@ -282,6 +282,11 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 	}
 	next.Revision = ruleRevision(&next)
 	if next.Revision == current.Revision {
+		// Nothing to write, but a stale If-Match still answers 409: the
+		// client's view of the rule is out of date either way.
+		if expected != read.Version {
+			return fmt.Errorf("%w: rule %s is at v%d, the request read v%d", ErrConflict, id, read.Version, expected)
+		}
 		return nil
 	}
 	now := s.now()
