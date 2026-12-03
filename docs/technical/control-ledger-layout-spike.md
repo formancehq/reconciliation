@@ -501,7 +501,7 @@ A second review of the branch, file by file, against RFC 0022 and the Formance e
 | A unit of work with a held bump on a key it also writes behaved differently on each adapter | Refused with `ErrInvalid` (`UnitOfWork.Validate`) |
 | A timeline showed a person's checked resolution as `alert.auto_resolved` | `alert.resolved` for it, `alert.auto_resolved` otherwise; the transition carries `resolution` |
 | With auth enforced, a token without `sub` fell back to the declared `by`, which could name anyone | `client_id` as `client:<id>`, else refused (`400`) |
-| Without a seed, a signing key was generated at boot: it changed on every restart, so a ledger holding the first key would refuse the next | The seed is required (`AUDIT_SIGNING_KEY_SEED`, `--audit-signing-key-seed`, `--audit-signing-key-seed-file`); `--audit-signing-key-ephemeral` for development only; the seed is never logged |
+| Without a seed, a signing key was generated at boot: it changed on every restart, so a ledger holding the first key would refuse the next | A seed signs with a stable key (`AUDIT_SIGNING_KEY_SEED`, `--audit-signing-key-seed`, `--audit-signing-key-seed-file`); `--audit-signing-key-ephemeral` for development only; the seed is never logged. Since 2026-12-03 (M1) no seed means unsigned writes, refused at startup on a cluster that requires signatures |
 | `GET /audit/entries/{sequence}` served any ledger's entry of the bucket | `404` for an entry that does not touch the control ledger |
 | The audit and introspection routes answered an empty `200` on a Ledger outage | Ledger errors map to 503, 404, 400 or 500 |
 | The expiry sweep listed every rule's alerts on every tick | Only for rules whose gauge counts an accepted alert (`MayHoldAccepted`) |

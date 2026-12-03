@@ -30,6 +30,11 @@ Each section ends with the decisions Engineering must take. Decisions already ta
 | The scheduler Lease is an optimization only. Correctness comes from the rule's sequence. | RFC UQ8; contract `TwoSchedulersCommitATickOnce` |
 | EN-1480 is the target for stable reads | EN-2746; POC `8c146a688` |
 | Lifecycle behavior is not configurable per rule | Spike doc "The alert lifecycle", audit of 18 scenarios (2026-11-30) |
+| Signing is optional in v3.0.0. With a seed every control-ledger write is signed; without one writes are unsigned, and startup refuses to run on a cluster that requires signatures (`requireSignatures`, cluster-wide, off by default, Ledger `admission.go:1219` at `255391b6c`). Settles M1. | Owner, 2026-12-03; `ledger.Client.CheckSigningPolicy`, `TestSigningPolicy`, `TestIntegration_UnsignedClientOnAClusterThatAllowsIt` |
+| Provisioning stays at startup, as in the spike. The runtime token keeps the provisioning scopes; the RFC's one-shot job is dropped. Settles M3. | Owner, 2026-12-03 |
+| `/_healthcheck` stays process-local, safe as a liveness probe. Startup fails when the Ledger is unreachable (`Discovery`); during an outage requests answer `503`. | Owner, 2026-12-03 |
+| Of the API the RFC promises and the spike lacks, only `Idempotency-Key` on `POST` and `PATCH` stays in v3.0.0. The `/v3/` prefix, `Retry-After` with a request ID, and per-RPC deadlines leave the v3.0.0 scope. Settles M2, M8, M9. | Owner, 2026-12-03 |
+| Acknowledgements that make a slow evaluation re-read its sources until it runs out of attempts (B-D3) are an accepted risk in v3.0.0: the next tick tries again. | Owner, 2026-12-03 |
 
 ## 2. Release blockers
 
@@ -95,6 +100,10 @@ Gaps found (not blockers):
 5. Concurrency per rule and a global limit on reads.
 6. Where recovery runs: it runs in the background on every replica; one replica would be enough.
 7. Continuous rules: load only the reported fingerprints and the non-resolved alerts.
+8. Deployment topology (M4, laouji's thread of 2026-10-15): one container with a Lease, or an API deployment and a single-replica worker for the scheduler, relay and recovery. Correctness holds either way; several relays publish duplicates. The owner leaves it to Engineering.
+9. A status field that disagrees with its status unit (A-D7): move from the balances the alert holds, as `CloseAlerts` does, or detect it and open a meta-alert. The owner leaves it to Engineering.
+
+Items 1, 3, 4 and 5 were offered to the owner for v3.0.0 on 2026-12-03 and left to Engineering as technical choices.
 
 ## 5. Safeguards
 
@@ -109,7 +118,7 @@ Gaps found (not blockers):
 | Exact precision in `math/big`, never a silent zero | `plan.go:299`, `actions.go:174-199`, `ledgerstate.go:298-300` | proven since 2026-12-03: a gauge that holds units or overflows int64 fails the read (`gaugeCounts`, `TestGaugeCountsNeverReadsABrokenGaugeAsZero`) |
 | Least-privilege scopes | `ledgerauth/token.go`; `TestProvisioningClaimsTheIndexScopes`, `TestIntegration_LeastPrivilegeScopes` | proven on an auth-enabled Ledger `e5484eac3` (B1 fixed, 2026-12-03). `WriteOps` is still claimed for key registration (see UQ5). |
 | Strict bodies | `api/decode.go`: 1 MiB, unknown fields refused, unknown query parameters refused | proven |
-| Signing seed required | `cmd/ledger.go:90-115`: a 32-byte seed or an explicit `--audit-signing-key-ephemeral` | proven |
+| Signing optional, required by the cluster policy | `cmd/ledger.go` (no seed: unsigned writes), `ledger.Client.CheckSigningPolicy` at startup; `TestSigningPolicy`, `TestIntegration_UnsignedClientOnAClusterThatAllowsIt` | proven on a cluster that allows unsigned writes; the refusal path is unit-tested only |
 | Bounded retries | every re-plan loop stops at 5 attempts | proven |
 
 ## 6. Ledger v3 and Connectivity conventions
@@ -118,16 +127,16 @@ Sources: Ledger `main` `e5484eac3` (AGENTS.md, 245 lines), Connectivity `main` `
 
 | To adopt | Recon today |
 |---|---|
-| A real AGENTS.md: routing by code area, authority order between docs, numbered invariants, commands, definition of done, known traps; CLAUDE.md as `@AGENTS.md` | 6 lines pointing to plugins |
+| A real AGENTS.md: routing by code area, authority order between docs, numbered invariants, commands, definition of done, known traps; CLAUDE.md as `@AGENTS.md` | since `356815ad`: precision rule, Ledger facts, tests, generated code, docs by change type; no code-area routing yet |
 | A `.golangci.yml` allowlist (Ledger: about 60 linters, including `exhaustive`) | no config: golangci-lint's default set |
-| `generate` in `just pre-commit` | `Justfile:8` runs tidy and lint only |
-| A real readiness check, switched off first at shutdown | `/_healthcheck` always answers OK (`api/module.go:47-56`) |
-| A request ID on every error and `Retry-After` on every 503 (Ledger `error_handler.go:112-126`) | missing |
+| `generate` in `just pre-commit` | `Justfile:8` runs tidy and lint only. Blocked: the Nix shell has `protoc-gen-go` v1.36.10 against v1.36.12 in the committed files, and no `mockgen`; fix the flake first |
+| A real readiness check, switched off first at shutdown | `/_healthcheck` stays process-local by decision (section 1) |
+| A request ID on every error and `Retry-After` on every 503 (Ledger `error_handler.go:112-126`) | missing; out of v3.0.0 by decision (section 1) |
 | `Idempotency-Key` on POST, with a documented replay window (Ledger keeps keys 24 h) | missing (section 5) |
 | Scopes per route, checked by a test; OpenTelemetry on the Ledger gRPC client | any valid token reaches every route; traces stop at the gRPC call |
 | An ADR index with status and implementation columns (Connectivity `docs/decisions`) | ADRs under `docs/prd/`, no index |
 | One go-libs major | `go.mod:7-8`: v1.7.2 and v5.6.1, with a logger bridge |
-| `/v3/` paths, or a recorded waiver | unversioned paths, no waiver |
+| `/v3/` paths, or a recorded waiver | unversioned paths; out of v3.0.0 by decision (section 1), so the RFC records the waiver |
 
 Where Recon is aligned: error envelope and RFC-0016 cursors, strict decoding, classification by `ErrorInfo` reason, retries on `UNAVAILABLE` only with bounded backoff, `-race` with Codecov at 80 % on new code, shared `formancehq/ci` workflows, CI check of the protocol version. Neither Ledger nor Connectivity has ETag / If-Match on HTTP; Recon is ahead there. One open point: a stale `If-Match` answers `409`, where HTTP would use `412` (RFC-0016 allows `409`).
 
@@ -139,7 +148,7 @@ Where Recon is aligned: error envelope and RFC-0016 cursors, strict decoding, cl
 | UQ2 Per-ledger authorization (EN-2771) | Not a blocker: ownership marker, no management scope at runtime | mitigation proven (`TestIntegration_LeastPrivilegeScopes`) | Adopt EN-2771 when it ships |
 | UQ3 Published protos (EN-2813) | Vendored, pinned, checked in CI (`TestIntegration_ProtocolVersionMatchesServer`) | proven | Pin policy: tag or main nightly |
 | UQ4 Recon's own rights | `reconciliation:read` / `:write`; granular rights wait for RFC 0019 | answered, not proven | Accept the two labels; RFC 0019 has had no review since 2026-11-02 |
-| UQ5 Signing key custody | The Operator registers the key | **not built**: the spike registers its own key with `WriteOps` | Operator work; drop `WriteOps` |
+| UQ5 Signing key custody | The Operator registers the key | **not built**: the spike registers its own key with `WriteOps` | Since signing is optional (M1), only deployments with a seed need the key registered. Operator work for those; decide whether the runtime keeps `WriteOps` |
 | UQ6 Phase exception | One integration branch, draft PR, review per slice | answered, not proven (the CI job on Ledger main is parked locally) | Decision Meeting (RFC-0002 exception) |
 | UQ7 EPHEMERAL purge (EN-2036) | Not needed by the control ledger | proven | none for v3.0.0 |
 | UQ8 Scheduler election | Lease as an optimization | proven for captures | **The relay runs with the scheduler**: several schedulers mean duplicate publishes. Decide the mechanism and answer laouji. |
@@ -155,11 +164,11 @@ RFC text that contradicts the spike:
 
 | # | RFC says | Spike does | Decision |
 |---|---|---|---|
-| M1 | v3.0.0 does not sign (L252, L383) | signs every write and requires a seed | Align the RFC or the code |
-| M2 | every route under `/v3/` | unversioned routes | Add the prefix, or waive it |
-| M3 | a one-shot provisioning job | provisions at startup, with every provisioning scope | Choose; this also settles B1 |
+| M1 | v3.0.0 does not sign (L252, L383) | signs when a seed is set; refuses to start without one on a cluster that requires signatures | **Decided** 2026-12-03: optional signing; RFC amended |
+| M2 | every route under `/v3/` | unversioned routes | **Decided** 2026-12-03: no prefix in v3.0.0; RFC amended |
+| M3 | a one-shot provisioning job | provisions at startup, with every provisioning scope | **Decided** 2026-12-03: provisioning at startup; RFC amended |
 | M6 | never decodes `serialized_order` | the audit tab decodes it (`internal/ledger/client.go:693-697`) | Remove the decoding, or amend the RFC |
-| M8, M9 | deadlines on every RPC; `Idempotency-Key` | neither is built | Build both (slice S7) |
+| M8, M9 | deadlines on every RPC; `Idempotency-Key`; `Retry-After`; `VERSION_MISMATCH` | none is built | **Decided** 2026-12-03: only `Idempotency-Key` stays in v3.0.0 (slice S12); RFC amended |
 | M10 | 12 operations in v3.0.0 | 17, including preview, snooze, timeline and events | Amend the scope table |
 | M14 | `status: accepted` | the PR has changes requested | Set `proposed` until the Decision Meeting |
 
@@ -179,8 +188,8 @@ Ledger asks:
 ## 8. Order of work proposed to Engineering
 
 1. Review the fixes of B1 to B4 (2026-12-03). The CI pin is `nightly-e5484eac3`, past `cb000799a`; the whole integration suite, auth included, passed on that commit.
-2. Settle M1 (signing) and M3 (provisioning), which also settle UQ5 and the scope set.
+2. M1 and M3 are settled (section 1). Left for UQ5: whether the runtime keeps `ledger:WriteOps` to register its own key on a cluster with no key yet, or the platform always registers it.
 3. Answer laouji, request gfyrag's re-review, get flemzord's review, then the Decision Meeting on UQ1 and UQ6.
 4. Fix the RFC text (M2, M5 to M14, the two bot threads).
-5. Build what the RFC promises and the spike lacks: `Idempotency-Key`, deadlines, `Retry-After`, a request ID, readiness.
+5. Build `Idempotency-Key` on `POST` and `PATCH`, the one API promise kept in v3.0.0.
 6. Then the workflow gaps of section 4 and the conventions of section 6.
