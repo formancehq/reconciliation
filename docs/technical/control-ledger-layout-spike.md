@@ -378,8 +378,10 @@ Ledger main does publish images. Its `Release-Latest` job pushes `nightly-<commi
 
 Checked on 2026-12-01 with native builds of the same commits (Docker is not running here), on ports 18888 and 19000: the whole `it` suite passes, protocol check included, on `1b606067c` (main of the day) and on `v3.0.0-rc.5`.
 
+Checked again on 2026-12-03 on a native build of `e5484eac3` (main of 2026-12-02), on port 18888 and, for the auth test, a TLS ledger with `--auth-enabled` on port 18890: the whole `it` suite passes, `TestIntegration_LeastPrivilegeScopes` included. That commit has `cb000799a` (#2680), which moved index RPCs to `ledger:ReadIndexes` / `ledger:WriteIndexes`: with the provisioning scopes of before, the same test fails on `missing required scope (required: [ledger:ReadIndexes])`.
+
 Changes:
-- `Justfile`: `ledger_it_image` = `ghcr.io/formancehq/ledger:nightly-1b606067c` (protocol 40), an immutable tag of main, with how to bump it. Done on 2026-12-02;
+- `Justfile`: `ledger_it_image` = `ghcr.io/formancehq/ledger:nightly-1b606067c` (protocol 40), an immutable tag of main, with how to bump it. Done on 2026-12-02; bumped to `nightly-e5484eac3` on 2026-12-03 (the image exists on ghcr);
 - `integration.yml`: the suite also runs on pushes to `spike/*`. Proposed, not committed: it needs the `workflow` scope.
 
 Not checked: pulling the `nightly-*` image from CI. It sits in the same package as the release images CI already pulls.

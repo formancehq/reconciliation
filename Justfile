@@ -98,8 +98,10 @@ tests-integration:
 # Ledger main publishes nightly-<commit> (and vX.Y.Z-dev.N.g<sha>) on every
 # green push to main (its Release-Latest job), so CI can follow main: pick the
 # commit, check `just tests-integration-ephemeral` against it, bump here.
-# nightly-1b606067c is main of 2026-12-01, protocol 40; v3.0.0-rc.5 passes too.
-ledger_it_image := "ghcr.io/formancehq/ledger:nightly-1b606067c"
+# nightly-e5484eac3 is main of 2026-12-02, protocol 40, with the index scopes
+# of cb000799a (#2680); the whole suite, auth included, passed on a native build
+# of that commit on 2026-12-03.
+ledger_it_image := "ghcr.io/formancehq/ledger:nightly-e5484eac3"
 
 # Run the integration suite against a throwaway single-node ledger of the pinned
 # tag, one per run, on a random local port. Data and WAL live on tmpfs: fast,
