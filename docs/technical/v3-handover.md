@@ -4,9 +4,9 @@ Audit of 2026-12-03. This document is the source of truth for what the v3 code c
 
 | Pin | Value |
 |---|---|
-| Code | `spike/control-ledger-layout` at `67069e55` |
+| Code | `spike/control-ledger-layout` at `83b6f9b0` (audited at `67069e55`; fixes `0ffd3a02`, `356815ad`, `83b6f9b0`) |
 | Ledger | `main` at `e5484eac3` (2026-12-02, protocol 40) |
-| RFC | 0022, internal-rfcs#37 at `fb33699` (OPEN, CHANGES_REQUESTED) |
+| RFC | 0022, internal-rfcs#37 at `fd3b6f1` (OPEN, CHANGES_REQUESTED) |
 | EN-1480 POC | `poc/en-1480-batch-aggregate` at `8c146a688`, not on main. Results: [EN-1480 BatchAggregateVolumes](https://claude.ai/artifact/1AEVWdvSyELx8sLohKy7q8) |
 
 How to read this document. Each claim has evidence (code `file:line`, a test, or a Ledger fact with its SHA) and a status:
@@ -109,11 +109,11 @@ Items 1, 3, 4 and 5 were offered to the owner for v3.0.0 on 2026-12-03 and left 
 
 | Safeguard | Evidence | Status |
 |---|---|---|
-| If-Match / ETag on rules and alerts, checked inside the write | `port_rule.go:239-242`, `actions.go:280-308`; `TestPatchRule_IfMatchStale`, `TestIfMatch` | proven. A no-op `PATCH` returns before the check; alert actions without `If-Match` skip it. |
+| If-Match / ETag on rules and alerts, checked inside the write | `port_rule.go:239-242`, `actions.go:280-308`; `TestPatchRule_IfMatchStale`, `TestIfMatch` | proven. A stale `If-Match` answers `409` even on a no-op `PATCH` (`TestPortNoOpPatchChecksIfMatch`, `356815ad`). Alert actions without `If-Match` skip the check. |
 | Ledger idempotency keys | `ledgerstate.go:345-353`; contracts `ReplayReturnsFirstOutcome`, `RejectedKeyStaysConsumed` | proven |
-| API `Idempotency-Key` header | none | **missing**: a retried `POST /rules` creates a second rule. RFC 0022 promises it (L227). |
+| API `Idempotency-Key` header | none | **missing**: a retried `POST /rules` creates a second rule. RFC 0022 promises it (L230 at `fd3b6f1`), and the owner kept it in v3.0.0 (section 1). |
 | Occurrence hold, ownership marker | see section 3 | proven |
-| Transaction references on a resolution | `port_alert.go:377-422`; `TestPortResolveChecksTransactionRefs` | partly: checked against `firstSeenAt`, not the current episode, with no limit on how many |
+| Transaction references on a resolution | `port_alert.go`, `port_refs.go`; `TestPortResolveChecksTransactionRefs`, `TestPortTransactionRefsBelongToTheCurrentEpisode` | proven since `356815ad`: checked against the current episode (`openedAt`, else `firstSeenAt`); at most 10 per resolution, bounded at the API (B4) |
 | Evidence summarized above 4 KiB per outcome; every alert write under 14 KiB | `evidence.go` (`TruncateEvidence`, `FitAlert`), `discovery.go:92-133`; `TestOversizedEvidenceIsTruncatedDeterministically`, `TestFitAlertKeepsTheFieldsUnderTheBudget` | proven (B4 fixed) |
 | Exact precision in `math/big`, never a silent zero | `plan.go:299`, `actions.go:174-199`, `ledgerstate.go:298-300` | proven since 2026-12-03: a gauge that holds units or overflows int64 fails the read (`gaugeCounts`, `TestGaugeCountsNeverReadsABrokenGaugeAsZero`) |
 | Least-privilege scopes | `ledgerauth/token.go`; `TestProvisioningClaimsTheIndexScopes`, `TestIntegration_LeastPrivilegeScopes` | proven on an auth-enabled Ledger `e5484eac3` (B1 fixed, 2026-12-03). `WriteOps` is still claimed for key registration (see UQ5). |
