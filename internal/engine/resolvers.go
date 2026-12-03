@@ -34,12 +34,34 @@ type SourceRead struct {
 
 // SnapshotLedgerResolver is the optional batched read (Ledger EN-1480): every
 // source is aggregated against one ledger snapshot, so sources on distinct
-// ledgers, or split by metadata on one ledger, are compared at one cut. It
-// returns the balances in source order and the ledger log sequence they all
-// reflect. A resolver that cannot serve it returns ErrSnapshotReadUnsupported
-// and the caller reads source by source (ADR-003).
+// ledgers, or split by metadata on one ledger, are compared at one cut. A
+// resolver that cannot serve it returns ErrSnapshotReadUnsupported and the
+// caller reads source by source (ADR-003).
 type SnapshotLedgerResolver interface {
-	AggregateBalances(ctx context.Context, reads []SourceRead) ([]map[string]*big.Int, uint64, error)
+	AggregateBalances(ctx context.Context, reads []SourceRead) (SnapshotRead, error)
+}
+
+// SnapshotRead is one snapshot read: the balances in source order, the ledger
+// log sequence they all reflect and, when the ledger signs reads, its
+// attestation (Ledger EN-1873).
+type SnapshotRead struct {
+	Balances    []map[string]*big.Int
+	LogSequence uint64
+	// Attestation is nil when the ledger has no response-signing key.
+	Attestation *ReadAttestation
+}
+
+// ReadAttestation is the ledger's signature over a snapshot read: the sources
+// asked, the results, the log sequence and the audit-chain head (Ledger
+// EN-1873). The resolver has verified it against the ledger's Discovery key
+// before it reaches the engine; Signature and Payload are kept so anyone with
+// that public key can verify it again from the evidence.
+type ReadAttestation struct {
+	KeyID         string
+	Signature     []byte
+	Payload       []byte
+	AuditSequence uint64
+	AuditHash     []byte
 }
 
 // ErrSnapshotReadUnsupported reports a ledger that cannot serve a snapshot

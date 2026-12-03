@@ -59,15 +59,24 @@ func TestIntegration_SnapshotReadAcrossLedgers(t *testing.T) {
 	// Seed once and check the batched read is served.
 	_, err = client.Apply(ctx, mint(psp, "psp:cash"), mint(product, "product:cash"))
 	require.NoError(t, err)
-	balances, seq, err := reader.AggregateBalances(ctx, sources)
+	batch, err := reader.AggregateBalances(ctx, sources)
 	if errors.Is(err, ErrBatchAggregateUnsupported) {
 		t.Skip("the ledger under test predates BatchAggregateVolumes (EN-1480)")
 	}
 	require.NoError(t, err)
-	require.Len(t, balances, 2)
-	require.NotZero(t, seq)
-	require.Equal(t, "1", balances[0][asset].String())
-	require.Equal(t, "1", balances[1][asset].String())
+	require.Len(t, batch.Balances, 2)
+	require.NotZero(t, batch.LogSequence)
+	require.Equal(t, "1", batch.Balances[0][asset].String())
+	require.Equal(t, "1", batch.Balances[1][asset].String())
+	// A ledger with a response-signing key attests the read (EN-1873); the
+	// client has verified it against Discovery before returning it.
+	if batch.Attestation != nil {
+		require.NotZero(t, batch.AuditSequence)
+		require.NotEmpty(t, batch.AuditHash)
+		t.Logf("read attested by key %s at audit sequence %d", batch.Attestation.GetKeyId(), batch.AuditSequence)
+	} else {
+		t.Log("the ledger under test does not sign reads")
+	}
 
 	const settlements = 150
 	var (
@@ -93,10 +102,10 @@ func TestIntegration_SnapshotReadAcrossLedgers(t *testing.T) {
 	}()
 
 	for !done.Load() {
-		got, _, err := reader.AggregateBalances(ctx, sources)
+		got, err := reader.AggregateBalances(ctx, sources)
 		require.NoError(t, err)
 		batchReads++
-		if got[0][asset].Cmp(got[1][asset]) != 0 {
+		if got.Balances[0][asset].Cmp(got.Balances[1][asset]) != 0 {
 			batchSkews++
 		}
 

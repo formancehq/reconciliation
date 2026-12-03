@@ -7,7 +7,9 @@
 package ledger
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/formancehq/reconciliation/internal/ledgerpb/auditpb"
@@ -82,6 +85,11 @@ type Client struct {
 	// once at construction via UseSigningKey, before the client is shared, then
 	// only read; nil preserves the original unsigned behaviour.
 	signer *SigningKey
+
+	// signingKeys caches the ledger's response-signing public keys by key ID,
+	// as Discovery reports them, to verify read attestations (EN-1873).
+	signingKeysMu sync.Mutex
+	signingKeys   map[string]ed25519.PublicKey
 }
 
 // UseSigningKey activates content-signing for every subsequent write. It must be
@@ -1377,10 +1385,24 @@ type AggregateItem struct {
 	Filter *commonpb.QueryFilter
 }
 
+// BatchAggregate is one batched read: the balances in item order and the cut
+// they reflect.
+type BatchAggregate struct {
+	Balances      []map[string]*big.Int
+	LogSequence   uint64
+	AuditSequence uint64
+	AuditHash     []byte
+	// Attestation is the ledger's verified signature over the read (EN-1873),
+	// or nil when the ledger has no response-signing key.
+	Attestation *signaturepb.SignedReadAttestation
+}
+
 // BatchAggregateVolumes reads every item against one server-side snapshot
-// (Ledger EN-1480): all balances reflect the same log sequence, which is
-// returned. Balances come back in item order.
-func (c *Client) BatchAggregateVolumes(ctx context.Context, items []AggregateItem) ([]map[string]*big.Int, uint64, error) {
+// (Ledger EN-1480): all balances reflect the same log sequence. When the
+// ledger signs reads (EN-1873), the attestation is verified against the
+// ledger's Discovery key and checked against this request and response before
+// it is returned; a failed check is an error, never an unsigned result.
+func (c *Client) BatchAggregateVolumes(ctx context.Context, items []AggregateItem) (BatchAggregate, error) {
 	req := &servicepb.BatchAggregateVolumesRequest{Items: make([]*servicepb.AggregateVolumesItem, 0, len(items))}
 	for _, item := range items {
 		req.Items = append(req.Items, &servicepb.AggregateVolumesItem{
@@ -1393,25 +1415,124 @@ func (c *Client) BatchAggregateVolumes(ctx context.Context, items []AggregateIte
 	resp, err := c.service.BatchAggregateVolumes(ctx, req)
 	if err != nil {
 		if status.Code(err) == codes.Unimplemented {
-			return nil, 0, ErrBatchAggregateUnsupported
+			return BatchAggregate{}, ErrBatchAggregateUnsupported
 		}
 
-		return nil, 0, fmt.Errorf("batch aggregate volumes: %w", err)
+		return BatchAggregate{}, fmt.Errorf("batch aggregate volumes: %w", err)
 	}
 	if len(resp.GetResults()) != len(items) {
-		return nil, 0, fmt.Errorf("batch aggregate volumes: %d results for %d items", len(resp.GetResults()), len(items))
+		return BatchAggregate{}, fmt.Errorf("batch aggregate volumes: %d results for %d items", len(resp.GetResults()), len(items))
+	}
+	if resp.GetAttestation() != nil {
+		key, err := c.responseSigningKey(ctx, resp.GetAttestation().GetKeyId())
+		if err != nil {
+			return BatchAggregate{}, err
+		}
+		if err := verifyReadAttestation(key, req, resp); err != nil {
+			return BatchAggregate{}, err
+		}
 	}
 
-	out := make([]map[string]*big.Int, len(items))
+	out := BatchAggregate{
+		Balances:      make([]map[string]*big.Int, len(items)),
+		LogSequence:   resp.GetLogSequence(),
+		AuditSequence: resp.GetAuditSequence(),
+		AuditHash:     resp.GetAuditHash(),
+		Attestation:   resp.GetAttestation(),
+	}
 	for i, result := range resp.GetResults() {
 		balances, err := aggregateBalances(result)
 		if err != nil {
-			return nil, 0, fmt.Errorf("batch aggregate volumes: item %d on %s: %w", i, items[i].Ledger, err)
+			return BatchAggregate{}, fmt.Errorf("batch aggregate volumes: item %d on %s: %w", i, items[i].Ledger, err)
 		}
-		out[i] = balances
+		out.Balances[i] = balances
 	}
 
-	return out, resp.GetLogSequence(), nil
+	return out, nil
+}
+
+// readAttestationContext is the prefix Ledger signs a read attestation under
+// (signing.ReadAttestationContext in Ledger, EN-1873). It keeps these
+// signatures apart from the response-log signatures made with the same key.
+const readAttestationContext = "formance.ledger.read-attestation.v1\x00"
+
+// ErrReadAttestationInvalid reports a ledger read attestation that does not
+// verify, or that does not describe the read it came with.
+var ErrReadAttestationInvalid = errors.New("ledger read attestation is invalid")
+
+// verifyReadAttestation checks the signature over readAttestationContext and
+// the payload, then that the signed payload is this request and this
+// response: same items, same results, same cut.
+func verifyReadAttestation(key ed25519.PublicKey, req *servicepb.BatchAggregateVolumesRequest, resp *servicepb.BatchAggregateVolumesResponse) error {
+	envelope := resp.GetAttestation()
+	if len(envelope.GetSignature()) != ed25519.SignatureSize {
+		return fmt.Errorf("%w: signature of %d bytes", ErrReadAttestationInvalid, len(envelope.GetSignature()))
+	}
+	signed := append([]byte(readAttestationContext), envelope.GetPayload()...)
+	if !ed25519.Verify(key, signed, envelope.GetSignature()) {
+		return fmt.Errorf("%w: signature does not verify with key %s", ErrReadAttestationInvalid, envelope.GetKeyId())
+	}
+
+	var attestation servicepb.ReadAttestation
+	if err := attestation.UnmarshalVT(envelope.GetPayload()); err != nil {
+		return fmt.Errorf("%w: decoding payload: %w", ErrReadAttestationInvalid, err)
+	}
+	if len(attestation.GetItems()) != len(req.GetItems()) || len(attestation.GetResults()) != len(resp.GetResults()) {
+		return fmt.Errorf("%w: signs %d items and %d results, the read has %d and %d", ErrReadAttestationInvalid,
+			len(attestation.GetItems()), len(attestation.GetResults()), len(req.GetItems()), len(resp.GetResults()))
+	}
+	for i, item := range req.GetItems() {
+		if !attestation.GetItems()[i].EqualVT(item) {
+			return fmt.Errorf("%w: item %d differs from the request", ErrReadAttestationInvalid, i)
+		}
+	}
+	for i, result := range resp.GetResults() {
+		if !attestation.GetResults()[i].EqualVT(result) {
+			return fmt.Errorf("%w: result %d differs from the response", ErrReadAttestationInvalid, i)
+		}
+	}
+	if attestation.GetCheckpointId() != req.GetCheckpointId() ||
+		attestation.GetLogSequence() != resp.GetLogSequence() ||
+		attestation.GetAuditSequence() != resp.GetAuditSequence() ||
+		!bytes.Equal(attestation.GetAuditHash(), resp.GetAuditHash()) {
+		return fmt.Errorf("%w: signed cut differs from the response", ErrReadAttestationInvalid)
+	}
+
+	return nil
+}
+
+// responseSigningKey returns the ledger's response-signing public key for
+// keyID, from Discovery. Each ledger node may sign with its own key, so a key
+// the cache does not hold triggers one Discovery call; a key Discovery does
+// not report is an error, never a skipped check.
+func (c *Client) responseSigningKey(ctx context.Context, keyID string) (ed25519.PublicKey, error) {
+	c.signingKeysMu.Lock()
+	defer c.signingKeysMu.Unlock()
+	if key, ok := c.signingKeys[keyID]; ok {
+		return key, nil
+	}
+
+	resp, err := c.service.Discovery(ctx, &servicepb.DiscoveryRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("discovery for read attestation key %s: %w", keyID, err)
+	}
+	info := resp.GetResponseSigning()
+	if info == nil {
+		return nil, fmt.Errorf("%w: signed with key %s, but Discovery reports no response-signing key", ErrReadAttestationInvalid, keyID)
+	}
+	if info.GetKeyId() != keyID {
+		return nil, fmt.Errorf("%w: signed with key %s, Discovery reports key %s", ErrReadAttestationInvalid, keyID, info.GetKeyId())
+	}
+	if len(info.GetPublicKey()) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("discovery: response-signing public key of %d bytes", len(info.GetPublicKey()))
+	}
+	if c.signingKeys == nil {
+		c.signingKeys = make(map[string]ed25519.PublicKey)
+	}
+	key := ed25519.PublicKey(info.GetPublicKey())
+	c.signingKeys[keyID] = key
+
+	return key, nil
 }
 
 // aggregateBalances folds an aggregate result into per-asset balances

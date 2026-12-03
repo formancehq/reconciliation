@@ -60,15 +60,16 @@ type SourceQuery struct {
 }
 
 // AggregateBalances reads every source against one ledger snapshot (EN-1480)
-// and returns their per-asset balances in order, with the log sequence they
-// all reflect. It returns ErrBatchAggregateUnsupported when the ledger
-// predates the batched read.
-func (r *Reader) AggregateBalances(ctx context.Context, sources []SourceQuery) ([]map[string]*big.Int, uint64, error) {
+// and returns their per-asset balances in order, with the cut they all
+// reflect and, when the ledger signs reads, its verified attestation
+// (EN-1873). It returns ErrBatchAggregateUnsupported when the ledger predates
+// the batched read.
+func (r *Reader) AggregateBalances(ctx context.Context, sources []SourceQuery) (BatchAggregate, error) {
 	items := make([]AggregateItem, 0, len(sources))
 	for _, source := range sources {
 		filter, err := schema.TranslateQuery(source.Query, dataLedgerLeaf)
 		if err != nil {
-			return nil, 0, fmt.Errorf("translate query for %s: %w", source.Ledger, err)
+			return BatchAggregate{}, fmt.Errorf("translate query for %s: %w", source.Ledger, err)
 		}
 		items = append(items, AggregateItem{Ledger: source.Ledger, Filter: filter})
 	}

@@ -38,16 +38,20 @@ func (l *settlingLedger) ListAccounts(context.Context, string, json.RawMessage, 
 }
 
 // snapshotSettlingLedger also serves the batched read: every source is read at
-// the same settlement count, and the count is the log sequence.
+// the same settlement count, and the count is the log sequence. attestation,
+// when set, is returned with every read, as a signing ledger does (EN-1873).
 type snapshotSettlingLedger struct {
 	*settlingLedger
+	attestation *engine.ReadAttestation
 }
 
-func (l snapshotSettlingLedger) AggregateBalances(_ context.Context, reads []engine.SourceRead) ([]map[string]*big.Int, uint64, error) {
+var _ engine.SnapshotLedgerResolver = snapshotSettlingLedger{}
+
+func (l snapshotSettlingLedger) AggregateBalances(_ context.Context, reads []engine.SourceRead) (engine.SnapshotRead, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.unsupported {
-		return nil, 0, engine.ErrSnapshotReadUnsupported
+		return engine.SnapshotRead{}, engine.ErrSnapshotReadUnsupported
 	}
 	l.batchReads++
 	out := make([]map[string]*big.Int, len(reads))
@@ -57,7 +61,7 @@ func (l snapshotSettlingLedger) AggregateBalances(_ context.Context, reads []eng
 	seq := uint64(l.settled) + 1000
 	l.settled++
 
-	return out, seq, nil
+	return engine.SnapshotRead{Balances: out, LogSequence: seq, Attestation: l.attestation}, nil
 }
 
 // pspVsProduct is a zero-tolerance consensus between the PSP ledger written by
@@ -106,7 +110,7 @@ func TestSnapshotRead_OneSnapshotIsExactAtZeroTolerance(t *testing.T) {
 	t.Parallel()
 	ledger := &settlingLedger{}
 
-	outcome := evaluatePSPVsProduct(t, snapshotSettlingLedger{ledger})
+	outcome := evaluatePSPVsProduct(t, snapshotSettlingLedger{settlingLedger: ledger})
 
 	if !outcome.Passed {
 		t.Fatalf("one snapshot read: want pass at zero tolerance, got %+v", outcome.Evidence)
@@ -129,7 +133,7 @@ func TestSnapshotRead_FallsBackWhenTheLedgerPredatesIt(t *testing.T) {
 	t.Parallel()
 	ledger := &settlingLedger{unsupported: true}
 
-	outcome := evaluatePSPVsProduct(t, snapshotSettlingLedger{ledger})
+	outcome := evaluatePSPVsProduct(t, snapshotSettlingLedger{settlingLedger: ledger})
 
 	if outcome.Passed {
 		t.Fatalf("fallback reads per source: want the ADR-003 behaviour (a break at zero tolerance), got pass")
@@ -142,7 +146,7 @@ func TestSnapshotRead_FallsBackWhenTheLedgerPredatesIt(t *testing.T) {
 func TestSnapshotRead_SingleSourceKeepsTheLivePath(t *testing.T) {
 	t.Parallel()
 	ledger := &settlingLedger{}
-	eng, resolvers := newTestEngine(t, snapshotSettlingLedger{ledger})
+	eng, resolvers := newTestEngine(t, snapshotSettlingLedger{settlingLedger: ledger})
 	spec := mustJSON(t, BalanceBoundsSpec{
 		Source: v2LedgerSource("psp", "psp", `{"$match":{"address":"psp:cash"}}`, "USD/2"),
 		Bounds: map[string]BalanceBound{"USD/2": {Min: "0"}},
@@ -153,5 +157,56 @@ func TestSnapshotRead_SingleSourceKeepsTheLivePath(t *testing.T) {
 	}
 	if ledger.batchReads != 0 || ledger.liveReads != 1 {
 		t.Fatalf("batch reads = %d, live reads = %d; a single source is already one cut", ledger.batchReads, ledger.liveReads)
+	}
+}
+
+func TestSnapshotRead_AttestationReachesEverySourceEvidence(t *testing.T) {
+	t.Parallel()
+	ledger := &settlingLedger{}
+	attestation := &engine.ReadAttestation{
+		KeyID:         "4f2a9c1e0b7d3a55",
+		Signature:     []byte{0x01, 0x02},
+		Payload:       []byte{0x0a, 0x0b},
+		AuditSequence: 77,
+		AuditHash:     []byte{0xab, 0xcd},
+	}
+
+	outcome := evaluatePSPVsProduct(t, snapshotSettlingLedger{settlingLedger: ledger, attestation: attestation})
+
+	sources, ok := outcome.Evidence["sources"].([]map[string]any)
+	if !ok || len(sources) != 2 {
+		t.Fatalf("evidence sources = %#v", outcome.Evidence["sources"])
+	}
+	want := map[string]any{
+		"keyId":         "4f2a9c1e0b7d3a55",
+		"signature":     "AQI=",
+		"payload":       "Cgs=",
+		"auditSequence": uint64(77),
+		"auditHash":     "abcd",
+	}
+	for _, source := range sources {
+		got, ok := source["readAttestation"].(map[string]any)
+		if !ok {
+			t.Fatalf("source %v has no readAttestation: %#v", source["id"], source)
+		}
+		for k, v := range want {
+			if got[k] != v {
+				t.Fatalf("source %v readAttestation[%s] = %#v, want %#v", source["id"], k, got[k], v)
+			}
+		}
+	}
+}
+
+func TestSnapshotRead_UnsignedLedgerRecordsNoAttestation(t *testing.T) {
+	t.Parallel()
+	ledger := &settlingLedger{}
+
+	outcome := evaluatePSPVsProduct(t, snapshotSettlingLedger{settlingLedger: ledger})
+
+	sources, _ := outcome.Evidence["sources"].([]map[string]any)
+	for _, source := range sources {
+		if _, ok := source["readAttestation"]; ok {
+			t.Fatalf("unsigned read recorded an attestation: %#v", source)
+		}
 	}
 }

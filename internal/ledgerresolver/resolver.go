@@ -33,18 +33,32 @@ func (r *Resolver) AggregateBalance(ctx context.Context, ledgerName string, quer
 
 // AggregateBalances reads every source against one ledger snapshot
 // (EN-1480), satisfying engine.SnapshotLedgerResolver.
-func (r *Resolver) AggregateBalances(ctx context.Context, reads []engine.SourceRead) ([]map[string]*big.Int, uint64, error) {
+func (r *Resolver) AggregateBalances(ctx context.Context, reads []engine.SourceRead) (engine.SnapshotRead, error) {
 	sources := make([]ledger.SourceQuery, len(reads))
 	for i, read := range reads {
 		sources[i] = ledger.SourceQuery{Ledger: read.Ledger, Query: read.Query}
 	}
 
-	balances, seq, err := r.reader.AggregateBalances(ctx, sources)
+	batch, err := r.reader.AggregateBalances(ctx, sources)
 	if errors.Is(err, ledger.ErrBatchAggregateUnsupported) {
-		return nil, 0, engine.ErrSnapshotReadUnsupported
+		return engine.SnapshotRead{}, engine.ErrSnapshotReadUnsupported
+	}
+	if err != nil {
+		return engine.SnapshotRead{}, err
 	}
 
-	return balances, seq, err
+	out := engine.SnapshotRead{Balances: batch.Balances, LogSequence: batch.LogSequence}
+	if a := batch.Attestation; a != nil {
+		out.Attestation = &engine.ReadAttestation{
+			KeyID:         a.GetKeyId(),
+			Signature:     a.GetSignature(),
+			Payload:       a.GetPayload(),
+			AuditSequence: batch.AuditSequence,
+			AuditHash:     batch.AuditHash,
+		}
+	}
+
+	return out, nil
 }
 
 // ListAccounts reads each matched account live and maps the engine-free
@@ -83,4 +97,7 @@ func toEngineAccounts(accts []ledger.Account) []engine.Account {
 }
 
 // Compile-time proof the adapter satisfies the kernel's Tier-1 contract.
-var _ engine.LedgerResolver = (*Resolver)(nil)
+var (
+	_ engine.LedgerResolver         = (*Resolver)(nil)
+	_ engine.SnapshotLedgerResolver = (*Resolver)(nil)
+)

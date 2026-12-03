@@ -2,6 +2,8 @@ package templates
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -157,13 +159,14 @@ type resolvedV2Source struct {
 	Spec    V2NamedSource
 	Balance *big.Int
 	Present bool
-	// ReadSequence is the ledger log sequence of the snapshot this source was
-	// read at, or 0 when it was read on its own (EN-1480).
-	ReadSequence uint64
+	// Cut is the snapshot this source was read at (EN-1480), with the
+	// ledger's attestation when it signs reads (EN-1873). Zero when the source
+	// was read on its own.
+	Cut snapshotCut
 }
 
 func resolveV2Sources(ctx context.Context, sources []V2NamedSource, resolvers engine.Resolvers, maxAccounts int) (map[string]resolvedV2Source, error) {
-	resolvers, seq, err := pinLedgerSources(ctx, v2Queries(sources), resolvers)
+	resolvers, cut, err := pinLedgerSources(ctx, v2Queries(sources), resolvers)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +179,7 @@ func resolveV2Sources(ctx context.Context, sources []V2NamedSource, resolvers en
 			return nil, err
 		}
 		if source.sourceSpec().kind() == SourceLedger {
-			value.ReadSequence = seq
+			value.Cut = cut
 		}
 		remaining -= scanned
 		resolved[source.ID] = value
@@ -240,7 +243,7 @@ func evaluatePerAsset(
 		return []Outcome{single}, nil
 	}
 
-	resolvers, seq, err := pinLedgerSources(ctx, v2Queries(sources), resolvers)
+	resolvers, cut, err := pinLedgerSources(ctx, v2Queries(sources), resolvers)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +274,7 @@ func evaluatePerAsset(
 				Present: present,
 			}
 			if source.sourceSpec().kind() == SourceLedger {
-				entry.ReadSequence = seq
+				entry.Cut = cut
 			}
 			resolved[source.ID] = entry
 		}
@@ -316,8 +319,19 @@ func (r resolvedV2Source) evidence() map[string]any {
 	if r.Spec.Label != "" {
 		out["label"] = r.Spec.Label
 	}
-	if r.ReadSequence != 0 {
-		out["readSequence"] = r.ReadSequence
+	if r.Cut.Sequence != 0 {
+		out["readSequence"] = r.Cut.Sequence
+	}
+	if a := r.Cut.Attestation; a != nil {
+		// Everything a verifier needs besides the ledger's public key: the
+		// signature covers the context prefix and the payload (EN-1873).
+		out["readAttestation"] = map[string]any{
+			"keyId":         a.KeyID,
+			"signature":     base64.StdEncoding.EncodeToString(a.Signature),
+			"payload":       base64.StdEncoding.EncodeToString(a.Payload),
+			"auditSequence": a.AuditSequence,
+			"auditHash":     hex.EncodeToString(a.AuditHash),
+		}
 	}
 	return out
 }
