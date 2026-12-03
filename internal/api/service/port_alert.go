@@ -407,7 +407,8 @@ func (s *PortService) ResolveAlert(ctx context.Context, id uuid.UUID, req *Resol
 		return nil, err
 	}
 	// Every reference is checked before anything is written.
-	if err := s.checkTransactionRefs(ctx, refs, current, rule); err != nil {
+	openedAt := parseStamp(cmp.Or(e.Fields[alertlife.FieldOpenedAt], e.Fields[alertlife.FieldFirstSeenAt]))
+	if err := s.checkTransactionRefs(ctx, refs, openedAt, rule); err != nil {
 		return nil, err
 	}
 	a := s.action(ctx, e, by, req.Note)

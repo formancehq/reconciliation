@@ -617,7 +617,7 @@ rule that is turned off, a deleted rule and the meta-alerts are resolved without
 | Not an object of that shape, or a plain string | `400 VALIDATION` |
 | The ledger is not one of the rule's sources | `409 TRANSACTION_REF_MISMATCH` |
 | The transaction does not exist, or is reverted | `409 TRANSACTION_REF_MISMATCH` |
-| It was committed before the alert first failed | `409 TRANSACTION_REF_MISMATCH` |
+| It was committed before the alert's current episode opened (a reopened alert counts from its reopen) | `409 TRANSACTION_REF_MISMATCH` |
 | Named by `reference` on a ledger with no reference index | `409 TRANSACTION_REF_MISMATCH` (cite the `transactionID`) |
 | The ledgers cannot be read | `503 SERVICE_UNAVAILABLE` |
 

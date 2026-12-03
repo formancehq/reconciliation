@@ -55,12 +55,12 @@ Found by the audit of 2026-12-03, each reproduced or read in the code, and fixed
 | `OCC` counts occurrences without changing the version; an occurrence holds the status unit | `ledgerstate.go:456-500, 583-585`; contracts `BumpKeepsTheVersion`, `BumpHoldGuardsTheStatus` | proven (a small ABA gap remains) |
 | A precondition without a write uses two TRANSIENT accounts | `ledgerstate.go:589-593`; Ledger `write_set.go:1177` `ValidateTransientVolumes` at `e5484eac3` | proven, but no production path uses it today |
 | Option B: a rule change claims the rule's sequence in the same transaction | `rulelife.go:259-266`; contracts `RuleChangeInvalidatesEvaluation`, `RuleChangeRetriesPastEvaluation` | proven |
-| Only three Ledger reasons count as a conflict | `ledgerstate.go:654-681` | **wrong**: a Numscript error containing "insufficient", and any `FailedPrecondition` or `AlreadyExists` without a reason, also map to `ErrConflict`. A protocol-version refusal therefore surfaces as `409`. |
+| Only three Ledger reasons count as a conflict | `ledgerstate.go:654-681` | fixed 2026-12-03: a refusal without a reason is a rejection (the protocol gate sends none); the three reasons, plus a Numscript missing-funds error, are the only conflicts. `TestMapErrorClassifiesEveryKind` |
 | Every list is an exact match on an indexed field | `ledgerstate.go:252-266`; Ledger `internal/query/compile.go:433-466` | partly: a list with no filter is a prefix scan paged in memory |
 | An index needs its field declared first | `ledgerstate.go:100-136`; Ledger `processor_index.go:89` | proven |
 | Performance: +31 to 35 % commits/s, 23 accounts per rule instead of 204 | Spike doc "Benchmark" (2026-11-27 run, benchmark since removed) | proven at the time; not reproducible from the current tree |
 
-**For Engineering:** fix the conflict classification (an allowlist of reasons, nothing by default); decide whether the ownership check also compares the chart.
+**For Engineering:** decide whether the ownership check also compares the chart.
 
 ## 4. Rule and alert workflow
 
@@ -68,8 +68,8 @@ Found by the audit of 2026-12-03, each reproduced or read in the code, and fixed
 |---|---|---|
 | Create, update, turn on or off and delete check If-Match against the rule version inside the write | `rulelife.go:126-143, 233-266`; contracts `DeleteRequiresTheVersionRead`, `SetEnabledRequiresTheVersionRead` | proven |
 | A deleted or disabled rule stops before any source read | `tick.go:82-87`, `rulelife.go:102-110`; `DisableStopsAScheduledTickInFlight` | proven |
-| Deletion resolves open alerts by a resumable sweep, in batches of 100 | `rulelife.go:299-357`; `DeleteClosesTheRuleAlerts` (3 alerts) | partly: `rulelife` has no tests of its own, and crossing a page is untested |
-| Startup recovery finishes a sweep that was cut short | `port_recover.go:27-64`; `TestPortRecoverFinishesCutSweeps` | partly: it runs in the 15 s start hook on every replica and stops at the first rule that fails |
+| Deletion resolves open alerts by a resumable sweep, in batches of 100 | `rulelife.go:299-357`; `DeleteClosesTheRuleAlerts` (3 alerts) | proven: `rulelife_test.go` (88.7 %), `TestSweepCrossesPages` (207 alerts over 3 pages) |
+| Startup recovery finishes a sweep that was cut short | `port_recover.go:27-64`; `TestPortRecoverFinishesCutSweeps` | proven since 2026-12-03: it runs in the background after start and goes on past a failing rule (`TestPortRecoverGoesOnPastAFailingRule`); it still runs on every replica |
 | Planner transition table, `not_reported`, `evaluation.failed` | `plan.go:286-347, 613-722`; alertlife tests (89 % coverage) | proven, for read, evaluate and commit failures since B2 was fixed |
 | Checked resolution on continuous rules | `actions.go:92-120`; `TestResolveChecked*` | proven. Periodic rules (even the open period), disabled rules and meta-alerts resolve without a check, by design. |
 | Acceptance: `exact` / `up_to`, limit, margin rounded towards the accepted amount, expiry at most 90 days, expiry sweep | `actions.go:148-253, 380-437`, `plan.go:670-694`; `TestAcceptCeiling`, `TestAcceptUpTo`, `TestExpireAcceptances` | proven, in `big.Int` |
@@ -81,7 +81,6 @@ Found by the audit of 2026-12-03, each reproduced or read in the code, and fixed
 Gaps found (not blockers):
 
 - **Acknowledgements starve evaluations.** Each acknowledgement during a read forces a re-plan. Five in a row exhaust the attempts, and the tick is lost.
-- **Expiry after deletion.** `ExpireAcceptances` ignores the rule's state. A deletion that lands between the scheduler's list and the sweep leaves a reopened alert on a deleted rule.
 - **Clock skew.** A replica whose clock runs ahead commits a future tick, and every other replica stops until real time catches up (`tick.go:88`).
 - **Period boundaries.** Periods are UTC and computed before the read; `schedule.tz` shifts only the cron (`port_eval.go:89`).
 - **Read cost grows with history.** A continuous rule loads every alert it ever had, and the expiry sweep pages every accepted alert of a rule on each tick.
@@ -94,7 +93,7 @@ Gaps found (not blockers):
 3. How a period with no capture is detected.
 4. Clock authority: refuse future ticks, or bound them by Ledger time.
 5. Concurrency per rule and a global limit on reads.
-6. Where recovery runs: on one replica, in the background.
+6. Where recovery runs: it runs in the background on every replica; one replica would be enough.
 7. Continuous rules: load only the reported fingerprints and the non-resolved alerts.
 
 ## 5. Safeguards
@@ -107,7 +106,7 @@ Gaps found (not blockers):
 | Occurrence hold, ownership marker | see section 3 | proven |
 | Transaction references on a resolution | `port_alert.go:377-422`; `TestPortResolveChecksTransactionRefs` | partly: checked against `firstSeenAt`, not the current episode, with no limit on how many |
 | Evidence summarized above 4 KiB per outcome; every alert write under 14 KiB | `evidence.go` (`TruncateEvidence`, `FitAlert`), `discovery.go:92-133`; `TestOversizedEvidenceIsTruncatedDeterministically`, `TestFitAlertKeepsTheFieldsUnderTheBudget` | proven (B4 fixed) |
-| Exact precision in `math/big`, never a silent zero | `plan.go:299`, `actions.go:174-199`, `ledgerstate.go:298-300` | partly: `Gauges` turns a positive or out-of-range balance into 0 with no error (`ledgerstate.go:805`), which can skip a sweep |
+| Exact precision in `math/big`, never a silent zero | `plan.go:299`, `actions.go:174-199`, `ledgerstate.go:298-300` | proven since 2026-12-03: a gauge that holds units or overflows int64 fails the read (`gaugeCounts`, `TestGaugeCountsNeverReadsABrokenGaugeAsZero`) |
 | Least-privilege scopes | `ledgerauth/token.go`; `TestProvisioningClaimsTheIndexScopes`, `TestIntegration_LeastPrivilegeScopes` | proven on an auth-enabled Ledger `e5484eac3` (B1 fixed, 2026-12-03). `WriteOps` is still claimed for key registration (see UQ5). |
 | Strict bodies | `api/decode.go`: 1 MiB, unknown fields refused, unknown query parameters refused | proven |
 | Signing seed required | `cmd/ledger.go:90-115`: a 32-byte seed or an explicit `--audit-signing-key-ephemeral` | proven |

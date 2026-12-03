@@ -146,10 +146,12 @@ func (l LedgerTransactions) Transaction(ctx context.Context, ref TransactionRef)
 
 // checkTransactionRefs checks each reference before the resolution writes
 // anything: the transaction exists and is committed (not reverted), sits on
-// one of the rule's ledgers, and was committed after the alert's first
-// failure, since it is meant to fix it. rule is nil for a deleted rule, whose
-// ledgers are unknown: then only existence and time are checked.
-func (s *PortService) checkTransactionRefs(ctx context.Context, refs TransactionRefs, alert *models.Alert, rule *models.Rule) error {
+// one of the rule's ledgers, and was committed after the current episode
+// opened, since it is meant to fix it: a transaction that was already there
+// when a resolved alert reopened did not fix what reopened it. rule is nil
+// for a deleted rule, whose ledgers are unknown: then only existence and
+// time are checked.
+func (s *PortService) checkTransactionRefs(ctx context.Context, refs TransactionRefs, openedAt time.Time, rule *models.Rule) error {
 	if len(refs) == 0 {
 		return nil
 	}
@@ -184,9 +186,9 @@ func (s *PortService) checkTransactionRefs(ctx context.Context, refs Transaction
 			return fmt.Errorf("%w: transactionRefs[%d]: %v", ErrResolutionNotChecked, i, err)
 		case tx.Reverted:
 			return fmt.Errorf("%w: transactionRefs[%d]: %s is reverted", ErrTransactionRefMismatch, i, r)
-		case !alert.FirstSeenAt.IsZero() && tx.InsertedAt.Before(alert.FirstSeenAt):
-			return fmt.Errorf("%w: transactionRefs[%d]: %s was committed at %s, before the alert first failed at %s",
-				ErrTransactionRefMismatch, i, r, tx.InsertedAt.Format(time.RFC3339), alert.FirstSeenAt.Format(time.RFC3339))
+		case !openedAt.IsZero() && tx.InsertedAt.Before(openedAt):
+			return fmt.Errorf("%w: transactionRefs[%d]: %s was committed at %s, before the alert opened at %s",
+				ErrTransactionRefMismatch, i, r, tx.InsertedAt.Format(time.RFC3339), openedAt.Format(time.RFC3339))
 		}
 	}
 	return nil

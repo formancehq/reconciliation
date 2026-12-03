@@ -390,6 +390,7 @@ func TestEvaluationFailedMetaAlert(t *testing.T) {
 	}, 3)
 	require.NoError(t, err, "a failed read is the evaluation's verdict, not an error of Evaluate")
 	assert.Equal(t, "error", sum.Verdict)
+	assert.Zero(t, sum.Opened+sum.Occurred, "the summary counts data alerts, not evaluation.failed")
 	meta := alertlife.MetaKeys(f.rule)[0]
 	snap, err := f.s.Load(t.Context(), meta)
 	require.NoError(t, err)
@@ -418,6 +419,7 @@ func TestTooManyTransitionsOpenAlertCap(t *testing.T) {
 	sum, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context) ([]alertlife.Outcome, error) { return three, nil }, 3)
 	require.NoError(t, err)
 	assert.True(t, sum.Capped)
+	assert.Zero(t, sum.Opened+sum.Occurred, "the summary counts data alerts, not alert.cap")
 	assert.False(t, f.alert("a").Exists(), "no data alert moves when the plan is too large")
 	capKey := alertlife.MetaKeys(f.rule)[1]
 	snap, err := f.s.Load(t.Context(), capKey)

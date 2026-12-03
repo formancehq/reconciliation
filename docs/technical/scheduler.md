@@ -28,8 +28,9 @@ interval (cron is minute-granular). On each tick:
 2. For a rule whose gauge counts an accepted alert
    (`ScheduledRule.MayHoldAccepted`), it reopens the accepted alerts whose
    `expiresAt` has passed (`ExpireAcceptances`, reason `acceptance_expired`).
-   This runs for rules that are off too. A rule with no accepted alert costs no
-   sweep.
+   This runs for rules that are off too, never for a deleted rule: each write
+   expects the rule's version, so a deletion during the sweep stops it. A rule
+   with no accepted alert costs no sweep.
 3. A rule whose stored schedule does not decode is reported in the logs on every
    tick and is not evaluated.
 4. For a rule that is on, it checks whether its cron expression came due in the

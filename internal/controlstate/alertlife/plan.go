@@ -315,7 +315,8 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	if evalErr != nil {
 		sum.Verdict, sum.Failure = "error", evalErr
 		msg, stage := errorFacts(evalErr)
-		p.fail(meta(MetaEvaluationFailed), MetaPeriod, Outcome{Fingerprint: MetaEvaluationFailed, Extra: metaExtra(run, map[string]string{"error": msg, FieldFailedStage: stage})}, &sum)
+		// The summary counts data alerts only: a meta-alert is not a finding.
+		p.fail(meta(MetaEvaluationFailed), MetaPeriod, Outcome{Fingerprint: MetaEvaluationFailed, Extra: metaExtra(run, map[string]string{"error": msg, FieldFailedStage: stage})}, &Summary{})
 	} else {
 		data := &planner{run: p.run, at: p.at, deferBumps: true}
 		byKey := map[controlstate.Key]controlstate.Entry{}
@@ -358,7 +359,7 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 			sum.Capped = true
 			p.fail(meta(MetaCap), MetaPeriod, Outcome{Fingerprint: MetaCap, Amount: fmt.Sprint(transitions), Extra: metaExtra(run, map[string]string{
 				"plannedTransitions": fmt.Sprint(transitions), "maxTransitions": fmt.Sprint(p.run.MaxTransitions),
-			})}, &sum)
+			})}, &Summary{})
 		} else {
 			p.merge(data)
 			sum.Opened, sum.Occurred, sum.Reopened = dataSum.Opened, dataSum.Occurred, dataSum.Reopened

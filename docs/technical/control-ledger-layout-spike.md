@@ -23,7 +23,7 @@ How the new adapter maps the port:
 - **A precondition without a write** moves n units of `V` to a TRANSIENT account, moves the rest of the balance to a second TRANSIENT account, then moves the n units back. A later version leaves a balance on the second account, which fails the whole batch with `TRANSIENT_ACCOUNT_NON_ZERO`. This settles the RFC's open point without `balance()`.
 - **A bump** posts the counter asset (`OCC`) and sets `live.*` account metadata, without posting `V`.
 - **A record** rides on its subject's write transaction. Otherwise it is a transaction of its own that posts `[CSR 1]` from the gauge to itself. Records are listed through the indexed transaction metadata `cs_subject`.
-- **Error mapping.** Refusals are classified by the Ledger's `ErrorInfo` reason. Only a reference conflict, insufficient funds or a non-zero transient account count as `ErrConflict`. A chart refusal (`ACCOUNT_NOT_MATCHING_TYPE`) is returned as it is, so callers do not retry it.
+- **Error mapping.** Refusals are classified by the Ledger's `ErrorInfo` reason. Only a reference conflict, insufficient funds (`INSUFFICIENT_FUNDS`, or `NUMSCRIPT_EXECUTION_ERROR` for missing funds) or a non-zero transient account count as `ErrConflict`. A refusal without a reason, such as the gRPC protocol gate, is a rejection, never a conflict. A chart refusal (`ACCOUNT_NOT_MATCHING_TYPE`) is returned as it is, so callers do not retry it.
 
 Fact checked against this Ledger: an index needs its field declared in the metadata schema first (`SetMetadataFieldType`). Otherwise `CreateIndex` fails with `metadata field not in schema`.
 
@@ -332,7 +332,7 @@ Known limits of `PortService`:
 - a deleted rule whose gauge still counts open or acknowledged alerts gets its `CloseAlerts` sweep;
 - a rule whose gauge counts accepted alerts gets `ExpireAcceptances`.
 
-A rule whose gauge counts neither is skipped without listing its alerts. A failure is logged, not fatal: the next start, deletion or tick runs the sweep again. Test: `TestPortRecoverFinishesCutSweeps`.
+A rule whose gauge counts neither is skipped without listing its alerts. It runs in the background, so a large estate does not hold up the start. A rule whose sweep fails is counted and logged, and the walk goes on with the next rule. The next start or a second `DELETE` finishes a deletion sweep; the next tick or start, an expiry sweep. Tests: `TestPortRecoverFinishesCutSweeps`, `TestPortRecoverGoesOnPastAFailingRule`.
 
 **Pagination.** `controlstate.Lister` gained `ListPage(kind, match, cursor, limit)`, one `ListAccounts` page on Ledger v3. `rulelife.Sweep` walks a list page by page (100 entries), and `CloseAlerts`, `ExpireAcceptances` and `Recover` use it, so a sweep holds one page in memory. `controlstate.RecordReader.Records(subject, kind, cursor, limit)` reads records newest first, one `ListTransactions` page on `cs_subject` and `cs_record_kind`, which the adapter now always indexes.
 
@@ -360,7 +360,7 @@ A manual resolution can cite the bookings that fixed the gap (decision of 2026-1
 | The ledger is not one of the rule's sources | `409 TRANSACTION_REF_MISMATCH` |
 | The transaction does not exist (an unknown ledger reads as a missing transaction) | `409 TRANSACTION_REF_MISMATCH` |
 | The transaction is reverted | `409 TRANSACTION_REF_MISMATCH` |
-| It was committed (`insertedAt`) before the alert first failed | `409 TRANSACTION_REF_MISMATCH` |
+| It was committed (`insertedAt`) before the alert's current episode opened | `409 TRANSACTION_REF_MISMATCH` |
 | The data ledger has no reference index, and the reference names a transaction by `reference` | `409 TRANSACTION_REF_MISMATCH`, asking for the transaction ID |
 | The ledgers cannot be read | `503` |
 

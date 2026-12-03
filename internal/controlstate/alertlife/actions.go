@@ -381,15 +381,28 @@ func AcceptanceExpired(e controlstate.Entry, at time.Time) bool {
 func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time, maxAttempts int, keep ...string) (int, error) {
 	stamp := at.UTC().Format(time.RFC3339Nano)
 	reopened := 0
+	ruleKey, _ := rulelife.Keys(ruleID)
 	for range maxAttempts {
+		// A deleted rule's alerts are closed by its deletion sweep: an expiry
+		// must not reopen one behind it. Each commit expects the rule's
+		// version, so a deletion that lands during the sweep fails it, and
+		// the next attempt sees the rule deleted.
+		snap, err := s.Load(ctx, ruleKey)
+		if err != nil {
+			return reopened, err
+		}
+		rule := snap.Get(ruleKey)
+		if !rule.Exists() || rulelife.Deleted(rule) {
+			return reopened, nil
+		}
 		conflict := false
-		err := rulelife.Sweep(ctx, s, rulelife.KindAlert, map[string]string{FieldRule: ruleID, FieldStatus: StatusAccepted}, func(page []controlstate.Entry) error {
+		err = rulelife.Sweep(ctx, s, rulelife.KindAlert, map[string]string{FieldRule: ruleID, FieldStatus: StatusAccepted}, func(page []controlstate.Entry) error {
 			expired := slices.DeleteFunc(page, func(e controlstate.Entry) bool { return !AcceptanceExpired(e, at) })
 			if len(expired) == 0 {
 				return nil
 			}
 			slices.SortFunc(expired, func(a, b controlstate.Entry) int { return strings.Compare(a.Key.ID, b.Key.ID) })
-			uow := controlstate.UnitOfWork{}
+			uow := controlstate.UnitOfWork{Expect: []controlstate.Precondition{controlstate.Expect(rule)}}
 			for _, e := range expired {
 				amt := e.Fields[FieldAmount]
 				if LiveCurrent(e) {

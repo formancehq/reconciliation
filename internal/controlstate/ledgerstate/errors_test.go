@@ -46,7 +46,10 @@ func TestMapErrorClassifiesEveryKind(t *testing.T) {
 		{codes.FailedPrecondition, "NUMSCRIPT_EXECUTION_ERROR", "division by zero", controlstate.ErrRejected},
 		{codes.NotFound, "LEDGER_NOT_FOUND", "", controlstate.ErrRejected},
 		{codes.PermissionDenied, "", "missing required scope", controlstate.ErrRejected},
-		{codes.FailedPrecondition, "", "legacy", controlstate.ErrConflict},
+		// No reason is never a conflict: the protocol gate refuses that way.
+		{codes.FailedPrecondition, "", "incompatible Ledger gRPC protocol", controlstate.ErrRejected},
+		{codes.AlreadyExists, "", "exists", controlstate.ErrRejected},
+		{codes.AlreadyExists, "", "idempotency key already used", controlstate.ErrKeyReused},
 		// A transport failure with no reason may have landed: retry with the
 		// same key (a landed batch replays), never "rejected".
 		{codes.Internal, "", "stream reset", controlstate.ErrUnavailable},

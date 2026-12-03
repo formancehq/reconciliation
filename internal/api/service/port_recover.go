@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
@@ -16,6 +17,9 @@ type Recovery struct {
 	DeletedRules, AlertsClosed int
 	// AcceptancesReopened counts the expired acceptances reopened.
 	AcceptancesReopened int
+	// Failed counts the rules whose sweep failed. Recover goes on with the
+	// next rule and returns their errors joined.
+	Failed int
 }
 
 // Recover finishes the sweeps a crash or a restart cut short, at startup.
@@ -26,6 +30,7 @@ type Recovery struct {
 // one read. An adapter without gauges runs both sweeps for every rule.
 func (s *PortService) Recover(ctx context.Context) (Recovery, error) {
 	var out Recovery
+	var failures []error
 	at := s.now()
 	err := rulelife.Sweep(ctx, s.cs, rulelife.KindRule, nil, func(page []controlstate.Entry) error {
 		counts, err := s.gauges(ctx, page)
@@ -33,6 +38,9 @@ func (s *PortService) Recover(ctx context.Context) (Recovery, error) {
 			return err
 		}
 		for _, e := range page {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			c, known := counts[e.Key]
 			switch {
 			case rulelife.Deleted(e):
@@ -41,7 +49,11 @@ func (s *PortService) Recover(ctx context.Context) (Recovery, error) {
 				}
 				n, err := rulelife.CloseAlerts(ctx, s.cs, e.Key.ID, stamp(at), s.attempts)
 				if err != nil {
-					return fmt.Errorf("finish the deletion of rule %s: %w", e.Key.ID, err)
+					// One rule that keeps failing must not leave the
+					// others unswept: record it and go on.
+					out.Failed++
+					failures = append(failures, fmt.Errorf("finish the deletion of rule %s: %w", e.Key.ID, err))
+					continue
 				}
 				if n > 0 {
 					out.DeletedRules++
@@ -52,15 +64,16 @@ func (s *PortService) Recover(ctx context.Context) (Recovery, error) {
 					continue
 				}
 				n, err := alertlife.ExpireAcceptances(ctx, s.cs, e.Key.ID, at, s.attempts, episodeFields...)
-				if err != nil {
-					return fmt.Errorf("expire the acceptances of rule %s: %w", e.Key.ID, err)
-				}
 				out.AcceptancesReopened += n
+				if err != nil {
+					out.Failed++
+					failures = append(failures, fmt.Errorf("expire the acceptances of rule %s: %w", e.Key.ID, err))
+				}
 			}
 		}
 		return nil
 	})
-	return out, err
+	return out, errors.Join(append(failures, err)...)
 }
 
 // gauges reads the gauges of a page of rules; nil without the capability,
