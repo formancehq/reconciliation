@@ -21,12 +21,15 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 )
 
-// Ledger v3 granular scopes, as the ledger names them (ledger main 547874fe3,
+// Ledger v3 granular scopes, as the ledger names them (ledger main e5484eac3,
 // internal/adapter/auth/scopes.go). Each RPC, and each request inside an
-// Apply, requires one (internal/adapter/auth/request_scope.go).
+// Apply, requires one (internal/adapter/auth/request_scope.go). Since
+// cb000799a (#2680) index RPCs need the index scopes: WriteLedger no longer
+// covers CreateIndex. A ledger older than that ignores the index scopes,
+// which it does not know, so claiming them is safe on both.
 const (
 	ScopeReadLedger       = "ledger:ReadLedger"       // GetLedger, ListLedgers, ListLogs
-	ScopeWriteLedger      = "ledger:WriteLedger"      // CreateLedger, CreateIndex, SaveNumscript
+	ScopeWriteLedger      = "ledger:WriteLedger"      // CreateLedger, SaveNumscript (and CreateIndex before cb000799a)
 	ScopeReadTransaction  = "ledger:ReadTransaction"  // GetTransaction, ListTransactions
 	ScopeWriteTransaction = "ledger:WriteTransaction" // create_transaction, with its account metadata
 	ScopeReadAccount      = "ledger:ReadAccount"      // GetAccount, ListAccounts, AggregateVolumes
@@ -34,6 +37,8 @@ const (
 	ScopeReadAudit        = "ledger:ReadAudit"        // ListAuditEntries, GetAuditEntry
 	ScopeReadOps          = "ledger:ReadOps"          // GetLog, ListSigningKeys
 	ScopeWriteOps         = "ledger:WriteOps"         // RegisterSigningKey
+	ScopeReadIndexes      = "ledger:ReadIndexes"      // ListIndexes
+	ScopeWriteIndexes     = "ledger:WriteIndexes"     // CreateIndex, DropIndex
 )
 
 // RuntimeScopes are what the service needs once provisioned: it writes the
@@ -42,8 +47,8 @@ const (
 var RuntimeScopes = []string{ScopeReadLedger, ScopeReadTransaction, ScopeWriteTransaction, ScopeReadAccount, ScopeReadAudit, ScopeReadOps}
 
 // ProvisioningScopes are what startup adds: the control ledger, its chart,
-// metadata schema and indexes, the signing key and the events sink.
-var ProvisioningScopes = []string{ScopeWriteLedger, ScopeWriteMetadata, ScopeWriteOps}
+// metadata schema and indexes, and the signing key.
+var ProvisioningScopes = []string{ScopeWriteLedger, ScopeWriteMetadata, ScopeReadIndexes, ScopeWriteIndexes, ScopeWriteOps}
 
 // DefaultScopes is the least privilege of a service that provisions itself.
 var DefaultScopes = append(append([]string{}, RuntimeScopes...), ProvisioningScopes...)

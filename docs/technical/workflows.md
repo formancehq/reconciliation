@@ -297,7 +297,7 @@ are resolved by hand without the check.
 
 ```mermaid
 flowchart TB
-    Plan[alertlife.Plan] --> Count{"alert writes + occurrences<br/>> MaxTransitions?"}
+    Plan[alertlife.Plan] --> Count{"alert writes<br/>> MaxTransitions?"}
     Count -- no --> Drive[Commit capture + every transition<br/>resolve alert.cap if open]
     Count -- yes --> Hold["Commit capture only<br/>no data alert moves"]
     Hold --> Meta["Open alert.cap meta-alert<br/>period meta<br/>plannedTransitions, maxTransitions"]
@@ -309,8 +309,8 @@ evaluation may read (50 000); it says nothing about how many alerts that read be
 finds hundreds of new breaks at once is reporting one systemic failure; opening hundreds of tickets
 buries it. One unit of work also has to fit in one ledger batch.
 
-So the planner counts the data alert transitions of a plan: every alert write (open, reopen,
-resolve) and every occurrence. If the count exceeds `MaxTransitions`
+So the planner counts the alert writes of a plan: every open, reopen and resolution. If the count
+exceeds `MaxTransitions`
 (`alertlife.DefaultMaxTransitions`, 200; 0 means the default), it moves **no** data alert and opens
 one `alert.cap` meta-alert with the planned count and the cap. A later run that fits resolves it.
 
@@ -319,8 +319,15 @@ Three properties are load-bearing:
 - **All or nothing, never a subset.** Applying part of a plan would leave the skipped outcomes out
   of this evaluation, and an alert the evaluation does not report is resolved as `not_reported`:
   a truncated plan would resolve alerts *because* there were too many problems to report.
-- **Every transition counts, occurrences included.** This differs from the prototype, which counted
-  only new alerts: the bound is on the size of the unit of work.
+- **Occurrences do not count.** Until 2026-12-03 they did, so a period with more open alerts than
+  the cap stayed capped for good: every run counted an occurrence per alert, and nothing opened or
+  resolved in it again. Occurrences now have their own bound, `MaxOccurrences`
+  (`alertlife.DefaultMaxOccurrences`, 200): past it, the alerts seen longest ago get theirs, the
+  others wait for a later run, and the capture records `occurrencesSkipped`. A skipped alert is not
+  held during that run, so a resolution written meanwhile lands, and the next failing run reopens
+  it. A unit of work stays far inside the Ledger's bounds: the Ledger sets no count of writes per
+  batch, only sizes (64 MiB per gRPC message, 1 MiB of metadata per command, Ledger `main`
+  `e5484eac3`).
 - **The evaluation is unaffected.** The capture is written with its real verdict (`fail`, not
   `error`), its evidence and `capped=true`.
 

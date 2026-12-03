@@ -46,8 +46,15 @@ read time and belongs to that time's period, even when a late tick runs after a
 cut-off.
 
 Each rule runs in its own goroutine. A failure is logged and never stops the
-loop; a read or engine failure on the data ledgers raises the
-`evaluation.failed` meta-alert.
+loop. A failure that another attempt would not change is recorded under the
+tick: a read or engine failure on the data ledgers, outcomes the planner cannot
+use (a fingerprint reported twice, an amount that is not an integer), or a
+result the control ledger refuses for good, such as one past its metadata
+limits (`failedStage=commit`, through `tick.Commit`'s fallback). Each of them
+commits an `ERROR` capture for the tick and raises the `evaluation.failed`
+meta-alert, so the next interval does not run the same tick again. Only a
+transient failure (the control ledger unavailable, the sequence kept moving)
+writes nothing; the tick is then tried again on the next interval.
 
 **Timezone:** the rule's `schedule.tz` when set, else **UTC** (never the host's
 local zone).

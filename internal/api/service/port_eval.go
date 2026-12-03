@@ -178,13 +178,16 @@ func captureOfRun(rule *models.Rule, run alertlife.Run, sum alertlife.Summary, l
 	default:
 		c.Result = models.EvaluationPass
 	}
-	if last.err != nil {
-		c.Error = last.err.Error()
+	// The planner's failure wins over the read's: it is what the capture
+	// records, also when the read succeeded and the plan was refused.
+	failure := cmp.Or(sum.Failure, last.err)
+	if failure != nil {
+		c.Error = failure.Error()
 		var se *alertlife.StageError
-		if errors.As(last.err, &se) {
+		if errors.As(failure, &se) {
 			c.FailedStage = se.Stage
 		}
-		b, err := marshalErrorEvidence(last.err)
+		b, err := marshalErrorEvidence(failure)
 		if err != nil {
 			return nil, err
 		}
@@ -226,7 +229,8 @@ func (s *PortService) EvaluateScheduled(ctx context.Context, id uuid.UUID, at ti
 	run := s.run(rule, s.now(), TriggerScheduled, stampTick)
 	_, seqKey := rulelife.Keys(rule.ID.String())
 	out, err := tick.Commit(ctx, s.cs, seqKey, stampTick, s.instance,
-		alertlife.TickPlan(s.cs, run, withEvaluationID(s.evaluator(ctx, rule, nil, run.Capture), run.EvaluationID)), s.attempts)
+		alertlife.TickPlan(s.cs, run, withEvaluationID(s.evaluator(ctx, rule, nil, run.Capture), run.EvaluationID)), s.attempts,
+		alertlife.TickFallback(s.cs, run))
 	if err == nil {
 		s.committed()
 	}

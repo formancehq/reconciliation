@@ -52,8 +52,14 @@ func authEnforced(ctx context.Context) bool {
 // provenance that travels inside the signed metadata alongside it.
 func resolveActor(ctx context.Context, declaredBy string) (string, *models.Actor, error) {
 	declaredBy = strings.TrimSpace(declaredBy)
+	if len(declaredBy) > MaxActorBytes {
+		return "", nil, fmt.Errorf("%w: 'by' is %d bytes, at most %d", ErrValidation, len(declaredBy), MaxActorBytes)
+	}
 
 	if subject, ok := SubjectFromContext(ctx); ok {
+		if len(subject) > MaxActorBytes {
+			return "", nil, fmt.Errorf("%w: the access token's subject is %d bytes, at most %d", ErrValidation, len(subject), MaxActorBytes)
+		}
 		return subject, &models.Actor{
 			Subject:  subject,
 			Source:   models.ActorSourceToken,

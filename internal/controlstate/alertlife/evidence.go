@@ -26,6 +26,76 @@ const (
 	CaptureBytes = 12288
 )
 
+// FieldEvidenceSnapshot is the evidence an alert was accepted on, kept
+// beside its current evidence.
+const FieldEvidenceSnapshot = "evidenceSnapshot"
+
+// AlertFieldsBytes bounds an alert's fields, encoded as the control ledger
+// keeps them (one JSON value, at most 16 KiB on Ledger v3). The 2 KiB of
+// headroom covers the fields a later transition adds to what it carries over,
+// such as a deletion sweep's resolution, so a write that fits never makes
+// the next one fail.
+const AlertFieldsBytes = 14 * 1024
+
+// shrunkEvidenceBytes is the budget of an evidence FitAlert summarizes.
+const shrunkEvidenceBytes = 1024
+
+// FitAlert bounds an alert's fields to AlertFieldsBytes, in place, before
+// they are written. The API bounds what people type (notes, labels,
+// references), but the evidence is kept twice once an alert is accepted, and
+// an alert that no longer fits would fail every batch it is part of: the
+// rule's evaluations, then its deletion sweep. It summarizes the evidence the
+// alert was accepted on first, then its current evidence; both stay whole in
+// the captures. Past that it cuts the longest plain-text field, such as a
+// note: never a field that identifies the alert, nor a JSON value (labels,
+// actors, references), which a cut would make unreadable.
+func FitAlert(f map[string]string) {
+	if encodedSize(f) <= AlertFieldsBytes {
+		return
+	}
+	for _, k := range []string{FieldEvidenceSnapshot, FieldEvidence} {
+		if v, ok := f[k]; ok {
+			f[k] = TruncateEvidence(v, shrunkEvidenceBytes)
+			if encodedSize(f) <= AlertFieldsBytes {
+				return
+			}
+		}
+	}
+	for encodedSize(f) > AlertFieldsBytes {
+		longest := ""
+		for k, v := range f {
+			if identityField[k] || json.Valid([]byte(v)) {
+				continue
+			}
+			if len(v) > len(f[longest]) || (len(v) == len(f[longest]) && k < longest) {
+				longest = k
+			}
+		}
+		if longest == "" || len(f[longest]) <= 64 {
+			return // only identity, JSON and short fields are left: nothing to cut
+		}
+		v := f[longest]
+		cut := len(v) / 2
+		for cut > 0 && !utf8.RuneStart(v[cut]) {
+			cut--
+		}
+		f[longest] = v[:cut] + "…"
+	}
+}
+
+// identityField lists the fields FitAlert never cuts: what names the alert,
+// its status and the amounts the planner compares.
+var identityField = map[string]bool{
+	FieldID: true, FieldRule: true, FieldPeriod: true, FieldFingerprint: true, FieldStatus: true,
+	FieldOpenedAt: true, FieldFirstSeenAt: true, FieldAmount: true, FieldAcceptedAmount: true,
+	FieldAcceptMode: true, FieldAcceptLimit: true, FieldExpiresAt: true, FieldResolution: true,
+}
+
+func encodedSize(f map[string]string) int {
+	b, _ := json.Marshal(f) // a map of strings always encodes
+	return len(b)
+}
+
 // TruncateEvidence returns raw when it fits budget. Otherwise it returns a
 // summary that fits: evidenceTruncated, the digest and size of the full
 // evidence, and the top-level scalar fields of a JSON object in key order,
@@ -127,6 +197,11 @@ func boundCapture(capture map[string]string) {
 const (
 	StageRead     = "read"
 	StageEvaluate = "evaluate"
+	// StageCommit is a plan the store refused for good (ErrInvalid or
+	// ErrRejected), such as one past the Ledger's metadata limits. The
+	// failure is then recorded instead: a capture with the error, and
+	// evaluation.failed.
+	StageCommit = "commit"
 )
 
 // StageError is an evaluation failure with the stage it failed at.

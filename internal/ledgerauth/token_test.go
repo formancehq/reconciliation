@@ -177,3 +177,13 @@ func TestNewTokenProviderFromFile_InvalidSize(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "key file must be")
 }
+
+// Ledger main cb000799a (#2680) moved index RPCs to their own scopes:
+// provisioning lists and creates indexes, so it must claim both, and the
+// runtime, which touches no index, must not.
+func TestProvisioningClaimsTheIndexScopes(t *testing.T) {
+	assert.Contains(t, ProvisioningScopes, ScopeReadIndexes)
+	assert.Contains(t, ProvisioningScopes, ScopeWriteIndexes)
+	assert.NotContains(t, RuntimeScopes, ScopeReadIndexes)
+	assert.NotContains(t, RuntimeScopes, ScopeWriteIndexes)
+}

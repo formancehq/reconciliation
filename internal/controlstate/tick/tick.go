@@ -61,6 +61,11 @@ func (o Outcome) String() string {
 // every attempt, so it reads the sources again after a conflict.
 type Plan func(ctx context.Context, seq controlstate.Entry) (controlstate.UnitOfWork, error)
 
+// Fallback plans the capture of a failure: called once when the store
+// refuses the plan for good (controlstate.ErrInvalid or ErrRejected), so the
+// tick still records something and is not run again on every interval.
+type Fallback func(ctx context.Context, seq controlstate.Entry, failure error) (controlstate.UnitOfWork, error)
+
 // ErrExhausted means the sequence kept moving for other reasons than this tick
 // (rule changes, on-demand runs) for every attempt.
 var ErrExhausted = errors.New("tick: sequence kept changing")
@@ -69,7 +74,10 @@ var ErrExhausted = errors.New("tick: sequence kept changing")
 // instance names the scheduler replica: it goes into the idempotency key with
 // the tick and the version read, so two replicas never share a key and a
 // replica's retry of the same attempt replays its first outcome.
-func Commit(ctx context.Context, cs controlstate.ControlState, seq controlstate.Key, tick, instance string, plan Plan, maxAttempts int) (Outcome, error) {
+//
+// fallback, at most one, plans the capture of a plan the store refused for
+// good; without it the refusal is returned.
+func Commit(ctx context.Context, cs controlstate.ControlState, seq controlstate.Key, tick, instance string, plan Plan, maxAttempts int, fallback ...Fallback) (Outcome, error) {
 	if tick == "" || instance == "" {
 		return 0, fmt.Errorf("%w: tick and instance are required", controlstate.ErrInvalid)
 	}
@@ -95,12 +103,16 @@ func Commit(ctx context.Context, cs controlstate.ControlState, seq controlstate.
 		if err := checkPlan(uow, cur, tick); err != nil {
 			return 0, err
 		}
-		// The plan's own key goes in too: it hashes every version the plan read,
-		// so a re-plan after a conflict that left the sequence alone (a bump
-		// whose hold failed) never reuses the rejected key.
-		sum := sha256.Sum256([]byte(uow.IdempotencyKey))
-		uow.IdempotencyKey = fmt.Sprintf("tick:%s:%s:%s:v%d:%s", seq.ID, tick, instance, cur.Version, hex.EncodeToString(sum[:8]))
-		_, err = cs.Commit(ctx, uow)
+		err = commitPlan(ctx, cs, uow, cur, seq, tick, instance)
+		if refused(err) && len(fallback) > 0 && fallback[0] != nil {
+			if uow, err = fallback[0](ctx, cur, err); err != nil {
+				return 0, err
+			}
+			if err := checkPlan(uow, cur, tick); err != nil {
+				return 0, err
+			}
+			err = commitPlan(ctx, cs, uow, cur, seq, tick, instance)
+		}
 		switch {
 		case err == nil:
 			return Committed, nil
@@ -111,6 +123,23 @@ func Commit(ctx context.Context, cs controlstate.ControlState, seq controlstate.
 		}
 	}
 	return 0, ErrExhausted
+}
+
+// commitPlan commits a checked plan under the tick's key. The plan's
+// own key goes in too: it hashes every version the plan read, so a re-plan
+// after a conflict that left the sequence alone (a bump whose hold failed)
+// never reuses the rejected key, and a fallback plan never shares the key of
+// the plan it replaces.
+func commitPlan(ctx context.Context, cs controlstate.ControlState, uow controlstate.UnitOfWork, cur controlstate.Entry, seq controlstate.Key, tick, instance string) error {
+	sum := sha256.Sum256([]byte(uow.IdempotencyKey))
+	uow.IdempotencyKey = fmt.Sprintf("tick:%s:%s:%s:v%d:%s", seq.ID, tick, instance, cur.Version, hex.EncodeToString(sum[:8]))
+	_, err := cs.Commit(ctx, uow)
+	return err
+}
+
+// refused reports a commit the store refused for good.
+func refused(err error) bool {
+	return errors.Is(err, controlstate.ErrInvalid) || errors.Is(err, controlstate.ErrRejected)
 }
 
 // checkPlan makes sure the capture claims the sequence as loaded and records

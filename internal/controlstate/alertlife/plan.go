@@ -115,8 +115,14 @@ const (
 	MetaCap              = "alert.cap"
 )
 
-// DefaultMaxTransitions bounds the alert transitions of one evaluation.
+// DefaultMaxTransitions bounds the alert writes of one evaluation: opens,
+// reopens and resolutions. Occurrences have their own bound.
 const DefaultMaxTransitions = 200
+
+// DefaultMaxOccurrences bounds the occurrences one evaluation records. Past
+// it, the alerts seen longest ago get theirs, so every alert is counted in
+// turn, and the capture says how many waited (occurrencesSkipped).
+const DefaultMaxOccurrences = 200
 
 // Outcome is what an evaluation found for one fingerprint. Amount is the
 // signed integer the acceptance window compares, in minor units; empty when
@@ -142,8 +148,12 @@ type Run struct {
 	// Tick is the scheduled instant, empty on demand. It is written to the
 	// sequence as tick.Field.
 	Tick string
-	// MaxTransitions bounds the alert transitions; 0 means the default.
+	// MaxTransitions bounds the alert writes (open, reopen, resolve); 0
+	// means the default. A plan past it moves no data alert: alert.cap.
 	MaxTransitions int
+	// MaxOccurrences bounds the occurrences recorded; 0 means the default.
+	// Occurrences past it are skipped, not capped: they wait for a later run.
+	MaxOccurrences int
 	// NewEventID returns the ID of an alert event; nil means UUIDv7.
 	NewEventID func() string
 	// Resolve, when set, is a person's resolution checked by this
@@ -199,12 +209,19 @@ type Summary struct {
 	// Kept counts the failures on an accepted alert that stays accepted.
 	Opened, Occurred, Reopened, Resolved, Kept int
 	Capped                                     bool
+	// Skipped counts the occurrences past MaxOccurrences, not recorded by
+	// this evaluation; Occurred and Kept count them all.
+	Skipped int
 	// CaptureSeq is the position of the capture record (its transaction ID
 	// on a ledger), from the commit's receipt; 0 when the store gives none.
 	CaptureSeq uint64
 	// Replayed is true when the store replayed an earlier commit of the same
 	// plan instead of applying it.
 	Replayed bool
+	// Failure is why the evaluation failed when Verdict is "error": the read
+	// or evaluation error, an outcome the planner refused, or the store's
+	// refusal of the plan (StageCommit).
+	Failure error
 }
 
 // AlertKey is the key of the alert of a rule, period and fingerprint. The
@@ -257,6 +274,15 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	if err := rulelife.Evaluable(st.Seq); err != nil {
 		return controlstate.UnitOfWork{}, Summary{}, err
 	}
+	// Outcomes the planner cannot use are an evaluation failure, recorded
+	// like a failed read: a capture with the error and evaluation.failed.
+	// Refusing to plan would record nothing, and the scheduler would run the
+	// same tick again on every interval.
+	if evalErr == nil {
+		if err := checkOutcomes(outcomes); err != nil {
+			outcomes, evalErr = nil, &StageError{Stage: StageEvaluate, Err: err}
+		}
+	}
 	if r := run.Resolve; r != nil {
 		if err := checkResolvable(run, st, r); err != nil {
 			return controlstate.UnitOfWork{}, Summary{}, err
@@ -273,6 +299,9 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	if p.run.MaxTransitions <= 0 {
 		p.run.MaxTransitions = DefaultMaxTransitions
 	}
+	if p.run.MaxOccurrences <= 0 {
+		p.run.MaxOccurrences = DefaultMaxOccurrences
+	}
 	meta := func(fp string) controlstate.Entry {
 		k := AlertKey(run.RuleID, MetaPeriod, fp)
 		if e, ok := st.Meta[fp]; ok && e.Key == k {
@@ -284,23 +313,11 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	sum := Summary{Verdict: "pass"}
 	failing := 0
 	if evalErr != nil {
-		sum.Verdict = "error"
+		sum.Verdict, sum.Failure = "error", evalErr
 		msg, stage := errorFacts(evalErr)
 		p.fail(meta(MetaEvaluationFailed), MetaPeriod, Outcome{Fingerprint: MetaEvaluationFailed, Extra: metaExtra(run, map[string]string{"error": msg, FieldFailedStage: stage})}, &sum)
 	} else {
-		seen := map[string]bool{}
-		data := &planner{run: p.run, at: p.at}
-		for _, o := range outcomes {
-			if seen[o.Fingerprint] {
-				return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: fingerprint %q reported twice", controlstate.ErrInvalid, o.Fingerprint)
-			}
-			seen[o.Fingerprint] = true
-			if o.Amount != "" {
-				if _, ok := new(big.Int).SetString(o.Amount, 10); !ok {
-					return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: amount %q of %q is not an integer", controlstate.ErrInvalid, o.Amount, o.Fingerprint)
-				}
-			}
-		}
+		data := &planner{run: p.run, at: p.at, deferBumps: true}
 		byKey := map[controlstate.Key]controlstate.Entry{}
 		for _, a := range st.Alerts {
 			byKey[a.Key] = a
@@ -330,7 +347,11 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 		if failing > 0 {
 			sum.Verdict = "fail"
 		}
-		if transitions := len(data.uow.Put) + len(data.uow.Bumps); transitions > p.run.MaxTransitions {
+		// Occurrences do not count towards the cap: a period with more open
+		// alerts than the cap would otherwise stay capped for good, so nothing
+		// would open or resolve in it again.
+		dataSum.Skipped = data.flushBumps(p.run.MaxOccurrences)
+		if transitions := len(data.uow.Put); transitions > p.run.MaxTransitions {
 			if run.Resolve != nil {
 				return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: the evaluation that checks it plans %d transitions", ErrNotChecked, transitions)
 			}
@@ -341,7 +362,7 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 		} else {
 			p.merge(data)
 			sum.Opened, sum.Occurred, sum.Reopened = dataSum.Opened, dataSum.Occurred, dataSum.Reopened
-			sum.Resolved, sum.Kept = dataSum.Resolved, dataSum.Kept
+			sum.Resolved, sum.Kept, sum.Skipped = dataSum.Resolved, dataSum.Kept, dataSum.Skipped
 			p.pass(meta(MetaCap), ResolutionAuto, &Summary{})
 		}
 		p.pass(meta(MetaEvaluationFailed), ResolutionAuto, &Summary{})
@@ -375,6 +396,9 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	if sum.Capped {
 		capture["capped"] = "true"
 	}
+	if sum.Skipped > 0 {
+		capture["occurrencesSkipped"] = fmt.Sprint(sum.Skipped)
+	}
 	if run.EvaluationID != "" {
 		capture["evaluation"] = run.EvaluationID
 	}
@@ -396,6 +420,24 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	p.uow.Records = append([]controlstate.Record{{Kind: "capture", Subject: st.Seq.Key, Fields: capture}}, p.uow.Records...)
 	p.uow.IdempotencyKey = idempotencyKey(run, p.uow, p.observed)
 	return p.uow, sum, nil
+}
+
+// checkOutcomes refuses what the planner cannot plan: a fingerprint
+// reported twice, or an amount that is not an integer.
+func checkOutcomes(outcomes []Outcome) error {
+	seen := map[string]bool{}
+	for _, o := range outcomes {
+		if seen[o.Fingerprint] {
+			return fmt.Errorf("the template reported fingerprint %q twice", o.Fingerprint)
+		}
+		seen[o.Fingerprint] = true
+		if o.Amount != "" {
+			if _, ok := new(big.Int).SetString(o.Amount, 10); !ok {
+				return fmt.Errorf("the template reported amount %q for %q, which is not an integer", o.Amount, o.Fingerprint)
+			}
+		}
+	}
+	return nil
 }
 
 // idempotencyKey derives the key from the rule, every version the plan
@@ -435,6 +477,47 @@ type planner struct {
 	observed []string
 	// stillFailing is set when the alert of run.Resolve failed again.
 	stillFailing bool
+	// deferBumps holds occurrences in deferred until flushBumps picks the
+	// ones this evaluation records.
+	deferBumps bool
+	deferred   []deferredBump
+}
+
+type deferredBump struct {
+	e controlstate.Entry
+	o Outcome
+}
+
+// flushBumps records at most limit deferred occurrences, the alerts seen
+// longest ago first, and returns how many it skipped. A skipped alert keeps
+// its status and is counted by a later run; it is not held during this one,
+// so a resolution written meanwhile lands, and the next failing run reopens
+// the alert.
+func (p *planner) flushBumps(limit int) int {
+	pending := p.deferred
+	p.deferred, p.deferBumps = nil, false
+	slices.SortStableFunc(pending, func(a, b deferredBump) int {
+		if c := lastSeen(a.e).Compare(lastSeen(b.e)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.e.Key.ID, b.e.Key.ID)
+	})
+	skipped := max(0, len(pending)-limit)
+	for _, d := range pending[:len(pending)-skipped] {
+		p.bump(d.e, d.o)
+	}
+	return skipped
+}
+
+// lastSeen is when the alert was last seen failing: its last occurrence, or
+// its opening; the zero time when neither parses.
+func lastSeen(e controlstate.Entry) time.Time {
+	for _, v := range []string{e.Live[LiveLastSeenAt], e.Fields[FieldOpenedAt]} {
+		if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
 }
 
 func (p *planner) merge(o *planner) {
@@ -497,6 +580,7 @@ func status(e controlstate.Entry) string {
 // records the transition with its event ID.
 func (p *planner) write(e controlstate.Entry, fields map[string]string, move map[string]int64, transition string) {
 	event := p.run.NewEventID()
+	FitAlert(fields)
 	p.uow.Expect = append(p.uow.Expect, controlstate.Expect(e))
 	p.uow.Put = append(p.uow.Put, controlstate.Write{Key: e.Key, Fields: fields, Move: move})
 	activity := map[string]string{
@@ -527,6 +611,10 @@ func (p *planner) write(e controlstate.Entry, fields map[string]string, move map
 }
 
 func (p *planner) bump(e controlstate.Entry, o Outcome) {
+	if p.deferBumps {
+		p.deferred = append(p.deferred, deferredBump{e: e, o: o})
+		return
+	}
 	live := maps.Clone(o.Extra)
 	if live == nil {
 		live = map[string]string{}
@@ -762,6 +850,15 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 			return Summary{}, err
 		}
 		receipt, err := controlstate.CommitReceipt(ctx, s, uow)
+		if refused(err) && sum.Failure == nil && run.Resolve == nil {
+			// The store refused the plan for good: record the refusal
+			// instead, so the evaluation leaves a capture and an alert.
+			uow, sum, err = Plan(run, st, nil, &StageError{Stage: StageCommit, Err: err})
+			if err != nil {
+				return Summary{}, err
+			}
+			receipt, err = controlstate.CommitReceipt(ctx, s, uow)
+		}
 		if errors.Is(err, controlstate.ErrConflict) {
 			continue
 		}
@@ -788,6 +885,27 @@ func TickPlan(s rulelife.Store, run Run, eval Evaluator) tick.Plan {
 		uow, _, err := Plan(run, st, outcomes, evalErr)
 		return uow, err
 	}
+}
+
+// TickFallback is the tick.Fallback of a scheduled run: when the store
+// refuses the tick's plan for good, it plans the capture of that refusal,
+// with evaluation.failed, without reading the sources again.
+func TickFallback(s rulelife.Store, run Run) tick.Fallback {
+	return func(ctx context.Context, seq controlstate.Entry, failure error) (controlstate.UnitOfWork, error) {
+		st, err := Load(ctx, s, run.RuleID, run.Period)
+		if err != nil {
+			return controlstate.UnitOfWork{}, err
+		}
+		st.Seq = seq
+		uow, _, err := Plan(run, st, nil, &StageError{Stage: StageCommit, Err: failure})
+		return uow, err
+	}
+}
+
+// refused reports a commit the store refused for a reason another attempt
+// will not change: the plan breaks a limit or the chart.
+func refused(err error) bool {
+	return errors.Is(err, controlstate.ErrInvalid) || errors.Is(err, controlstate.ErrRejected)
 }
 
 var (

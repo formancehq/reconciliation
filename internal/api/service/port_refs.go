@@ -96,6 +96,8 @@ func ParseTransactionRefs(refs TransactionRefs) (TransactionRefs, error) {
 			return nil, fmt.Errorf("%w: transactionRefs[%d]: ledger is required", ErrValidation, i)
 		case (r.TransactionID == nil) == (r.Reference == ""):
 			return nil, fmt.Errorf("%w: transactionRefs[%d]: give exactly one of transactionID and reference", ErrValidation, i)
+		case len(r.Ledger) > MaxRefBytes || len(r.Reference) > MaxRefBytes:
+			return nil, fmt.Errorf("%w: transactionRefs[%d]: ledger and reference are at most %d bytes", ErrValidation, i, MaxRefBytes)
 		}
 	}
 	return refs, nil

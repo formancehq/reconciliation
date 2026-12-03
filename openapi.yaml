@@ -1382,7 +1382,9 @@ components:
         schedule: { $ref: '#/components/schemas/Schedule' }
         labels:
           type: object
+          maxProperties: 32
           additionalProperties: { type: string }
+          description: Every alert of the rule carries them. At most 32 labels, 1024 bytes as JSON.
         enabled: { type: boolean }
     BalanceEquationRuleRequest:
       allOf:
@@ -1468,7 +1470,9 @@ components:
         schedule: { $ref: '#/components/schemas/Schedule' }
         labels:
           type: object
+          maxProperties: 32
           additionalProperties: { type: string }
+          description: At most 32 labels, 1024 bytes as JSON.
 
     RuleCommon:
       type: object
@@ -1882,8 +1886,8 @@ components:
         error: { type: string }
         failedStage:
           type: string
-          enum: [read, evaluate]
-          description: Where a failed evaluation stopped, reading the sources or evaluating them.
+          enum: [read, evaluate, commit]
+          description: Where a failed evaluation stopped. `read` and `evaluate` are the sources and the template; `commit` is a result the control ledger refused for good (such as one past its metadata limits), recorded instead of the result.
         evidence:
           oneOf:
             - type: array
@@ -1910,23 +1914,31 @@ components:
       type: object
       required: [by]
       properties:
-        by: { type: string, example: "ops@buildr.com" }
-        note: { type: string }
+        by: { type: string, maxLength: 256, example: "ops@buildr.com" }
+        note: { type: string, maxLength: 1024, description: At most 1024 bytes. }
     ResolveAlertRequest:
       type: object
-      required: [by]
+      required: [by, note]
       properties:
-        by: { type: string }
-        note: { type: string }
+        by: { type: string, maxLength: 256 }
+        note: { type: string, minLength: 1, maxLength: 1024, description: Required. At most 1024 bytes. }
         transactionRefs:
           type: array
-          items: { type: string }
+          maxItems: 10
+          description: The bookings that fixed the gap, checked against the ledgers before anything is written.
+          items:
+            type: object
+            required: [ledger]
+            properties:
+              ledger: { type: string, minLength: 1, maxLength: 128 }
+              transactionID: { type: integer, format: uint64, description: Give exactly one of transactionID and reference. }
+              reference: { type: string, maxLength: 128 }
     AcceptAlertRequest:
       type: object
       required: [by, note]
       properties:
-        by: { type: string }
-        note: { type: string, minLength: 1 }
+        by: { type: string, maxLength: 256 }
+        note: { type: string, minLength: 1, maxLength: 1024, description: At most 1024 bytes. }
         expiresAt:
           type: string
           format: date-time
@@ -1949,11 +1961,11 @@ components:
       type: object
       required: [by, until]
       properties:
-        by: { type: string, example: "ops@buildr.com" }
+        by: { type: string, maxLength: 256, example: "ops@buildr.com" }
         until: { type: string, format: date-time }
-        note: { type: string }
+        note: { type: string, maxLength: 1024, description: At most 1024 bytes. }
     UnsnoozeAlertRequest:
       type: object
       required: [by]
       properties:
-        by: { type: string, example: "ops@buildr.com" }
+        by: { type: string, maxLength: 256, example: "ops@buildr.com" }

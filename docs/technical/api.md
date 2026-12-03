@@ -469,7 +469,10 @@ Optional `?period=` keeps one reconciliation period. A deleted rule's captures s
 4 KiB is kept as a summary: `evidenceTruncated`, `evidenceDigest` (SHA-256 of the full evidence),
 `evidenceBytes`, and the top-level values that fit. A capture of an `ERROR` evaluation carries
 `error`, cut to 1 KiB (`alertlife.ErrorBytes`), and `failedStage`: `read` when a ledger read
-failed, `evaluate` otherwise. The `evaluation.failed` meta-alert records the same two fields.
+failed, `commit` when the control ledger refused the result for good (for example past its
+metadata limits; the result is then replaced by the capture of the refusal), `evaluate` otherwise,
+including outcomes the planner cannot use. The `evaluation.failed` meta-alert records the same two
+fields.
 
 #### `GET /rules/{id}/timeline` — rule history
 
@@ -863,7 +866,7 @@ All endpoints share the `ErrorResponse` shape. The mapping is in
 
 | HTTP | `errorCode` | When |
 |---|---|---|
-| 400 | `VALIDATION`                | Unknown templateKind, invalid spec, invalid list filter, unknown query parameter, a missing note, a missing `by` (auth off) or a token that names no subject, an invalid `expiresAt`, `until` or transaction reference |
+| 400 | `VALIDATION`                | Unknown templateKind, invalid spec, invalid list filter, unknown query parameter, a missing note, a missing `by` (auth off) or a token that names no subject, an invalid `expiresAt`, `until` or transaction reference, or a value past its bound (below) |
 | 400 | `MISSING_OR_INVALID_BODY`   | The request body is missing, is not valid JSON, names an unknown field, or is above 1 MiB |
 | 400 | `INVALID_ID`                | Path UUID malformed |
 | 401 | `UNAUTHORIZED`              | Missing/invalid token |
@@ -874,6 +877,15 @@ All endpoints share the `ErrorResponse` shape. The mapping is in
 | 409 | `TRANSACTION_REF_MISMATCH`  | A transaction reference does not back the resolution |
 | 503 | `SERVICE_UNAVAILABLE`       | The control ledger or the data ledgers cannot be read; the check of a resolution could not run |
 | 500 | `INTERNAL`                  | Anything else. The message is generic; the cause is in the logs |
+
+**Bounds on what people type.** An alert keeps its fields in one control-ledger value of at most
+16 KiB, next to its evidence, so the text a person adds is bounded and refused with `400
+VALIDATION` past it: a `note` (ack, resolve, accept, snooze) is at most 1024 bytes, `by` and the
+token subject at most 256, a rule's `labels` at most 32 entries and 1024 bytes as JSON, and a
+resolution at most 10 `transactionRefs`, each `ledger` and `reference` at most 128 bytes. Behind
+them, `alertlife.FitAlert` keeps every alert write under 14 KiB: past it, the evidence the alert
+was accepted on, then its current evidence, become their summary (`evidenceTruncated`,
+`evidenceDigest`); the captures keep them whole.
 
 A `503` message is generic too: retry the request. Two cases have their own message. An action
 that was recorded but whose result could not be read back says so: reload the alert, do not repeat

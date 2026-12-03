@@ -33,14 +33,14 @@ Each section ends with the decisions Engineering must take. Decisions already ta
 
 ## 2. Release blockers
 
-These must be fixed before `v3.0.0`. Each one was reproduced or read in the code.
+Found by the audit of 2026-12-03, each reproduced or read in the code, and fixed the same day. The last column gives the fix and the test that fails without it.
 
-| # | Defect | Evidence | Failure |
-|---|---|---|---|
-| B1 | The default scopes cannot provision on current Ledger main. | Ledger `cb000799a` (#2680) moves index RPCs to `ledger:ReadIndexes` / `ledger:WriteIndexes` (`internal/adapter/auth/scopes.go:39-40` at `e5484eac3`). `ProvisioningScopes` (`internal/ledgerauth/token.go:46`) has neither. CI pins `nightly-1b606067c`, which predates the change. | Startup fails with PermissionDenied on an auth-enabled Ledger main. |
-| B2 | A failure outside the read is silent and retried forever. | `scheduler.go:183-187`; probe `TestProbeFailedTickRetriedEveryInterval` | A planning error (duplicate fingerprint, non-integer amount) or a commit error (metadata limit) writes no capture and opens no `evaluation.failed`. The same firing re-reads every source each interval: 30 runs in 30 minutes. |
-| B3 | The alert cap counts occurrences, so a busy period freezes. | `alertlife/plan.go:333` counts `Put` + `Bumps` | Above about 200 failing fingerprints, every run hits `alert.cap`: nothing opens, nothing resolves, and a checked manual resolution answers 503. |
-| B4 | Alert fields have no bound, except the raw evidence. | Evidence is bounded at 4 KiB per outcome (`alertlife/evidence.go:21-27`); notes, labels, actors and `transactionRefs` are not | A note just under 16 KiB on an acknowledgement makes the later auto-resolve exceed the metadata limit. The rule's whole evaluation batch then fails on every tick (B2), and a deletion sweep never finishes. |
+| # | Defect | Evidence | Failure | Fix |
+|---|---|---|---|---|
+| B1 | The default scopes cannot provision on current Ledger main. | Ledger `cb000799a` (#2680) moves index RPCs to `ledger:ReadIndexes` / `ledger:WriteIndexes` (`internal/adapter/auth/scopes.go:39-40` at `e5484eac3`). `ProvisioningScopes` (`internal/ledgerauth/token.go:46`) has neither. CI pins `nightly-1b606067c`, which predates the change. | Startup fails with PermissionDenied on an auth-enabled Ledger main. | **Fixed**: provisioning claims `ReadIndexes` and `WriteIndexes` (`ledgerauth/token.go`); a Ledger older than `cb000799a` ignores them. `TestProvisioningClaimsTheIndexScopes`. Not yet proven live on an auth-enabled `e5484eac3`. |
+| B2 | A failure outside the read is silent and retried forever. | `scheduler.go:183-187`; probe `TestProbeFailedTickRetriedEveryInterval` | A planning error (duplicate fingerprint, non-integer amount) or a commit error (metadata limit) writes no capture and opens no `evaluation.failed`. The same firing re-reads every source each interval: 30 runs in 30 minutes. | **Fixed**: unusable outcomes are an evaluation failure, and a plan the store refuses for good is replaced by the capture of the refusal (`failedStage=commit`, `tick.Fallback`), so the tick is recorded once with `evaluation.failed`. Only transient failures are tried again. `TestUnusableOutcomesAreRecordedAsAFailure`, `TestARefusedPlanIsRecordedAsAFailure`, `TestARefusedTickIsRecordedOnce`, `TestPortARefusedEvaluationIsRecorded`. |
+| B3 | The alert cap counts occurrences, so a busy period freezes. | `alertlife/plan.go:333` counts `Put` + `Bumps` | Above about 200 failing fingerprints, every run hits `alert.cap`: nothing opens, nothing resolves, and a checked manual resolution answers 503. | **Fixed**: the cap counts alert writes only; occurrences have their own bound (`MaxOccurrences`, 200), past which the alerts seen longest ago go first and the capture records `occurrencesSkipped`. `TestABusyPeriodIsNotFrozenByTheCap`, `TestSkippedOccurrencesRotate`. |
+| B4 | Alert fields have no bound, except the raw evidence. | Evidence is bounded at 4 KiB per outcome (`alertlife/evidence.go:21-27`); notes, labels, actors and `transactionRefs` are not | A note just under 16 KiB on an acknowledgement makes the later auto-resolve exceed the metadata limit. The rule's whole evaluation batch then fails on every tick (B2), and a deletion sweep never finishes. | **Fixed**: the API bounds notes (1 KiB), `by` (256 B), labels (32, 1 KiB) and references (10 × 128 B), and `alertlife.FitAlert` keeps every alert write under 14 KiB by summarizing the evidence copies first. `TestFitAlertKeepsTheFieldsUnderTheBudget`, `TestAPoisonNoteNoLongerBlocksTheRule`, `TestPortBoundsWhatPeopleType`, `TestRuleLabelsAreBounded`. |
 
 ## 3. Control ledger architecture
 
@@ -70,7 +70,7 @@ These must be fixed before `v3.0.0`. Each one was reproduced or read in the code
 | A deleted or disabled rule stops before any source read | `tick.go:82-87`, `rulelife.go:102-110`; `DisableStopsAScheduledTickInFlight` | proven |
 | Deletion resolves open alerts by a resumable sweep, in batches of 100 | `rulelife.go:299-357`; `DeleteClosesTheRuleAlerts` (3 alerts) | partly: `rulelife` has no tests of its own, and crossing a page is untested |
 | Startup recovery finishes a sweep that was cut short | `port_recover.go:27-64`; `TestPortRecoverFinishesCutSweeps` | partly: it runs in the 15 s start hook on every replica and stops at the first rule that fails |
-| Planner transition table, `not_reported`, `evaluation.failed` | `plan.go:286-347, 613-722`; alertlife tests (89 % coverage) | proven for read errors; see B2 for the others |
+| Planner transition table, `not_reported`, `evaluation.failed` | `plan.go:286-347, 613-722`; alertlife tests (89 % coverage) | proven, for read, evaluate and commit failures since B2 was fixed |
 | Checked resolution on continuous rules | `actions.go:92-120`; `TestResolveChecked*` | proven. Periodic rules (even the open period), disabled rules and meta-alerts resolve without a check, by design. |
 | Acceptance: `exact` / `up_to`, limit, margin rounded towards the accepted amount, expiry at most 90 days, expiry sweep | `actions.go:148-253, 380-437`, `plan.go:670-694`; `TestAcceptCeiling`, `TestAcceptUpTo`, `TestExpireAcceptances` | proven, in `big.Int` |
 | Closing an alert clears its snooze | `TestPortClosingAnAlertClearsItsSnooze` | proven |
@@ -89,8 +89,8 @@ Gaps found (not blockers):
 
 **For Engineering:**
 
-1. How a failure outside the read is reported: a capture with an error, `evaluation.failed`, and a backoff (B2).
-2. What the cap counts: transitions only, or occurrences in a separate budget (B3).
+1. A backoff for transient failures, which are still tried on every interval (B2 records the others since 2026-12-03).
+2. The default of `MaxOccurrences` (200), now that occurrences no longer count towards the cap (B3).
 3. How a period with no capture is detected.
 4. Clock authority: refuse future ticks, or bound them by Ledger time.
 5. Concurrency per rule and a global limit on reads.
@@ -106,9 +106,9 @@ Gaps found (not blockers):
 | API `Idempotency-Key` header | none | **missing**: a retried `POST /rules` creates a second rule. RFC 0022 promises it (L227). |
 | Occurrence hold, ownership marker | see section 3 | proven |
 | Transaction references on a resolution | `port_alert.go:377-422`; `TestPortResolveChecksTransactionRefs` | partly: checked against `firstSeenAt`, not the current episode, with no limit on how many |
-| Evidence summarized above 4 KiB per outcome | `evidence.go:21-123`, `discovery.go:92-133`; `TestOversizedEvidenceIsTruncatedDeterministically` | proven for evidence; other fields see B4 |
+| Evidence summarized above 4 KiB per outcome; every alert write under 14 KiB | `evidence.go` (`TruncateEvidence`, `FitAlert`), `discovery.go:92-133`; `TestOversizedEvidenceIsTruncatedDeterministically`, `TestFitAlertKeepsTheFieldsUnderTheBudget` | proven (B4 fixed) |
 | Exact precision in `math/big`, never a silent zero | `plan.go:299`, `actions.go:174-199`, `ledgerstate.go:298-300` | partly: `Gauges` turns a positive or out-of-range balance into 0 with no error (`ledgerstate.go:805`), which can skip a sweep |
-| Least-privilege scopes | `ledgerauth/token.go:24-49` | **broken on Ledger main** (B1). `WriteOps` is still claimed for key registration (see UQ5). |
+| Least-privilege scopes | `ledgerauth/token.go`; `TestProvisioningClaimsTheIndexScopes`, `TestIntegration_LeastPrivilegeScopes` | fixed for Ledger main (B1); the live run on an auth-enabled `e5484eac3` is still to do. `WriteOps` is still claimed for key registration (see UQ5). |
 | Strict bodies | `api/decode.go`: 1 MiB, unknown fields refused, unknown query parameters refused | proven |
 | Signing seed required | `cmd/ledger.go:90-115`: a 32-byte seed or an explicit `--audit-signing-key-ephemeral` | proven |
 | Bounded retries | every re-plan loop stops at 5 attempts | proven |
@@ -179,7 +179,7 @@ Ledger asks:
 
 ## 8. Order of work proposed to Engineering
 
-1. Fix B1 to B4. Move the CI pin past `cb000799a`.
+1. Review the fixes of B1 to B4 (2026-12-03). Move the CI pin past `cb000799a` once the integration suite passes on it (`nightly-e5484eac3` exists).
 2. Settle M1 (signing) and M3 (provisioning), which also settle UQ5 and the scope set.
 3. Answer laouji, request gfyrag's re-review, get flemzord's review, then the Decision Meeting on UQ1 and UQ6.
 4. Fix the RFC text (M2, M5 to M14, the two bot threads).

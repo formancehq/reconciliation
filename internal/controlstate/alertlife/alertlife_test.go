@@ -485,10 +485,13 @@ func TestPlanIsPure(t *testing.T) {
 	assert.Equal(t, controlstate.Expect(seq), uow.Expect[0], "the capture claims the sequence")
 	assert.Equal(t, "ev-1", uow.Records[1].Fields["event"], "each transition carries its event ID")
 
-	_, _, err = alertlife.Plan(run, alertlife.State{Seq: seq}, []alertlife.Outcome{fail("a", "-1"), pass("a")}, nil)
-	require.ErrorIs(t, err, controlstate.ErrInvalid, "a fingerprint reported twice")
-	_, _, err = alertlife.Plan(run, alertlife.State{Seq: seq}, []alertlife.Outcome{fail("a", "1.5")}, nil)
-	require.ErrorIs(t, err, controlstate.ErrInvalid, "amounts are integers in minor units")
+	// Outcomes the planner cannot use are planned as an evaluation failure.
+	_, sum, err = alertlife.Plan(run, alertlife.State{Seq: seq}, []alertlife.Outcome{fail("a", "-1"), pass("a")}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "error", sum.Verdict, "a fingerprint reported twice")
+	_, sum, err = alertlife.Plan(run, alertlife.State{Seq: seq}, []alertlife.Outcome{fail("a", "1.5")}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "error", sum.Verdict, "amounts are integers in minor units")
 	run.Period = alertlife.MetaPeriod
 	_, _, err = alertlife.Plan(run, alertlife.State{Seq: seq}, nil, nil)
 	require.ErrorIs(t, err, controlstate.ErrInvalid)

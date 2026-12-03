@@ -28,7 +28,7 @@ const (
 	alertEvaluation   = "evaluationId"
 	alertAckNote      = "ackNote"
 	alertActor        = "actor"
-	alertSnapshot     = "evidenceSnapshot"
+	alertSnapshot     = alertlife.FieldEvidenceSnapshot
 	alertTxRefs       = "transactionRefs"
 	alertSnoozeActor  = "snoozeActor"
 	alertResolveActor = "resolveActor"
@@ -352,6 +352,9 @@ func (s *PortService) AckAlert(ctx context.Context, id uuid.UUID, req *AckAlertR
 	if req == nil {
 		return nil, fmt.Errorf("%w: ack: request is required", ErrValidation)
 	}
+	if err := checkNote("ack", req.Note); err != nil {
+		return nil, err
+	}
 	by, actor, err := resolveActor(ctx, req.By)
 	if err != nil {
 		return nil, fmt.Errorf("ack: %w", err)
@@ -380,6 +383,12 @@ func (s *PortService) ResolveAlert(ctx context.Context, id uuid.UUID, req *Resol
 	}
 	if req.Note == "" {
 		return nil, fmt.Errorf("%w: resolve: a note is required", ErrValidation)
+	}
+	if err := checkNote("resolve", req.Note); err != nil {
+		return nil, err
+	}
+	if len(req.TransactionRefs) > MaxTransactionRefs {
+		return nil, fmt.Errorf("%w: resolve: %d transaction references, at most %d", ErrValidation, len(req.TransactionRefs), MaxTransactionRefs)
 	}
 	by, actor, err := resolveActor(ctx, req.By)
 	if err != nil {
@@ -430,6 +439,9 @@ func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *Accept
 	if req.Note == "" {
 		return nil, fmt.Errorf("%w: accept: 'note' is required for business acceptance", ErrValidation)
 	}
+	if err := checkNote("accept", req.Note); err != nil {
+		return nil, err
+	}
 	if req.Mode != "" && req.Mode != alertlife.AcceptExact && req.Mode != alertlife.AcceptUpTo {
 		return nil, fmt.Errorf("%w: accept: mode must be %q or %q", ErrValidation, alertlife.AcceptExact, alertlife.AcceptUpTo)
 	}
@@ -466,6 +478,9 @@ func (s *PortService) SnoozeAlert(ctx context.Context, id uuid.UUID, req *Snooze
 	}
 	if req.Until.IsZero() || !req.Until.After(s.now()) {
 		return nil, fmt.Errorf("%w: snooze: 'until' must be in the future", ErrValidation)
+	}
+	if err := checkNote("snooze", req.Note); err != nil {
+		return nil, err
 	}
 	by, actor, err := resolveActor(ctx, req.By)
 	if err != nil {

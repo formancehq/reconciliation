@@ -439,8 +439,11 @@ export interface Capture {
   startedAt?: string
   result?: EvaluationResult
   error?: string
-  /** Where a failed evaluation stopped: reading the sources or evaluating them. */
-  failedStage?: "read" | "evaluate"
+  /**
+   * Where a failed evaluation stopped: reading the sources, evaluating them,
+   * or committing a result the control ledger refused for good.
+   */
+  failedStage?: "read" | "evaluate" | "commit"
   evidence?: Outcome[] | Record<string, unknown>
 }
 

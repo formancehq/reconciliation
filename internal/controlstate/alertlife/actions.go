@@ -286,6 +286,7 @@ func act(ctx context.Context, cs controlstate.ControlState, a Action, transition
 	if err != nil {
 		return nil, err
 	}
+	FitAlert(f)
 	activity := maps.Clone(a.Extra)
 	if activity == nil {
 		activity = map[string]string{}
@@ -405,6 +406,7 @@ func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time
 					}
 				}
 				f := Reopened(e, stamp, ReasonAcceptanceExpiry, amt, carried)
+				FitAlert(f)
 				uow.Expect = append(uow.Expect, controlstate.Expect(e))
 				uow.Put = append(uow.Put, controlstate.Write{Key: e.Key, Fields: f, Move: map[string]int64{AssetAccepted: -1, AssetOpen: 1}})
 				uow.Records = append(uow.Records, controlstate.Record{Kind: "activity", Subject: e.Key, Fields: map[string]string{

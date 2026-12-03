@@ -87,6 +87,9 @@ func (r *CreateRuleRequest) Validate() error {
 	if r.Severity != "" && !validSeverity(r.Severity) {
 		return fmt.Errorf("severity must be one of info, low, medium, high, critical (got %q)", r.Severity)
 	}
+	if err := checkLabels(r.Labels); err != nil {
+		return err
+	}
 	return validateSchedule(r.Schedule)
 }
 
@@ -132,6 +135,9 @@ func validatePatch(next *models.Rule) error {
 	}
 	if !validSeverity(next.Severity) {
 		return fmt.Errorf("severity must be one of info, low, medium, high, critical (got %q)", next.Severity)
+	}
+	if err := checkLabels(next.Labels); err != nil {
+		return err
 	}
 	return validateSchedule(next.Schedule)
 }
