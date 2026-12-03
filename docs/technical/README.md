@@ -16,6 +16,7 @@ project; use the topical docs as reference once you have the shape.
 | [alert-period-model.md](./alert-period-model.md) | Why alerts are scoped by reconciliation period (`periodType`), and how it's implemented. |
 | [scheduler.md](./scheduler.md) | The in-process cron scheduler: how rules fire automatically, and why several replicas commit one capture per tick. |
 | [control-ledger-layout-spike.md](./control-ledger-layout-spike.md) | The RFC 0022 control ledger layout as built on `spike/control-ledger-layout`: tests, measurements, the service on the port, events, and the decisions taken along the way. |
+| [v3-handover.md](./v3-handover.md) | The Engineering handover for `v3.0.0`: each claim with its evidence and status, the release blockers, RFC 0022's open points, and the decisions left to Engineering. |
 | [v3-slice-plan.md](./v3-slice-plan.md) | What each slice of epic EN-2746 takes from the spike, and the tests that come with it. |
 | [ledger-grpc-audit.md](./ledger-grpc-audit.md) | The Ledger gRPC API checked against the spike and Connectivity v1, and the changes R1 to R7. |
 | [audit-verification.md](./audit-verification.md) | How an external auditor verifies the signed record of reconciliation's control-ledger writes from the public key alone, with [verify-audit.mjs](./verify-audit.mjs). |

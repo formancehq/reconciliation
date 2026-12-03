@@ -1,0 +1,187 @@
+# Reconciliation v3.0.0 on Ledger v3: Engineering handover
+
+Audit of 2026-12-03. This document is the source of truth for what the v3 code claims and what proves it. Update it in the same change as the code it describes: a claim whose evidence moves or breaks changes status here.
+
+| Pin | Value |
+|---|---|
+| Code | `spike/control-ledger-layout` at `67069e55` |
+| Ledger | `main` at `e5484eac3` (2026-12-02, protocol 40) |
+| RFC | 0022, internal-rfcs#37 at `fb33699` (OPEN, CHANGES_REQUESTED) |
+| EN-1480 POC | `poc/en-1480-batch-aggregate` at `8c146a688`, not on main. Results: [EN-1480 BatchAggregateVolumes](https://claude.ai/artifact/1AEVWdvSyELx8sLohKy7q8) |
+
+How to read this document. Each claim has evidence (code `file:line`, a test, or a Ledger fact with its SHA) and a status:
+
+- **proven**: a test or code path shows it;
+- **proven by IT**: only an integration test on a live Ledger shows it;
+- **partly**: true in the normal case, with a gap that is named;
+- **not proven**: argued, with no test;
+- **wrong**: the code does something else.
+
+Each section ends with the decisions Engineering must take. Decisions already taken by product are listed once, in section 1, and are not reopened here.
+
+## 1. Decisions already taken
+
+| Decision | Where it is recorded |
+|---|---|
+| No closing run in v3.0.0. A period is attested by its last capture before the cut-off. The monthly close runs on a Ledger query checkpoint, in phase 4. | RFC `fb33699`; `docs/technical/control-ledger-layout-spike.md` "Closing a period" |
+| Five templates, no CEL | ADR-006 (`docs/prd/adr-006-templates-without-cel.md`) |
+| Tolerances per asset, exact by default | `docs/technical/templates.md` |
+| Alert events go out through a relay on the broker, not through a Ledger events sink | Spike doc "Alert events"; the EN-2724 ask is withdrawn |
+| The scheduler Lease is an optimization only. Correctness comes from the rule's sequence. | RFC UQ8; contract `TwoSchedulersCommitATickOnce` |
+| EN-1480 is the target for stable reads | EN-2746; POC `8c146a688` |
+| Lifecycle behavior is not configurable per rule | Spike doc "The alert lifecycle", audit of 18 scenarios (2026-11-30) |
+
+## 2. Release blockers
+
+These must be fixed before `v3.0.0`. Each one was reproduced or read in the code.
+
+| # | Defect | Evidence | Failure |
+|---|---|---|---|
+| B1 | The default scopes cannot provision on current Ledger main. | Ledger `cb000799a` (#2680) moves index RPCs to `ledger:ReadIndexes` / `ledger:WriteIndexes` (`internal/adapter/auth/scopes.go:39-40` at `e5484eac3`). `ProvisioningScopes` (`internal/ledgerauth/token.go:46`) has neither. CI pins `nightly-1b606067c`, which predates the change. | Startup fails with PermissionDenied on an auth-enabled Ledger main. |
+| B2 | A failure outside the read is silent and retried forever. | `scheduler.go:183-187`; probe `TestProbeFailedTickRetriedEveryInterval` | A planning error (duplicate fingerprint, non-integer amount) or a commit error (metadata limit) writes no capture and opens no `evaluation.failed`. The same firing re-reads every source each interval: 30 runs in 30 minutes. |
+| B3 | The alert cap counts occurrences, so a busy period freezes. | `alertlife/plan.go:333` counts `Put` + `Bumps` | Above about 200 failing fingerprints, every run hits `alert.cap`: nothing opens, nothing resolves, and a checked manual resolution answers 503. |
+| B4 | Alert fields have no bound, except the raw evidence. | Evidence is bounded at 4 KiB per outcome (`alertlife/evidence.go:21-27`); notes, labels, actors and `transactionRefs` are not | A note just under 16 KiB on an acknowledgement makes the later auto-resolve exceed the metadata limit. The rule's whole evaluation batch then fails on every tick (B2), and a deletion sweep never finishes. |
+
+## 3. Control ledger architecture
+
+| Claim | Evidence | Status |
+|---|---|---|
+| One account per entity: `rule:{id}`, sequence `eval:rule:{id}`, alert per (rule, period, fingerprint), gauge `pool:rule:{id}` | `ledgerstate/layout.go:86-138`, chart `:164-184` | proven |
+| The control ledger is STRICT, and a ledger without the ownership marker is refused | `ownership.go:42-79`; `TestCheckOwner`, `TestIntegration_ClaimControlLedger` | proven. The chart itself is not compared. |
+| A version is claimed by the transaction reference `<entity>:v<n+1>`; a stale writer gets `TRANSACTION_REFERENCE_CONFLICT` | `layout.go:140-142`, `ledgerstate.go:444, 613-617`; Ledger `common.proto:2147` at `e5484eac3`. Recon never sets `skippable_reasons`. | proven |
+| A rejected batch frees its references | `TestIntegration_RejectedBatchFreesItsReferences` | proven by IT |
+| An idempotency key is never reused after a rejection | `plan.go:406-417`, `rulelife.go:252-260`, `actions.go:307` | partly: if an alert's `status` field and its status unit ever disagree, the re-plan rebuilds the same key and replays the rejection forever |
+| Status units OPEN / ACK / ACCEPTED move between the gauge and the entity; giving back a unit the entity does not hold fails | `ledgerstate.go:556-570`, `scripts.go:59-87`; contract `StatusMoveGuardsTheStatus` | proven |
+| `OCC` counts occurrences without changing the version; an occurrence holds the status unit | `ledgerstate.go:456-500, 583-585`; contracts `BumpKeepsTheVersion`, `BumpHoldGuardsTheStatus` | proven (a small ABA gap remains) |
+| A precondition without a write uses two TRANSIENT accounts | `ledgerstate.go:589-593`; Ledger `write_set.go:1177` `ValidateTransientVolumes` at `e5484eac3` | proven, but no production path uses it today |
+| Option B: a rule change claims the rule's sequence in the same transaction | `rulelife.go:259-266`; contracts `RuleChangeInvalidatesEvaluation`, `RuleChangeRetriesPastEvaluation` | proven |
+| Only three Ledger reasons count as a conflict | `ledgerstate.go:654-681` | **wrong**: a Numscript error containing "insufficient", and any `FailedPrecondition` or `AlreadyExists` without a reason, also map to `ErrConflict`. A protocol-version refusal therefore surfaces as `409`. |
+| Every list is an exact match on an indexed field | `ledgerstate.go:252-266`; Ledger `internal/query/compile.go:433-466` | partly: a list with no filter is a prefix scan paged in memory |
+| An index needs its field declared first | `ledgerstate.go:100-136`; Ledger `processor_index.go:89` | proven |
+| Performance: +31 to 35 % commits/s, 23 accounts per rule instead of 204 | Spike doc "Benchmark" (2026-11-27 run, benchmark since removed) | proven at the time; not reproducible from the current tree |
+
+**For Engineering:** fix the conflict classification (an allowlist of reasons, nothing by default); decide whether the ownership check also compares the chart.
+
+## 4. Rule and alert workflow
+
+| Claim | Evidence | Status |
+|---|---|---|
+| Create, update, turn on or off and delete check If-Match against the rule version inside the write | `rulelife.go:126-143, 233-266`; contracts `DeleteRequiresTheVersionRead`, `SetEnabledRequiresTheVersionRead` | proven |
+| A deleted or disabled rule stops before any source read | `tick.go:82-87`, `rulelife.go:102-110`; `DisableStopsAScheduledTickInFlight` | proven |
+| Deletion resolves open alerts by a resumable sweep, in batches of 100 | `rulelife.go:299-357`; `DeleteClosesTheRuleAlerts` (3 alerts) | partly: `rulelife` has no tests of its own, and crossing a page is untested |
+| Startup recovery finishes a sweep that was cut short | `port_recover.go:27-64`; `TestPortRecoverFinishesCutSweeps` | partly: it runs in the 15 s start hook on every replica and stops at the first rule that fails |
+| Planner transition table, `not_reported`, `evaluation.failed` | `plan.go:286-347, 613-722`; alertlife tests (89 % coverage) | proven for read errors; see B2 for the others |
+| Checked resolution on continuous rules | `actions.go:92-120`; `TestResolveChecked*` | proven. Periodic rules (even the open period), disabled rules and meta-alerts resolve without a check, by design. |
+| Acceptance: `exact` / `up_to`, limit, margin rounded towards the accepted amount, expiry at most 90 days, expiry sweep | `actions.go:148-253, 380-437`, `plan.go:670-694`; `TestAcceptCeiling`, `TestAcceptUpTo`, `TestExpireAcceptances` | proven, in `big.Int` |
+| Closing an alert clears its snooze | `TestPortClosingAnAlertClearsItsSnooze` | proven |
+| Two schedulers commit one tick once; an older tick stops after a newer one | `tick.go:72-114`; contracts `TwoSchedulersCommitATickOnce`, `OlderTickStopsAfterANewerOne` | proven (memory store; on the Ledger by IT) |
+| Missed firings | `scheduler.go:168-227`; `TestDueAt_CollapsesMissedFirings` | proven: they collapse into the latest firing. Periods in between get no capture, and nothing flags it. |
+| Event ID is a persisted UUIDv7; delivery at least once; the relay cursor moves by compare-and-swap | `plan.go:499-542`, `port_events.go:141-216`; `TestEventRelayRepublishesAfterABrokerFailure` | proven. Stable across a restore: argued, not tested. |
+
+Gaps found (not blockers):
+
+- **Acknowledgements starve evaluations.** Each acknowledgement during a read forces a re-plan. Five in a row exhaust the attempts, and the tick is lost.
+- **Expiry after deletion.** `ExpireAcceptances` ignores the rule's state. A deletion that lands between the scheduler's list and the sweep leaves a reopened alert on a deleted rule.
+- **Clock skew.** A replica whose clock runs ahead commits a future tick, and every other replica stops until real time catches up (`tick.go:88`).
+- **Period boundaries.** Periods are UTC and computed before the read; `schedule.tz` shifts only the cron (`port_eval.go:89`).
+- **Read cost grows with history.** A continuous rule loads every alert it ever had, and the expiry sweep pages every accepted alert of a rule on each tick.
+- **No per-rule in-flight guard.** A slow read overlaps the next tick of the same rule.
+
+**For Engineering:**
+
+1. How a failure outside the read is reported: a capture with an error, `evaluation.failed`, and a backoff (B2).
+2. What the cap counts: transitions only, or occurrences in a separate budget (B3).
+3. How a period with no capture is detected.
+4. Clock authority: refuse future ticks, or bound them by Ledger time.
+5. Concurrency per rule and a global limit on reads.
+6. Where recovery runs: on one replica, in the background.
+7. Continuous rules: load only the reported fingerprints and the non-resolved alerts.
+
+## 5. Safeguards
+
+| Safeguard | Evidence | Status |
+|---|---|---|
+| If-Match / ETag on rules and alerts, checked inside the write | `port_rule.go:239-242`, `actions.go:280-308`; `TestPatchRule_IfMatchStale`, `TestIfMatch` | proven. A no-op `PATCH` returns before the check; alert actions without `If-Match` skip it. |
+| Ledger idempotency keys | `ledgerstate.go:345-353`; contracts `ReplayReturnsFirstOutcome`, `RejectedKeyStaysConsumed` | proven |
+| API `Idempotency-Key` header | none | **missing**: a retried `POST /rules` creates a second rule. RFC 0022 promises it (L227). |
+| Occurrence hold, ownership marker | see section 3 | proven |
+| Transaction references on a resolution | `port_alert.go:377-422`; `TestPortResolveChecksTransactionRefs` | partly: checked against `firstSeenAt`, not the current episode, with no limit on how many |
+| Evidence summarized above 4 KiB per outcome | `evidence.go:21-123`, `discovery.go:92-133`; `TestOversizedEvidenceIsTruncatedDeterministically` | proven for evidence; other fields see B4 |
+| Exact precision in `math/big`, never a silent zero | `plan.go:299`, `actions.go:174-199`, `ledgerstate.go:298-300` | partly: `Gauges` turns a positive or out-of-range balance into 0 with no error (`ledgerstate.go:805`), which can skip a sweep |
+| Least-privilege scopes | `ledgerauth/token.go:24-49` | **broken on Ledger main** (B1). `WriteOps` is still claimed for key registration (see UQ5). |
+| Strict bodies | `api/decode.go`: 1 MiB, unknown fields refused, unknown query parameters refused | proven |
+| Signing seed required | `cmd/ledger.go:90-115`: a 32-byte seed or an explicit `--audit-signing-key-ephemeral` | proven |
+| Bounded retries | every re-plan loop stops at 5 attempts | proven |
+
+## 6. Ledger v3 and Connectivity conventions
+
+Sources: Ledger `main` `e5484eac3` (AGENTS.md, 245 lines), Connectivity `main` `f2d47af5` (AGENTS.md, 271 lines), `formance-engineering-standards` 3.4.0.
+
+| To adopt | Recon today |
+|---|---|
+| A real AGENTS.md: routing by code area, authority order between docs, numbered invariants, commands, definition of done, known traps; CLAUDE.md as `@AGENTS.md` | 6 lines pointing to plugins |
+| A `.golangci.yml` allowlist (Ledger: about 60 linters, including `exhaustive`) | no config: golangci-lint's default set |
+| `generate` in `just pre-commit` | `Justfile:8` runs tidy and lint only |
+| A real readiness check, switched off first at shutdown | `/_healthcheck` always answers OK (`api/module.go:47-56`) |
+| A request ID on every error and `Retry-After` on every 503 (Ledger `error_handler.go:112-126`) | missing |
+| `Idempotency-Key` on POST, with a documented replay window (Ledger keeps keys 24 h) | missing (section 5) |
+| Scopes per route, checked by a test; OpenTelemetry on the Ledger gRPC client | any valid token reaches every route; traces stop at the gRPC call |
+| An ADR index with status and implementation columns (Connectivity `docs/decisions`) | ADRs under `docs/prd/`, no index |
+| One go-libs major | `go.mod:7-8`: v1.7.2 and v5.6.1, with a logger bridge |
+| `/v3/` paths, or a recorded waiver | unversioned paths, no waiver |
+
+Where Recon is aligned: error envelope and RFC-0016 cursors, strict decoding, classification by `ErrorInfo` reason, retries on `UNAVAILABLE` only with bounded backoff, `-race` with Codecov at 80 % on new code, shared `formancehq/ci` workflows, CI check of the protocol version. Neither Ledger nor Connectivity has ETag / If-Match on HTTP; Recon is ahead there. One open point: a stale `If-Match` answers `409`, where HTTP would use `412` (RFC-0016 allows `409`).
+
+## 7. RFC 0022
+
+| Question | Answer and evidence | Status | Left to Engineering |
+|---|---|---|---|
+| UQ1 gRPC for the public API | HTTP only in v3.0.0, gRPC in phase 4 (`ledger-grpc-audit.md:57-73`) | answered, not proven | Decision Meeting (RFC-0012 exception) |
+| UQ2 Per-ledger authorization (EN-2771) | Not a blocker: ownership marker, no management scope at runtime | mitigation proven (`TestIntegration_LeastPrivilegeScopes`) | Adopt EN-2771 when it ships |
+| UQ3 Published protos (EN-2813) | Vendored, pinned, checked in CI (`TestIntegration_ProtocolVersionMatchesServer`) | proven | Pin policy: tag or main nightly |
+| UQ4 Recon's own rights | `reconciliation:read` / `:write`; granular rights wait for RFC 0019 | answered, not proven | Accept the two labels; RFC 0019 has had no review since 2026-11-02 |
+| UQ5 Signing key custody | The Operator registers the key | **not built**: the spike registers its own key with `WriteOps` | Operator work; drop `WriteOps` |
+| UQ6 Phase exception | One integration branch, draft PR, review per slice | answered, not proven (the CI job on Ledger main is parked locally) | Decision Meeting (RFC-0002 exception) |
+| UQ7 EPHEMERAL purge (EN-2036) | Not needed by the control ledger | proven | none for v3.0.0 |
+| UQ8 Scheduler election | Lease as an optimization | proven for captures | **The relay runs with the scheduler**: several schedulers mean duplicate publishes. Decide the mechanism and answer laouji. |
+
+Review threads still open on #37:
+
+- gfyrag (CHANGES_REQUESTED, 2026-11-05): the event ID is answered in `8d32db6` and built in the spike, but his re-review was never requested.
+- flemzord: no review yet.
+- laouji (2026-10-15): what the API guarantees, who calls it, and why not separate scheduler and API containers. No reply.
+- Two bot threads with no reply: `/_healthcheck` outside `/v3/` (L208); L420 contradicts L185 on repeat failures.
+
+RFC text that contradicts the spike:
+
+| # | RFC says | Spike does | Decision |
+|---|---|---|---|
+| M1 | v3.0.0 does not sign (L252, L383) | signs every write and requires a seed | Align the RFC or the code |
+| M2 | every route under `/v3/` | unversioned routes | Add the prefix, or waive it |
+| M3 | a one-shot provisioning job | provisions at startup, with every provisioning scope | Choose; this also settles B1 |
+| M6 | never decodes `serialized_order` | the audit tab decodes it (`internal/ledger/client.go:693-697`) | Remove the decoding, or amend the RFC |
+| M8, M9 | deadlines on every RPC; `Idempotency-Key` | neither is built | Build both (slice S7) |
+| M10 | 12 operations in v3.0.0 | 17, including preview, snooze, timeline and events | Amend the scope table |
+| M14 | `status: accepted` | the PR has changes requested | Set `proposed` until the Decision Meeting |
+
+Ledger asks:
+
+| Ask | Ticket | On Ledger main `e5484eac3` | Needed for v3.0.0? |
+|---|---|---|---|
+| One-snapshot multi-ledger reads | EN-1480, EN-2329 | POC only (`8c146a688`) | target for stable reads |
+| Per-ledger authorization | EN-2771 | absent | no (mitigated) |
+| Published protos / Go client | EN-2813, EN-2476 (#2149) | absent | no |
+| K/V in the same batch | EN-2772 (#2487 draft) | absent | no |
+| EPHEMERAL full purge | EN-2036 (#2529) | per-volume purge only | no (phase 4, stale holds) |
+| Monthly query checkpoint | none | `SetQueryCheckpointScheduleRequest` exists | phase 4 |
+| Sink filter by ledger | EN-2724 | absent | **no longer needed**: remove from the RFC |
+| List ordering | EN-1351 | absent | no |
+
+## 8. Order of work proposed to Engineering
+
+1. Fix B1 to B4. Move the CI pin past `cb000799a`.
+2. Settle M1 (signing) and M3 (provisioning), which also settle UQ5 and the scope set.
+3. Answer laouji, request gfyrag's re-review, get flemzord's review, then the Decision Meeting on UQ1 and UQ6.
+4. Fix the RFC text (M2, M5 to M14, the two bot threads).
+5. Build what the RFC promises and the spike lacks: `Idempotency-Key`, deadlines, `Retry-After`, a request ID, readiness.
+6. Then the workflow gaps of section 4 and the conventions of section 6.
