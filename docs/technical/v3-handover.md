@@ -6,7 +6,7 @@ Audit of 2026-12-03. This document is the source of truth for what the v3 code c
 |---|---|
 | Code | `spike/control-ledger-layout` at `83b6f9b0` (audited at `67069e55`; fixes `0ffd3a02`, `356815ad`, `83b6f9b0`) |
 | Ledger | `main` at `e5484eac3` (2026-12-02, protocol 40) |
-| RFC | 0022, internal-rfcs#37 at `fd3b6f1` (OPEN, CHANGES_REQUESTED) |
+| RFC | 0022, internal-rfcs#37 at `c8b0303` (OPEN, CHANGES_REQUESTED) |
 | EN-1480 POC | `poc/en-1480-batch-aggregate` at `8c146a688`, not on main. Results: [EN-1480 BatchAggregateVolumes](https://claude.ai/artifact/1AEVWdvSyELx8sLohKy7q8) |
 
 How to read this document. Each claim has evidence (code `file:line`, a test, or a Ledger fact with its SHA) and a status:
@@ -103,7 +103,7 @@ Gaps found (not blockers):
 8. Deployment topology (M4, laouji's thread of 2026-10-15): one container with a Lease, or an API deployment and a single-replica worker for the scheduler, relay and recovery. Correctness holds either way; several relays publish duplicates. The owner leaves it to Engineering.
 9. A status field that disagrees with its status unit (A-D7): move from the balances the alert holds, as `CloseAlerts` does, or detect it and open a meta-alert. The owner leaves it to Engineering.
 
-Items 1, 3, 4 and 5 were offered to the owner for v3.0.0 on 2026-12-03 and left to Engineering as technical choices.
+Items 1, 3, 4 and 5 were offered to the owner for v3.0.0 on 2026-12-03 and left to Engineering as technical choices. RFC 0022 `c8b0303` (Implementation Plan, "Technical choices to validate") records a recommendation for each item: backoff per rule capped at the rule's interval; a count of collapsed firings on the capture with a meta-alert above one; refuse a tick ahead of the Ledger's time; an in-flight guard per rule, a global limit and a wall-clock bound; `MaxOccurrences` kept at 200 as a flag; recovery on the worker; continuous rules load only the reported fingerprints and the non-resolved alerts; an API deployment plus a single-replica worker; move from the balances for A-D7. None of it is built.
 
 ## 5. Safeguards
 
@@ -111,7 +111,7 @@ Items 1, 3, 4 and 5 were offered to the owner for v3.0.0 on 2026-12-03 and left 
 |---|---|---|
 | If-Match / ETag on rules and alerts, checked inside the write | `port_rule.go:239-242`, `actions.go:280-308`; `TestPatchRule_IfMatchStale`, `TestIfMatch` | proven. A stale `If-Match` answers `409` even on a no-op `PATCH` (`TestPortNoOpPatchChecksIfMatch`, `356815ad`). Alert actions without `If-Match` skip the check. |
 | Ledger idempotency keys | `ledgerstate.go:345-353`; contracts `ReplayReturnsFirstOutcome`, `RejectedKeyStaysConsumed` | proven |
-| API `Idempotency-Key` header | none | **missing**: a retried `POST /rules` creates a second rule. RFC 0022 promises it (L230 at `fd3b6f1`), and the owner kept it in v3.0.0 (section 1). |
+| API `Idempotency-Key` header | none | **missing**: a retried `POST /rules` creates a second rule. RFC 0022 promises it (L230 at `c8b0303`), and the owner kept it in v3.0.0 (section 1). |
 | Occurrence hold, ownership marker | see section 3 | proven |
 | Transaction references on a resolution | `port_alert.go`, `port_refs.go`; `TestPortResolveChecksTransactionRefs`, `TestPortTransactionRefsBelongToTheCurrentEpisode` | proven since `356815ad`: checked against the current episode (`openedAt`, else `firstSeenAt`); at most 10 per resolution, bounded at the API (B4) |
 | Evidence summarized above 4 KiB per outcome; every alert write under 14 KiB | `evidence.go` (`TruncateEvidence`, `FitAlert`), `discovery.go:92-133`; `TestOversizedEvidenceIsTruncatedDeterministically`, `TestFitAlertKeepsTheFieldsUnderTheBudget` | proven (B4 fixed) |
@@ -151,7 +151,7 @@ Where Recon is aligned: error envelope and RFC-0016 cursors, strict decoding, cl
 | UQ5 Signing key custody | The Operator registers the key | **not built**: the spike registers its own key with `WriteOps` | Since signing is optional (M1), only deployments with a seed need the key registered. Operator work for those; decide whether the runtime keeps `WriteOps` |
 | UQ6 Phase exception | One integration branch, draft PR, review per slice | answered, not proven (the CI job on Ledger main is parked locally) | Decision Meeting (RFC-0002 exception) |
 | UQ7 EPHEMERAL purge (EN-2036) | Not needed by the control ledger | proven | none for v3.0.0 |
-| UQ8 Scheduler election | Lease as an optimization | proven for captures | **The relay runs with the scheduler**: several schedulers mean duplicate publishes. Decide the mechanism and answer laouji. |
+| UQ8 Scheduler election | Lease as an optimization; since `c8b0303` the RFC names the alternative, an API deployment plus a single-replica worker with no Lease | proven for captures | **The relay runs with the scheduler**: several schedulers mean duplicate publishes. Decide the mechanism and answer laouji. |
 
 Review threads still open on #37:
 
@@ -188,8 +188,9 @@ Ledger asks:
 ## 8. Order of work proposed to Engineering
 
 1. Review the fixes of B1 to B4 (2026-12-03). The CI pin is `nightly-e5484eac3`, past `cb000799a`; the whole integration suite, auth included, passed on that commit.
-2. M1 and M3 are settled (section 1). Left for UQ5: whether the runtime keeps `ledger:WriteOps` to register its own key on a cluster with no key yet, or the platform always registers it.
-3. Answer laouji, request gfyrag's re-review, get flemzord's review, then the Decision Meeting on UQ1 and UQ6.
-4. Fix the RFC text (M2, M5 to M14, the two bot threads).
-5. Build `Idempotency-Key` on `POST` and `PATCH`, the one API promise kept in v3.0.0.
-6. Then the workflow gaps of section 4 and the conventions of section 6.
+2. Agree with or challenge each technical choice before the slice that ports it starts: RFC 0022 `c8b0303` (Implementation Plan, "Technical choices to validate") and the checklist on EN-2746, 79 choices in 13 use cases, owner decisions included.
+3. M1 and M3 are settled (section 1). Left for UQ5: whether the runtime keeps `ledger:WriteOps` to register its own key on a cluster with no key yet, or the platform always registers it. The RFC recommends claiming it only when a signing seed is configured (`c8b0303`).
+4. Answer laouji, request gfyrag's re-review, get flemzord's review, then the Decision Meeting on UQ1 and UQ6.
+5. Fix the RFC text (M2, M5 to M14, the two bot threads).
+6. Build `Idempotency-Key` on `POST` and `PATCH`, the one API promise kept in v3.0.0.
+7. Then the workflow gaps of section 4 and the conventions of section 6.
