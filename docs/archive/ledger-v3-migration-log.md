@@ -127,7 +127,7 @@ named-source contract: six templates, no positional V1 shapes, no `/v2` route pr
 
 - **Tracking:** epic [EN-2315](https://formance-team.atlassian.net/browse/EN-2315); wave 1 is EN-2316
   to EN-2323, and EN-2324 moves `stale_holds` onto the same result store
-  ([stale-holds.md §9](../technical/stale-holds.md#9-revisit-after-adr-005--keep-the-flagged-holds-as-a-result-artifact-)).
+  ([stale-holds.md §9](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/docs/technical/stale-holds.md#9-revisit-after-adr-005--keep-the-flagged-holds-as-a-result-artifact-)).
 - **Reads:** it keeps ADR-003's no-checkpoint stance. The flow is read with filtered
   `ListTransactions`, and the stock by rewinding a live listing through the log window.
 - **New dependency:** object storage for the results.
@@ -1427,7 +1427,7 @@ actually enforced.
 
 ## W-8 — `stale_holds`: the catalogue's first time-based control (2026-09-07 → 09-08)
 
-**Design:** [`stale-holds.md`](../technical/stale-holds.md) (includes the decision log Q1–Q6).
+**Design:** [`stale-holds.md`](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/docs/technical/stale-holds.md) (includes the decision log Q1–Q6).
 
 Flags held funds whose deadline has passed (mode `stale`) or is about to (mode `approaching`). A
 hold is one ledger account with a non-zero balance plus a deadline in its metadata — either a

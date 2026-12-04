@@ -79,7 +79,6 @@ func TestDefaultRegistry_ContainsEveryTemplate(t *testing.T) {
 		models.TemplateExchangeRateBounds,
 		models.TemplateSourceConsensus,
 		models.TemplateCoverageRatioBounds,
-		models.TemplateStaleHolds,
 		models.TemplateBalanceBounds,
 	} {
 		if _, err := r.Get(kind); err != nil {

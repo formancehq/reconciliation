@@ -9,8 +9,8 @@ import (
 
 // TranslateDataQuery is the seam the API layer runs a stored query through, so
 // this pins the dialect rather than the plumbing: the shape a rule's
-// source.query is written in, and the shape a stale_holds alert records as
-// effectiveQuery. A change here changes what an operator can paste back.
+// source.query is written in, nested $and / $or / $exists included. A change
+// here changes what an operator can write in a source query.
 func TestTranslateDataQuery(t *testing.T) {
 	t.Parallel()
 
@@ -30,10 +30,8 @@ func TestTranslateDataQuery(t *testing.T) {
 		{name: "and over leaves", query: `{"$and":[{"$match":{"address":"holds:*"}},{"$match":{"metadata[desk]":"ops1"}}]}`},
 		{name: "not", query: `{"$not":{"$match":{"address":"holds:h-1"}}}`},
 		{
-			// The shape stale_holds renders when a rule declares both a recorded
-			// expiry and a created-at fallback — the one an operator is most
-			// likely to take from an alert.
-			name: "the stale_holds fallback tree",
+			// A nested $and / $or / $exists tree on metadata.
+			name: "a nested metadata fallback tree",
 			query: `{"$and":[{"$match":{"address":"holds:*"}},{"$or":[` +
 				`{"$and":[{"$exists":{"metadata[hold_expires_at]":true}},{"$lte":{"metadata[hold_expires_at]":1757322900000000}}]},` +
 				`{"$and":[{"$exists":{"metadata[hold_expires_at]":false}},{"$lte":{"metadata[hold_created_at]":1757150100000000}}]}]}]}`,

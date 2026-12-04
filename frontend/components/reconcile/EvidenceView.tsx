@@ -10,7 +10,6 @@ import type {
 import { sourceName } from "@/lib/recon/templates"
 import { formatAmount } from "@/lib/recon/display"
 import { isTruncatedEvidence } from "@/lib/recon/format"
-import { StoredQueryAccounts } from "./StoredQueryAccounts"
 
 export function isEvidence(value: unknown): value is Evidence {
   if (
@@ -73,17 +72,6 @@ export function isEvidence(value: unknown): value is Evidence {
       strings(value, ["asset", "excursion"])
     )
   }
-  if (value.operation === "stale_holds") {
-    if (
-      !strings(value, ["mode", "asset", "sourceId", "evaluatedAt"])
-    )
-      return false
-    return (
-      typeof value.holdsMatched === "number" &&
-      typeof value.holdsFlagged === "number" &&
-      strings(value, ["deadlineOnOrBefore", "amountFlagged", "effectiveQuery"])
-    )
-  }
   return false
 }
 
@@ -135,14 +123,6 @@ export function EvidenceView({
     case "balance_bounds":
       return (
         <BalanceBoundsEvidence
-          evidence={evidence}
-          passed={outcomePassed}
-          compact={compact}
-        />
-      )
-    case "stale_holds":
-      return (
-        <StaleHoldsEvidence
           evidence={evidence}
           passed={outcomePassed}
           compact={compact}
@@ -675,68 +655,6 @@ function absolute(value: string): string {
   return value.startsWith("-") ? value.slice(1) : value
 }
 
-/**
- * One outcome per asset: how many holds are stale, how much they hold, and the
- * query that found them. It lists no holds — the query is what an operator takes
- * to the ledger to see the set, so the alert stays a fixed size however large
- * the problem gets.
- */
-export function StaleHoldsEvidence({
-  evidence,
-  passed,
-  compact,
-}: OperationEvidenceProps<"stale_holds">) {
-  const approaching = evidence.mode === "approaching"
-  const window = approaching
-    ? `deadline after ${evidence.deadlineAfter ?? "now"} and on or before ${evidence.deadlineOnOrBefore}`
-    : `deadline on or before ${evidence.deadlineOnOrBefore}`
-
-  const metrics: Array<[string, string]> = [
-    ["Holds flagged", String(evidence.holdsFlagged)],
-    ["Amount held", `${evidence.amountFlagged} ${evidence.asset}`],
-    ["Oldest deadline", evidence.oldestDeadline ?? "—"],
-    ["Holds matched", String(evidence.holdsMatched)],
-    ["Released, ignored", String(evidence.holdsReleased)],
-    ["Window", window],
-  ]
-  // Normally 0, so a permanent zero would be noise. Any other value means the
-  // ledger's filter and the authoritative recheck disagreed about a hold.
-  if (evidence.holdsRejected) {
-    metrics.push(["Rejected on recheck", String(evidence.holdsRejected)])
-  }
-  return (
-    <EvidenceShell
-      title={approaching ? "Holds approaching their deadline" : "Stale holds"}
-      summary={`${evidence.holdsFlagged} of ${evidence.holdsMatched} matched holds · ${evidence.amountFlagged} ${evidence.asset} held`}
-      passed={passed}
-      verdict={
-        passed
-          ? `Pass: no hold matched ${window}.`
-          : `Fail: ${evidence.holdsFlagged} hold${evidence.holdsFlagged === 1 ? "" : "s"} held ${evidence.amountFlagged} ${evidence.asset} past ${approaching ? "the warning window" : "the deadline"}.`
-      }
-      compact={compact}
-    >
-      {evidence.holdsMatched >= evidence.holdsBudget && (
-        <ControlFailure>
-          The scan reached its budget of {evidence.holdsBudget} holds. Narrow the
-          rule&apos;s account query — or raise its limit — so the check sees the
-          whole hold set.
-        </ControlFailure>
-      )}
-      <MetricGrid metrics={metrics} />
-      {evidence.holdsFlagged > 0 && (
-        <StoredQueryAccounts
-          ledger={evidence.ledger}
-          filter={evidence.effectiveQuery}
-          asset={evidence.asset}
-          matched={evidence.holdsMatched}
-          flagged={evidence.holdsFlagged}
-        />
-      )}
-    </EvidenceShell>
-  )
-}
-
 function MetricGrid({ metrics }: { metrics: Array<[string, string]> }) {
   return (
     <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -819,11 +737,6 @@ export function inferEvidencePassed(evidence: Evidence): boolean {
     }
     if (evidence.operation === "balance_bounds") {
       return evidence.breachedBound === undefined
-    }
-    if (evidence.operation === "stale_holds") {
-      // A per-hold outcome exists only for a hold that failed; a scan summary
-      // passes when it flagged nothing.
-      return "hold" in evidence ? false : evidence.holdsFlagged === 0
     }
     return (
       evidence.numerator.sources.every((source) => source.present) &&

@@ -236,10 +236,8 @@ paths:
           in: query
           description: |
             An account query in this module's own DSL — the same shape a rule's
-            `source.query` takes, and the shape a `stale_holds` alert records as
-            `effectiveQuery`. Pushed down to the ledger, so this is how an
-            operator lists the accounts behind an aggregate alert instead of
-            reading a list the alert would have to embed.
+            `source.query` takes. Pushed down to the ledger, so this is how an
+            operator previews the accounts a source selects.
 
             Supports `$match` on `address` (exact, or a trailing `*` for a
             prefix) and on `metadata[<key>]`, the comparison operators
@@ -1033,7 +1031,7 @@ components:
         The positional V1 kinds (`ledger_invariant`, `account_threshold`,
         `source_parity`) were retired once `balance_bounds` gave the last of them
         a target; see the ADR-004 amendment.
-      enum: [balance_equation, exchange_rate_bounds, source_consensus, coverage_ratio_bounds, stale_holds, balance_bounds]
+      enum: [balance_equation, exchange_rate_bounds, source_consensus, coverage_ratio_bounds, balance_bounds]
     Severity:
       type: string
       enum: [info, low, medium, high, critical]
@@ -1280,98 +1278,6 @@ components:
             USD/2: { min: "100000", max: "5000000" }
             EUR/2: { min: "50000" }
 
-    HoldDeadline:
-      type: object
-      description: |
-        Where a hold's deadline comes from. Declare `expiryKey` for an expiry
-        recorded on the hold, `createdKey` + `maxAge` for an age-based
-        fallback, or both — the expiry then wins for every hold that carries
-        one, and the fallback covers the rest.
-      properties:
-        expiryKey:
-          type: string
-          minLength: 1
-          description: Account metadata key holding the instant the hold expires.
-          example: hold_expires_at
-        createdKey:
-          type: string
-          minLength: 1
-          description: Account metadata key holding the instant the hold was placed.
-          example: hold_created_at
-        maxAge:
-          type: string
-          description: |
-            How long a hold may live once created, as a Go duration ("48h",
-            "90m"). Required with `createdKey`, and rejected without it.
-          example: 48h
-        encoding:
-          type: string
-          enum: [datetime, epoch_seconds, epoch_millis, epoch_micros]
-          default: datetime
-          description: |
-            How the deadline keys are written. `datetime` is a key the ledger
-            declares as a datetime; the `epoch_*` encodings are integer keys in
-            the named unit. Epoch nanoseconds are not supported — query values
-            travel as JSON numbers and are rejected past 2^53.
-    StaleHoldsSpec:
-      type: object
-      description: |
-        Flags held funds whose deadline has passed (`mode: stale`) or is about to
-        (`mode: approaching`). A hold is one ledger account with a non-zero
-        balance and a deadline in its metadata; released holds — zero balance,
-        metadata retained — are ignored. The deadline predicate is pushed into
-        the ledger query, so a rule's cost scales with the number of stale holds
-        rather than the number of holds. Severity is declared per rule, so
-        "warn early, page late" is two rules: an `approaching` rule at a low
-        severity and a `stale` rule at a high one.
-
-        The outcome is **one alert per asset**, carrying the count of stale
-        holds, the total amount trapped, the oldest deadline, and
-        `effectiveQuery` — the query this evaluation ran, deadline cutoff
-        included as a literal, in the same dialect as a rule's own
-        `source.query`. It names no individual hold: a rule selects the set it
-        watches, so which holds are stale is a question for that query rather
-        than a list inside every alert. Re-running `effectiveQuery` does not
-        reconstruct the evaluation — there is no point-in-time read, so the
-        deadline half is frozen while balances stay live, and the answer is the
-        holds still past that cutoff and still funded.
-      required: [source, deadline]
-      properties:
-        source:
-          allOf:
-            - $ref: '#/components/schemas/LedgerNamedSource'
-          description: The hold universe — one ledger account set, one asset. Metadata sources are not accepted.
-        deadline: { $ref: '#/components/schemas/HoldDeadline' }
-        mode:
-          type: string
-          enum: [stale, approaching]
-          default: stale
-          description: |
-            `stale` flags holds whose deadline has passed. `approaching` flags
-            the warning *band* — `now < deadline <= now + warnWithin` — so a
-            hold crossing into stale leaves this rule and its warning alert
-            auto-resolves as the stale rule's alert opens.
-        warnWithin:
-          type: string
-          description: |
-            How far ahead to warn, as a Go duration. Required with
-            `mode: approaching`, rejected otherwise. Set it longer than the
-            rule's evaluation interval, or a hold can cross the band between
-            two runs without ever warning.
-          example: 6h
-        maxHoldsScanned:
-          type: integer
-          minimum: 1
-          description: |
-            Caps how many hold accounts one evaluation reads, below the
-            engine-wide accounts budget. It bounds the **read** — the outcome is
-            one aggregate per asset however large the matched set is. Exceeding
-            it fails the evaluation (recorded as ERROR, with an engine-health
-            alert) instead of truncating: a truncated read would understate the
-            count and the total, reporting a smaller problem than the one that
-            exists. It never raises the engine's own budget, only lowers it.
-          example: 500
-
     RuleRequestCommon:
       type: object
       required: [name]
@@ -1426,21 +1332,12 @@ components:
           properties:
             templateKind: { type: string, enum: [balance_bounds] }
             templateSpec: { $ref: '#/components/schemas/BalanceBoundsSpec' }
-    StaleHoldsRuleRequest:
-      allOf:
-        - $ref: '#/components/schemas/RuleRequestCommon'
-        - type: object
-          required: [templateKind, templateSpec]
-          properties:
-            templateKind: { type: string, enum: [stale_holds] }
-            templateSpec: { $ref: '#/components/schemas/StaleHoldsSpec' }
     RuleRequest:
       oneOf:
         - $ref: '#/components/schemas/BalanceEquationRuleRequest'
         - $ref: '#/components/schemas/ExchangeRateBoundsRuleRequest'
         - $ref: '#/components/schemas/SourceConsensusRuleRequest'
         - $ref: '#/components/schemas/CoverageRatioBoundsRuleRequest'
-        - $ref: '#/components/schemas/StaleHoldsRuleRequest'
         - $ref: '#/components/schemas/BalanceBoundsRuleRequest'
       discriminator:
         propertyName: templateKind
@@ -1449,7 +1346,6 @@ components:
           exchange_rate_bounds: '#/components/schemas/ExchangeRateBoundsRuleRequest'
           source_consensus: '#/components/schemas/SourceConsensusRuleRequest'
           coverage_ratio_bounds: '#/components/schemas/CoverageRatioBoundsRuleRequest'
-          stale_holds: '#/components/schemas/StaleHoldsRuleRequest'
           balance_bounds: '#/components/schemas/BalanceBoundsRuleRequest'
     RulePatchRequest:
       type: object
@@ -1463,7 +1359,6 @@ components:
             - $ref: '#/components/schemas/ExchangeRateBoundsSpec'
             - $ref: '#/components/schemas/SourceConsensusSpec'
             - $ref: '#/components/schemas/CoverageRatioBoundsSpec'
-            - $ref: '#/components/schemas/StaleHoldsSpec'
             - $ref: '#/components/schemas/BalanceBoundsSpec'
         enabled: { type: boolean }
         severity: { $ref: '#/components/schemas/Severity' }
@@ -1761,7 +1656,6 @@ components:
             - $ref: '#/components/schemas/ExchangeRateBoundsSpec'
             - $ref: '#/components/schemas/SourceConsensusSpec'
             - $ref: '#/components/schemas/CoverageRatioBoundsSpec'
-            - $ref: '#/components/schemas/StaleHoldsSpec'
             - $ref: '#/components/schemas/BalanceBoundsSpec'
     RulePreview:
       type: object

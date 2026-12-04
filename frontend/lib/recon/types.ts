@@ -26,7 +26,6 @@ export type TemplateKind =
   | "exchange_rate_bounds"
   | "source_consensus"
   | "coverage_ratio_bounds"
-  | "stale_holds"
   | "balance_bounds"
 
 export interface LedgerNamedSource {
@@ -115,42 +114,11 @@ export interface BalanceBoundsSpec {
   bounds: Record<string, BalanceBound>
 }
 
-export type StaleHoldsMode = "stale" | "approaching"
-
-/**
- * How a deadline is written on the account. `datetime` is a key the ledger
- * declares as a datetime; the `epoch_*` encodings are integer keys in the named
- * unit. Whichever it is, the key must be declared AND indexed on the ledger —
- * the service pushes the date comparison down to it.
- */
-export type InstantEncoding =
-  | "datetime"
-  | "epoch_seconds"
-  | "epoch_millis"
-  | "epoch_micros"
-
-export interface HoldDeadline {
-  expiryKey?: string
-  createdKey?: string
-  encoding?: InstantEncoding
-  maxAge?: string
-}
-
-export interface StaleHoldsSpec {
-  source: LedgerNamedSource
-  deadline: HoldDeadline
-  mode?: StaleHoldsMode
-  warnWithin?: string
-  /** Per-rule read cap. Defaults to the engine budget server-side; never exceeds it. */
-  maxHoldsScanned?: number
-}
-
 export type TemplateSpec =
   | BalanceEquationSpec
   | ExchangeRateBoundsSpec
   | SourceConsensusSpec
   | CoverageRatioBoundsSpec
-  | StaleHoldsSpec
   | BalanceBoundsSpec
 
 interface RuleCommon {
@@ -200,10 +168,6 @@ export type Rule =
       templateSpec: CoverageRatioBoundsSpec
     })
   | (RuleCommon & {
-      templateKind: "stale_holds"
-      templateSpec: StaleHoldsSpec
-    })
-  | (RuleCommon & {
       templateKind: "balance_bounds"
       templateSpec: BalanceBoundsSpec
     })
@@ -233,10 +197,6 @@ export type RuleRequest =
   | (RuleRequestCommon & {
       templateKind: "coverage_ratio_bounds"
       templateSpec: CoverageRatioBoundsSpec
-    })
-  | (RuleRequestCommon & {
-      templateKind: "stale_holds"
-      templateSpec: StaleHoldsSpec
     })
   | (RuleRequestCommon & {
       templateKind: "balance_bounds"
@@ -337,45 +297,6 @@ export interface CoverageRatioBoundsEvidence {
   /** Legacy: CEL leaves v3 (ADR-006). Ignored by the UI. */
 }
 
-/**
- * One outcome per asset. It counts and totals the stale set rather than listing
- * it: `effectiveQuery` is the query this evaluation ran, so the set is
- * recoverable without every alert carrying a list that grows with the problem.
- */
-export interface StaleHoldsEvidence {
-  schemaVersion: 2
-  operation: "stale_holds"
-  mode: StaleHoldsMode
-  asset: string
-  sourceId: string
-  ledger: string
-  evaluatedAt: string
-  deadlineOnOrBefore: string
-  /** The band's lower bound — mode "approaching" only. */
-  deadlineAfter?: string
-  holdsMatched: number
-  holdsBudget: number
-  holdsReleased: number
-  /**
-   * Matched, funded, but rejected by the authoritative in-Go deadline check.
-   * Normally 0 — the counts partition the matched set, so
-   * `matched = released + rejected + flagged`, and a non-zero value means the
-   * pushed-down predicate and the direct evaluation disagreed.
-   */
-  holdsRejected?: number
-  holdsFlagged: number
-  amountFlagged: string
-  oldestDeadline?: string
-  /**
-   * The query the ledger answered, deadline cutoff included as a literal.
-   * Re-running it does not reproduce this evaluation — there is no
-   * point-in-time read, so the deadline half is frozen while balances stay
-   * live.
-   */
-  effectiveQuery: string
-  /** Legacy: CEL leaves v3 (ADR-006). Ignored by the UI. */
-}
-
 export interface BalanceBoundsEvidence {
   schemaVersion: 2
   operation: "balance_bounds"
@@ -395,7 +316,6 @@ export type Evidence =
   | ExchangeRateBoundsEvidence
   | SourceConsensusEvidence
   | CoverageRatioBoundsEvidence
-  | StaleHoldsEvidence
   | BalanceBoundsEvidence
 
 export interface Outcome {

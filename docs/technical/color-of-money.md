@@ -27,7 +27,7 @@ with different colors operate on strictly isolated balances. The parts that matt
 | `Color == ""` is the **uncolored bucket**, not an absence | an empty color is a first-class bucket that segregates like any other |
 | Double-entry holds **per bucket** — for every `(asset, color)` the sum of all balances is zero | each bucket is its own conservation universe, and none of them is observable on its own today |
 | Color is immutable; there is no re-coloring primitive | a conversion is two transactions — `X` → clearing account, then mint `Y` from `@world` |
-| Charset `^[A-Z]*$`, no metadata of its own | it cannot carry an id, a date, or any lot identity (see [stale-holds.md §5 Q1](./stale-holds.md)) |
+| Charset `^[A-Z]*$`, no metadata of its own | it cannot carry an id, a date, or any lot identity (see [stale-holds.md §5 Q1](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/docs/technical/stale-holds.md)) |
 | Never derived from account metadata | a client's `kind: safeguarded` metadata convention and the ledger's color are unrelated axes |
 | **No color filter on list queries** | `QueryFilter` has no color arm — the oneof is field / address / and / or / not / reference / builtin_uint / ledger |
 
@@ -59,7 +59,7 @@ Above the client, nothing carries a bucket either:
   (`dataLedgerLeaf` in [resolver.go](../../internal/ledger/resolver.go)). There is no third.
 - **A source** is `(id, kind, ledger, query, asset[, metadataKey])`
   ([v2_source.go](../../internal/templates/v2_source.go)). One source, one declared asset amount.
-- **A fingerprint** carries `asset` on five of the six templates, and
+- **A fingerprint** carries `asset` on four of the five templates, and
   `baseSource`/`quoteSource` on `exchange_rate_bounds`
   ([helpers.go](../../internal/templates/helpers.go)). No bucket axis exists.
 - **The `asset: "*"` fan-out** discovers its universe from the asset keys of the aggregate

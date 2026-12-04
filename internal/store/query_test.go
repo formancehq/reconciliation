@@ -18,7 +18,7 @@ func TestCursor_RoundTripsQueryFilter(t *testing.T) {
 	t.Parallel()
 
 	qb := query.And(
-		query.Match("templateKind", "stale_holds"),
+		query.Match("templateKind", "balance_bounds"),
 		query.Gte("createdAt", "2026-09-01T00:00:00Z"),
 	)
 

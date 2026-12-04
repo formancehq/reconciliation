@@ -180,10 +180,9 @@ func TestListLedgerAccountsHandler(t *testing.T) {
 		require.Len(t, got.Data.Accounts, 1)
 	})
 
-	t.Run("an alert's effectiveQuery round-trips", func(t *testing.T) {
+	t.Run("a nested $or/$exists query round-trips", func(t *testing.T) {
 		t.Parallel()
-		// The $or/$exists shape stale_holds renders when a rule declares both a
-		// recorded expiry and a created-at fallback.
+		// A nested $and / $or / $exists tree on metadata.
 		q := `{"$and":[{"$match":{"address":"holds:*"}},{"$or":[` +
 			`{"$and":[{"$exists":{"metadata[hold_expires_at]":true}},{"$lte":{"metadata[hold_expires_at]":1788864194000000}}]},` +
 			`{"$and":[{"$exists":{"metadata[hold_expires_at]":false}},{"$lte":{"metadata[hold_created_at]":1788691394000000}}]}]}]}`

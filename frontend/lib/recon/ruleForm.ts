@@ -1,27 +1,21 @@
 import type { PeriodType, Schedule, Severity } from "./common"
 import type {
-  HoldDeadline,
-  InstantEncoding,
   LedgerNamedSource,
   NamedSource,
   RateBounds,
   RuleRequest,
   Rule,
-  StaleHoldsMode,
   TemplateKind,
   Tolerances,
 } from "./types"
 import {
   compareDecimalStrings,
   DECIMAL_PATTERN,
-  DURATION_PATTERN,
   SIGNED_SAFE_INTEGER_PATTERN,
   SOURCE_ID_PATTERN,
   UNSIGNED_INTEGER_PATTERN,
 } from "./templates.ts"
 import { majorToMinor } from "./acceptance.ts"
-
-/** stale_holds reads one hold set, unlike the multi-source V2 templates. */
 
 /** A source declared as "every asset this account set holds". */
 export const ASSET_WILDCARD = "*"
@@ -90,13 +84,6 @@ export interface RateBoundsDraft {
   toleranceBps: string
 }
 
-export interface HoldDeadlineDraft {
-  expiryKey: string
-  createdKey: string
-  encoding: InstantEncoding
-  maxAge: string
-}
-
 export interface RuleFormDraft {
   name: string
   kind: TemplateKind
@@ -116,12 +103,6 @@ export interface RuleFormDraft {
   baseSource: string
   quoteSource: string
   rate: RateBoundsDraft
-  // stale_holds only. It reads a single hold set (sources[0]), so the shared
-  // sources array carries exactly one entry for this kind.
-  deadline: HoldDeadlineDraft
-  mode: StaleHoldsMode
-  warnWithin: string
-  maxHoldsScanned: string
   /** Form-local: the asset each source carried before "every asset" was turned on. */
   namedAssets: Record<string, string>
   /** balance_bounds only: inclusive limits keyed by asset — and the declared universe. */
@@ -250,7 +231,7 @@ export function defaultNamedSources(
   ledger = ""
 ): NamedSource[] {
   const count =
-    kind === "stale_holds" || kind === "balance_bounds"
+    kind === "balance_bounds"
       ? 1
       : kind === "exchange_rate_bounds"
         ? 2
@@ -313,15 +294,13 @@ export function createRuleFormDraft({
 } = {}): RuleFormDraft {
   const selectedKind = rule?.templateKind ?? kind
   const savedSources =
-    rule?.templateKind === "stale_holds"
+    rule?.templateKind === "balance_bounds"
       ? [rule.templateSpec.source]
       : (rule?.templateSpec as { sources?: NamedSource[] } | undefined)
           ?.sources
   const sources = cloneSources(
     savedSources ?? defaultNamedSources(selectedKind, activeLedger)
   )
-  const savedHolds =
-    rule?.templateKind === "stale_holds" ? rule.templateSpec : undefined
   const savedBounds =
     rule?.templateKind === "balance_bounds"
       ? Object.entries(rule.templateSpec.bounds)
@@ -403,18 +382,6 @@ export function createRuleFormDraft({
           ? String(savedRate.toleranceBps)
           : "100",
     },
-    deadline: {
-      expiryKey: savedHolds?.deadline.expiryKey ?? "",
-      createdKey: savedHolds?.deadline.createdKey ?? "",
-      encoding: savedHolds?.deadline.encoding ?? "datetime",
-      maxAge: savedHolds?.deadline.maxAge ?? "",
-    },
-    mode: savedHolds?.mode ?? "stale",
-    warnWithin: savedHolds?.warnWithin ?? "",
-    maxHoldsScanned:
-      savedHolds?.maxHoldsScanned === undefined
-        ? ""
-        : String(savedHolds.maxHoldsScanned),
     bounds: savedBounds ?? [{ asset: "USD/2", min: "", max: "" }],
     namedAssets: Object.fromEntries(
       sources
@@ -558,7 +525,7 @@ export function serializeRuleForm(draft: RuleFormDraft): RuleRequest {
       ...common,
       templateKind: draft.kind,
       templateSpec: {
-        // One source, like stale_holds — the shared editor keeps it in sources[0].
+        // One source: the shared editor keeps it in sources[0].
         source: cloneSources(draft.sources)[0] as LedgerNamedSource,
         bounds: Object.fromEntries(
           draft.bounds
@@ -572,33 +539,6 @@ export function serializeRuleForm(draft: RuleFormDraft): RuleRequest {
               },
             ])
         ),
-      },
-    }
-  }
-  if (draft.kind === "stale_holds") {
-    const deadline: HoldDeadline = { encoding: draft.deadline.encoding }
-    if (draft.deadline.expiryKey.trim())
-      deadline.expiryKey = draft.deadline.expiryKey.trim()
-    if (draft.deadline.createdKey.trim()) {
-      deadline.createdKey = draft.deadline.createdKey.trim()
-      deadline.maxAge = draft.deadline.maxAge.trim()
-    }
-    const maxHoldsScanned = draft.maxHoldsScanned.trim()
-    return {
-      ...common,
-      templateKind: draft.kind,
-      templateSpec: {
-        // stale_holds reads exactly one hold set; the shared editor keeps it in
-        // sources[0]. cloneSources keeps the query object from being shared.
-        source: cloneSources(draft.sources)[0] as LedgerNamedSource,
-        deadline,
-        mode: draft.mode,
-        // Omitted rather than sent empty: the server rejects warnWithin in
-        // stale mode, and treats an absent cap as "use the engine budget".
-        ...(draft.mode === "approaching" && draft.warnWithin.trim()
-          ? { warnWithin: draft.warnWithin.trim() }
-          : {}),
-        ...(maxHoldsScanned ? { maxHoldsScanned: Number(maxHoldsScanned) } : {}),
       },
     }
   }
@@ -618,14 +558,9 @@ export function validateRuleForm(draft: RuleFormDraft): RuleFormIssue[] {
   const issues: RuleFormIssue[] = []
   const add = (path: string, message: string) => issues.push({ path, message })
   if (!draft.name.trim()) add("name", "Name is required.")
-  if (draft.kind === "stale_holds" || draft.kind === "balance_bounds") {
-    if (draft.kind === "stale_holds" && draft.sources.length !== 1)
-      add("sources", "Stale holds reads exactly one hold set.")
-    if (draft.sources[0]?.kind === "account_metadata")
-      add(
-        "sources[0].kind",
-        "Stale holds reads held balances, so its source must be a ledger source."
-      )
+  if (draft.kind === "balance_bounds") {
+    if (draft.sources.length !== 1)
+      add("sources", "Balance bounds reads exactly one source.")
   } else if (draft.sources.length < 2 || draft.sources.length > 32)
     add("sources", "Use between 2 and 32 sources.")
   if (draft.kind === "exchange_rate_bounds" && draft.sources.length !== 2)
@@ -679,7 +614,6 @@ export function validateRuleForm(draft: RuleFormDraft): RuleFormIssue[] {
 
   if (
     draft.kind !== "exchange_rate_bounds" &&
-    draft.kind !== "stale_holds" &&
     draft.kind !== "balance_bounds" &&
     wildcards.length === 0 &&
     draft.sources.length > 0
@@ -820,37 +754,6 @@ export function validateRuleForm(draft: RuleFormDraft): RuleFormIssue[] {
           `The source declares ${declared}, so bound exactly that asset — switch it to every asset to bound several.`
         )
     }
-  }
-
-  if (draft.kind === "stale_holds") {
-    const expiryKey = draft.deadline.expiryKey.trim()
-    const createdKey = draft.deadline.createdKey.trim()
-    const maxAge = draft.deadline.maxAge.trim()
-    if (!expiryKey && !createdKey)
-      add(
-        "deadline.expiryKey",
-        "Give the deadline an expiry key, a creation key, or both."
-      )
-    if (createdKey && !maxAge)
-      add(
-        "deadline.maxAge",
-        "A maximum age is required when holds are dated from their creation."
-      )
-    if (maxAge && !DURATION_PATTERN.test(maxAge))
-      add("deadline.maxAge", 'Use a duration such as "48h" or "90m".')
-
-    const warnWithin = draft.warnWithin.trim()
-    if (draft.mode === "approaching" && !warnWithin)
-      add(
-        "warnWithin",
-        "A warning window is required when the rule watches holds approaching their deadline."
-      )
-    if (warnWithin && !DURATION_PATTERN.test(warnWithin))
-      add("warnWithin", 'Use a duration such as "6h" or "90m".')
-
-    const cap = draft.maxHoldsScanned.trim()
-    if (cap && (!/^\d+$/.test(cap) || Number(cap) < 1))
-      add("maxHoldsScanned", "The hold limit must be a positive whole number.")
   }
 
   if (draft.schedule.kind === "cron" && !(draft.schedule.expr ?? "").trim())

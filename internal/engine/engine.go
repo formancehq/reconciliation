@@ -28,9 +28,9 @@ func New(resolvers Resolvers, limits Limits) (*Engine, error) {
 }
 
 // MaxAccountsScanned is the per-evaluation cap on accounts a template may fetch
-// via ListAccounts. Templates that read a set account by account (stale_holds,
-// which needs each hold's deadline metadata) pass this as the resolver's limit
-// so an unbounded ledger can't blow up a single evaluation.
+// via ListAccounts. Sources read account by account (account_metadata, which
+// sums one metadata value per account) pass this as the resolver's limit so an
+// unbounded ledger can't blow up a single evaluation.
 func (e *Engine) MaxAccountsScanned() int { return e.limits.MaxAccountsScanned }
 
 // EvalInput carries the per-evaluation inputs:

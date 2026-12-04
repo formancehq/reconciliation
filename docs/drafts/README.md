@@ -62,7 +62,7 @@ The branch `spike/control-ledger-layout` serves the contract on the control ledg
 | Target contract | What the spike does |
 |---|---|
 | Routes under `/v3/` | Routes at the root: `/rules`, `/alerts` |
-| Snooze, unsnooze and `stale_holds` in phase 4 | Served already, ahead of the RFC 0022 phasing; the relay publishes `SNOOZED_ALERT` and `UNSNOOZED_ALERT` |
+| Snooze, unsnooze and `stale_holds` in phase 4 | Snooze and unsnooze are served already, ahead of the RFC 0022 phasing; the relay publishes `SNOOZED_ALERT` and `UNSNOOZED_ALERT`. `stale_holds` was removed on 2026-12-04 |
 | `X-Request-ID` on every response | Not sent |
 | `Idempotency-Key` with `Idempotent-Replay` | Not read. A client retry of `POST /rules` creates a second rule. Internal writes still carry ledger idempotency keys |
 | 503 `UNAVAILABLE` with `Retry-After` | 503 `SERVICE_UNAVAILABLE`, without `Retry-After` |

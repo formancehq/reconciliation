@@ -59,7 +59,6 @@ import {
   CoverageRatioBoundsEditor,
   ExchangeRateBoundsEditor,
   SourceConsensusEditor,
-  StaleHoldsEditor,
 } from "../templates/TemplateEditors"
 import { RunTimingFields } from "../RunTimingFields"
 import { EvidenceView, isEvidence } from "../EvidenceView"
@@ -68,7 +67,7 @@ const log = createLogger("Recon")
 
 /** Templates that read exactly one account set rather than comparing several. */
 function singleSource(kind: TemplateKind): boolean {
-  return kind === "stale_holds" || kind === "balance_bounds"
+  return kind === "balance_bounds"
 }
 
 interface Props {
@@ -310,18 +309,14 @@ function CreateRuleDialogOpen({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
               <div>
                 <div className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                  {draft.kind === "stale_holds"
-                    ? "Hold set"
-                    : draft.kind === "balance_bounds"
-                      ? "Account set"
-                      : "Named sources"}
+                  {draft.kind === "balance_bounds"
+                    ? "Account set"
+                    : "Named sources"}
                 </div>
                 <div className="text-[10px] text-muted-foreground">
-                  {draft.kind === "stale_holds"
-                    ? "The accounts holding funds — one per hold, never a shared pool, matched by address prefix."
-                    : draft.kind === "balance_bounds"
-                      ? "The accounts whose balance is bounded."
-                      : "Labels are operator-facing; stable IDs carry every machine reference."}
+                  {draft.kind === "balance_bounds"
+                    ? "The accounts whose balance is bounded."
+                    : "Labels are operator-facing; stable IDs carry every machine reference."}
                 </div>
               </div>
               <div className="flex items-center gap-3">
@@ -367,7 +362,6 @@ function CreateRuleDialogOpen({
                 ledgerOptions={ledgerOptions}
                 fixedCount={
                   draft.kind === "exchange_rate_bounds" ||
-                  draft.kind === "stale_holds" ||
                   draft.kind === "balance_bounds"
                 }
                 minSources={singleSource(draft.kind) ? 1 : 2}
@@ -504,14 +498,6 @@ function TemplateEditor({
     case "balance_bounds":
       return (
         <BalanceBoundsEditor
-          draft={draft}
-          onChange={onChange}
-          backendError={backendError}
-        />
-      )
-    case "stale_holds":
-      return (
-        <StaleHoldsEditor
           draft={draft}
           onChange={onChange}
           backendError={backendError}

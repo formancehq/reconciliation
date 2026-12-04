@@ -55,11 +55,6 @@ const (
 	// universe is declared (the bounds table) rather than discovered from what
 	// its source holds — a floor must keep failing when a set drains to nothing.
 	TemplateBalanceBounds TemplateKind = "balance_bounds"
-	// TemplateStaleHolds is the V2 time-based control: it flags held funds whose
-	// deadline (a recorded expiry, or a creation instant plus a maximum age) has
-	// passed — or is about to. The only template whose predicate reads the
-	// evaluation clock; see docs/technical/stale-holds.md.
-	TemplateStaleHolds TemplateKind = "stale_holds"
 )
 
 // Severity is shared between Rule (declared severity at creation) and Alert

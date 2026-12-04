@@ -53,7 +53,7 @@ test("exchange_rate_bounds: below or above the band in bps, or why the rate is u
 })
 
 test("an unknown operation has no gap sentence", () => {
-  assert.equal(outcomeGap({ operation: "stale_holds", asset: "USD/2", residual: "1" }), undefined)
+  assert.equal(outcomeGap({ operation: "retired_template", asset: "USD/2", residual: "1" }), undefined)
   assert.equal(outcomeGap({}), undefined)
 })
 

@@ -17,7 +17,6 @@ func TestContractVersionAcceptsOnlyTheLiveCatalog(t *testing.T) {
 		models.TemplateExchangeRateBounds,
 		models.TemplateSourceConsensus,
 		models.TemplateCoverageRatioBounds,
-		models.TemplateStaleHolds,
 		models.TemplateBalanceBounds,
 	} {
 		require.NoError(t, validateTemplateContract(models.ContractVersionV2, kind), kind)

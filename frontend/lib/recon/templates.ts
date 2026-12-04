@@ -12,12 +12,6 @@ export const SOURCE_ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/
 export const UNSIGNED_INTEGER_PATTERN = /^(0|[1-9][0-9]{0,77})$/
 export const SIGNED_SAFE_INTEGER_PATTERN = /^-?[1-9][0-9]*$/
 export const DECIMAL_PATTERN = /^(0|[1-9][0-9]*)(\.[0-9]{1,18})?$/
-/**
- * A Go duration as `time.ParseDuration` accepts it — "48h", "90m", "1h30m".
- * The server is authoritative; this catches the obvious typo before a round-trip.
- */
-export const DURATION_PATTERN = /^(\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h))+$/
-
 export const TEMPLATE_META: Record<
   TemplateKind,
   { label: string; blurb: string }
@@ -41,11 +35,6 @@ export const TEMPLATE_META: Record<
     label: "Balance bounds",
     blurb:
       "One account set's balance must stay inside inclusive per-asset limits, in minor units.",
-  },
-  stale_holds: {
-    label: "Stale holds",
-    blurb:
-      "Held funds whose deadline has passed — or is about to — read from each hold's own metadata.",
   },
   coverage_ratio_bounds: {
     label: "Coverage-ratio bounds",
@@ -177,19 +166,6 @@ export function describeRule(rule: Rule): string {
       })
       const more = assets.length - shown.length
       return `${sourceName(spec.source)} within ${ranges.join(" · ")}${more > 0 ? ` · +${more} more` : ""}`
-    }
-    case "stale_holds": {
-      const spec = rule.templateSpec
-      const deadline = spec.deadline.expiryKey
-        ? spec.deadline.createdKey
-          ? `${spec.deadline.expiryKey}, else ${spec.deadline.createdKey} + ${spec.deadline.maxAge}`
-          : spec.deadline.expiryKey
-        : `${spec.deadline.createdKey} + ${spec.deadline.maxAge}`
-      const window =
-        spec.mode === "approaching"
-          ? `deadline within the next ${spec.warnWithin}`
-          : "deadline passed"
-      return `${sourceName(spec.source)} · ${window} (${deadline})`
     }
   }
 }

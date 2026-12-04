@@ -1628,7 +1628,7 @@ stream and 2.8 s on 8 (95k and 356k/s, as in §7.8), and the rewinds above were 
 - [ADR-005 — transaction-level reconciliation](../prd/adr-005-transaction-level-reconciliation.md)
 - [ADR-003 — live reads, checkpoints removed](../prd/adr-003-checkpoint-anchor-and-crosscheck.md) ·
   [ADR-004 — named sources](../prd/adr-004-multi-source-comparisons.md)
-- [stale-holds.md](./stale-holds.md) (the open-hold ageing this generalises) ·
+- [stale-holds.md](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/docs/technical/stale-holds.md) (the open-hold ageing this generalises) ·
   [templates.md](./templates.md) · [workflows.md](./workflows.md) · [scheduler.md](./scheduler.md)
 - Ledger: `docs/technical/architecture/subsystems/read-path/query-checkpoints.md`,
   `.../backup/README.md`, `.../consensus/hybrid-logical-clock.md`

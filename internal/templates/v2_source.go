@@ -79,7 +79,7 @@ func (s V2NamedSource) validate(index int) error {
 }
 
 // validateAt is validate with a caller-supplied field path, so a template
-// carrying a single named source (stale_holds) reports `source.asset` rather
+// carrying a single named source (balance_bounds) reports `source.asset` rather
 // than `sources[0].asset`.
 func (s V2NamedSource) validateAt(path string) error {
 	if !v2SourceIDPattern.MatchString(s.ID) {

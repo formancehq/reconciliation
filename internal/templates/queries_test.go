@@ -99,24 +99,6 @@ var queriesCases = map[models.TemplateKind]struct {
 			{Ledger: "book", Query: json.RawMessage(`{"$match":{"address":"treasury:*"}}`), Asset: "USD/2"},
 		},
 	},
-	// stale_holds is the one template whose Queries() does not simply project
-	// the spec: it returns the *augmented* query (the rule's own clause AND the
-	// deadline clause), because that augmented shape is what the evaluation
-	// actually runs and therefore what the guard has to validate. Asserting the
-	// projection here would be asserting the wrong contract, so this case pins
-	// the augmentation instead — see queriesAugmentsStaleHolds.
-	models.TemplateStaleHolds: {
-		spec: mustMarshal(StaleHoldsSpec{
-			Source: V2NamedSource{
-				ID:     "holds",
-				Ledger: "holds",
-				Query:  json.RawMessage(`{"$match":{"address":"holds:*"}}`),
-				Asset:  "USD/2",
-			},
-			Deadline: HoldDeadlineSpec{ExpiryKey: "hold_expires_at", Encoding: EncodingDatetime},
-		}),
-		want: nil, // checked by queriesAugmentsStaleHolds, not by equality
-	},
 }
 
 func mustMarshal(v any) json.RawMessage {
@@ -160,12 +142,6 @@ func TestQueriesReturnsEveryDeclaredSource(t *testing.T) {
 
 			got, err := evaluator.Queries(tc.spec)
 			require.NoError(t, err)
-
-			if kind == models.TemplateStaleHolds {
-				queriesAugmentsStaleHolds(t, got)
-
-				return
-			}
 
 			require.Len(t, got, len(tc.want), "one SourceSpec per declared source")
 
@@ -243,20 +219,4 @@ func TestQueriesRejectsUndecodableSpec(t *testing.T) {
 			}
 		})
 	}
-}
-
-// stale_holds must return the augmented query — its own clause AND the deadline
-// clause — because that is the query the evaluation runs. Returning the rule's
-// bare query would validate a predicate that is never executed and leave the
-// deadline key's index requirement unchecked until the first evaluation.
-func queriesAugmentsStaleHolds(t *testing.T, got []SourceSpec) {
-	t.Helper()
-
-	require.Len(t, got, 1)
-	require.Equal(t, "holds", got[0].Ledger)
-
-	query := string(got[0].Query)
-	require.True(t, json.Valid(got[0].Query), "augmented query is not valid JSON")
-	require.Contains(t, query, "hold_expires_at", "the deadline key must be in the validated query")
-	require.Contains(t, query, "holds:*", "the rule's own clause must survive augmentation")
 }

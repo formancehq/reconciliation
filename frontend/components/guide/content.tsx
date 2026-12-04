@@ -115,10 +115,6 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 						[<strong key="fx">Exchange-rate bounds</strong>, 'check that two balances in different currencies keep an expected rate', 'A base and a quote source, and a band: a target with a tolerance in basis points, or a minimum and a maximum rate'],
 					]}
 				/>
-				<Callout kind="info" title="Stale holds comes later">
-					Stale holds comes in a later release; a rule already built on it keeps working and can still be
-					edited or duplicated.
-				</Callout>
 
 				<SubHeading id="v3-rec-create">Creating a rule</SubHeading>
 				<P>
@@ -201,43 +197,6 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					<li><strong>Exchange rate:</strong>{' '}how far the rate is outside the band, in basis points of the bound it crossed, rounded away from the band. For example <em>Above the band by 68 bps</em>. An acceptance limit for such an alert is typed in basis points.</li>
 					<li>A ratio with a zero denominator, or a rate with no base balance, is undefined: the rule fails with no gap, and only an exact acceptance applies.</li>
 				</ul>
-
-				<SubHeading id="v3-rec-stale-holds">Watch for holds that overstay (later release)</SubHeading>
-				<P>
-					A hold ties up money that isn’t spent yet — money in escrow, a reserve against a pending settlement,
-					a deposit awaiting release. The <strong>stale holds</strong>{' '}template watches the clock on
-					those, so funds can’t sit trapped past the point the hold was meant to be released. It reads each hold’s
-					deadline from the account’s own metadata: an expiry recorded on the hold, when it
-					carries one, or otherwise the moment the hold was placed plus a maximum age you set (48 hours, say).
-				</P>
-				<ul className="list-disc space-y-1 pl-5 text-sm">
-					<li><strong>One alert per asset, not per hold.</strong>{' '}A rule opens a single alert carrying how many holds are stale, how much they hold in total, and the oldest deadline. It resolves on the next run once nothing is stale. One alert per hold would page you once per problem, which is the wrong shape when a systemic failure strands thousands at once.</li>
-					<li><strong>Point a rule at the set you want to watch.</strong>{' '}Because the alert is a total, the rule&apos;s selector is what makes it meaningful: an address prefix plus whatever narrows it to one desk or book. Separate rules over separate sets give you separate alerts — and separate severities.</li>
-					<li><strong>Warn before the deadline, not after.</strong>{' '}A rule in <em>approaching</em>{' '}mode flags holds due within a window you choose — the next six hours, for example. Pair it with a second rule in <em>stale</em>{' '}mode at a higher severity: the early warning resolves itself as the breach alert opens, so one hold never leaves two live alerts behind.</li>
-					<li><strong>Set the warning window wider than the run interval.</strong>{' '}A rule that runs hourly with a thirty-minute warning window can step straight over the warning and report the breach.</li>
-					<li><strong>Finding the holds behind an alert.</strong>{' '}The alert carries the exact query it ran, deadline cutoff included, rather than a list that would grow with the size of the problem. Use <strong>List them</strong>{' '}on the alert to run that query and see the accounts. It answers &ldquo;still past that cutoff and still holding funds&rdquo; — balances are always read live, so it is the current set rather than a snapshot of the run, and the panel says so when the live counts have drifted from the ones the run recorded.</li>
-					<li><strong>Released holds keep their metadata.</strong>{' '}Releasing a hold empties the account but leaves the expiry behind, so give the rule a selector that matches live holds only — an address prefix plus something like <Code>metadata[&quot;hold_status&quot;] = active</Code> — rather than every hold ever placed.</li>
-				</ul>
-				<Callout kind="info" title="The deadline key has to be indexed">
-					The service asks the ledger to do the date comparison, so the expiry key must be an indexed
-					datetime or integer field on the accounts. A key that isn’t indexed is rejected when you save
-					the rule, naming the key — not left to fail at the next evaluation.
-				</Callout>
-				<Callout kind="tip" title="Only indexed date keys are offered">
-					The deadline pickers list the ledger’s indexed datetime and integer keys, because the date
-					comparison is pushed down to the ledger — a key the ledger cannot filter on cannot carry a
-					deadline.
-				</Callout>
-				<GuideTable
-					caption="Reading a stale-holds alert"
-					columns={['Number', 'What it counts']}
-					rows={[
-						[<strong key="matched">Holds matched</strong>, 'What the ledger returned for the rule’s selector plus the deadline cutoff. Already narrowed to holds past their deadline — and the cost of the run, which is why a rule warns when this reaches its hold limit'],
-						[<strong key="released">Released, ignored</strong>, 'Matched accounts holding nothing. Releasing a hold empties the account but leaves its deadline metadata, and a balance cannot be filtered on in the ledger, so these are dropped after the read. A number that keeps growing is dead holds accumulating in the set'],
-						[<strong key="rejected">Rejected on recheck</strong>, 'Shown only when it is not zero. The service re-checks each hold’s deadline itself rather than trusting the ledger’s filter, and this counts any the two disagreed about — normally none. A deadline field that exists but is empty is the one ordinary cause'],
-						[<strong key="flagged">Holds flagged</strong>, 'Still holding funds, and past the deadline. The verdict: the amount held and the oldest deadline describe exactly these, and zero flagged is what makes the run pass'],
-					]}
-				/>
 
 				<SubHeading id="v3-rec-timing">Choose the alert period and run mode</SubHeading>
 				<P>

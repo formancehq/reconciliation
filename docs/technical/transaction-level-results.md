@@ -510,7 +510,7 @@ One row per hold open at the cut, plus one row per hold cleared since the previo
 
 The two stock books are aged, never joined to each other: an unpaid invoice has no PSP counterpart
 by design. An open hold is never a break for its age: the buckets show it, and holds held too long
-are the [`stale_holds`](./stale-holds.md) template's job.
+are the [`stale_holds`](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/docs/technical/stale-holds.md) template's job.
 
 ### `breaks.ndjson.gz`
 

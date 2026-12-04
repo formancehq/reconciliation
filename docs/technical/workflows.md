@@ -335,9 +335,8 @@ Three properties are load-bearing:
 A manual resolution whose checking evaluation plans more than the cap is refused (`503`): nothing
 is written.
 
-Templates can bound their own reads further — `stale_holds` takes a per-rule `maxHoldsScanned`
-([templates.md](./templates.md)). The two are independent layers: the template cap bounds one rule's
-*read*, this cap bounds the alert writes of one evaluation.
+The accounts budget (`MaxAccountsScanned`) bounds a rule's *read*; this cap bounds the alert writes of
+one evaluation. The two are independent layers.
 
 ---
 

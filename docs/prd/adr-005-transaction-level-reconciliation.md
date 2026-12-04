@@ -645,7 +645,7 @@ V1 runs no periodic proof against a checkpoint.
     (§7 item 6). The ledger's
     account `first_usage` and `insertion_date` fields are not populated, so they cannot help.
   - An open hold is never a break for its age: the buckets show it, and holds held too long are
-    the [`stale_holds`](../technical/stale-holds.md) template's job. The rule has no age limit.
+    the [`stale_holds`](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/docs/technical/stale-holds.md) template's job. The rule has no age limit.
 - **`breakId`.** Ageing compares with the previous run's artifact, matched by a `breakId` that
   hashes the rule, leg, key (`ref`, or `side` + `hold`, or `side` + `account` + `direction` for a
   book break) and asset, not the class: a break that changes class stays the same break, with its
@@ -1228,7 +1228,7 @@ new `periodType` without changing this design.
 - **The result store is built for lettering first.** Its first other consumer would be
   `stale_holds`, which should keep its flagged holds as an artifact instead of only a query to re-run
   ([stale-holds.md
-  §9](../technical/stale-holds.md#9-revisit-after-adr-005--keep-the-flagged-holds-as-a-result-artifact-),
+  §9](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/docs/technical/stale-holds.md#9-revisit-after-adr-005--keep-the-flagged-holds-as-a-result-artifact-),
   [EN-2324](https://formance-team.atlassian.net/browse/EN-2324)). EN-2324 generalises it when it
   starts; the parts it would reuse are the layout, the manifest, the hash in the capture and the
   lifecycle rule on the whole prefix.

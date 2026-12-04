@@ -735,9 +735,8 @@ contract.
 ### Listing the accounts behind an alert
 
 `GET /ledgers/{ledger}/accounts` takes an optional `filter` carrying this module's account-query
-DSL — the shape a rule's `source.query` takes, and the shape a `stale_holds` alert records as
-`effectiveQuery`. The predicate is pushed down to the ledger, so an aggregate alert can report a
-count and a total while the set behind it stays one call away instead of being embedded in evidence.
+DSL — the shape a rule's `source.query` takes. The predicate is pushed down to the ledger, so the
+rule builder can preview the accounts a source selects.
 
 ```
 GET /ledgers/mortgage/accounts?filter=%7B%22%24and%22%3A...%7D&limit=100

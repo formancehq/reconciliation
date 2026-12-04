@@ -27,7 +27,7 @@ Historical documents, kept for the record and not maintained.
 The slices of epic EN-2746 copy these documents as they rewrite the code, as decided in section 7 of the 2026-10-08 review:
 
 - **Kept and updated with their slice:** this page, the PRD and ADR-003, ADR-004 and ADR-006, and in `technical/` the architecture, Ledger v3 storage, API, workflows, templates, alert period model, scheduler and color-of-money documents. The spike that implements RFC 0022 on branch `spike/control-ledger-layout` is described in [control-ledger-layout-spike.md](./technical/control-ledger-layout-spike.md), and its slice-by-slice reuse in [v3-slice-plan.md](./technical/v3-slice-plan.md). The drafts of the v3.0.0 contract and events, and the K/V RFC, which describes the storage port.
-- **Back with a later slice:** [audit-chain-v3.md](./technical/audit-chain-v3.md) and [audit-verification.md](./technical/audit-verification.md) with signing and the audit API (P1, P6), [stale-holds.md](./technical/stale-holds.md) with the `stale_holds` template (P7).
+- **Back with a later slice:** [audit-chain-v3.md](./technical/audit-chain-v3.md) and [audit-verification.md](./technical/audit-verification.md) with signing and the audit API (P1, P6), [stale-holds.md](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/docs/technical/stale-holds.md) with the `stale_holds` template (P7), removed from the spike on 2026-12-04 and kept at `f2456dc4`.
 - **Outside this epic:** the lettering documents, which follow ADR-005.
 - **Archived:** see [archive](./archive/README.md).
 

@@ -109,19 +109,3 @@ func (s SourceSpec) resolve(ctx context.Context, resolvers engine.Resolvers, lim
 	}
 	return resolvers.Ledger.AggregateBalance(ctx, s.Ledger, s.Query)
 }
-
-// resolveAccounts fans the source out into one balance map per matched account,
-// read live. limit is the evaluation's accounts budget — the resolver errors
-// rather than silently truncating past it.
-func (s SourceSpec) resolveAccounts(ctx context.Context, resolvers engine.Resolvers, limit int) ([]engine.Account, error) {
-	return resolvers.Ledger.ListAccounts(ctx, s.Ledger, s.Query, limit)
-}
-
-// label is a short, human-readable identifier for this source, used in evidence
-// so an operator can tell which side of a comparison a balance came from.
-func (s SourceSpec) label() string {
-	if s.kind() == SourceAccountMetadata {
-		return fmt.Sprintf("metadata:%s[%s]", s.Ledger, s.MetadataKey)
-	}
-	return "ledger:" + s.Ledger
-}

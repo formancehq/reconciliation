@@ -12,10 +12,10 @@ export function RulePresentation({
   compact?: boolean
   sourcesFirst?: boolean
 }) {
-  // Not every V2 template carries a `sources` array: stale_holds reads a single
-  // named hold set, so surface it as the one source card rather than nothing.
+  // Not every V2 template carries a `sources` array: balance_bounds reads a
+  // single named source, so surface it as the one source card rather than nothing.
   const sources: NamedSource[] =
-    rule.templateKind === "stale_holds"
+    rule.templateKind === "balance_bounds"
       ? [rule.templateSpec.source]
       : ((rule.templateSpec as { sources?: NamedSource[] }).sources ?? [])
   const sourceGrid =
@@ -49,12 +49,6 @@ export function RulePresentation({
       {rule.templateKind === "source_consensus" && (
         <div className="mt-1 text-xs text-muted-foreground">
           Every source participates symmetrically; there is no baseline source.
-        </div>
-      )}
-      {rule.templateKind === "stale_holds" && (
-        <div className="mt-1 text-xs text-muted-foreground">
-          A hold is one account holding funds past the deadline on its own
-          metadata. Released holds — zero balance — are ignored.
         </div>
       )}
     </div>
