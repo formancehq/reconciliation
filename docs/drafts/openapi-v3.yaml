@@ -41,11 +41,10 @@ info:
     `explanationCEL` (CEL is removed, ADR-006), and the `by` field of alert actions.
 
     In v3.0.0 (RFC 0022 `52a4c24`): the `exchange_rate_bounds` and `coverage_ratio_bounds`
-    templates.
+    templates. Snooze and unsnooze too, decided on 2026-12-04.
 
-    Phase 4 of RFC 0022 (`fb33699`), not v3.0.0: snooze and unsnooze, and the `stale_holds`
-    template. They are described here, marked "Phase 4", because the spike already serves them, so
-    the contract is ready when they ship.
+    Phase 4 of RFC 0022 (`fb33699`), not v3.0.0: the `stale_holds` template. It is described
+    here, marked "Phase 4", so the contract is ready when it ships.
 
     Added in later v3 minors: `/alerts/{alertID}/events`, `/rules/{ruleID}/timeline`,
     `/rules/preview`, the audit API, and the gRPC contract. The spike already serves the first
@@ -470,7 +469,7 @@ paths:
     post:
       operationId: snoozeAlert
       tags: [reconciliation.v3]
-      summary: Snooze an alert (Phase 4, not in v3.0.0)
+      summary: Snooze an alert
       description: |
         Mutes the notifications of an `OPEN` or `ACKNOWLEDGED` alert until `until`, which must be in
         the future. The status does not change: the alert keeps failing and keeps counting. Any
@@ -513,7 +512,7 @@ paths:
     post:
       operationId: unsnoozeAlert
       tags: [reconciliation.v3]
-      summary: Lift a snooze (Phase 4, not in v3.0.0)
+      summary: Lift a snooze
       description: |
         Lifts the snooze of an alert and publishes `UNSNOOZED_ALERT`. An alert that is not snoozed is
         returned as it is, with no write.

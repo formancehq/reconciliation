@@ -125,7 +125,7 @@ Within v3 the payload only grows. Later minors add fields and enum values, such 
 | Envelope `version` | `v1` | `v3` |
 | Payload | `{alert, event}`, with the v2 alert event row | `{alert, alertVersion, event}` |
 | `idempotency_key` | The alert event row ID | The event ID, a UUIDv7 stored with the transition; also the message UUID |
-| Snooze events | Published | Published once snooze ships (RFC 0022 phase 4); the spike already publishes them |
+| Snooze events | Published | Published (snooze ships in v3.0.0) |
 | Repeat failure | `UPDATED_ALERT` on every failing run | `UPDATED_ALERT` on every occurrence; the alert version does not change |
 | Reopen reasons | None | `failed_again`, `amount_changed`, `acceptance_expired` |
 
