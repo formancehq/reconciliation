@@ -6,7 +6,7 @@ Audit of 2026-12-03. This document is the source of truth for what the v3 code c
 |---|---|
 | Code | `spike/control-ledger-layout` at `5aa9083b` (audited at `67069e55`; fixes `0ffd3a02`, `356815ad`, `83b6f9b0`; removals `926ae329`, `5aa9083b`) |
 | Ledger | `main` at `e5484eac3` (2026-12-02, protocol 40) |
-| RFC | 0022, internal-rfcs#37 at `2376248` (OPEN, CHANGES_REQUESTED) |
+| RFC | 0022, internal-rfcs#37 at `926f034` (OPEN, CHANGES_REQUESTED) |
 | EN-1480 POC | `poc/en-1480-batch-aggregate` at `8c146a688`, not on main. Results: [EN-1480 BatchAggregateVolumes](https://claude.ai/artifact/1AEVWdvSyELx8sLohKy7q8) |
 
 How to read this document. Each claim has evidence (code `file:line`, a test, or a Ledger fact with its SHA) and a status:
