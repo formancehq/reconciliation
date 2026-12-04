@@ -56,7 +56,8 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 - **Take:** `internal/ledger/resolver.go` (grouped aggregates, collapsed colors, an amount that is not a canonical integer fails the read), `internal/ledgerresolver`.
 - **Tests:** `client_color_test.go`, `client_grouped_test.go`, `volume_balance_test.go`, `translate_query_test.go`, `resolver_it_test.go`, `ledgerresolver` tests.
-- **Not in the spike:** parallel reads through a bounded `errgroup`, per-RPC deadlines, the read time per source in the capture.
+- **Not in the spike:** per-RPC deadlines, the read time per source in the capture.
+- **Not planned:** parallel source reads (decided 2026-12-04). With EN-1480, a rule's ledger sources are read in one call at one cut, so a parallel loop would only read values already in memory. It would still help `account_metadata` sources and a Ledger without the batched read, which does not justify the goroutines, cancellation and bursts of reads it adds. Sources stay read one by one as the fallback. Reopen only if EN-1480 misses Ledger 3.0.
 
 ### S8, EN-2758: rule store with versions
 
