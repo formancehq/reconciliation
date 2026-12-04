@@ -79,8 +79,8 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 ### S12, EN-2762: HTTP API and boot
 
-- **Take:** `internal/api` (router, `If-Match`, `ETag` from the version, error mapping), `PortService` wiring and startup in `cmd/ledger.go` (Discovery, signing key, `Claim`, `Provision`, `Recover`), `openapi.yaml`.
-- **Tests:** `handlers_test.go`, `TestPortErrMapsLostRacesToConflict`, `TestPortRecoverFinishesCutSweeps`.
+- **Take:** `internal/api` (router, `If-Match`, `ETag` from the version, error mapping), `PortService` wiring and startup in `cmd/ledger.go` (Discovery, signing key, `Claim`, `Provision`, `Recover`), `openapi.yaml`; `POST /rules/preview` (`api/service/preview.go`, `api/evaluation.go`), in `v3.0.0` since 2026-12-04, with the capture's `verdict` and `failedStage` instead of `result` and `pit`.
+- **Tests:** `handlers_test.go`, `preview_test.go`, `TestPortErrMapsLostRacesToConflict`, `TestPortRecoverFinishesCutSweeps`.
 - **Ticket predates the spike:** the 422 row (no 422, see S4).
 - **Not in the spike:** the `Idempotency-Key` header with `Idempotent-Replay` and `IDEMPOTENCY_KEY_REUSED` (a retried `POST /rules` creates a second rule); `VERSION_MISMATCH` instead of `CONFLICT`; `Retry-After` on 503.
 

@@ -6,7 +6,7 @@ Audit of 2026-12-03. This document is the source of truth for what the v3 code c
 |---|---|
 | Code | `spike/control-ledger-layout` at `5aa9083b` (audited at `67069e55`; fixes `0ffd3a02`, `356815ad`, `83b6f9b0`; removals `926ae329`, `5aa9083b`) |
 | Ledger | `main` at `e5484eac3` (2026-12-02, protocol 40) |
-| RFC | 0022, internal-rfcs#37 at `24d2068` (OPEN, CHANGES_REQUESTED) |
+| RFC | 0022, internal-rfcs#37 at `2376248` (OPEN, CHANGES_REQUESTED) |
 | EN-1480 POC | `poc/en-1480-batch-aggregate` at `8c146a688`, not on main. Results: [EN-1480 BatchAggregateVolumes](https://claude.ai/artifact/1AEVWdvSyELx8sLohKy7q8) |
 
 How to read this document. Each claim has evidence (code `file:line`, a test, or a Ledger fact with its SHA) and a status:
@@ -35,7 +35,7 @@ Each section ends with the decisions Engineering must take. Decisions already ta
 | `/_healthcheck` stays process-local, safe as a liveness probe. Startup fails when the Ledger is unreachable (`Discovery`); during an outage requests answer `503`. | Owner, 2026-12-03 |
 | Of the API the RFC promises and the spike lacks, only `Idempotency-Key` on `POST` and `PATCH` stays in v3.0.0. The `/v3/` prefix, `Retry-After` with a request ID, and per-RPC deadlines leave the v3.0.0 scope. Settles M2, M8, M9. | Owner, 2026-12-03 |
 | Acknowledgements that make a slow evaluation re-read its sources until it runs out of attempts (B-D3) are an accepted risk in v3.0.0: the next tick tries again. | Owner, 2026-12-03 |
-| Removed from the spike on 2026-12-04, for a first stable release: the `stale_holds` template (phase 4, last at `f2456dc4`); the `/ledgers*` and `/audit/*` routes, with the console's Audit tab (the audit API comes back with signing in phase 4, and a UI reads the data ledgers through the Ledger API with its user's token); the contract version stamp (one contract). The runtime no longer claims `ledger:ReadAudit`. Kept: `POST /rules/preview`, snooze and unsnooze, and the console as the front team's starting point. Snooze and unsnooze ship in v3.0.0 (RFC amended). | Owner, 2026-12-04; spike `926ae329`, `5aa9083b`; `TestAuditAndLedgerIntrospectionRoutesAreNotServed`, `TestIntegration_LeastPrivilegeScopes` |
+| Removed from the spike on 2026-12-04, for a first stable release: the `stale_holds` template (phase 4, last at `f2456dc4`); the `/ledgers*` and `/audit/*` routes, with the console's Audit tab (the audit API comes back with signing in phase 4, and a UI reads the data ledgers through the Ledger API with its user's token); the contract version stamp (one contract). The runtime no longer claims `ledger:ReadAudit`. Kept: `POST /rules/preview`, snooze and unsnooze, and the console as the front team's starting point. Snooze, unsnooze and `POST /rules/preview` ship in v3.0.0 (RFC amended). | Owner, 2026-12-04; spike `926ae329`, `5aa9083b`; `TestAuditAndLedgerIntrospectionRoutesAreNotServed`, `TestIntegration_LeastPrivilegeScopes` |
 
 ## 2. Release blockers
 
@@ -170,7 +170,7 @@ RFC text that contradicts the spike:
 | M3 | a one-shot provisioning job | provisions at startup, with every provisioning scope | **Decided** 2026-12-03: provisioning at startup; RFC amended |
 | M6 | never decodes `serialized_order` | decoded it for the audit tab until 2026-12-04 | **Settled**: the audit routes and the decoding were removed from the spike on 2026-12-04 |
 | M8, M9 | deadlines on every RPC; `Idempotency-Key`; `Retry-After`; `VERSION_MISMATCH` | none is built | **Decided** 2026-12-03: only `Idempotency-Key` stays in v3.0.0 (slice S12); RFC amended |
-| M10 | 12 operations in v3.0.0 | 17, including preview, snooze, timeline and events | **Partly settled** 2026-12-04: snooze ships in v3.0.0, RFC `24d2068` amended to 14 operations. Preview is kept in the spike and not in the RFC; timeline and events stay in phase 4 |
+| M10 | 12 operations in v3.0.0 | 17, including preview, snooze, timeline and events | **Settled** 2026-12-04: snooze and preview ship in v3.0.0, RFC `2376248` amended to 15 operations; timeline and events stay in phase 4 (P3) |
 | M14 | `status: accepted` | the PR has changes requested | Set `proposed` until the Decision Meeting |
 
 Ledger asks:

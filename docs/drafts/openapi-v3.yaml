@@ -41,14 +41,14 @@ info:
     `explanationCEL` (CEL is removed, ADR-006), and the `by` field of alert actions.
 
     In v3.0.0 (RFC 0022 `52a4c24`): the `exchange_rate_bounds` and `coverage_ratio_bounds`
-    templates. Snooze and unsnooze too, decided on 2026-12-04.
+    templates. Snooze, unsnooze and the rule preview too, decided on 2026-12-04.
 
     Phase 4 of RFC 0022 (`fb33699`), not v3.0.0: the `stale_holds` template. It is described
     here, marked "Phase 4", so the contract is ready when it ships.
 
-    Added in later v3 minors: `/alerts/{alertID}/events`, `/rules/{ruleID}/timeline`,
-    `/rules/preview`, the audit API, and the gRPC contract. The spike already serves the first
-    four; this contract does not list them yet.
+    Added in later v3 minors: `/alerts/{alertID}/events`, `/rules/{ruleID}/timeline`, the audit
+    API, and the gRPC contract. The spike already serves the first two; this contract does not
+    list them yet.
 security:
 - BearerAuth: []
 paths:
@@ -127,6 +127,39 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /v3/rules/preview:
+    post:
+      operationId: previewRule
+      tags: [reconciliation.v3]
+      summary: Test a rule configuration
+      description: |
+        Validates the `templateKind` and `templateSpec` a create would send, as a create does, and
+        evaluates them on the current balances. It writes nothing: no rule, capture, alert or
+        event. A retry is harmless, so it takes no `Idempotency-Key`. A source that cannot be read
+        gives the verdict `error`, as in a capture.
+
+        Requires `reconciliation:write`, like a create: the caller chooses which accounts it reads.
+      parameters:
+      - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          $ref: '#/components/responses/RulePreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreviewRuleRequest'
   /v3/rules/{ruleID}:
     parameters:
     - $ref: '#/components/parameters/RuleID'
@@ -751,6 +784,15 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/CaptureResponse'
+    RulePreview:
+      description: What an evaluation of the configuration found. Nothing is stored.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RulePreviewResponse'
     Captures:
       description: A page of captures, newest first.
       headers:
@@ -2028,6 +2070,64 @@ components:
           type: object
           additionalProperties:
             type: string
+    PreviewRuleRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - templateKind
+      - templateSpec
+      properties:
+        templateKind:
+          $ref: '#/components/schemas/TemplateKind'
+        templateSpec:
+          type: object
+          description: |
+            The spec a create would send for this template kind: one of the `*Spec` schemas.
+    RulePreview:
+      type: object
+      required:
+      - templateKind
+      - verdict
+      - startedAt
+      - endedAt
+      properties:
+        templateKind:
+          $ref: '#/components/schemas/TemplateKind'
+        verdict:
+          type: string
+          enum:
+          - pass
+          - fail
+          - error
+        error:
+          type: string
+          description: Diagnostic message when `verdict` is `error`. Not a stable value.
+        evidence:
+          description: One outcome per fingerprint, in full. Nothing is stored, so no budget applies.
+          type: array
+          items:
+            $ref: '#/components/schemas/Outcome'
+        failedStage:
+          type: string
+          enum:
+          - read
+          - evaluate
+          description: The failing stage when `verdict` is `error`.
+        startedAt:
+          type: string
+          format: date-time
+          description: When the source reads started.
+        endedAt:
+          type: string
+          format: date-time
+          description: When the source reads ended.
+    RulePreviewResponse:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/RulePreview'
     RuleRequest:
       oneOf:
       - $ref: '#/components/schemas/BalanceBoundsRuleRequest'
