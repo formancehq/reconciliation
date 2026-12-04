@@ -90,8 +90,6 @@ func TestIntegration_LeastPrivilegeScopes(t *testing.T) {
 	recs, _, err := store.Records(ctx, seq, "capture", "", 10)
 	require.NoError(t, err)
 	require.Len(t, recs, 1)
-	_, err = recon.ListAuditEntries(ctx, name, ledger.AuditScopeAll, 5)
-	require.NoError(t, err, "ReadAudit serves the audit trail")
 
 	// The runtime scopes run the service, and cannot provision.
 	runtime := authLedger(t, "runtime", ledgerauth.RuntimeScopes)

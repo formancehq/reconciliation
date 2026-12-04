@@ -93,17 +93,12 @@ func TestListEndpointsRejectUnknownQueryParameters(t *testing.T) {
 		{path: "/rules/" + id + "/captures", reads: "reads only cursor, pageSize, and period"},
 		{path: "/rules/" + id + "/timeline", reads: "reads only cursor and pageSize"},
 		{path: "/alerts/" + id + "/events", reads: "reads only cursor and pageSize"},
-		{path: "/audit/entries", reads: "reads only limit and scope"},
-		{path: "/audit/signing-keys", reads: "reads no query parameters"},
-		{path: "/ledgers", reads: "reads no query parameters"},
-		{path: "/ledgers/main/meta-fields", reads: "reads no query parameters"},
-		{path: "/ledgers/main/accounts", reads: "reads only filter, limit, and prefix"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			t.Parallel()
 
 			b, _ := newTestingBackend(t)
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, nil, ControlLedger(""), auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
 
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path+"?bogus=1", nil))
@@ -134,7 +129,7 @@ func TestListAlerts_RejectsPlainAndMalformedParameters(t *testing.T) {
 			t.Parallel()
 
 			b, _ := newTestingBackend(t)
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, nil, ControlLedger(""), auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
 
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.target, nil))
@@ -239,12 +234,30 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 
 			b, svc := newTestingBackend(t)
 			tc.expect(svc)
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, nil, ControlLedger(""), auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
 
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.target, nil))
 
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		})
+	}
+}
+
+// The audit and ledger introspection routes left v3.0.0 (2026-12-04): the
+// audit API comes back with signing (P1, P6), and a UI reads the data ledgers
+// through the Ledger API with its own token.
+func TestAuditAndLedgerIntrospectionRoutesAreNotServed(t *testing.T) {
+	t.Parallel()
+
+	b, _ := newTestingBackend(t)
+	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+	for _, path := range []string{
+		"/audit/entries", "/audit/signing-keys", "/audit/entries/1",
+		"/ledgers", "/ledgers/main/meta-fields", "/ledgers/main/accounts",
+	} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusNotFound, rec.Code, path)
 	}
 }

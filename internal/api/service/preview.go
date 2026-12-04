@@ -49,9 +49,6 @@ func (s *Service) PreviewRule(ctx context.Context, req *PreviewRuleRequest) (*Ru
 	if len(req.TemplateSpec) == 0 {
 		return nil, fmt.Errorf("%w: templateSpec is required", templates.ErrInvalidSpec)
 	}
-	if err := validateTemplateContract(createContractVersion(ctx), req.TemplateKind); err != nil {
-		return nil, fmt.Errorf("%w: %v", templates.ErrInvalidSpec, err)
-	}
 	ev, err := s.templates.Get(req.TemplateKind)
 	if err != nil {
 		return nil, err

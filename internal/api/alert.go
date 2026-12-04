@@ -36,7 +36,6 @@ type alertResponse struct {
 	Labels           map[string]string  `json:"labels,omitempty"`
 	CreatedAt        time.Time          `json:"createdAt"`
 	UpdatedAt        time.Time          `json:"updatedAt"`
-	ContractVersion  int                `json:"contractVersion,omitempty"`
 	// Version is the alert's version on the control ledger. It changes with
 	// the alert's lifecycle only: an occurrence is a bump that keeps it, so a
 	// concurrent evaluation does not invalidate an operator's action. It is
@@ -91,10 +90,7 @@ func renderAlert(a *models.Alert) *alertResponse {
 		UpdatedAt:        a.UpdatedAt,
 		Version:          alertVersion(a),
 	}
-	if a.ContractVersion.Effective() == models.ContractVersionV2 {
-		response.ContractVersion = int(models.ContractVersionV2)
-		response.PeriodID = a.PeriodID
-	}
+	response.PeriodID = a.PeriodID
 	return response
 }
 
@@ -111,7 +107,7 @@ type alertEventResponse struct {
 	Notify       bool            `json:"notify"`
 	// TransactionID identifies the control-ledger write behind this event. That
 	// write is covered by the signed audit chain; it is the transaction id, not
-	// the bucket-wide audit sequence that indexes GET /audit/entries.
+	// the bucket-wide audit sequence that indexes the Ledger audit API.
 	TransactionID string `json:"transactionId,omitempty"`
 }
 

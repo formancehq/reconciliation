@@ -167,7 +167,7 @@ RFC text that contradicts the spike:
 | M1 | v3.0.0 does not sign (L252, L383) | signs when a seed is set; refuses to start without one on a cluster that requires signatures | **Decided** 2026-12-03: optional signing; RFC amended |
 | M2 | every route under `/v3/` | unversioned routes | **Decided** 2026-12-03: no prefix in v3.0.0; RFC amended |
 | M3 | a one-shot provisioning job | provisions at startup, with every provisioning scope | **Decided** 2026-12-03: provisioning at startup; RFC amended |
-| M6 | never decodes `serialized_order` | the audit tab decodes it (`internal/ledger/client.go:693-697`) | Remove the decoding, or amend the RFC |
+| M6 | never decodes `serialized_order` | decoded it for the audit tab until 2026-12-04 | **Settled**: the audit routes and the decoding were removed from the spike on 2026-12-04 |
 | M8, M9 | deadlines on every RPC; `Idempotency-Key`; `Retry-After`; `VERSION_MISMATCH` | none is built | **Decided** 2026-12-03: only `Idempotency-Key` stays in v3.0.0 (slice S12); RFC amended |
 | M10 | 12 operations in v3.0.0 | 17, including preview, snooze, timeline and events | Amend the scope table |
 | M14 | `status: accepted` | the PR has changes requested | Set `proposed` until the Decision Meeting |

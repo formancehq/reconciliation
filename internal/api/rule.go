@@ -19,19 +19,18 @@ import (
 )
 
 type ruleResponse struct {
-	ID              string            `json:"id"`
-	Name            string            `json:"name"`
-	TemplateKind    string            `json:"templateKind"`
-	TemplateSpec    json.RawMessage   `json:"templateSpec"`
-	Enabled         bool              `json:"enabled"`
-	Severity        string            `json:"severity"`
-	PeriodType      string            `json:"periodType"`
-	Schedule        *models.Schedule  `json:"schedule,omitempty"`
-	Labels          map[string]string `json:"labels,omitempty"`
-	CreatedAt       time.Time         `json:"createdAt"`
-	UpdatedAt       time.Time         `json:"updatedAt"`
-	ContractVersion int               `json:"contractVersion,omitempty"`
-	Revision        string            `json:"revision,omitempty"`
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	TemplateKind string            `json:"templateKind"`
+	TemplateSpec json.RawMessage   `json:"templateSpec"`
+	Enabled      bool              `json:"enabled"`
+	Severity     string            `json:"severity"`
+	PeriodType   string            `json:"periodType"`
+	Schedule     *models.Schedule  `json:"schedule,omitempty"`
+	Labels       map[string]string `json:"labels,omitempty"`
+	CreatedAt    time.Time         `json:"createdAt"`
+	UpdatedAt    time.Time         `json:"updatedAt"`
+	Revision     string            `json:"revision,omitempty"`
 	// Version is the rule's version on the control ledger, its ETag; send it
 	// back quoted in If-Match.
 	Version string `json:"version,omitempty"`
@@ -61,10 +60,7 @@ func renderRule(r *models.Rule) *ruleResponse {
 		LastEvaluatedAt: r.LastEvaluatedAt,
 		LastVerdict:     r.LastVerdict,
 	}
-	if r.ContractVersion.Effective() == models.ContractVersionV2 {
-		response.ContractVersion = int(models.ContractVersionV2)
-		response.Revision = r.Revision
-	}
+	response.Revision = r.Revision
 	if r.StateVersion > 0 {
 		response.Version = strconv.FormatUint(r.StateVersion, 10)
 	}
@@ -240,8 +236,6 @@ func listRulesHandler(b backend.Backend) http.HandlerFunc {
 			handleServiceErrors(w, r, err)
 			return
 		}
-		// Render through renderRule on both contracts (it branches on the
-		// contract version internally for the V2-only fields).
 		api.RenderCursor(w, *bunpaginate.MapCursor(cursor, func(rule models.Rule) *ruleResponse {
 			rendered := renderRule(&rule)
 			if tally, ok := counts[rule.ID]; ok {

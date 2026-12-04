@@ -42,9 +42,10 @@ const (
 )
 
 // RuntimeScopes are what the service needs once provisioned: it writes the
-// control ledger only through create_transaction, reads it and the monitored
-// ledgers, and serves the audit trail.
-var RuntimeScopes = []string{ScopeReadLedger, ScopeReadTransaction, ScopeWriteTransaction, ScopeReadAccount, ScopeReadAudit, ScopeReadOps}
+// control ledger only through create_transaction and reads it and the
+// monitored ledgers. It reads no audit entry: the audit API leaves v3.0.0 and
+// comes back with signing (P1, P6), with ReadAudit.
+var RuntimeScopes = []string{ScopeReadLedger, ScopeReadTransaction, ScopeWriteTransaction, ScopeReadAccount, ScopeReadOps}
 
 // ProvisioningScopes are what startup adds: the control ledger, its chart,
 // metadata schema and indexes, and the signing key.

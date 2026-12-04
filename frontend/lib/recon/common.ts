@@ -244,7 +244,6 @@ interface RuleActivityBase<
   kind: K;
   category: C;
   ruleID: string;
-  contractVersion: 1 | 2;
   ruleRevision?: string;
   correlationID?: string;
   occurredAt: string;
@@ -293,9 +292,7 @@ export interface AlertEvent {
   isReopen: boolean;
   notify: boolean;
   /**
-   * Control-ledger transaction id of the write behind this event. That write is
-   * covered by the signed audit chain; it is the tx id, not the audit sequence
-   * that indexes GET /audit/entries.
+   * Control-ledger transaction id of the write behind this event.
    */
   transactionId?: string;
 }
@@ -343,68 +340,3 @@ export interface UnsnoozeAlertRequest {
 // Endpoint result aliases (what each call returns)
 // ---------------------------------------------------------------------------
 
-
-/**
- * A public signing key the control-ledger writes are signed with. `publicKey`
- * is standard base64 — what an auditor feeds to ed25519.Verify.
- */
-export interface SigningKey {
-  keyId: string;
-  publicKey: string;
-  parentKeyId?: string;
-}
-export type SigningKeysResponse = Data<{ keys: SigningKey[] }>;
-
-/**
- * One entry of the ledger's native audit trail, scoped to the control ledger.
- * `payload` (the committed batch bytes) and `signature` are standard base64; an
- * auditor verifies with ed25519.Verify(publicKey, payload, signature). `sequence`
- * is the ledger's dense, bucket-wide audit sequence.
- */
-export interface AuditEntry {
-  sequence: number;
-  timestamp?: string;
-  keyId?: string;
-  payload?: string;
-  signature?: string;
-  signed: boolean;
-  outcome: "success" | "failure";
-  orderCount: number;
-  ledgers?: string[];
-  /** Populated only for outcome === "failure": why the write was rejected. */
-  failureReason?: string;
-  failureMessage?: string;
-  /**
-   * Decoded per-order business intent, read from the signed payload (or, for an
-   * unsigned entry, from the items only getAuditEntry carries).
-   */
-  actions?: AuditAction[];
-  /** The reconciliation action the write records; absent on provisioning. */
-  activity?: AuditActivity;
-}
-
-/**
- * Which of the control ledger's writes the audit trail lists: reconciliation
- * actions (rule changes, evaluations, alert transitions), system writes
- * (provisioning), or all of them.
- */
-export type AuditScope = "actions" | "system" | "all";
-
-/** The activity envelope of a reconciliation action, as signed. */
-export interface AuditActivity {
-  kind: RuleActivityKind;
-  ruleId?: string;
-  contractVersion?: number;
-  occurredAt?: string;
-  correlationId?: string;
-  payload?: Record<string, unknown>;
-}
-
-/** The human-readable intent of one order in an audit proposal. */
-export interface AuditAction {
-  kind: string;
-  ledger?: string;
-  detail?: string;
-}
-export type AuditEntriesResponse = Data<{ entries: AuditEntry[] }>;
-export type AuditEntryResponse = Data<AuditEntry>;

@@ -17,18 +17,7 @@ import (
 	"github.com/formancehq/go-libs/auth"
 	"github.com/formancehq/go-libs/health"
 	"github.com/formancehq/reconciliation/internal/api/backend"
-	"github.com/formancehq/reconciliation/internal/contractversion"
-	"github.com/formancehq/reconciliation/internal/ledger"
-	"github.com/formancehq/reconciliation/internal/models"
 )
-
-func contractVersionMiddleware(version models.ContractVersion) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			next.ServeHTTP(w, r.WithContext(contractversion.WithContext(r.Context(), version)))
-		})
-	}
-}
 
 func mountRuleAndAlertRoutes(r chi.Router, b backend.Backend) {
 	r.Post("/rules", createRuleHandler(b))
@@ -58,8 +47,6 @@ func newRouter(
 	b backend.Backend,
 	serviceInfo api.ServiceInfo,
 	moduleInfo ModuleInfo,
-	ledgerClient *ledger.Client,
-	controlLedger ControlLedger,
 	authenticator auth.Authenticator,
 	authConfig AuthConfig,
 	healthController *health.HealthController,
@@ -110,33 +97,9 @@ func newRouter(
 		r.Use(subjectMiddleware(authConfig.Enabled))
 		r.Use(service.OTLPMiddleware("reconciliation", serviceInfo.Debug))
 
-		// The rule/alert surface, unversioned. The /v2 prefix existed to tell the
-		// two contracts apart; with V1 retired it distinguished nothing and no
-		// client depended on it. The contract stamp is independent of the path —
-		// it gates the V2-only wire fields and is recorded in signed
-		// control-ledger metadata — so it still rides every request.
-		r.Group(func(r chi.Router) {
-			r.Use(contractVersionMiddleware(models.ContractVersionV2))
-			mountRuleAndAlertRoutes(r, b)
-		})
-
-		// Ledger introspection — read-only helpers that let the standalone UI's
-		// rule builder offer live ledger-name / metadata-key / account
-		// autosuggest, sourced through this module's ledger gRPC connection (UI
-		// federation). Not part of the rule/alert contract, so mounted beside it
-		// rather than through its middleware.
-		r.Get("/ledgers", listLedgersHandler(ledgerClient))
-		r.Get("/ledgers/{ledger}/meta-fields", listLedgerMetaFieldsHandler(ledgerClient))
-		r.Get("/ledgers/{ledger}/accounts", listLedgerAccountsHandler(ledgerClient))
-
-		// Audit: the public signing keys the control-ledger writes are signed
-		// with, plus the signed entries themselves — so the audit tab (and an
-		// external auditor) can verify each write from the public key alone, with
-		// no ledger access (EN-1930, P1.3).
-		r.Get("/audit/signing-keys", listSigningKeysHandler(ledgerClient))
-		r.Get("/audit/entries", listAuditEntriesHandler(ledgerClient, controlLedger))
-		r.Get("/audit/entries/by-transaction/{transactionId}", getAuditEntryByTransactionHandler(ledgerClient, controlLedger))
-		r.Get("/audit/entries/{sequence}", getAuditEntryHandler(ledgerClient, controlLedger))
+		// The rule/alert surface, unversioned: one contract, no prefix (RFC 0022
+		// M2, decided 2026-12-03).
+		mountRuleAndAlertRoutes(r, b)
 	})
 
 	return r

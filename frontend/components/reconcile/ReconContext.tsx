@@ -45,9 +45,9 @@ interface ReconContextValue {
   setTab: (tab: ReconTab) => void
   goOverview: () => void
   goRules: () => void
-  openRule: (id: string, contractVersion?: 1 | 2) => void
+  openRule: (id: string) => void
   goAlerts: (filter?: ReconAlertFilter) => void
-  openAlert: (id: string, contractVersion?: 1 | 2) => void
+  openAlert: (id: string) => void
   health: HealthStatus
   recheckHealth: () => void
   /** Increment to force list views to refetch. */
@@ -159,19 +159,9 @@ export function ReconProvider({ children }: { children: ReactNode }) {
       setTab: (tab) => navigate({ tab }),
       goOverview: () => navigate({ tab: "overview" }),
       goRules: () => navigate({ tab: "rules" }),
-      openRule: (id, contractVersion) =>
-        navigate({
-          tab: "rules",
-          ruleId: id,
-          contractVersion: contractVersion === 2 ? 2 : undefined,
-        }),
+      openRule: (id) => navigate({ tab: "rules", ruleId: id }),
       goAlerts: (alertFilter) => navigate({ tab: "alerts", alertFilter }),
-      openAlert: (id, contractVersion) =>
-        navigate({
-          tab: "alerts",
-          alertId: id,
-          contractVersion: contractVersion === 2 ? 2 : undefined,
-        }),
+      openAlert: (id) => navigate({ tab: "alerts", alertId: id }),
       health,
       recheckHealth,
       dataVersion,

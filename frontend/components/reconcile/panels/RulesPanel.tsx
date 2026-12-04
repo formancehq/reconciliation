@@ -67,7 +67,6 @@ import {
   patchRuleEnabled,
   evaluateRule,
   deleteRule,
-  contractVersionOf,
   resourceKey,
   captureGap,
   isOnDemand,
@@ -104,10 +103,7 @@ export function RulesPanel() {
 
   if (nav.ruleId)
     return (
-      <RuleDetail
-        ruleId={nav.ruleId}
-        contractVersion={nav.contractVersion ?? 1}
-      />
+      <RuleDetail ruleId={nav.ruleId} />
     )
 
   return (
@@ -126,8 +122,8 @@ function RulesList({
   dataVersion,
   invalidate,
 }: {
-  onOpen: (id: string, contractVersion?: 1 | 2) => void
-  onOpenAlert: (id: string, contractVersion?: 1 | 2) => void
+  onOpen: (id: string) => void
+  onOpenAlert: (id: string) => void
   dataVersion: number
   invalidate: () => void
 }) {
@@ -279,7 +275,7 @@ function RulesList({
       })
       setPendingDelete(null)
       invalidate()
-      onOpen(deletedRule.id, contractVersionOf(deletedRule))
+      onOpen(deletedRule.id)
     } catch (error) {
       toast.error(error instanceof ReconError ? error.message : "Delete failed")
     } finally {
@@ -449,13 +445,13 @@ function RulesList({
                   captureLoading={verdicts.loading && !verdicts.data}
                   evaluating={evaluating.has(key)}
                   toggling={busyToggle.has(key)}
-                  onOpen={() => onOpen(rule.id, contractVersionOf(rule))}
+                  onOpen={() => onOpen(rule.id)}
                   onEvaluate={() => onEvaluate(rule)}
                   onToggle={(enabled) => onToggle(rule, enabled)}
                   onDelete={() => setPendingDelete(rule)}
                   onOpenAlert={
                     alertID
-                      ? () => onOpenAlert(alertID, contractVersionOf(rule))
+                      ? () => onOpenAlert(alertID)
                       : undefined
                   }
                 />
@@ -480,12 +476,12 @@ function RulesList({
       )}
 
       <CreateRuleDialog
-        key="new-v2"
+        key="new"
         open={creating}
         onOpenChange={setCreating}
         onSaved={(rule) => {
           invalidate()
-          onOpen(rule.id, 2)
+          onOpen(rule.id)
         }}
       />
       <AlertDialog
@@ -796,7 +792,6 @@ export function findAlertForCapture(
 ): Alert | undefined {
   if (!capture) return undefined
   return alerts.reduce<Alert | undefined>((latest, alert) => {
-    if (contractVersionOf(alert) !== contractVersionOf(capture)) return latest
     if (
       alert.ruleID !== capture.ruleID ||
       alert.lastEvaluationID !== capture.evaluationID

@@ -73,12 +73,12 @@ V2 was additive while both contracts ran: V1 rules stayed on the unprefixed `/ru
 routes with their positional `source_parity.left` / `.right` fields and `leftSource` / `leftBalance`
 / `rightSource` / `rightBalance` evidence, while V2 resources lived under `/v2` with named
 `sources[]` entries. V1 is now retired and the `/v2` prefix with it — `/rules` and `/alerts` serve
-the named-source contract, and every resource carries `contractVersion: 2`.
+the named-source contract. The `contractVersion` stamp was removed on 2026-12-04.
 
 Nothing was rewritten or backfilled. A persisted V1 rule still names a retired template kind and
 evaluates to an ERROR rather than being translated, and historical captures, alerts and accepted
 evidence snapshots keep the shape they were written with. See
-[the API reference](./technical/api.md#the-contract-stamp) and
+[the API reference](./technical/api.md#one-contract) and
 [ADR-004](./prd/adr-004-multi-source-comparisons.md).
 
 > **Ledger-native migration.** The storage layer above was reshaped twice. First, on branch

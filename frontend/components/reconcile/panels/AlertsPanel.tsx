@@ -60,7 +60,6 @@ import {
   getRule,
   listCaptures,
   listAlertEvents,
-  contractVersionOf,
   resourceKey,
   ruleResourceKey,
   outcomeGap,
@@ -126,10 +125,7 @@ export function AlertsPanel() {
   const { nav } = useReconNav()
   if (nav.alertId)
     return (
-      <AlertDetail
-        alertId={nav.alertId}
-        contractVersion={nav.contractVersion ?? 1}
-      />
+      <AlertDetail alertId={nav.alertId} />
     )
   return <AlertsInbox />
 }
@@ -233,7 +229,7 @@ function AlertsInbox() {
     ])
     const ruleNames: Record<string, string> = {}
     rules.forEach((rule) => {
-      ruleNames[`${contractVersionOf(rule)}:${rule.id}`] = rule.name
+      ruleNames[rule.id] = rule.name
     })
     return { alerts, ruleNames }
   }, [dataVersion])
@@ -333,8 +329,8 @@ function AlertsInbox() {
       ruleName={ruleNames[ruleResourceKey(a)] ?? goneRuleName(a.ruleID)}
       selected={selected.has(resourceKey(a))}
       onSelect={() => toggleSel(resourceKey(a))}
-      onOpen={() => openAlert(a.id, contractVersionOf(a))}
-      onOpenRule={() => openRule(a.ruleID, contractVersionOf(a))}
+      onOpen={() => openAlert(a.id)}
+      onOpenRule={() => openRule(a.ruleID)}
       selectable={a.status !== "RESOLVED"}
     />
   )
@@ -491,7 +487,7 @@ function AlertsInbox() {
                       setDialog({
                         kind,
                         targets: selectedAlerts.map((alert) => ({
-                          ...alertActionTarget(alert, contractVersionOf(alert)),
+                          ...alertActionTarget(alert),
                         })),
                       })
                     }
@@ -939,13 +935,7 @@ type CaptureLoadState =
 // a ledger projection) — see AlertEventsTimeline — instead of a client-side
 // reconstruction from the rule-scoped stream.
 
-function AlertDetail({
-  alertId,
-  contractVersion = 1,
-}: {
-  alertId: string
-  contractVersion?: 1 | 2
-}) {
+function AlertDetail({ alertId }: { alertId: string }) {
   const { goAlerts, openRule, dataVersion, invalidate } = useReconNav()
   const [action, setAction] = useState<ActionKind | null>(null)
 
@@ -974,15 +964,15 @@ function AlertDetail({
           ? { status: "ready", captures: capsR.value }
           : { status: "error", error: capsR.reason },
     }
-  }, [alertId, contractVersion, dataVersion])
+  }, [alertId, dataVersion])
 
   // The alert timeline is its own paginated event log (a ledger projection):
   // first page via useReconResource, then accumulate older pages via the cursor.
   const eventsRes = useReconResource<Cursor<AlertEvent>>(
     (signal) => listAlertEvents(alertId, undefined, signal),
-    [alertId, contractVersion, dataVersion]
+    [alertId, dataVersion]
   )
-  const eventsKey = `${contractVersion}:${alertId}:${dataVersion}`
+  const eventsKey = `${alertId}:${dataVersion}`
   const [eventPages, setEventPages] = useState<{
     key: string
     older: AlertEvent[]
@@ -1105,7 +1095,7 @@ function AlertDetail({
           {ruleName !== undefined && (
             <button
               type="button"
-              onClick={() => openRule(alert.ruleID, contractVersion)}
+              onClick={() => openRule(alert.ruleID)}
               className="cursor-pointer hover:text-primary hover:underline"
             >
               Open the rule
@@ -1236,8 +1226,8 @@ function AlertDetail({
           kind={action}
           targets={[
             alert
-              ? alertActionTarget(alert, contractVersion)
-              : { id: alertId, contractVersion },
+              ? alertActionTarget(alert)
+              : { id: alertId },
           ]}
           onClose={() => setAction(null)}
           onDone={async () => {
@@ -1573,7 +1563,6 @@ const ACTION_META: Record<
  */
 export type AlertActionTarget = {
   id: string
-  contractVersion: 1 | 2
   version?: string
   periodID?: string
   fingerprint?: string
@@ -1581,10 +1570,9 @@ export type AlertActionTarget = {
   gapUnit?: GapUnit
 }
 
-export function alertActionTarget(alert: Alert, contractVersion: 1 | 2): AlertActionTarget {
+export function alertActionTarget(alert: Alert): AlertActionTarget {
   return {
     id: alert.id,
-    contractVersion,
     version: alert.version,
     periodID: alert.periodID,
     fingerprint: alert.fingerprint,

@@ -5,13 +5,15 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	schema "github.com/formancehq/reconciliation/internal/ledgerschema"
 )
 
-// TranslateDataQuery is the seam the API layer runs a stored query through, so
-// this pins the dialect rather than the plumbing: the shape a rule's
+// dataLedgerLeaf is how every source query reaches the ledger, so this pins
+// the dialect rather than the plumbing: the shape a rule's
 // source.query is written in, nested $and / $or / $exists included. A change
 // here changes what an operator can write in a source query.
-func TestTranslateDataQuery(t *testing.T) {
+func TestDataLedgerQueryDialect(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -55,7 +57,7 @@ func TestTranslateDataQuery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			filter, err := TranslateDataQuery(json.RawMessage(tc.query))
+			filter, err := schema.TranslateQuery(json.RawMessage(tc.query), dataLedgerLeaf)
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				require.Contains(t, err.Error(), tc.wantErr)

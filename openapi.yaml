@@ -173,210 +173,6 @@ paths:
         '200': { $ref: '#/components/responses/Captures' }
         default: { $ref: '#/components/responses/ErrorResponse' }
   # --- Ledger introspection (UI federation) ----------------------------------
-  # Read-only helpers the standalone UI's rule builder uses for live ledger-name
-  # / metadata-key / account autosuggest, sourced through this module's ledger
-  # gRPC connection. Best-effort: an unknown/unreachable ledger yields an empty
-  # set and the builder falls back to free-text.
-  /ledgers:
-    get:
-      summary: List ledger names
-      description: |
-        Live ledger names in the cluster (soft-deleted ledgers are skipped),
-        read through this module's ledger gRPC connection. Backs the rule
-        builder's ledger picker. Best-effort: an unreachable ledger yields [].
-        The operation reads no query parameters, so any parameter is a 400.
-      operationId: listLedgers
-      tags: [reconciliation]
-      responses:
-        '200': { $ref: '#/components/responses/Ledgers' }
-        default: { $ref: '#/components/responses/ErrorResponse' }
-      security:
-        - Authorization: [reconciliation:read]
-  /ledgers/{ledger}/meta-fields:
-    get:
-      summary: List a ledger's indexed account-metadata fields
-      description: |
-        Indexed account-metadata keys (+ value kind) and account types for a
-        data ledger, so the rule builder can offer a typed key picker. An
-        unknown ledger yields an empty set. The operation reads no query
-        parameters, so any parameter is a 400.
-      operationId: listLedgerMetaFields
-      tags: [reconciliation]
-      parameters: [{ $ref: '#/components/parameters/Ledger' }]
-      responses:
-        '200': { $ref: '#/components/responses/LedgerMetaFields' }
-        default: { $ref: '#/components/responses/ErrorResponse' }
-      security:
-        - Authorization: [reconciliation:read]
-  /ledgers/{ledger}/accounts:
-    get:
-      summary: List a ledger's accounts
-      description: |
-        Accounts (address + per-asset balance) for a data ledger, bounded by
-        `limit`. A parameter other than `prefix`, `filter`, and `limit` is a
-        400.
-
-        Two modes, and they differ in how failure behaves. With no `filter` this
-        backs the UI's account-selector autosuggest, so an unknown or
-        unreachable ledger yields an empty list rather than an error. With a
-        `filter` the caller asked a specific question — typically an alert's
-        `effectiveQuery` — and a failure is reported: a silent empty answer
-        would read as "nothing matched".
-      operationId: listLedgerAccounts
-      tags: [reconciliation]
-      parameters:
-        - $ref: '#/components/parameters/Ledger'
-        - name: prefix
-          in: query
-          description: |
-            Restrict to accounts whose address starts with this prefix. Applied
-            after the read; `filter` is the pushed-down predicate.
-          schema: { type: string }
-        - name: filter
-          in: query
-          description: |
-            An account query in this module's own DSL — the same shape a rule's
-            `source.query` takes. Pushed down to the ledger, so this is how an
-            operator previews the accounts a source selects.
-
-            Supports `$match` on `address` (exact, or a trailing `*` for a
-            prefix) and on `metadata[<key>]`, the comparison operators
-            `$gt`/`$gte`/`$lt`/`$lte` on `metadata[<key>]`, `$exists`, and
-            `$and`/`$or`/`$not`. A malformed or unsupported query is `400`. So
-            is a read the ledger rejects — an unindexed metadata key being the
-            common case, with the ledger's own message naming the field.
-
-            Note this does **not** reproduce the evaluation an alert recorded:
-            the deadline cutoff inside a stored query is a literal, so it is
-            fixed, but balances are always read live.
-          schema: { type: string }
-          example: '{"$and":[{"$match":{"address":"holds:*"}},{"$lte":{"metadata[hold_expires_at]":1757322900000000}}]}'
-        - name: limit
-          in: query
-          description: Maximum accounts to return (default 50, max 500).
-          schema: { type: integer, format: int64, minimum: 1, maximum: 500, default: 50 }
-      responses:
-        '200': { $ref: '#/components/responses/LedgerAccounts' }
-        default: { $ref: '#/components/responses/ErrorResponse' }
-      security:
-        - Authorization: [reconciliation:read]
-
-  /audit/signing-keys:
-    get:
-      summary: List audit signing keys
-      description: |
-        The public Ed25519 keys reconciliation signs its control-ledger writes
-        with. An external auditor uses the base64 `publicKey` to verify any
-        `_recon` entry themselves — `ed25519.Verify(publicKey, payload, signature)`
-        — with nobody from Formance in the loop. Backs the audit tab's
-        "verify it yourself" panel. Best-effort: an unreachable ledger yields [].
-        The operation reads no query parameters, so any parameter is a 400.
-      operationId: listAuditSigningKeys
-      tags: [reconciliation]
-      responses:
-        '200': { $ref: '#/components/responses/SigningKeys' }
-        default: { $ref: '#/components/responses/ErrorResponse' }
-      security:
-        - Authorization: [reconciliation:read]
-
-  /audit/entries:
-    get:
-      summary: List signed audit entries
-      description: |
-        Reconciliation's own control-ledger audit entries — the ledger's native
-        AuditEntry stream scoped to the control ledger, newest first. Each entry
-        carries the exact signed `payload` (the committed batch bytes) and its
-        Ed25519 `signature`, so an external auditor verifies any write from the
-        published public key — `ed25519.Verify(publicKey, payload, signature)` —
-        with no ledger access and nobody from Formance in the loop.
-
-        `scope` picks the writes, and the ledger applies it: `actions` (the
-        default) are the control ledger's transactions, i.e. rule changes,
-        evaluations and alert transitions; `system` are the provisioning writes
-        (the ledger, its chart of accounts, metadata types, indexes and
-        numscripts); `all` is both. A rejected write appears in the scope of what
-        it tried to do. An unknown scope, or a parameter other than `scope` and
-        `limit`, is a 400.
-
-        Note: `sequence` is the ledger's dense, bucket-wide audit sequence, shared
-        with any other ledgers in the same bucket; per-entry authenticity is
-        absolute, but a gapless subset requires an isolated bucket (see the audit
-        docs). Best-effort: an unreachable ledger yields [].
-      operationId: listAuditEntries
-      tags: [reconciliation]
-      parameters:
-        - name: scope
-          in: query
-          description: Which writes to list.
-          schema: { type: string, enum: [actions, system, all], default: actions }
-        - name: limit
-          in: query
-          description: Maximum entries to return (default 50, max 500).
-          schema: { type: integer, format: int64, minimum: 1, maximum: 500, default: 50 }
-      responses:
-        '200': { $ref: '#/components/responses/AuditEntries' }
-        '400': { $ref: '#/components/responses/ErrorResponse' }
-        default: { $ref: '#/components/responses/ErrorResponse' }
-      security:
-        - Authorization: [reconciliation:read]
-
-  /audit/entries/by-transaction/{transactionId}:
-    get:
-      summary: Resolve a transaction to its signed audit entry
-      description: |
-        Given a control-ledger transaction id (the `transactionId` an alert event
-        carries), return the signed audit entry that committed that write. The
-        transaction id is neither the write's log id nor the entry's `sequence`;
-        the resolver matches the transaction's insertion instant to its audit
-        entry and confirms it through the entry's log. This bridges a business
-        action to its cryptographic proof. 404 when no entry matches, and also
-        when the entry's signed payload does not carry the transaction (logged
-        as an error, never served as a proof).
-      operationId: getAuditEntryByTransaction
-      tags: [reconciliation]
-      parameters:
-        - name: transactionId
-          in: path
-          required: true
-          description: The control-ledger transaction id from an alert event.
-          schema: { type: integer, format: int64, minimum: 1 }
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/AuditEntryResponse' }
-        '404': { $ref: '#/components/responses/ErrorResponse' }
-        default: { $ref: '#/components/responses/ErrorResponse' }
-      security:
-        - Authorization: [reconciliation:read]
-
-  /audit/entries/{sequence}:
-    get:
-      summary: Get one audit entry
-      description: |
-        One audit entry by sequence, with the detail the list omits — notably the
-        failure reason and message on a rejected write. Backs the audit tab's
-        expand-a-row interaction.
-      operationId: getAuditEntry
-      tags: [reconciliation]
-      parameters:
-        - name: sequence
-          in: path
-          required: true
-          description: The ledger audit sequence number.
-          schema: { type: integer, format: int64, minimum: 1 }
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/AuditEntryResponse' }
-        '404': { $ref: '#/components/responses/ErrorResponse' }
-        default: { $ref: '#/components/responses/ErrorResponse' }
-      security:
-        - Authorization: [reconciliation:read]
-
   /rules/{ruleID}/timeline:
     parameters: [{ $ref: '#/components/parameters/RuleID' }]
     get:
@@ -665,31 +461,6 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/CapturesCursorResponse' }
-    Ledgers:
-      description: OK
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/LedgersResponse' }
-    SigningKeys:
-      description: OK
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/SigningKeysResponse' }
-    AuditEntries:
-      description: OK
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/AuditEntriesResponse' }
-    LedgerMetaFields:
-      description: OK
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/LedgerMetaFieldsResponse' }
-    LedgerAccounts:
-      description: OK
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/LedgerAccountsResponse' }
   requestBodies:
     Rule:
       required: true
@@ -733,194 +504,6 @@ components:
 
     # --- Ledger introspection schemas (UI federation) ----------------------
 
-    LedgersResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          type: object
-          required: [ledgers]
-          properties:
-            ledgers:
-              type: array
-              items:
-                type: object
-                required: [name]
-                properties:
-                  name: { type: string }
-    SigningKeysResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          type: object
-          required: [keys]
-          properties:
-            keys:
-              type: array
-              items:
-                type: object
-                required: [keyId, publicKey]
-                properties:
-                  keyId:
-                    type: string
-                    description: Short fingerprint identifying the key.
-                    example: "6d00a939e0c68f7a"
-                  publicKey:
-                    type: string
-                    description: The Ed25519 public key, standard base64 — feed this to ed25519.Verify.
-                    example: "Qqrq1yzuqflCPygUQMbPrHpfmbeWuBhi9FIyiXKyG2E="
-                  parentKeyId:
-                    type: string
-                    description: For a rotated key, the id of the key it descends from.
-    AuditEntry:
-      type: object
-      required: [sequence, signed, outcome]
-      properties:
-        sequence:
-          type: integer
-          format: int64
-          description: The ledger's dense, bucket-wide audit sequence number.
-        timestamp: { type: string, format: date-time }
-        keyId:
-          type: string
-          description: The signing key this entry was signed with (matches /audit/signing-keys).
-        payload:
-          type: string
-          description: The signed batch bytes, standard base64 — the `payload` for ed25519.Verify.
-        signature:
-          type: string
-          description: The Ed25519 signature over `payload`, standard base64.
-        signed:
-          type: boolean
-          description: False for a rare unsigned bootstrap write (e.g. the signing-key registration).
-        outcome:
-          type: string
-          enum: [success, failure]
-          description: Whether the batch applied; a failed attempt is still signed and audited.
-        orderCount: { type: integer, format: int64 }
-        ledgers:
-          type: array
-          items: { type: string }
-        failureReason:
-          type: string
-          description: Populated for outcome=failure — a readable label for why the ledger rejected the write. Full detail is populated on GET /audit/entries/{sequence}.
-        failureMessage:
-          type: string
-          description: Populated for outcome=failure — the ledger's human-readable rejection message.
-        actions:
-          type: array
-          description: >-
-            What the batch requested, one action per request (kind of write,
-            target ledger, and an identifier where the request carries one). Read
-            from the signed payload on the list and the single read; for an
-            unsigned entry, from the ledger's per-order items, which only GET
-            /audit/entries/{sequence} carries.
-          items: { $ref: '#/components/schemas/AuditAction' }
-        activity:
-          $ref: '#/components/schemas/AuditActivity'
-    AuditActivity:
-      type: object
-      description: >-
-        The reconciliation action a write records, read from its signed payload.
-        Present on actions only, absent on provisioning writes.
-      required: [kind]
-      properties:
-        kind:
-          type: string
-          description: The activity kind, as in the rule timeline, e.g. "rule.created" or "alert.acknowledged".
-        ruleId: { type: string }
-        contractVersion:
-          type: integer
-          format: int64
-          description: The rule's contract version; 1 for an activity written before versions were stamped.
-        occurredAt: { type: string, format: date-time }
-        correlationId:
-          type: string
-          description: The evaluation id for an evaluation-driven transition.
-        payload:
-          type: object
-          additionalProperties: true
-          description: The kind's detail, e.g. an alert transition's envelope or a rule snapshot.
-    AuditAction:
-      type: object
-      required: [kind]
-      properties:
-        kind:
-          type: string
-          description: Short human label, e.g. "Create transaction", "Create index", "Register numscript".
-        ledger:
-          type: string
-          description: Target ledger for a ledger-scoped order; empty for system-scoped orders.
-        detail:
-          type: string
-          description: An identifier the order carries cheaply, e.g. a numscript "name v2.0.0".
-    AuditEntriesResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          type: object
-          required: [entries]
-          properties:
-            entries:
-              type: array
-              items: { $ref: '#/components/schemas/AuditEntry' }
-    AuditEntryResponse:
-      type: object
-      required: [data]
-      properties:
-        data: { $ref: '#/components/schemas/AuditEntry' }
-    LedgerMetaFieldsResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          type: object
-          required: [fields, accountTypes, addressIndexed]
-          properties:
-            fields:
-              type: array
-              items:
-                type: object
-                required: [key, kind, ready]
-                properties:
-                  key: { type: string }
-                  kind:
-                    type: string
-                    enum: [string, int, uint, bool, datetime]
-                  ready: { type: boolean }
-            accountTypes:
-              type: array
-              items:
-                type: object
-                required: [name]
-                properties:
-                  name: { type: string }
-                  pattern: { type: string }
-            addressIndexed: { type: boolean }
-    LedgerAccountsResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          type: object
-          required: [accounts]
-          properties:
-            accounts:
-              type: array
-              items:
-                type: object
-                required: [address, balances]
-                properties:
-                  address: { type: string }
-                  balances:
-                    type: object
-                    additionalProperties: { type: string }
-            capped: { type: boolean }
-
-    # --- Alert event log + rule timeline -----------------------------------
-
     AlertEvent:
       type: object
       description: |
@@ -952,10 +535,7 @@ components:
           description: >-
             The control-ledger transaction id of the write that recorded this
             event — the identifier of the exact ledger write behind the
-            transition. That write is covered by the ledger's signed audit chain,
-            so an auditor with the ledger can locate and verify it. Note this is
-            the transaction id, not the bucket-wide audit sequence that indexes
-            GET /audit/entries.
+            transition.
     AlertEventsCursorResponse:
       type: object
       required: [cursor]
@@ -974,7 +554,7 @@ components:
 
     RuleActivity:
       type: object
-      required: [id, sequence, kind, category, ruleID, contractVersion, occurredAt, recordedAt]
+      required: [id, sequence, kind, category, ruleID, occurredAt, recordedAt]
       properties:
         id: { type: string, example: "8941:0" }
         sequence: { type: string, description: Ledger-local ordering key represented as a string for JavaScript safety. }
@@ -983,7 +563,6 @@ components:
           enum: [rule.created, rule.updated, rule.deleted, evaluation.completed, alert.opened, alert.occurred, alert.reopened, alert.acknowledged, alert.resolved, alert.accepted, alert.auto_resolved, alert.snoozed, alert.unsnoozed]
         category: { type: string, enum: [rule, evaluation, alert] }
         ruleID: { type: string, format: uuid }
-        contractVersion: { type: integer, enum: [1, 2] }
         ruleRevision: { type: string }
         correlationID: { type: string, description: Evaluation ID for evaluation-driven activity. }
         occurredAt: { type: string, format: date-time }
@@ -1018,11 +597,6 @@ components:
         key. Each list operation documents its keys. The server returns 400
         for an unknown key or for an operator that the key does not support.
       example: { "$and": [ { "$match": { "status": "OPEN" } }, { "$gte": { "lastSeenAt": "2026-06-01T00:00:00Z" } } ] }
-    ContractVersion:
-      type: integer
-      format: int32
-      enum: [2]
-      readOnly: true
     TemplateKind:
       type: string
       description: |
@@ -1349,7 +923,7 @@ components:
           balance_bounds: '#/components/schemas/BalanceBoundsRuleRequest'
     RulePatchRequest:
       type: object
-      description: Partial update. A changed definition is validated as a complete definition; contractVersion is immutable and cannot be supplied.
+      description: Partial update. A changed definition is validated as a complete definition.
       properties:
         name: { type: string, minLength: 1 }
         templateKind: { $ref: '#/components/schemas/TemplateKind' }
@@ -1371,11 +945,10 @@ components:
 
     RuleCommon:
       type: object
-      required: [id, contractVersion, name, enabled, severity, periodType, createdAt, updatedAt]
+      required: [id, name, enabled, severity, periodType, createdAt, updatedAt]
       properties:
         id: { type: string, format: uuid }
         revision: { type: string, description: Content-derived identifier of the effective rule configuration. }
-        contractVersion: { $ref: '#/components/schemas/ContractVersion' }
         name: { type: string }
         enabled: { type: boolean }
         severity: { $ref: '#/components/schemas/Severity' }
@@ -1715,13 +1288,12 @@ components:
         note: { type: string }
     Alert:
       type: object
-      required: [id, contractVersion, ruleID, fingerprint, periodID, status, severity, firstSeenAt, lastSeenAt, occurrenceCount, lastEvaluationID, createdAt, updatedAt, version]
+      required: [id, ruleID, fingerprint, periodID, status, severity, firstSeenAt, lastSeenAt, occurrenceCount, lastEvaluationID, createdAt, updatedAt, version]
       properties:
         version:
           type: string
           description: The alert's version, also its `ETag` (quoted). It changes with the lifecycle only (status, acknowledgement, resolution, snooze); another occurrence of the same failure keeps it. Send it quoted in `If-Match` on an alert action.
         id: { type: string, format: uuid }
-        contractVersion: { $ref: '#/components/schemas/ContractVersion' }
         ruleID: { type: string, format: uuid }
         fingerprint: { type: string }
         periodID: { type: string }
@@ -1762,10 +1334,9 @@ components:
               items: { $ref: '#/components/schemas/Alert' }
     Capture:
       type: object
-      required: [transactionID, contractVersion, ruleID, periodID, evaluationID, templateKind, verdict, trigger, capturedAt]
+      required: [transactionID, ruleID, periodID, evaluationID, templateKind, verdict, trigger, capturedAt]
       properties:
         transactionID: { type: integer, format: int64 }
-        contractVersion: { $ref: '#/components/schemas/ContractVersion' }
         ruleID: { type: string, format: uuid }
         periodID: { type: string }
         evaluationID: { type: string, format: uuid }

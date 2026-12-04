@@ -27,7 +27,7 @@ func (s *protocolCapturingServer) GetLedger(ctx context.Context, _ *servicepb.Ge
 	return &commonpb.LedgerInfo{Name: "default"}, nil
 }
 
-func (s *protocolCapturingServer) ListLedgers(_ *servicepb.ListLedgersRequest, stream grpc.ServerStreamingServer[commonpb.LedgerInfo]) error {
+func (s *protocolCapturingServer) ListSigningKeys(_ *servicepb.ListSigningKeysRequest, stream grpc.ServerStreamingServer[commonpb.SigningKey]) error {
 	s.stream, _ = metadata.FromIncomingContext(stream.Context())
 
 	return nil
@@ -62,7 +62,7 @@ func TestClientDeclaresProtocolVersionOnUnaryRPC(t *testing.T) {
 func TestClientDeclaresProtocolVersionOnStreamingRPC(t *testing.T) {
 	service, client := dialCapturingServer(t)
 
-	_, err := client.ListLedgers(context.Background())
+	_, err := client.ListSigningKeys(context.Background())
 
 	require.NoError(t, err)
 	require.Equal(t, []string{grpcprotocol.Version}, service.stream.Get(grpcprotocol.MetadataKey))

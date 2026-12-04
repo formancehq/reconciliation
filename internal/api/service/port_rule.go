@@ -11,7 +11,6 @@ import (
 	"strconv"
 
 	"github.com/formancehq/go-libs/bun/bunpaginate"
-	"github.com/formancehq/reconciliation/internal/contractversion"
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
@@ -32,7 +31,6 @@ const (
 	ruleLabels        = "labels"
 	ruleCreatedAt     = "createdAt"
 	ruleUpdatedAt     = "updatedAt"
-	ruleContract      = "contractVersion"
 	ruleRevisionField = "revision"
 )
 
@@ -43,7 +41,7 @@ func ruleFields(r *models.Rule) map[string]string {
 		ruleSeverity: string(r.Severity), rulePeriodType: string(r.PeriodType),
 		rulelife.FieldEnabled: strconv.FormatBool(r.Enabled),
 		ruleCreatedAt:         stamp(r.CreatedAt), ruleUpdatedAt: stamp(r.UpdatedAt),
-		ruleContract: strconv.Itoa(int(r.ContractVersion.Effective())), ruleRevisionField: r.Revision,
+		ruleRevisionField: r.Revision,
 	}
 	if r.Schedule != nil {
 		f[ruleSchedule] = encodeJSON(r.Schedule)
@@ -63,9 +61,6 @@ func ruleOf(id uuid.UUID, e, seq controlstate.Entry) (*models.Rule, error) {
 		Severity: models.Severity(f[ruleSeverity]), PeriodType: models.PeriodType(f[rulePeriodType]),
 		CreatedAt: parseStamp(f[ruleCreatedAt]), UpdatedAt: parseStamp(f[ruleUpdatedAt]),
 		Revision: f[ruleRevisionField], StateVersion: uint64(e.Version),
-	}
-	if v, err := strconv.Atoi(f[ruleContract]); err == nil {
-		r.ContractVersion = models.ContractVersion(v)
 	}
 	for field, dst := range map[string]any{ruleSchedule: &r.Schedule, ruleLabels: &r.Labels} {
 		if raw := f[field]; raw != "" {
@@ -98,9 +93,6 @@ func (s *PortService) loadRule(ctx context.Context, id uuid.UUID) (*models.Rule,
 	if err != nil {
 		return nil, e, err
 	}
-	if err := requireContractVersion(ctx, r.ContractVersion); err != nil {
-		return nil, e, err
-	}
 	return r, e, nil
 }
 
@@ -121,13 +113,9 @@ func (s *PortService) CreateRule(ctx context.Context, req *CreateRuleRequest) (*
 	if err := req.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %v", templates.ErrInvalidSpec, err)
 	}
-	version := createContractVersion(ctx)
 	ev, err := s.templates.Get(req.TemplateKind)
 	if err != nil {
 		return nil, err
-	}
-	if err := validateTemplateContract(version, req.TemplateKind); err != nil {
-		return nil, fmt.Errorf("%w: %v", templates.ErrInvalidSpec, err)
 	}
 	if err := ev.Validate(req.TemplateSpec); err != nil {
 		return nil, err
@@ -137,14 +125,14 @@ func (s *PortService) CreateRule(ctx context.Context, req *CreateRuleRequest) (*
 	}
 	now := s.now()
 	r := &models.Rule{
-		ID: uuid.Must(uuid.NewV7()), ContractVersion: version, Name: req.Name, TemplateKind: req.TemplateKind,
+		ID: uuid.Must(uuid.NewV7()), Name: req.Name, TemplateKind: req.TemplateKind,
 		TemplateSpec: req.TemplateSpec, Enabled: req.Enabled == nil || *req.Enabled,
 		Severity: cmp.Or(req.Severity, models.SeverityMedium), PeriodType: cmp.Or(req.PeriodType, models.PeriodTypeContinuous),
 		Schedule: req.Schedule, Labels: req.Labels, CreatedAt: now, UpdatedAt: now,
 	}
 	r.Revision = ruleRevision(r)
 	versions, err := rulelife.CreateWith(ctx, s.cs, r.ID.String(), ruleFields(r), "rule.create:"+r.ID.String(), map[string]string{
-		"at": stamp(now), "revision": r.Revision, "snapshot": ruleSnapshot(r), "contractVersion": strconv.Itoa(int(version.Effective())),
+		"at": stamp(now), "revision": r.Revision, "snapshot": ruleSnapshot(r),
 	})
 	if err != nil {
 		return nil, portErr(err)
@@ -194,7 +182,6 @@ func (s *PortService) ListRules(ctx context.Context, q store.GetRulesQuery) (*bu
 	if err != nil {
 		return nil, err
 	}
-	version, scoped := contractVersionOf(ctx)
 	rules := make([]models.Rule, 0, len(entries))
 	for _, e := range entries {
 		id, err := uuid.Parse(e.Key.ID)
@@ -205,9 +192,6 @@ func (s *PortService) ListRules(ctx context.Context, q store.GetRulesQuery) (*bu
 		r, err := ruleOf(id, e, seqs.Get(seq))
 		if err != nil {
 			return nil, err
-		}
-		if scoped && r.ContractVersion.Effective() != version {
-			continue
 		}
 		if v, ok := conds["id"]; ok && v != r.ID.String() {
 			continue
@@ -270,9 +254,6 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 		if err != nil {
 			return err
 		}
-		if err := validateTemplateContract(current.ContractVersion, next.TemplateKind); err != nil {
-			return fmt.Errorf("%w: %v", templates.ErrInvalidSpec, err)
-		}
 		if err := ev.Validate(next.TemplateSpec); err != nil {
 			return err
 		}
@@ -293,7 +274,6 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 	next.UpdatedAt = now
 	activity := map[string]string{
 		"revision": next.Revision, "previousRevision": current.Revision, "snapshot": ruleSnapshot(&next),
-		"contractVersion": strconv.Itoa(int(current.ContractVersion.Effective())),
 	}
 	if current.Enabled != next.Enabled && current.Revision == ruleRevision(&models.Rule{
 		Name: next.Name, TemplateKind: next.TemplateKind, TemplateSpec: next.TemplateSpec, Enabled: current.Enabled,
@@ -401,11 +381,6 @@ func pageOf[O, T any](q bunpaginate.OffsetPaginatedQuery[O], items []T) *bunpagi
 		data = []T{}
 	}
 	return &bunpaginate.Cursor[T]{PageSize: int(q.PageSize), HasMore: hasMore, Previous: previous.EncodeAsCursor(), Next: next.EncodeAsCursor(), Data: data}
-}
-
-// contractVersionOf returns the request's contract version, when scoped.
-func contractVersionOf(ctx context.Context) (models.ContractVersion, bool) {
-	return contractversion.FromContext(ctx)
 }
 
 // matchConditions reads a list query made of exact matches joined by $and,

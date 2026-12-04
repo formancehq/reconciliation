@@ -24,7 +24,6 @@ import {
   eventResolution,
   groupRepeats,
 } from "@/lib/recon/timeline"
-import { EventAuditProof } from "./EventAuditProof"
 
 /**
  * The alert's own append-only event log, straight from GET /alerts/{id}/events
@@ -229,9 +228,9 @@ function AlertEventRow({
   const narrative = eventNarrative(event)
   const evaluationID = event.evaluationID ?? undefined
   const showEvidence = !!evaluationID && (hasEvidence?.(evaluationID) ?? false)
-  // Expandable when there is evidence to show and/or a ledger write to resolve to
-  // its signed audit entry — every recorded event has the latter.
-  const expandable = showEvidence || !!event.transactionId
+  // Expandable when there is evidence to show. The signed audit entry behind
+  // each write comes back with the audit API (P1, P6).
+  const expandable = showEvidence
 
   const header = (
     <>
@@ -306,9 +305,6 @@ function AlertEventRow({
         {expandable && open && (
           <div className="space-y-3 border-t bg-muted/15 p-3">
             {showEvidence && <div>{renderEvidence?.(evaluationID)}</div>}
-            {event.transactionId && (
-              <EventAuditProof transactionId={event.transactionId} />
-            )}
           </div>
         )}
       </Card>

@@ -12,7 +12,6 @@ import (
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/formancehq/go-libs/v5/pkg/messaging/publish"
 	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
-	"github.com/formancehq/reconciliation/internal/api"
 	"github.com/formancehq/reconciliation/internal/api/backend"
 	"github.com/formancehq/reconciliation/internal/api/service"
 	"github.com/formancehq/reconciliation/internal/controlstate"
@@ -131,7 +130,6 @@ func controlStoreModule(cmd *cobra.Command) fx.Option {
 	{
 		name := flagStr(cmd, controlLedgerV3Flag)
 		return fx.Options(
-			fx.Supply(api.ControlLedger(name)),
 			fx.Provide(func(client *ledger.Client) (*ledgerstate.Store, error) {
 				mode, err := ledgerstate.ParseScriptMode(flagStr(cmd, controlScriptsFlag))
 				if err != nil {

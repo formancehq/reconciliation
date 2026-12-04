@@ -149,10 +149,9 @@ type AlertCounts struct {
 }
 
 type Alert struct {
-	ID              uuid.UUID       `json:"id"`
-	ContractVersion ContractVersion `json:"-"`
-	RuleID          uuid.UUID       `json:"ruleID"`
-	Fingerprint     string          `json:"fingerprint"`
+	ID          uuid.UUID `json:"id"`
+	RuleID      uuid.UUID `json:"ruleID"`
+	Fingerprint string    `json:"fingerprint"`
 	// PeriodID scopes the alert to a reconciliation period (e.g. "2026-03",
 	// or "continuous" for a live-monitoring rule). The dedup identity is
 	// (rule_id, fingerprint, period_id): a new period opens a fresh case
@@ -230,7 +229,7 @@ type AlertEvent struct {
 	// transition. That write is covered by the ledger's signed audit chain (every
 	// control-ledger write is audited), so an auditor with the ledger can locate
 	// and verify it; note this is the transaction id, NOT the bucket-wide audit
-	// sequence that indexes GET /audit/entries. Projection-only: set by the
+	// sequence that indexes the Ledger audit API. Projection-only: set by the
 	// ledger-backed reader, never persisted.
 	TransactionID string `json:"transactionId,omitempty"`
 }

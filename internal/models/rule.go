@@ -8,34 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// ContractVersion identifies the public HTTP contract that owns a persisted
-// rule and all evidence derived from it. It is immutable for the lifetime of a
-// rule. Records written before the field existed are V1.
-type ContractVersion int
-
-const (
-	// ContractVersionV1 is retired: nothing writes it and no template catalogue
-	// answers to it. It remains declared because it is stamped into signed
-	// control-ledger metadata that cannot be rewritten.
-	ContractVersionV1 ContractVersion = 1
-	ContractVersionV2 ContractVersion = 2
-)
-
-// Effective resolves an unset stamp. It used to mean V1 — records written before
-// the field existed. V1 is retired, so an unset stamp now resolves to the one
-// live contract rather than naming a version that no longer has a catalogue; a
-// legacy record is surfaced and evaluated (its retired kind takes the
-// engine-error path) instead of being silently filtered out of every list.
-func (v ContractVersion) Effective() ContractVersion {
-	if v == 0 {
-		return ContractVersionV2
-	}
-	return v
-}
-
 // TemplateKind identifies a typed catalog entry, evaluated in Go (ADR-006).
-// Contract-version validation controls which entries are available through V1
-// and V2.
 type TemplateKind string
 
 const (
@@ -150,9 +123,8 @@ type Schedule struct {
 
 // Rule is the customer-facing entity: a template + spec + schedule + delivery.
 type Rule struct {
-	ID              uuid.UUID       `json:"id"`
-	ContractVersion ContractVersion `json:"-"`
-	Revision        string          `json:"-"`
+	ID       uuid.UUID `json:"id"`
+	Revision string    `json:"-"`
 	// StateVersion is the rule's version on the control ledger (its V
 	// balance, RFC 0022), which the API serves as its ETag. Zero on a store
 	// that has no versions.

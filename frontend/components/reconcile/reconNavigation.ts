@@ -1,4 +1,4 @@
-export type ReconTab = "overview" | "rules" | "alerts" | "audit"
+export type ReconTab = "overview" | "rules" | "alerts"
 export type ReconAlertFilter = "ACTIVE" | "OPEN" | "ACKNOWLEDGED" | "RESOLVED" | "ALL"
 
 export interface ReconNav {
@@ -6,14 +6,12 @@ export interface ReconNav {
   ruleId?: string
   alertId?: string
   alertFilter?: ReconAlertFilter
-  contractVersion?: 1 | 2
 }
 
 const TABS = new Set<ReconTab>([
   "overview",
   "rules",
   "alerts",
-  "audit",
 ])
 const ALERT_FILTERS = new Set<ReconAlertFilter>([
   "ACTIVE",
@@ -35,8 +33,7 @@ export function parseReconHash(hash: string): ReconNav | null {
 
   if (tab === "rules") {
     const ruleId = params.get("rule") || undefined
-    const contractVersion = params.get("contract") === "2" ? 2 : undefined
-    return { tab, ruleId, contractVersion }
+    return { tab, ruleId }
   }
   if (tab === "alerts") {
     const alertId = params.get("alert") || undefined
@@ -45,8 +42,7 @@ export function parseReconHash(hash: string): ReconNav | null {
       requestedFilter && ALERT_FILTERS.has(requestedFilter)
         ? requestedFilter
         : undefined
-    const contractVersion = params.get("contract") === "2" ? 2 : undefined
-    return { tab, alertId, alertFilter, contractVersion }
+    return { tab, alertId, alertFilter }
   }
   return { tab }
 }
@@ -61,8 +57,6 @@ export function buildReconHash(nav: ReconNav): string {
     if (nav.alertId) params.set("alert", nav.alertId)
     else if (nav.alertFilter) params.set("status", nav.alertFilter)
   }
-  if (nav.contractVersion === 2 && (nav.ruleId || nav.alertId))
-    params.set("contract", "2")
   return `#reconcile?${params.toString()}`
 }
 
@@ -71,7 +65,6 @@ export function sameReconNav(a: ReconNav, b: ReconNav): boolean {
     a.tab === b.tab &&
     a.ruleId === b.ruleId &&
     a.alertId === b.alertId &&
-    a.alertFilter === b.alertFilter &&
-    a.contractVersion === b.contractVersion
+    a.alertFilter === b.alertFilter
   )
 }

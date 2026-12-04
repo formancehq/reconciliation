@@ -63,20 +63,14 @@ import createLogger from "@/lib/logger"
 
 const log = createLogger("Recon")
 
-export function RuleDetail({
-  ruleId,
-  contractVersion = 1,
-}: {
-  ruleId: string
-  contractVersion?: 1 | 2
-}) {
+export function RuleDetail({ ruleId }: { ruleId: string }) {
   const { goRules, openRule, openAlert, dataVersion, invalidate } =
     useReconNav()
   const [evaluating, setEvaluating] = useState(false)
   const [toggling, setToggling] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const paginationKey = `${ruleId}:${contractVersion}:${dataVersion}`
+  const paginationKey = `${ruleId}:${dataVersion}`
   const [pagination, setPagination] = useState<{
     key: string
     older: RuleActivity[]
@@ -99,12 +93,12 @@ export function RuleDetail({
       if (error instanceof ReconError && error.status === 404) return null
       throw error
     }
-  }, [ruleId, contractVersion, dataVersion])
+  }, [ruleId, dataVersion])
 
   const timelineRes = useReconResource<Cursor<RuleActivity>>(
     (signal) =>
       listRuleTimeline(ruleId, undefined, signal),
-    [ruleId, contractVersion, dataVersion]
+    [ruleId, dataVersion]
   )
 
   const baseActivities = timelineRes.data?.data ?? []
@@ -156,7 +150,7 @@ export function RuleDetail({
   if (ruleRes.loading && timelineRes.loading)
     return <Loading label="Loading control record…" />
 
-  const deletedRule = recoverDeletedRule(activities, contractVersion)
+  const deletedRule = recoverDeletedRule(activities)
   const rule = ruleRes.data ?? deletedRule
   const deleted = ruleRes.data === null
   const latestEvaluation = latestEvaluationActivity(activities)
@@ -314,7 +308,7 @@ export function RuleDetail({
             error={paginationError ?? timelineRes.error}
             onRetry={timelineRes.refetch}
             onLoadEarlier={() => void onLoadEarlier()}
-            onOpenAlert={(alertID, version) => openAlert(alertID, version)}
+            onOpenAlert={(alertID) => openAlert(alertID)}
           />
         </div>
       </div>
@@ -331,7 +325,7 @@ export function RuleDetail({
             const wasDuplicate = dialogMode === "duplicate"
             setDialogMode(null)
             invalidate()
-            if (wasDuplicate) openRule(savedRule.id, 2)
+            if (wasDuplicate) openRule(savedRule.id)
           }}
         />
       ) : null}

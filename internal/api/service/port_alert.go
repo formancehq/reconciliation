@@ -24,7 +24,6 @@ import (
 const (
 	alertSeverity     = "severity"
 	alertLabels       = "labels"
-	alertContract     = "contractVersion"
 	alertEvaluation   = "evaluationId"
 	alertAckNote      = "ackNote"
 	alertActor        = "actor"
@@ -36,7 +35,7 @@ const (
 
 // episodeFields are the fields an evaluation writes on a failing alert
 // (Outcome.Extra): a reopen carries them on.
-var episodeFields = []string{alertlife.FieldEvidence, alertSeverity, alertLabels, alertContract, alertEvaluation}
+var episodeFields = []string{alertlife.FieldEvidence, alertSeverity, alertLabels, alertEvaluation}
 
 // current returns a field of the alert's current episode: its live value
 // when an occurrence wrote it since the alert last opened, else its field.
@@ -82,9 +81,6 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 	}
 	if raw := f[alertLabels]; raw != "" {
 		_ = json.Unmarshal([]byte(raw), &a.Labels)
-	}
-	if v, err := strconv.Atoi(f[alertContract]); err == nil {
-		a.ContractVersion = models.ContractVersion(v)
 	}
 	switch f[alertlife.FieldStatus] {
 	case alertlife.StatusOpen:
@@ -159,9 +155,6 @@ func (s *PortService) loadAlert(ctx context.Context, id uuid.UUID) (controlstate
 	if err != nil {
 		return controlstate.Entry{}, nil, err
 	}
-	if err := requireContractVersion(ctx, a.ContractVersion); err != nil {
-		return controlstate.Entry{}, nil, err
-	}
 	return found[0], a, nil
 }
 
@@ -211,7 +204,6 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 			return nil, fmt.Errorf("%w: unknown alert filter key %q", store.ErrInvalidQuery, k)
 		}
 	}
-	version, scoped := contractVersionOf(ctx)
 	var alerts []models.Alert
 	for _, st := range statuses {
 		m := match
@@ -229,9 +221,6 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 			a, err := alertOf(e)
 			if err != nil {
 				continue // written before alerts carried an API id
-			}
-			if scoped && a.ContractVersion.Effective() != version {
-				continue
 			}
 			if v, ok := conds["severity"]; ok && string(a.Severity) != v {
 				continue

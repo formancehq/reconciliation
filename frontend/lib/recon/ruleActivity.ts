@@ -198,26 +198,22 @@ export function activitySnapshot(
 
 /** Recover a deleted rule from the backend-provided final snapshot. */
 export function recoverDeletedRule(
-  activities: RuleActivity[],
-  contractVersion: 1 | 2
+  activities: RuleActivity[]
 ): Rule | undefined {
   const deleted = activities.find(
     (activity) => activity.kind === "rule.deleted"
   )
   if (!deleted) return undefined
   const snapshot = activitySnapshot(deleted)
-  return ruleFromActivitySnapshot(snapshot, contractVersion)
+  return ruleFromActivitySnapshot(snapshot)
 }
 
 /** Restore the typed presentation shape without changing the journal payload. */
 export function ruleFromActivitySnapshot(
-  snapshot: Record<string, unknown> | undefined,
-  contractVersion: 1 | 2
+  snapshot: Record<string, unknown> | undefined
 ): Rule | undefined {
   if (!isRuleShape(snapshot)) return undefined
-  return contractVersion === 2
-    ? ({ ...snapshot, contractVersion: 2 } as unknown as Rule)
-    : (snapshot as unknown as Rule)
+  return snapshot as unknown as Rule
 }
 
 export function latestEvaluationActivity(

@@ -16,7 +16,6 @@ import {
   useReconResource,
   listAllAlerts,
   listAllRules,
-  contractVersionOf,
   resourceKey,
   SEVERITY_ORDER,
   formatRelative,
@@ -52,8 +51,7 @@ export function OverviewPanel() {
   const ruleName = (alert: Alert) =>
     rules.find(
       (rule) =>
-        rule.id === alert.ruleID &&
-        contractVersionOf(rule) === contractVersionOf(alert)
+        rule.id === alert.ruleID
     )?.name ?? alert.ruleID
 
   const open = alerts.filter((a) => a.status === "OPEN")
@@ -160,7 +158,7 @@ export function OverviewPanel() {
                 <li key={resourceKey(a)}>
                   <button
                     type="button"
-                    onClick={() => openAlert(a.id, contractVersionOf(a))}
+                    onClick={() => openAlert(a.id)}
                     className="flex w-full flex-wrap items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-accent"
                   >
                     <SeverityBadge severity={a.severity} />

@@ -108,13 +108,12 @@ Selecting or comparing an individual color is not exposed by any template; see
 See [engine/engine.go](../../internal/engine/engine.go)
 and the adapter [ledgerresolver/resolver.go](../../internal/ledgerresolver/resolver.go).
 
-## Contract-version isolation
+## One contract
 
-One contract is live, served unversioned at `/rules` and `/alerts`. The stamp is persisted as
-`contractVersion` on rules, alerts and captures. It scopes visibility: a record of another contract
-version reads as not found on every route, lists included, and a patch cannot change it. A
-persisted rule naming one of the retired positional kinds evaluates to an ERROR with an
-`evaluation.failed` meta-alert rather than being rewritten.
+One contract is live, served unversioned at `/rules` and `/alerts`. Rules, alerts and captures carry
+no contract version: the `contractVersion` stamp was removed on 2026-12-04. A persisted rule naming
+one of the retired positional kinds evaluates to an ERROR with an `evaluation.failed` meta-alert
+rather than being rewritten.
 
 ---
 

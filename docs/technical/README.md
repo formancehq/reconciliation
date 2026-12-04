@@ -1,7 +1,7 @@
 # Technical Documentation
 
 Engineering reference for the reconciliation service. The product API is mounted unversioned
-at `/rules` and `/alerts`; `/ledgers` and `/audit` serve the console and auditors. Start with the architecture doc if you're new to the
+at `/rules` and `/alerts`. The audit and ledger introspection routes left `v3.0.0` on 2026-12-04. Start with the architecture doc if you're new to the
 project; use the topical docs as reference once you have the shape.
 
 ## Documents
@@ -19,7 +19,7 @@ project; use the topical docs as reference once you have the shape.
 | [v3-handover.md](./v3-handover.md) | The Engineering handover for `v3.0.0`: each claim with its evidence and status, the release blockers, RFC 0022's open points, and the decisions left to Engineering. |
 | [v3-slice-plan.md](./v3-slice-plan.md) | What each slice of epic EN-2746 takes from the spike, and the tests that come with it. |
 | [ledger-grpc-audit.md](./ledger-grpc-audit.md) | The Ledger gRPC API checked against the spike and Connectivity v1, and the changes R1 to R7. |
-| [audit-verification.md](./audit-verification.md) | How an external auditor verifies the signed record of reconciliation's control-ledger writes from the public key alone, with [verify-audit.mjs](./verify-audit.mjs). |
+| [audit-verification.md](./audit-verification.md) | ⏳ Back with the audit API (P1, P6). How an external auditor verifies the signed record of reconciliation's control-ledger writes from the public key alone, with [verify-audit.mjs](./verify-audit.mjs). |
 | [audit-chain-v3.md](./audit-chain-v3.md) | ⏳ Planned. Reviews the abandoned Postgres audit journal (PR #94) against the Ledger V3-native architecture — what the ledger subsumes, what stays reconciliation's (external Ed25519 attestation + `/verify` + closures), and the proposed workstreams. |
 | [color-of-money.md](./color-of-money.md) | Why every balance this module reads is the sum across Ledger `(account, asset, color)` buckets, which controls that makes inexpressible, and what a bucket-aware source would take. |
 | [stale-holds.md](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/docs/technical/stale-holds.md) (at `f2456dc4`, phase 4) | The `stale_holds` time-based control, removed from the spike on 2026-12-04: where an age signal can come from now that ledger reads are live-only, why the clock enters as a literal cutoff in the ledger query, and the hold-modelling assumptions the template rests on. |

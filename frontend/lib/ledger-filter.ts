@@ -4,9 +4,9 @@
  * These are the connection-independent bits extracted from the console's
  * `@workspace/ledger-client` v3 filter builder: operator tokens, metadata value
  * kinds, and the operators offered per kind. The heavier compilation/streaming
- * helpers (which needed a live browser→ledger gRPC client) are not used here —
- * the standalone app sources indexed metadata keys through the reconciliation
- * backend instead (GET /ledgers/{ledger}/meta-fields).
+ * helpers (which needed a live browser→ledger gRPC client) are not used here;
+ * indexed metadata keys come from the Ledger API once a console wires it into
+ * useLedgerMetaFields.
  */
 
 /** Operator tokens shared by the builder UI and the recon query DSL. */

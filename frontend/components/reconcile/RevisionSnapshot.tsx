@@ -9,12 +9,10 @@ import { RulePresentation } from "./RulePresentation"
 
 export function RevisionSnapshot({
   snapshot,
-  contractVersion,
 }: {
   snapshot: Record<string, unknown>
-  contractVersion: 1 | 2
 }) {
-  const rule = ruleFromActivitySnapshot(snapshot, contractVersion)
+  const rule = ruleFromActivitySnapshot(snapshot)
 
   if (!rule) {
     return <RawSnapshot snapshot={snapshot} initiallyOpen />

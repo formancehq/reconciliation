@@ -76,7 +76,7 @@ export function RuleTimeline({
   error?: unknown
   onRetry?: () => void
   onLoadEarlier: () => void
-  onOpenAlert?: (alertID: string, contractVersion: 1 | 2) => void
+  onOpenAlert?: (alertID: string) => void
   heading?: string
   /** Collapse each entry's detail (facts, evidence, snapshots) behind a compact,
    *  expandable summary — for space-constrained surfaces like the alert detail. */
@@ -192,7 +192,7 @@ function RunGroupCard({
   correlationID: string
   activities: RuleActivity[]
   currentRevision?: string
-  onOpenAlert?: (alertID: string, contractVersion: 1 | 2) => void
+  onOpenAlert?: (alertID: string) => void
   dense?: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -437,7 +437,7 @@ function StandaloneActivityCard({
 }: {
   activity: RuleActivity
   allActivities: RuleActivity[]
-  onOpenAlert?: (alertID: string, contractVersion: 1 | 2) => void
+  onOpenAlert?: (alertID: string) => void
 }) {
   const ruleEvent = activity.category === "rule"
   const snapshot = activitySnapshot(activity)
@@ -489,7 +489,6 @@ function StandaloneActivityCard({
               </summary>
               <RevisionSnapshot
                 snapshot={snapshot}
-                contractVersion={activity.contractVersion}
               />
             </details>
             {diff.length > 0 && (
@@ -550,7 +549,7 @@ function AlertActivityBody({
   onOpenAlert,
 }: {
   activity: AlertLifecycleActivity
-  onOpenAlert?: (alertID: string, contractVersion: 1 | 2) => void
+  onOpenAlert?: (alertID: string) => void
 }) {
   const details = alertActivityDetails(activity)
   const description = describeAlertPayload(details.payload)
@@ -566,7 +565,7 @@ function AlertActivityBody({
             className="ml-auto h-7"
             size="sm"
             variant="outline"
-            onClick={() => onOpenAlert(details.alertID!, activity.contractVersion)}
+            onClick={() => onOpenAlert(details.alertID!)}
           >
             Open alert
           </Button>

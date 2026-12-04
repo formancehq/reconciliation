@@ -9,7 +9,6 @@ import (
 
 	"github.com/formancehq/go-libs/bun/bunpaginate"
 	"github.com/formancehq/go-libs/query"
-	"github.com/formancehq/reconciliation/internal/contractversion"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/formancehq/reconciliation/internal/templates"
@@ -106,46 +105,6 @@ func TestPortSnoozeAndUnsnooze(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.svc.SnoozeAlert(ctx, a.ID, &SnoozeAlertRequest{By: "ops", Until: f.clock.Add(time.Hour)})
 	require.ErrorIs(t, err, ErrInvalidTransition, "a resolved alert cannot be snoozed")
-}
-
-// A record of another contract version is not found on any route.
-func TestPortHidesRecordsOfAnotherContract(t *testing.T) {
-	f := newPortFixture(t)
-	v2 := contractversion.WithContext(t.Context(), models.ContractVersionV2)
-	v1 := contractversion.WithContext(t.Context(), models.ContractVersionV1)
-	r := f.rule(true)
-	_, err := f.svc.EvaluateRule(v2, r.ID, EvaluateRuleRequest{})
-	require.NoError(t, err)
-	a := f.onlyAlert(r.ID)
-
-	_, err = f.svc.GetRule(v2, r.ID)
-	require.NoError(t, err, "visible under its own contract")
-
-	name := "x"
-	notFound := map[string]error{}
-	_, notFound["GetRule"] = f.svc.GetRule(v1, r.ID)
-	notFound["PatchRule"] = f.svc.PatchRule(v1, r.ID, store.RulePatch{Name: &name})
-	_, notFound["EvaluateRule"] = f.svc.EvaluateRule(v1, r.ID, EvaluateRuleRequest{})
-	_, notFound["ListCaptures"] = f.svc.ListCaptures(v1, r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
-	_, notFound["ListRuleActivities"] = f.svc.ListRuleActivities(v1, r.ID, store.NewGetRuleActivitiesQuery(store.NewPaginatedQueryOptions(store.RuleActivitiesFilters{})))
-	_, notFound["GetAlert"] = f.svc.GetAlert(v1, a.ID)
-	_, notFound["AckAlert"] = f.svc.AckAlert(v1, a.ID, &AckAlertRequest{By: "ops"})
-	_, notFound["ResolveAlert"] = f.svc.ResolveAlert(v1, a.ID, &ResolveAlertRequest{By: "ops", Note: "n"})
-	_, notFound["ListAlertEvents"] = f.svc.ListAlertEvents(v1, a.ID, store.NewGetAlertEventsQuery(store.NewPaginatedQueryOptions(store.AlertEventsFilters{})))
-	notFound["DeleteRule"] = f.svc.DeleteRule(v1, r.ID)
-	for op, err := range notFound {
-		require.ErrorIs(t, err, store.ErrNotFound, op)
-	}
-
-	rules, err := f.svc.ListRules(v1, store.NewGetRulesQuery(store.NewPaginatedQueryOptions(store.RulesFilters{})))
-	require.NoError(t, err)
-	assert.Empty(t, rules.Data)
-	alerts, err := f.svc.ListAlerts(v1, store.NewGetAlertsQuery(store.NewPaginatedQueryOptions(store.AlertsFilters{})))
-	require.NoError(t, err)
-	assert.Empty(t, alerts.Data)
-
-	_, err = f.svc.GetRule(v2, r.ID)
-	require.NoError(t, err, "the refused calls changed nothing")
 }
 
 // A read that fails, or a kind the build does not know, is an ERROR

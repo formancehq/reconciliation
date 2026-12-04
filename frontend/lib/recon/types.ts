@@ -20,7 +20,6 @@ import type {
   Verdict,
 } from "./common"
 
-export type ContractVersion = 1 | 2
 export type TemplateKind =
   | "balance_equation"
   | "exchange_rate_bounds"
@@ -126,7 +125,6 @@ interface RuleCommon {
   revision: string
   /** The rule's version on the control ledger: its ETag, sent back as If-Match. */
   version: string
-  contractVersion: 2
   name: string
   enabled: boolean
   severity: Severity
@@ -346,7 +344,6 @@ export interface RulePreviewResponse {
 
 export interface Capture {
   transactionID: number
-  contractVersion: 2
   ruleID: string
   periodID: string
   evaluationID: string
@@ -369,7 +366,6 @@ export interface Capture {
 
 export interface Alert {
   id: string
-  contractVersion: 2
   ruleID: string
   fingerprint: string
   periodID: string

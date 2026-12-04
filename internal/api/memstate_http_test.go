@@ -55,7 +55,7 @@ func memstateRouter(t *testing.T) (http.Handler, *balances) {
 	eng, err := engine.New(res, engine.DefaultLimits)
 	require.NoError(t, err)
 	svc := service.NewPortService(memstate.New(), eng, templates.DefaultRegistry(), res)
-	return newRouter(backend.NewDefaultBackend(svc), sharedapi.ServiceInfo{}, ModuleInfo{}, nil, ControlLedger(""),
+	return newRouter(backend.NewDefaultBackend(svc), sharedapi.ServiceInfo{}, ModuleInfo{},
 		auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}), l
 }
 

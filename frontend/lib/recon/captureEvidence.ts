@@ -1,5 +1,4 @@
 import type { Alert, Capture } from "./types"
-import { contractVersionOf } from "./resources.ts"
 import { formatAmount } from "./display.ts"
 
 export interface CaptureEvidenceOutcome {
@@ -71,7 +70,6 @@ export function selectAlertCaptureEvidence(
   const capture = captures.find(
     (candidate) =>
       candidate.ruleID === alert.ruleID &&
-      contractVersionOf(candidate) === contractVersionOf(alert) &&
       candidate.periodID === alert.periodID &&
       candidate.evaluationID === alert.lastEvaluationID
   )

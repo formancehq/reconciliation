@@ -52,8 +52,6 @@ sequenceDiagram
 
 - The rule ID is a UUIDv7. The rule is the account `rule:{id}`, its configuration in metadata. Its sequence
   `eval:rule:{id}` is created with it, in one unit of work; both start with `state=active`.
-- The rule is stamped with contract version 2. A rule of another contract version reads as not
-  found on every route.
 - The `rule.created` record carries the rule's revision (a SHA-256 of its configuration) and a
   snapshot. It starts the rule's timeline.
 - Create and `PATCH` share the rule checks: `name` is not empty, `severity` is a known level, and
@@ -222,7 +220,7 @@ flowchart LR
 - **Expiry** does not wait for a failure. On every tick, the scheduler runs
   `alertlife.ExpireAcceptances` for every rule whose gauge counts an accepted alert: it reopens
   the accepted alerts past their `expiresAt`, reason `acceptance_expired`. The reopened alert keeps
-  the fields of its episode: severity, labels, evidence, contract version and evaluation, the
+  the fields of its episode: severity, labels, evidence and evaluation, the
   latest occurrence's when it wrote them. Startup recovery runs it too.
 - **A rule deletion** is a rule change, then a sweep (`rulelife.CloseAlerts`) that resolves the
   rule's open and acknowledged alerts in batches of 100. Accepted alerts stay accepted. A sweep cut

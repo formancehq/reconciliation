@@ -16,14 +16,8 @@ import { collectReconPages } from "./pagination.ts"
 import type {
   AcceptAlertRequest,
   AckAlertRequest,
-  AuditEntriesResponse,
-  AuditEntry,
-  AuditEntryResponse,
-  AuditScope,
   Cursor,
   ResolveAlertRequest,
-  SigningKey,
-  SigningKeysResponse,
   SnoozeAlertRequest,
   UnsnoozeAlertRequest,
 } from "./common"
@@ -181,52 +175,6 @@ export const reconClient = {
     } catch {
       return false
     }
-  },
-
-  // --- audit --------------------------------------------------------------
-  async getSigningKeys(signal?: AbortSignal): Promise<SigningKey[]> {
-    const r = await reconRequest<SigningKeysResponse>(
-      "GET",
-      "/audit/signing-keys",
-      { signal }
-    )
-    return r.data.keys ?? []
-  },
-  async getAuditEntries(
-    limit = 50,
-    scope: AuditScope = "actions",
-    signal?: AbortSignal
-  ): Promise<AuditEntry[]> {
-    const r = await reconRequest<AuditEntriesResponse>(
-      "GET",
-      "/audit/entries",
-      { query: { limit, scope }, signal }
-    )
-    return r.data.entries ?? []
-  },
-  async getAuditEntry(sequence: number, signal?: AbortSignal): Promise<AuditEntry> {
-    const r = await reconRequest<AuditEntryResponse>(
-      "GET",
-      `/audit/entries/${sequence}`,
-      { signal }
-    )
-    return r.data
-  },
-  /**
-   * Resolve a control-ledger transaction id (an alert event's `transactionId`)
-   * to its signed audit entry — bridging a business action to its cryptographic
-   * proof. Throws ReconError with status 404 when no entry matches.
-   */
-  async getAuditEntryByTransaction(
-    transactionId: string,
-    signal?: AbortSignal
-  ): Promise<AuditEntry> {
-    const r = await reconRequest<AuditEntryResponse>(
-      "GET",
-      `/audit/entries/by-transaction/${encodeURIComponent(transactionId)}`,
-      { signal }
-    )
-    return r.data
   },
 
   // --- rules, alerts and captures -----------------------------------------

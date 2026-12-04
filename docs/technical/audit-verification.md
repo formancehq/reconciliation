@@ -1,5 +1,9 @@
 # Verifying the reconciliation audit chain (for an external auditor)
 
+> ⏳ The `/audit` routes this recipe calls are not served in `v3.0.0`: they were removed from the
+> spike on 2026-12-04 and come back with signing and the audit API (P1, P6). The last version that
+> serves them is `926ae329`.
+
 Every write reconciliation makes to its control ledger — provisioning, each rule
 evaluation, every alert transition (open / acknowledge / resolve / accept /
 snooze) — is signed with reconciliation's Ed25519 key before it is committed. From

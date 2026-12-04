@@ -71,7 +71,6 @@ func (s *PortService) evaluator(ctx context.Context, rule *models.Rule, last *ev
 			extra := map[string]string{alertlife.FieldEvidence: encodeJSON(o.Evidence)}
 			if !o.Passed {
 				extra[alertSeverity] = string(rule.Severity)
-				extra[alertContract] = strconv.Itoa(int(rule.ContractVersion.Effective()))
 				if len(rule.Labels) > 0 {
 					extra[alertLabels] = encodeJSON(rule.Labels)
 				}
@@ -89,12 +88,10 @@ func (s *PortService) run(rule *models.Rule, at time.Time, trigger, tickStamp st
 		RuleID: rule.ID.String(), Period: rule.PeriodType.PeriodID(at), At: at, Trigger: trigger, Tick: tickStamp,
 		MaxTransitions: alertlife.DefaultMaxTransitions, EvaluationID: evaluation,
 		Capture: map[string]string{
-			"templateKind": string(rule.TemplateKind), "ruleRevision": rule.Revision,
-			"contractVersion": strconv.Itoa(int(rule.ContractVersion.Effective())), "pit": stamp(at),
+			"templateKind": string(rule.TemplateKind), "ruleRevision": rule.Revision, "pit": stamp(at),
 		},
 		Meta: map[string]string{
-			alertSeverity: string(models.SeverityHigh), alertContract: strconv.Itoa(int(rule.ContractVersion.Effective())),
-			alertEvaluation: evaluation,
+			alertSeverity: string(models.SeverityHigh), alertEvaluation: evaluation,
 		},
 	}
 	if len(rule.Labels) > 0 {
@@ -165,7 +162,7 @@ func (r *readTracker) ListAccounts(ctx context.Context, ledger string, query jso
 // /rules/{id}/evaluate returns it (RFC 0022: "Evaluate returns a capture").
 func captureOfRun(rule *models.Rule, run alertlife.Run, sum alertlife.Summary, last evalResult) (*models.Capture, error) {
 	c := &models.Capture{
-		TransactionID: sum.CaptureSeq, ContractVersion: rule.ContractVersion.Effective(), RuleID: rule.ID,
+		TransactionID: sum.CaptureSeq, RuleID: rule.ID,
 		PeriodID: run.Period, TemplateKind: string(rule.TemplateKind), Verdict: sum.Verdict, Trigger: run.Trigger,
 		CapturedAt: last.ended, RuleRevision: rule.Revision, PIT: run.At, StartedAt: last.started,
 	}
@@ -322,9 +319,6 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) models.Capture {
 		PIT: parseStamp(f["pit"]), StartedAt: parseStamp(cmp.Or(f[captureReadStartedAt], f["at"])), Error: f["error"], FailedStage: f[alertlife.FieldFailedStage],
 	}
 	c.EvaluationID, _ = uuid.Parse(f["evaluation"])
-	if v, err := strconv.Atoi(f["contractVersion"]); err == nil {
-		c.ContractVersion = models.ContractVersion(v)
-	}
 	switch c.Verdict {
 	case "fail":
 		c.Result = models.EvaluationFail
@@ -374,11 +368,8 @@ func (s *PortService) ruleHistoryVisible(ctx context.Context, ruleID uuid.UUID) 
 	if !snap.Get(ruleKey).Exists() {
 		return fmt.Errorf("rule %s: %w", ruleID, store.ErrNotFound)
 	}
-	rule, err := ruleOf(ruleID, snap.Get(ruleKey), controlstate.Entry{})
-	if err != nil {
-		return err
-	}
-	return requireContractVersion(ctx, rule.ContractVersion)
+	_, err = ruleOf(ruleID, snap.Get(ruleKey), controlstate.Entry{})
+	return err
 }
 
 // ListCaptures returns the rule's captures, newest first: the capture
@@ -425,13 +416,9 @@ func (s *PortService) ListRuleActivities(ctx context.Context, ruleID uuid.UUID, 
 func activitiesOf(ruleID uuid.UUID, r controlstate.Recorded) []models.RuleActivity {
 	f := r.Fields
 	seq := strconv.FormatUint(r.Seq, 10)
-	version := models.ContractVersionV2
-	if v, err := strconv.Atoi(f["contractVersion"]); err == nil && v > 0 {
-		version = models.ContractVersion(v)
-	}
 	at := parseStamp(f["at"])
 	base := models.RuleActivity{
-		Sequence: seq, RuleID: ruleID, ContractVersion: version, OccurredAt: at, RecordedAt: at,
+		Sequence: seq, RuleID: ruleID, OccurredAt: at, RecordedAt: at,
 	}
 	if r.Kind != "capture" {
 		a := base

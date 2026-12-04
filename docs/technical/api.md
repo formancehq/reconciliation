@@ -2,8 +2,9 @@
 
 Reconciliation exposes one API surface: `/rules` and `/alerts`, on the auth scopes
 (`reconciliation:read`, `reconciliation:write`) and the `ErrorResponse` shape described below.
-Beside it are read-only helpers: `/ledgers` (ledger introspection for the rule builder) and
-`/audit` (the signed audit trail).
+The audit routes (`/audit`) and the ledger introspection routes (`/ledgers`) left `v3.0.0` on
+2026-12-04: the audit API comes back with signing (P1, P6), and a UI reads the data ledgers through
+the Ledger API with the user's own token.
 
 The service behind these routes is `PortService`
 ([internal/api/service/port.go](../../internal/api/service/port.go)). It stores everything on the
@@ -16,16 +17,11 @@ an immutable capture, read from the rule's `/captures` endpoint. OpenAPI lives i
 ---
 
 <a id="v1v2-coexistence"></a>
-## The contract stamp
+## One contract
 
 There were once two contracts: a positional one served unprefixed, and the named-source one under
-`/v2`. V1 is retired and the prefix went with it — `/rules` and `/alerts` are the only routes, and
-every template uses named sources. Clients never send `contractVersion`.
-
-The stamp itself remains. It is persisted immutably on rules, alerts and captures, and their
-responses expose the read-only value `"contractVersion": 2`. It stays on the wire rather than being
-inferred because it is not re-derivable: the marker lives in signed control-ledger metadata, and a
-record written before the stamp existed decodes as version 1.
+`/v2`. V1 is retired, and the prefix and the `contractVersion` stamp went with it (2026-12-04):
+`/rules` and `/alerts` are the only routes, and no resource carries a contract version.
 
 Every template uses named sources. The positional V1 kinds — `ledger_invariant`,
 `account_threshold`, `source_parity` — are retired, and a persisted rule naming one is not rewritten:
@@ -70,7 +66,7 @@ shares (severity, period type, schedule) are in [Rules](#rules).
 }
 ```
 
-The `201` rule contains `contractVersion: 2`. Evaluation evidence uses
+Evaluation evidence uses
 `schemaVersion: 2`, `operation: "balance_equation"`, named source values/contributions, residual,
 absolute residual, and the tolerance applied to that asset.
 
@@ -179,8 +175,7 @@ rule; transient ledger failures remain server errors rather than being misclassi
 See [templates.md](./templates.md#catalog) for the complete specs, arithmetic,
 fingerprints, and evidence.
 
-`GET /rules/{id}/captures` returns a cursor envelope with `contractVersion: 2` on each capture and
-the evidence object preserved unchanged. Alert evidence and `resolution.evidenceSnapshot` preserve
+`GET /rules/{id}/captures` returns a cursor envelope with the evidence object preserved unchanged. Alert evidence and `resolution.evidenceSnapshot` preserve
 that same object.
 
 ---
@@ -411,7 +406,6 @@ The evaluation commits its capture and every alert transition in one unit of wor
   "verdict":         "fail",
   "trigger":         "manual",
   "capturedAt":      "…",
-  "contractVersion": 2,
   "ruleRevision":    "sha256:…",
   "pit":             "…",
   "startedAt":       "…",
@@ -451,7 +445,6 @@ Optional `?period=` keeps one reconciliation period. A deleted rule's captures s
         "verdict":         "fail",
         "trigger":         "scheduled",
         "capturedAt":      "2026-03-01T00:00:00Z",
-        "contractVersion": 2,
         "ruleRevision":    "sha256:…",
         "pit":             "2026-03-01T00:00:00Z",
         "startedAt":       "2026-03-01T00:00:00Z",
@@ -539,7 +532,6 @@ March 2026 is green when this filter and the same one with `ACKNOWLEDGED` both r
   "labels":           { "team": "treasury" },
   "createdAt":        "…",
   "updatedAt":        "…",
-  "contractVersion":  2,
   "version":          "3"
 }
 ```
@@ -571,10 +563,8 @@ fields as `payload` (for example `reason` on a reopen, `resolution` on a resolve
 | `resolve` | a person resolved it |
 | `ack`, `accept`, `snooze`, `unsnooze` | the action of that name |
 
-Each event also carries the `transactionId` of the control-ledger write behind it. That write is
-covered by the ledger's signed audit chain. To get its audit entry, call
-`GET /audit/entries/by-transaction/{transactionId}`: the transaction id is not the bucket-wide audit
-sequence that indexes `GET /audit/entries`. `notify` is always `true`.
+Each event also carries the `transactionId` of the control-ledger write behind it. `notify` is always
+`true`.
 
 #### `POST /alerts/{id}/ack`
 
@@ -679,79 +669,6 @@ acceptance, and the deletion sweep. A reopened alert is never muted by an old sn
 Clears an active snooze before its window ends. Unsnoozing an alert that is not snoozed returns it
 unchanged, writes nothing and publishes no event.
 
-### Audit
-
-The signed record of reconciliation's control-ledger writes. An auditor verifies it from the public key alone: see [audit-verification.md](./audit-verification.md) for the recipe and [audit-chain-v3.md](./audit-chain-v3.md) for the model.
-
-#### `GET /audit/signing-keys` — the public keys
-
-Each key has a `keyId`, a `publicKey` (base64 of the raw 32-byte Ed25519 key) and, after a rotation, a `parentKeyId`.
-
-#### `GET /audit/entries` — the audit trail
-
-The control ledger's audit entries, newest first.
-
-| Parameter | Values | Default |
-|---|---|---|
-| `scope` | `actions`: reconciliation actions (rule changes, evaluations, alert transitions) · `system`: provisioning (the ledger, its chart of accounts, metadata types, indexes, numscripts) · `all` | `actions` |
-| `limit` | 1–500 | 50 |
-
-An unknown `scope`, a `limit` that is not a positive integer, or a parameter other than `scope`
-and `limit`, returns `400 VALIDATION`. The ledger applies the scope, and a rejected write appears in the scope of what it tried to do.
-
-Each entry carries:
-
-- `sequence`: the ledger's bucket-wide audit sequence, shared with other ledgers, so numbers skip.
-- `timestamp`, `orderCount`, `ledgers`.
-- `outcome` (`success` or `failure`), with `failureReason` and `failureMessage` on a failure.
-- `payload` and `signature` (base64), `keyId` and `signed`. The check is `ed25519.Verify(publicKey, payload, signature)`.
-- `actions`, read from the signed payload: what the batch requested, for example `{"kind": "Create index", "detail": "transaction address"}`.
-- `activity`, on an action only: what reconciliation recorded, read from the batch record in the signed payload. It has the `kind` (the rule timeline's kinds, for example `alert.acknowledged`), `ruleId`, `contractVersion`, `occurredAt`, `correlationId` and the kind's `payload`.
-
-#### `GET /audit/entries/{sequence}` — one entry
-
-The same fields. For an unsigned entry, `actions` come from the ledger's per-order items, which only this read carries. The sequence is bucket-wide, so an entry that does not touch the control ledger returns `404`: this route never serves another ledger's audit trail.
-
-#### `GET /audit/entries/by-transaction/{transactionId}` — the proof of one write
-
-The entry that committed a control-ledger transaction, such as an alert event's `transactionId`. Returns `404` when no entry matches. When the entry's signed payload does not carry that transaction, it returns `500 INTERNAL` and logs an error: that is an integrity anomaly, not a missing entry.
-
-**Ledger errors.** The audit and introspection routes map a failed Ledger read: unavailable `503 SERVICE_UNAVAILABLE`, not found `404`, a query the Ledger refuses `400 VALIDATION`, anything else `500 INTERNAL` (the cause is in the logs). An outage never answers an empty `200` list, which an auditor would read as "no entries". See [audit-chain-v3.md §10](./audit-chain-v3.md#10-per-event-verification--resolving-an-alert-event-to-its-audit-entry).
-
----
-
-## Ledger introspection
-
-Read-only helpers for the rule builder, sourced through this module's Ledger gRPC connection
-([ledger_meta.go](../../internal/api/ledger_meta.go)). They are not part of the rule and alert
-contract.
-
-| Route | Returns |
-|---|---|
-| `GET /ledgers` | The cluster's ledger names. An unreachable ledger gives an empty list. |
-| `GET /ledgers/{ledger}/meta-fields` | The ledger's indexed account-metadata keys and their kinds. A failed read answers as in [Ledger errors](#get-auditentriesby-transactiontransactionid--the-proof-of-one-write). |
-| `GET /ledgers/{ledger}/accounts` | Accounts with their balances per asset. Takes `prefix`, `limit` (default 50, at most 500; not a positive integer: `400 VALIDATION`) and `filter`. |
-
-### Listing the accounts behind an alert
-
-`GET /ledgers/{ledger}/accounts` takes an optional `filter` carrying this module's account-query
-DSL — the shape a rule's `source.query` takes. The predicate is pushed down to the ledger, so the
-rule builder can preview the accounts a source selects.
-
-```
-GET /ledgers/mortgage/accounts?filter=%7B%22%24and%22%3A...%7D&limit=100
-```
-
-The parameter also changes the failure contract, deliberately. Without it this endpoint is the rule
-builder's autosuggest, where an unreachable ledger degrades to an empty list; with it the caller
-asked a specific question, so a malformed query, an unsupported predicate, or a read the ledger
-rejects (an unindexed metadata key, most often) all return `400` with the reason — a silent empty
-answer would read as "nothing matched". An unavailable ledger returns `503`.
-
-It does not reproduce the evaluation that recorded the query: a deadline cutoff inside a stored
-query is a literal and stays fixed, but balances are always read live (ADR-003), so the answer is
-the current set matching that fixed predicate.
-
 ---
 
 <a id="events"></a>
@@ -770,7 +687,6 @@ Every item uses a common envelope:
   "kind": "evaluation.completed",
   "category": "evaluation",
   "ruleID": "…",
-  "contractVersion": 2,
   "ruleRevision": "sha256:…",
   "correlationID": "evaluation UUID",
   "occurredAt": "2026-07-18T10:30:00Z",

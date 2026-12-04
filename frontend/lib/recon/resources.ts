@@ -1,13 +1,8 @@
 /**
  * The resource seam the panels talk to.
  *
- * This used to fan every read across two contracts and route every write
- * through a `contractVersion === 2 ? … : …` ternary. V1 is retired, so there is
- * one client and one code path; the seam is kept because the panels are written
- * against it and it is where a future contract would slot in.
- *
- * The V1/V2 unions that used to live here collapsed to the single types they
- * now name, and the vestigial V2 suffix went with them.
+ * There is one contract, one client and one code path; the seam is kept
+ * because the panels are written against it.
  */
 import { reconClient } from "./client.ts"
 import type {
@@ -22,21 +17,12 @@ import type {
 } from "./common"
 import type { Alert, Capture, Rule } from "./types"
 
-/**
- * The contract a record is stamped with. One value is live; the stamp survives
- * because it is written into signed control-ledger metadata, and a record that
- * predates it resolves to the live contract server-side.
- */
-export function contractVersionOf(resource: object): 1 | 2 {
-  return "contractVersion" in resource && resource.contractVersion === 1 ? 1 : 2
+export function resourceKey(resource: { id: string }): string {
+  return resource.id
 }
 
-export function resourceKey(resource: { id: string } & object): string {
-  return `${contractVersionOf(resource)}:${resource.id}`
-}
-
-export function ruleResourceKey(resource: { ruleID: string } & object): string {
-  return `${contractVersionOf(resource)}:${resource.ruleID}`
+export function ruleResourceKey(resource: { ruleID: string }): string {
+  return resource.ruleID
 }
 
 export async function listAllRules(signal?: AbortSignal): Promise<Rule[]> {

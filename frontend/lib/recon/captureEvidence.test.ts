@@ -73,7 +73,6 @@ test("evidenceGap reads the first failing outcome, else the first, and skips mal
 function capture(over: Omit<Partial<Capture>, "evidence"> & { evidence?: unknown }): Capture {
   return {
     transactionID: 1,
-    contractVersion: 2,
     ruleID: "r1",
     periodID: "p1",
     evaluationID: "e1",
@@ -122,9 +121,4 @@ test("selectAlertCaptureEvidence keeps a capture without the alert's outcome, ne
     capture: undefined,
     outcome: undefined,
   })
-})
-
-test("selectAlertCaptureEvidence matches the contract version", () => {
-  const v1 = { ...capture({ evaluationID: "e2" }), contractVersion: 1 } as unknown as Capture
-  assert.equal(selectAlertCaptureEvidence([v1], alert).capture, undefined)
 })

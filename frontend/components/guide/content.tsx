@@ -9,7 +9,7 @@
 // Section/GuideTable/AppLink/SubHeading). Rendered by ./guide-shell.
 
 import * as React from 'react'
-import { Scale, ListChecks, History, Bell, ShieldCheck } from 'lucide-react'
+import { Scale, ListChecks, History, Bell } from 'lucide-react'
 import { Section, SubHeading, P, Callout, GuideTable, AppLink, Code } from './primitives'
 
 export interface GuideSection {
@@ -64,7 +64,6 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 						[<strong key="overview">Overview</strong>, 'What needs you now: alerts to handle (open), alerts in progress (acknowledged but still failing), rule health (failing, never evaluated, running on demand only), and the active alerts with their gap'],
 						[<strong key="rules">Rules</strong>, <span key="rules-purpose">The checks you define, with an enable toggle and one-click evaluation (see <AppLink href="/guide?section=rules">Rules & templates</AppLink>)</span>],
 						[<strong key="alerts">Alerts</strong>, <span key="alerts-purpose">The inbox of breaks to triage and resolve (see <AppLink href="/guide?section=alerts">Alerts & resolution</AppLink>)</span>],
-						[<strong key="audit">Audit</strong>, <span key="audit-purpose">The signed, independently verifiable record of what Reconcile did, and who did it (see <AppLink href="/guide?section=audit">Audit & verification</AppLink>)</span>],
 					]}
 				/>
 
@@ -455,82 +454,6 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					reference that fixed them). <strong>Accept</strong>{' '}says &quot;this difference is expected and we
 					are choosing to live with it.&quot; Both close the break, but they tell very different stories
 					later.
-				</Callout>
-			</Section>
-		),
-	},
-	{
-		id: 'audit',
-		group: 'Reconciliation',
-		label: 'Audit & verification',
-		icon: <ShieldCheck className="size-4" aria-hidden />,
-		render: () => (
-			<Section
-				id="audit"
-				eyebrow="Reconciliation"
-				title="Audit & verification"
-				intro="Every action Reconcile records — each evaluation, each break, each resolution — is cryptographically signed on its control ledger. The Audit tab turns that into something a third party can check for themselves: the record is verifiable without trusting Formance, the ledger operator, or this screen."
-			>
-				<SubHeading id="v3-rec-audit-what">What is signed, and why it matters</SubHeading>
-				<P>
-					Reconcile writes its state to a dedicated control ledger and signs every write with an Ed25519 key
-					it holds privately. The signature travels with the entry. Anyone holding the matching{' '}
-					<em>public</em> key can confirm two things about any entry: that Reconcile produced it
-					(authorship), and that nothing has altered it since (integrity). A missing, reordered, or edited
-					record fails the check — so the trail cannot be quietly rewritten after the fact.
-				</P>
-
-				<SubHeading id="v3-rec-audit-panel">What the Audit tab shows</SubHeading>
-				<GuideTable
-					caption="The Audit tab"
-					columns={['Panel', 'What it gives you']}
-					rows={[
-						[<strong key="verify">Verification</strong>, 'The public signing key (copyable) and a short recipe for checking any entry yourself'],
-						[<strong key="activity">Signed activity</strong>, 'The breaks that have been handled, each showing who acted and how trustworthy that identity is'],
-					]}
-				/>
-
-				<SubHeading id="v3-rec-audit-actor">Who did what: verified vs declared</SubHeading>
-				<P>
-					Each handling action carries a provenance badge. <strong>Verified</strong> means the actor is the
-					subject of an authenticated access token, bound inside the signature — the record proves the named
-					person acted. <strong>Declared</strong> means only a self-typed name was supplied (for example,
-					when Reconcile runs without authentication in a local environment); it is kept for display but is
-					not a trust anchor.
-				</P>
-
-				<SubHeading id="v3-rec-audit-auditor">For an external auditor</SubHeading>
-				<P>
-					The point of signing is that your auditor does not have to take our word for anything. Hand them the
-					public key from the verification panel and they can check the reconciliation record end to end, with
-					no access to our systems and no involvement from us:
-				</P>
-				<ol className="list-decimal space-y-1 pl-7 text-sm">
-					<li>Copy the <strong>public key</strong> from the verification panel.</li>
-					<li>Read a control-ledger entry — its signed payload (the exact bytes of the batch that was committed) and its signature.</li>
-					<li>Run <Code>ed25519.Verify(publicKey, payload, signature)</Code> in any language. It passes only if Reconcile wrote that exact entry and nothing changed it afterwards.</li>
-					<li>Repeat for any entries you like — each one verifies on its own, proving authorship and integrity from the public key alone.</li>
-				</ol>
-
-				<Callout kind="tip" title="Verify a single action from the timeline">
-					You don&apos;t have to start from the entry list. On an alert&apos;s timeline, expand any event —
-					opened, acknowledged, resolved — to resolve it to its signed audit entry and verify the signature
-					in-browser, right there. It is the same check as the recipe above, scoped to one action.
-				</Callout>
-
-				<Callout kind="info" title="Why this beats a report">
-					A dashboard that says &quot;all reconciled&quot; asks you to trust the dashboard. A signed ledger
-					hands the auditor the evidence <em>and</em> the means to check it independently: the public key is
-					the whole trust anchor, and Formance is never in the loop. That is the difference between being told
-					the books reconcile and being able to prove it.
-				</Callout>
-
-				<Callout kind="info" title="What signing proves — and what it doesn’t">
-					Verifying an entry proves <strong>authorship and integrity</strong>: Reconcile wrote it and nothing
-					changed it, provable from the public key alone. <strong>Completeness</strong> — that no action went
-					unrecorded — is a separate guarantee. The entry sequence is shared across every ledger in the bucket,
-					so gaps in the reconciliation entries are expected and a &quot;no-gaps&quot; check on them proves
-					nothing; completeness is anchored in the ledger, not the public key.
 				</Callout>
 			</Section>
 		),

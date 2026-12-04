@@ -10,7 +10,7 @@ The prototype store, its adapter, the Ledger events sink, the prototype chart, p
 
 | Spike code | Why |
 |---|---|
-| `internal/api/audit.go`, `ledger_meta.go` and the `/ledgers*` routes | S12 removes them; the audit API is P6 |
+| The `/audit*` and `/ledgers*` routes, the contract version stamp | Removed from the spike on 2026-12-04, last at `926ae329`. The audit API comes back with signing (P1, P6); a UI reads the data ledgers through the Ledger API with its own token |
 | The local branch `parked/closing-run` | No closing run in `v3.0.0` (decision of 2026-12-01) |
 | `frontend/` | The console is the UI phase (P5). It is useful as a demo of the API |
 
@@ -24,7 +24,7 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 - **Take:** `internal/ledger/client.go` (Apply, `ApplyIdempotentReplay` with the `ledger-apply-replayed` trailer, signing hooks), `signing.go`, `pages.go` (paged accounts and transactions, oldest first), `transaction.go` (lookup by ID or reference); `internal/ledgerauth` (granular scopes, `RuntimeScopes`, `ProvisioningScopes`, no `god` claim); `internal/controlstate/ledgerstate/discovery.go` (protocol and limits at startup).
 - **Tests:** `client_retry_test.go`, `client_protocol_test.go`, `bufconn_test.go`, `signing_test.go`, `ledgerauth/token_test.go`, `transaction_it_test.go`, `TestIntegration_LeastPrivilegeScopes` (needs a Ledger with auth and TLS), `TestIntegration_Discover`.
-- **Ticket predates the spike:** the scope list. The runtime needs `ReadLedger`, `ReadAccount`, `ReadTransaction`, `WriteTransaction`, `ReadAudit` and `ReadOps`, and no `ReadQuery` (checked on Ledger `main` `d1f02f137`, RFC 0022 `e2fe0f8`). No `Barrier` before reads: they are linearizable.
+- **Ticket predates the spike:** the scope list. The runtime needs `ReadLedger`, `ReadAccount`, `ReadTransaction`, `WriteTransaction` and `ReadOps`, and no `ReadQuery` or `ReadAudit` (`ReadAudit` left with the audit API on 2026-12-04) (checked on Ledger `main` `d1f02f137`, RFC 0022 `e2fe0f8`). No `Barrier` before reads: they are linearizable.
 - **Not in the spike:** the runtime holding only the runtime scopes by default (today it also claims the provisioning ones); dropping the `--ledger-auth-superuser` opt-in.
 
 ### S2, EN-2752: control-ledger chart and query translator
