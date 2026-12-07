@@ -13,7 +13,9 @@ penalty this design does not depend on, is fixed by formancehq/ledger#2165.
 **Upstream facts verified at:** ledger `release/v3.0` @ `7dd615dba` (rewind source, date filters,
 `And` order, `ListLogs`) and @ `03d8792b5` (index-building error), all re-checked @ `c56aeb98`
 (2026-10-02). The EPHEMERAL purge, the account listing and the address filters are checked at the
-tags `v3.0.0-beta.7` (`23ea97c7f`) and `v3.0.0-beta.6` (`118531bc7`), 2026-10-02 (§2.2); Connectivity
+tags `v3.0.0-beta.7` (`23ea97c7f`) and `v3.0.0-beta.6` (`118531bc7`), 2026-10-02 (§2.2), and the
+address filters and the `has asset` filter again in the code of ledger `main` @ `30a8654e9`,
+2026-12-07 (§2.2, §10); Connectivity
 `formancehq/connectivity-plugins-poc` @ `016dcf41` and `formancehq/connectivity` @ `3119b24a`;
 decision 27's connector facts at `connectivity-plugins-poc` @ `34be50e91` and `connectivity` @
 `d39579f7` (2026-11-24). The measurements' own SHAs are in the design doc.
@@ -103,24 +105,30 @@ transaction commits. What else goes with it depends on the ledger version:
   account's metadata once all its volumes were zero (`PrepareEphemeralAccountPurge`,
   `write_set_ephemeral_purge.go:20` at `118531bc7`, the `v3.0.0-beta.6` tag) and named the account
   in `LedgerLog.purged_accounts`. EN-2036 is reopened for Ledger v3.1.
+- **`v3.0.0-rc.4` and later, up to ledger `main` @ `30a8654e9`:** the purge is the beta.7 one,
+  but the history search is repaired (formancehq/ledger#2358, EN-3009, `fe463ef1f`): the
+  transactions of a purged hold are found by exact address again. A prefix still covers the
+  current accounts only.
 
-The middle column was observed on a live throwaway ledger at `0b4676d97`, which predates
+The second column was observed on a live throwaway ledger at `0b4676d97`, which predates
 `38c6eef55`. The account type was `hold:{id}`, EPHEMERAL, the hold carried no account metadata, and
 the address, source, destination and reference indexes were created up front. At `23ea97c7f` the
 code of every path the table depends on is identical to `0b4676d97`: the volume purge, the account
 listing, the address filters and the indexer's skip of a purged volume. So the observations hold on
-`v3.0.0-beta.7` for a hold with no account metadata. It was not re-probed on beta.7.
+`v3.0.0-beta.7` for a hold with no account metadata. It was not re-probed on beta.7. The last
+column was read in the code of ledger `main` @ `30a8654e9` (2026-12-07) and was not probed.
 
-| Question | `0b4676d97`, observed; `v3.0.0-beta.7`, same code | `v3.0.0-beta.6` |
-|---|---|---|
-| Is a lettered hold still listed by `ListAccounts` or `AggregateVolumes` under its prefix? | **No**, when the hold has no account metadata. A prefix listing returns the accounts that still have a volume or a metadata row (`NewPebbleAccountPrefixIterator`, `internal/storage/readstore/iterator_pebble.go:76-95` at `23ea97c7f`). A hold that carries account metadata stays listed, with no volume (below). | **No**, with or without account metadata: both are deleted. |
-| Are its transactions still found **by address** (any, source or destination role)? | **No, neither of them.** An address filter first checks that the account still has a volume or a metadata row (`compileAddressExact`, `internal/query/compile.go:1100-1111`; a prefix goes through the account listing, `:1069-1098`, at `23ea97c7f`). So the *opening* transaction, which was found while the hold was open, **stops being returned** once the hold is purged. The lettering transaction is never indexed under the purged volume (`indexPostingAddressMappings` and `isExcluded`, `internal/application/indexbuilder/process_logs.go:1149-1217` and `:1436-1444`). | **Yes, both.** The mappings skip only TRANSIENT volumes (`process_logs.go:1380-1381`), and an address filter reads them with no existence check (`compile.go:1104-1133`; a prefix walks the mapping keys, `NewAccountTxAddressPrefixIterator`, `internal/storage/readstore/iterator_address.go:64`, all at `118531bc7`). A prefix therefore covers every hold ever created. |
-| Are they found by `reference`? | **Yes**: `reference == "dep_1:done"` returns the lettering transaction. | **Yes** (probed on `7dd615dba`, a build with the purge). |
-| Does the lettering transaction still carry the hold's balance? | **Yes.** Its `post_commit_volumes` includes `hold:dep_1 = 100 − 100 = 0`. | **Yes.** |
+| Question | `0b4676d97`, observed; `v3.0.0-beta.7`, same code | `v3.0.0-beta.6` | `v3.0.0-rc.4` and later, `main` @ `30a8654e9` |
+|---|---|---|---|
+| Is a lettered hold still listed by `ListAccounts` or `AggregateVolumes` under its prefix? | **No**, when the hold has no account metadata. A prefix listing returns the accounts that still have a volume or a metadata row (`NewPebbleAccountPrefixIterator`, `internal/storage/readstore/iterator_pebble.go:76-95` at `23ea97c7f`). A hold that carries account metadata stays listed, with no volume (below). | **No**, with or without account metadata: both are deleted. | **As on beta.7**: same listing (`NewPebbleAccountPrefixIterator`, `iterator_pebble.go:77`). From `30a8654e9` on, a `has asset` filter added to the prefix drops a lettered hold even when it carries account metadata (§10). |
+| Are its transactions still found **by address** (any, source or destination role)? | **No, neither of them.** An address filter first checks that the account still has a volume or a metadata row (`compileAddressExact`, `internal/query/compile.go:1100-1111`; a prefix goes through the account listing, `:1069-1098`, at `23ea97c7f`). So the *opening* transaction, which was found while the hold was open, **stops being returned** once the hold is purged. The lettering transaction is never indexed under the purged volume (`indexPostingAddressMappings` and `isExcluded`, `internal/application/indexbuilder/process_logs.go:1149-1217` and `:1436-1444`). | **Yes, both.** The mappings skip only TRANSIENT volumes (`process_logs.go:1380-1381`), and an address filter reads them with no existence check (`compile.go:1104-1133`; a prefix walks the mapping keys, `NewAccountTxAddressPrefixIterator`, `internal/storage/readstore/iterator_address.go:64`, all at `118531bc7`). A prefix therefore covers every hold ever created. | **By exact address, yes, both** (formancehq/ledger#2358, `fe463ef1f`, first tagged `v3.0.0-rc.4`). The existence check applies to the account target only (`compileAddressExact`, `internal/query/compile.go:1045-1059`), and the mappings skip only TRANSIENT cells (`internal/application/indexbuilder/process_logs_indexing.go:398-403`). **By prefix, no**, as on beta.7: a prefix goes through the current account listing (`compileAddressPrefix`, `compile.go:1004-1043`). |
+| Are they found by `reference`? | **Yes**: `reference == "dep_1:done"` returns the lettering transaction. | **Yes** (probed on `7dd615dba`, a build with the purge). | Not re-probed. |
+| Does the lettering transaction still carry the hold's balance? | **Yes.** Its `post_commit_volumes` includes `hold:dep_1 = 100 − 100 = 0`. | **Yes.** | Not re-probed. |
 
 **A hold that carries account metadata** keeps it on `v3.0.0-beta.7`. It then stays in the prefix
 listing with no volume, and an address filter returns the transactions indexed while it was open,
-but not the one that lettered it. This follows from the code above and was not probed.
+but not the one that lettered it. This follows from the code above and was not probed. From
+`v3.0.0-rc.4` on, an exact address returns the lettering transaction too.
 Connectivity's `formancepayments` profile writes three account metadata keys on every pending hold
 (`set_account_meta` at `formancepayments.yaml:154-156` and `:285-287`, `connectivity-plugins-poc`
 @ `ae604968`, unchanged at `0bf72398`). On beta.7 its hold listing therefore grows with every
@@ -128,8 +136,8 @@ payment ever booked, not only with the open ones (§10, open).
 
 So a lettered item is **reachable through its transactions, on every build**, through **indexed
 transaction metadata or `reference`**. The address alone cannot be relied on: on beta.7 it finds
-nothing once a hold without account metadata is purged, and on beta.6 a prefix costs every hold ever
-created on each page ([design doc
+nothing once a hold without account metadata is purged, from rc.4 on only an exact address finds
+it, and on beta.6 a prefix costs every hold ever created on each page ([design doc
 §7.6](../technical/transaction-level-reconciliation.md#76-where-the-key-comes-from-transaction-metadata-not-the-hold-address)).
 The control reads through the metadata; `reference`, being single-valued and exact-match, only
 serves point lookups. None of it changes this design, which never reads the flow by address.
@@ -141,8 +149,8 @@ depends on whether the ledger purges the account.
 **Consequence for the recommended booking.** Every lettering transaction, on both ledgers, must
 carry the **PSP payment reference** as declared, indexed transaction metadata. On the product
 ledger, it should also carry the **business id** of the hold it letters. Its postings name that
-hold, but an exact-address filter reaches a purged hold only on `v3.0.0-beta.6`, while a metadata
-field makes "which payments settled invoice X" one indexed query on every build. On an application
+hold, but an exact-address filter reaches a purged hold only on `v3.0.0-beta.6` and from
+`v3.0.0-rc.4` on, and only one hold at a time, while a metadata field makes "which payments settled invoice X" one indexed query on every build. On an application
 the business id is recommended, not required: the PSP payment reference is the key. Every product
 transaction that touches a business hold *without* the payment reference must carry it (§8 rule 3).
 
@@ -1056,7 +1064,7 @@ funds told from its fees. Where the mappings stand, and what is asked of Connect
 | Ask | Why | Size |
 |---|---|---|
 | **L2** ([EN-2327](https://formance-team.atlassian.net/browse/EN-2327)): drop the per-account INFO line `scanAccount complete` on list paths. **Done** in formancehq/ledger#2128 (`199bee364`): logged at TRACE | A listing of 1M accounts wrote 1M log lines | XS |
-| **L5** ([EN-2331](https://formance-team.atlassian.net/browse/EN-2331)): a tested contract that **a purged EPHEMERAL account's transactions stay reachable through indexed transaction metadata and `reference`**. **Closed** with formancehq/ledger#2058 (`38c6eef55`) without such a test; the paths behave correctly (probed on `7dd615dba`), so **recon pins the contract itself**: EN-2318 for the flow, EN-2319 for the rewind's transactions. `v3.0.0-beta.7` reverts #2058 (`23ea97c7f`): the metadata and `reference` paths do not change, but address filters miss a purged hold again, as they did before #2058 (§2.2; design doc §8, F-d) | The flow leg finds lettered items through indexed transaction metadata, and investigations use `reference`. Nothing in this design reads by address. Not blocking | S |
+| **L5** ([EN-2331](https://formance-team.atlassian.net/browse/EN-2331)): a tested contract that **a purged EPHEMERAL account's transactions stay reachable through indexed transaction metadata and `reference`**. **Closed** with formancehq/ledger#2058 (`38c6eef55`) without such a test; the paths behave correctly (probed on `7dd615dba`), so **recon pins the contract itself**: EN-2318 for the flow, EN-2319 for the rewind's transactions. `v3.0.0-beta.7` reverts #2058 (`23ea97c7f`): the metadata and `reference` paths do not change, but address filters miss a purged hold again, as they did before #2058 (§2.2; design doc §8, F-d). From `v3.0.0-rc.4` on (formancehq/ledger#2358, EN-3009), an exact address finds a purged hold's transactions again; a prefix still does not | The flow leg finds lettered items through indexed transaction metadata, and investigations use `reference`. Nothing in this design reads by address. Not blocking | S |
 | **L6** ([EN-2328](https://formance-team.atlassian.net/browse/EN-2328)): `ListLogs` throughput. On the same 1M transactions it is 5–9× slower than `ListTransactions` (13.8k/s against 94.5k/s on one stream). At `7dd615dba` the gap holds (×5.4 on 8 ranges, ×9 on one stream), except in one session of the node where the same reads ran 4 to 9 times faster; that variance is part of the ask (design doc §7.13) | No longer on recon's path in V1: the cut and the rewind read the transactions (§5) and there is no metadata watch (decision 25), so a run reads no logs. The gap still deserves an explanation for the ledger's other log readers, and for a watch after V1 | S–M |
 | **L8** ([EN-2326](https://formance-team.atlassian.net/browse/EN-2326)): **immutable transaction labels**. Key/value pairs set when a transaction is created, never changed by `SavedMetadata` or `DeletedMetadata`. They are declared and typed like metadata, indexed as **add-only** (like `reference` or `timestamp`, with no old-value history to resolve at a pin), and filterable with equality, `EXISTS` and prefix on `ListTransactions`. Because they never change, they can also be filterable on `ListLogs`. | Removes caveat 1 of §5 by construction instead of by convention: a filtered re-read of a past window becomes as reproducible as the logs. V1 does not monitor the write-once convention (decision 25), so L8 is the condition to bring that guarantee back. Cheaper to index than mutable metadata. Gives the payment key an immutable, auditable home. `reference` comes close (immutable, indexed) but is single-valued, unique and exact-match only, so it cannot drive a window filter | M |
 | **L9** ([EN-2356](https://formance-team.atlassian.net/browse/EN-2356), epic EN-1336, Ledger v3.1): make a read's cost independent of the order of an `And`'s terms. Led by a dense id range, the `And` seeks its membership once per row, and seeking an `Or` seeks every term (`internal/query/compile.go:299-346`, `internal/storage/readstore/combinator_or.go:69-85` at `7dd615dba`) | The product `Or` of three keys read 2.7 to 3.4 times slower id range first (design doc §7.11). Recon writes the membership first, so not blocking; other clients pay it unknowingly | S |
@@ -1139,6 +1147,15 @@ ledger's history (an extrapolation, not measured). The product holds of the reco
 carry no account metadata, so they are not affected. Three ways out, none chosen: the connector
 mapping stops writing account metadata on holds, or deletes it in the same request as the
 transaction that letters the hold; or the purge returns with EN-2036, now planned for Ledger v3.1.
+A fourth one comes with ledger `main` @ `30a8654e9` (formancehq/ledger#2710, EN-3436, 2026-12-07,
+not in `v3.0.0-rc.5`): `has asset` now lists the accounts that **hold** a volume cell of the asset,
+in any color, where it listed every account that ever held one. An EPHEMERAL hold stops matching
+once its cells are purged, so the prefix `and` an `or` of `has asset` terms, one per asset of the
+rule, lists only the holds still open, account metadata or not. It needs no connector change. The rewind stays exact on
+any build: on an older one the filter only lets lettered holds through, which the listing already
+tolerates. Two things are not settled: its cost (the `and` of the prefix and the asset index is not
+measured), and the `account-asset` index it requires (one more mandatory index, `INDEX_BUILDING`
+while a replica rebuilds it after the upgrade). Not chosen either.
 
 **Decided (decision 27): fees, refunds and chargebacks.** The design partner's feedback
 (2026-11-17) says they match exactly, "but sometimes we need to accumulate some fees

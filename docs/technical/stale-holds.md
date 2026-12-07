@@ -354,10 +354,20 @@ close this particular gap. Two mechanisms look like they should solve it for fre
   the "Ephemeral account purge" section is gone from the ledger's
   `docs/technical/architecture/subsystems/indexer/README.md` at `23ea97c7f`. (Verified both ways: a
   filter on an asset nobody ever held returns empty, so the filter is genuinely applied.) It is also
-  not in reconciliation's query DSL today, and adding it would not help.
+  not in reconciliation's query DSL today, and adding it would not help **on those builds**.
+  **Ledger `main` changes this from `30a8654e9`** (formancehq/ledger#2710, EN-3436, 2026-12-07,
+  not in `v3.0.0-rc.5`): `has asset` now lists the accounts that *hold* a volume cell of the asset,
+  in any color. A `NORMAL` hold drained to zero keeps its cell and still matches; an `EPHEMERAL`
+  hold stops matching once its cells are purged, whether the release came in the same proposal as
+  the funding or a later one. For `EPHEMERAL` holds, `deadline < cutoff and has asset X` is
+  therefore "past its deadline and still open", with no write at release. It needs the
+  `account-asset` index (which answers `INDEX_BUILDING` while a replica rebuilds it after the
+  upgrade) and a `has asset` leaf in recon's query DSL, which has none. Read in the code, not
+  probed.
 
 So, on a ledger without EN-2036, the liveness signal has to be an **explicit write at release**.
-That is every V3.0 tag except `v3.0.0-beta.6`, `v3.0.0-beta.7` included. It is one write, on the
+That is every V3.0 tag except `v3.0.0-beta.6`, `v3.0.0-beta.7` and `v3.0.0-rc.5` included; from
+`30a8654e9` on, `has asset` gives it for `EPHEMERAL` holds (above). It is one write, on the
 client's side of the boundary:
 
 1. **Clear the deadline key** (`hold_expires_at`) when the hold is released. Cheapest: no new key,
@@ -368,8 +378,8 @@ client's side of the boundary:
 
 Ask the client which is achievable in the hold-writing path. Ask it **regardless** of EN-2036: the
 write is the general answer, it works on the ledger we have, and it is the only answer for a book
-whose hold accounts are `NORMAL`. On V3.0 it is also the only answer for `EPHEMERAL` holds: without
-it, the matched set grows with every hold ever placed. EN-2036 would make the write stop mattering
+whose hold accounts are `NORMAL`. Up to `v3.0.0-rc.5` it is also the only answer for `EPHEMERAL`
+holds: without it, the matched set grows with every hold ever placed. EN-2036 would make the write stop mattering
 on a correctly typed book, but it is now planned for Ledger v3.1.
 
 ### Q3 — Fallback semantics ✅ *decided*
@@ -436,7 +446,7 @@ and the check is now a repeatable integration test
 | `Queries()`'s augmented query passes the create-time `ValidateQuery` guard | ✅ |
 | The warning band excludes an already-stale hold | ✅ |
 | An `EPHEMERAL` account purged at zero keeps its **row and metadata** (only `volumes` empties) | ✅ — re-checked in the real-world order (mint → write metadata → release) and again after a delay, in case a background reaper ran: the released hold still matches the deadline filter both times |
-| The has-asset filter means *"ever held"*, not *"holds now"* | ✅ — a released, purged hold still matches; an asset nobody ever held returns empty, so the filter is genuinely applied |
+| The has-asset filter means *"ever held"*, not *"holds now"* | ✅ — a released, purged hold still matches; an asset nobody ever held returns empty, so the filter is genuinely applied. **No longer true on ledger `main` from `30a8654e9`** (2026-12-07): a purged `EPHEMERAL` hold stops matching (§5, Q2b; read in the code, not probed) |
 | An account **without** the deadline key is excluded by the range filter | ✅ — which is what makes "clear the key on release" a working liveness marker |
 
 Two of those rows — the purged `EPHEMERAL` account keeping its row and metadata, and the released

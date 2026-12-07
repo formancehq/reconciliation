@@ -153,9 +153,10 @@ reopen posts to `st_open` as a destination, which acceptance criterion 6 covers 
 Point-in-time semantics do not apply. Acceptance criterion 7 governs pre-purge checkpoint reads, and
 this module removed checkpoints (see [ADR-003](../prd/adr-003-checkpoint-anchor-and-crosscheck.md)).
 
-The change is favourable rather than neutral: a drained marker currently leaves a ghost row and
-append-only has-asset index membership that this module never queried but still paid for in account
-scans.
+The change is favourable rather than neutral: a drained marker currently leaves a ghost row and,
+up to `v3.0.0-rc.5`, an append-only has-asset index membership that this module never queried but
+still paid for in account scans. Ledger `main` drops that membership when the cell is purged from
+`30a8654e9` on (formancehq/ledger#2710).
 
 Two caveats. This is a distinct question from the client-side analysis in
 [stale-holds.md](stale-holds.md), which reaches the same conclusion about *client* hold accounts in a
