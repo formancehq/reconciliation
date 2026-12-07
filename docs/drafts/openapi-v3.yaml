@@ -15,18 +15,23 @@ info:
 
     - **Errors.** Every failure returns `ErrorResponse` with a stable `errorCode` from the RFC-0016
       taxonomy: 400 `VALIDATION`, 401 `UNAUTHENTICATED`, 403 `PERMISSION_DENIED`, 404 `NOT_FOUND`,
-      409 `CONFLICT` and its specific codes, 503 `UNAVAILABLE` with `Retry-After`, 500 `INTERNAL`.
+      409 `CONFLICT` and its specific codes, 503 `UNAVAILABLE`, 500 `INTERNAL`.
       There is no 422: a business rule broken by the input is `VALIDATION`, and an action the current
       state forbids is `INVALID_TRANSITION`.
     - **Optimistic concurrency.** A rule or an alert carries an integer `version`, returned as
-      `ETag`. Writes accept `If-Match` and answer 409 `VERSION_MISMATCH` on a stale version.
-    - **Paths.** Every route except `/_info` is served under `/v3/`, as Ledger v3 and Payments v3 do,
-      so the platform SDK exposes v3 next to the v2 client.
+      `ETag`. Writes accept `If-Match` and answer 409 `CONFLICT` on a stale version.
+    - **Paths.** Routes carry no version prefix in `v3.0.0`, and `/_healthcheck` and `/_info` sit at
+      the root (decided 2026-12-03). A `/v3/` prefix, as Ledger v3 and Payments v3 use, is left for a
+      later minor.
     - **Idempotency.** Every `POST` and `PATCH` accepts an `Idempotency-Key`. The request fingerprint
       and the outcome are recorded with the write, so a replay within 24 hours returns the first
       outcome with `Idempotent-Replay: true`, even after a lost response.
     - **Actor.** Alert actions record the caller's identity from its token. Requests carry no `by`.
-    - **Request IDs.** Every response carries `X-Request-ID`, the caller's or a generated one.
+    - **Request IDs.** Every request has an identifier: the caller's `X-Request-ID` when valid (at
+      most 128 characters), otherwise one the server generates. Every response carries it, on
+      success and failure alike. Logs and audit records carry it, and calls to the Ledger pass it on.
+      It is correlation data, never authentication material. A replay under the same
+      `Idempotency-Key` carries the new request's identifier, with `Idempotent-Replay: true`.
     - **Pagination.** Opaque cursors in the Formance cursor envelope. A stable order with a unique
       tie-breaker per list. The absence of `next` ends the traversal.
     - **Amounts.** Every amount is an integer string in minor units of its asset (`USD/2`: 150 is
@@ -65,7 +70,7 @@ paths:
           $ref: '#/components/responses/ServerInfo'
         '500':
           $ref: '#/components/responses/InternalError'
-  /v3/rules:
+  /rules:
     post:
       operationId: createRule
       tags: [reconciliation.v3]
@@ -127,7 +132,7 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
-  /v3/rules/preview:
+  /rules/preview:
     post:
       operationId: previewRule
       tags: [reconciliation.v3]
@@ -160,7 +165,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/PreviewRuleRequest'
-  /v3/rules/{ruleID}:
+  /rules/{ruleID}:
     parameters:
     - $ref: '#/components/parameters/RuleID'
     get:
@@ -247,7 +252,7 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
-  /v3/rules/{ruleID}/evaluate:
+  /rules/{ruleID}/evaluate:
     parameters:
     - $ref: '#/components/parameters/RuleID'
     post:
@@ -280,7 +285,7 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
-  /v3/rules/{ruleID}/captures:
+  /rules/{ruleID}/captures:
     parameters:
     - $ref: '#/components/parameters/RuleID'
     get:
@@ -312,7 +317,7 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
-  /v3/alerts:
+  /alerts:
     get:
       operationId: listAlerts
       tags: [reconciliation.v3]
@@ -345,7 +350,7 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
-  /v3/alerts/{alertID}:
+  /alerts/{alertID}:
     parameters:
     - $ref: '#/components/parameters/AlertID'
     get:
@@ -371,7 +376,7 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
-  /v3/alerts/{alertID}/ack:
+  /alerts/{alertID}/ack:
     parameters:
     - $ref: '#/components/parameters/AlertID'
     post:
@@ -409,7 +414,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/AckAlertRequest'
-  /v3/alerts/{alertID}/resolve:
+  /alerts/{alertID}/resolve:
     parameters:
     - $ref: '#/components/parameters/AlertID'
     post:
@@ -419,8 +424,11 @@ paths:
       description: |
         Closes an `OPEN` or `ACKNOWLEDGED` alert as fixed, for example by a corrective booking. Any other starting state answers 409 `INVALID_TRANSITION`.
 
-        Each transaction reference must exist, be committed, be later than the alert's first failure,
-        and sit on one of the rule's ledgers, or the request answers 400 `VALIDATION`. On a continuous
+        Each transaction reference names a ledger and a transaction ID or reference. A malformed one
+        answers 400 `VALIDATION`. Each must exist, not be reverted, be later than the opening of the
+        alert's current episode (a reopened alert counts from its reopen), and sit on one of the rule's
+        ledgers, or the request answers 409 `TRANSACTION_REF_MISMATCH`. They are checked before anything
+        is written. A lookup by reference needs the reference index on that ledger. On a continuous
         rule, the resolve runs an evaluation first and answers 409 `INVALID_TRANSITION` when the rule
         still fails.
 
@@ -452,7 +460,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ResolveAlertRequest'
-  /v3/alerts/{alertID}/accept:
+  /alerts/{alertID}/accept:
     parameters:
     - $ref: '#/components/parameters/AlertID'
     post:
@@ -496,7 +504,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/AcceptAlertRequest'
-  /v3/alerts/{alertID}/snooze:
+  /alerts/{alertID}/snooze:
     parameters:
     - $ref: '#/components/parameters/AlertID'
     post:
@@ -539,7 +547,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SnoozeAlertRequest'
-  /v3/alerts/{alertID}/unsnooze:
+  /alerts/{alertID}/unsnooze:
     parameters:
     - $ref: '#/components/parameters/AlertID'
     post:
@@ -622,7 +630,7 @@ components:
       schema:
         type: string
         maxLength: 128
-      description: Caller-supplied request identifier. The server generates one when absent.
+      description: Caller-supplied request identifier, at most 128 characters. The server generates one when absent or invalid.
     IfMatch:
       name: If-Match
       in: header
@@ -630,7 +638,7 @@ components:
       schema:
         type: string
       description: |
-        The version read, as returned in `ETag`. A stale version answers 409 `VERSION_MISMATCH`.
+        The version read, as returned in `ETag`. A stale version answers 409 `CONFLICT`.
         Without it, the server applies the change to the version it reads, and a concurrent
         change still answers 409.
     IdempotencyKey:
@@ -720,10 +728,6 @@ components:
       description: The current version of the resource, as a quoted integer, for example `"3"`.
       schema:
         type: string
-    RetryAfter:
-      description: Seconds to wait before retrying.
-      schema:
-        type: integer
     IdempotentReplay:
       description: '`true` when the response replays the outcome of an earlier request with the same `Idempotency-Key`.'
       schema:
@@ -853,8 +857,8 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     Conflict:
-      description: '`VERSION_MISMATCH`, `INVALID_TRANSITION`, `IDEMPOTENCY_KEY_REUSED` or `CONFLICT`:
-        the current state prevents the change.'
+      description: '`CONFLICT` (a stale version among them), `INVALID_TRANSITION`, `TRANSACTION_REF_MISMATCH`
+        or `IDEMPOTENCY_KEY_REUSED`: the current state prevents the change.'
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -863,12 +867,11 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     ServiceUnavailable:
-      description: '`UNAVAILABLE`: the ledger is unreachable or overloaded. Retry after the delay.'
+      description: '`UNAVAILABLE`: the ledger is unreachable or overloaded. Safe to retry with the same
+        `Idempotency-Key`.'
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
-        Retry-After:
-          $ref: '#/components/headers/RetryAfter'
       content:
         application/json:
           schema:
@@ -1591,14 +1594,14 @@ components:
           - PERMISSION_DENIED
           - NOT_FOUND
           - CONFLICT
-          - VERSION_MISMATCH
           - INVALID_TRANSITION
+          - TRANSACTION_REF_MISMATCH
           - IDEMPOTENCY_KEY_REUSED
           - UNAVAILABLE
           - INTERNAL
           description: |
-            `VERSION_MISMATCH`, `INVALID_TRANSITION` and `IDEMPOTENCY_KEY_REUSED` are specific
-            `conflict` codes, answered with HTTP 409.
+            `INVALID_TRANSITION`, `TRANSACTION_REF_MISMATCH` and `IDEMPOTENCY_KEY_REUSED` are specific
+            `CONFLICT` codes, answered with HTTP 409. A stale version answers `CONFLICT` itself.
         errorMessage:
           type: string
           description: Diagnostic text. Not a stable value.

@@ -52,7 +52,7 @@ Open questions:
 | RFC | Status | Summary |
 |---|---|---|
 | [K/V store for control state](./rfc-kv-store-control-state.md) | Draft | What a planned Ledger 3.1 generic K/V store would change for mutable control state (safe concurrent rule updates for 2.4.1 parity, no more marker accounts). Reviewed 2026-10-07: the store is unspecified and unscheduled (EN-1426), so the defects found are fixed with today's Ledger v3 primitives, and the code hides compare-and-swap behind one storage port so the switch replaces an adapter. |
-| [Reconciliation v3.0.0 API contract](./openapi-v3.yaml) | Draft | The public HTTP contract decided in RFC 0022: 15 operations and `/_info` in v3.0.0, snooze, unsnooze and the rule preview included, five templates plus `stale_holds` marked Phase 4, `ETag` and `If-Match`, RFC-0016 error codes (no 422), `Idempotency-Key`, `X-Request-ID`, opaque cursors, integer tolerances in minor units (an asset without an entry is exact). The spike branch serves most of it through `openapi.yaml`; see [Where the spike differs](#where-the-spike-differs). S12 (EN-2762) closes the gaps and replaces `openapi.yaml`. |
+| [Reconciliation v3.0.0 API contract](./openapi-v3.yaml) | Draft | The public HTTP contract decided in RFC 0022: 15 operations and `/_info` in v3.0.0, snooze, unsnooze and the rule preview included, five templates plus `stale_holds` marked Phase 4, routes without a version prefix, `ETag` and `If-Match` (409 `CONFLICT` on a stale version), RFC-0016 error codes (no 422), `Idempotency-Key`, `X-Request-ID`, opaque cursors, integer tolerances in minor units (an asset without an entry is exact). The spike branch serves most of it through `openapi.yaml`; see [Where the spike differs](#where-the-spike-differs). S12 (EN-2762) closes the gaps and replaces `openapi.yaml`. |
 | [Reconciliation v3 alert events](./events-v3/README.md) | Draft | The broker events of RFC 0022, as the spike's relay publishes them: the v2.5.0 types kept (snooze included), envelope `version` `v3`, payload `{alert, alertVersion, event}` with a JSON Schema, event ID = a persisted UUIDv7 used as `idempotency_key` and message UUID, at least once, `UPDATED_ALERT` on every occurrence. S13 (EN-2763) brings them to `main`. |
 
 ### Where the spike differs
@@ -61,13 +61,11 @@ The branch `spike/control-ledger-layout` serves the contract on the control ledg
 
 | Target contract | What the spike does |
 |---|---|
-| Routes under `/v3/` | Routes at the root: `/rules`, `/alerts` |
 | `X-Request-ID` on every response | Not sent |
-| `Idempotency-Key` with `Idempotent-Replay` | Not read. A client retry of `POST /rules` creates a second rule. Internal writes still carry ledger idempotency keys |
-| 503 `UNAVAILABLE` with `Retry-After` | 503 `SERVICE_UNAVAILABLE`, without `Retry-After` |
-| 409 `VERSION_MISMATCH` on a stale `If-Match` | 409 `CONFLICT`, with the current `ETag`. The check runs inside the write |
+| `Idempotency-Key` with `Idempotent-Replay` | Not read. A client retry of `POST /rules` creates a second rule. Internal writes still carry ledger idempotency keys. S12 adds a marker transaction per write (RFC 0022 `895cd22`) |
+| 503 `UNAVAILABLE` | 503 `SERVICE_UNAVAILABLE` |
 | `version` an integer, `ETag` `"3"` | `version` a string, `ETag` `"3"` |
-| Error codes `VALIDATION`, `NOT_FOUND`, `INTERNAL` | Also `INVALID_ID`, `MISSING_OR_INVALID_BODY` and 409 `TRANSACTION_REF_MISMATCH`, which the target folds into `VALIDATION` |
+| Error codes `VALIDATION`, `NOT_FOUND`, `INTERNAL` | Also `INVALID_ID` and `MISSING_OR_INVALID_BODY`, which the target folds into `VALIDATION` |
 | `GET /alerts` defaults to `OPEN` and `ACKNOWLEDGED` | Every status unless the query filters on `status` |
 | Query parameters (`status`, `ruleID`, `periodID`, `severity`, `enabled`, `templateKind`, `verdict`) | A `query` filter DSL on lists, and `period` on captures |
 | Lists ordered by `id` with opaque cursors | Alerts most recently seen first, offset cursors, paged in memory |
@@ -75,7 +73,7 @@ The branch `spike/control-ledger-layout` serves the contract on the control ledg
 | `resolution.transactionRefs` as `{ledger, transactionID \| reference}` | Strings `ledger#id` or `ledger@reference` |
 | Evidence `schemaVersion` `3` | `2` |
 | `POST /rules/preview` answers `verdict` (`pass`, `fail`, `error`), `failedStage`, `startedAt` and `endedAt`, like a capture | Answers `result` (`PASS`, `FAIL`, `ERROR`), `pit`, `startedAt` and `endedAt` |
-| Later-minor routes | Already served: `/alerts/{id}/events` and `/rules/{id}/timeline` |
+| Later-minor routes | Still served: `/alerts/{id}/events` and `/rules/{id}/timeline`. They stay in phase 4, and S12 does not port them |
 
 Archived on 2026-10-08: the [ledger-native storage RFC](../archive/rfc-ledger-native-storage.md) and the [migration dev log](../archive/ledger-v3-migration-log.md). See [archive](../archive/README.md).
 
