@@ -17,6 +17,7 @@ import type { NamedSource } from "@/lib/recon"
 import {
   addNamedSource,
   backendFieldPath,
+  backendLedgerError,
   backendSourcePath,
   effectiveSourceKind,
   moveNamedSource,
@@ -75,7 +76,10 @@ export function NamedSourcesEditor({
         const kind = effectiveSourceKind(source)
         const sourceError = backendSourcePath(backendError, index)
         const fieldError = (field: string) =>
-          backendFieldPath(backendError, `sources[${index}].${field}`)
+          backendFieldPath(backendError, `sources[${index}].${field}`) ??
+          (field === "ledger"
+            ? backendLedgerError(backendError, source.ledger)
+            : undefined)
         const hasPlacedError = [
           "id",
           "label",

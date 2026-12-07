@@ -186,6 +186,34 @@ export function backendFieldPath(
   return validation.includes(path) ? validation : undefined
 }
 
+/**
+ * The data ledger a 400 names when a source reads a ledger that does not
+ * exist: `data ledger not found: "<name>"`, the name quoted by Go's %q.
+ */
+export function missingLedgerName(
+  validation: string | undefined
+): string | undefined {
+  const match = validation?.match(/data ledger not found: ("(?:[^"\\]|\\.)*")/)
+  if (!match) return undefined
+  try {
+    return JSON.parse(match[1]) as string
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The error for a source's ledger field. The 400 names the ledger, not the
+ * source, so every source that reads that ledger shows it.
+ */
+export function backendLedgerError(
+  validation: string | undefined,
+  ledger: string
+): string | undefined {
+  if (!ledger || missingLedgerName(validation) !== ledger) return undefined
+  return `Ledger "${ledger}" does not exist.`
+}
+
 /** Validation details are preferred, but older wrappers may only preserve errorMessage. */
 export function backendValidationText(
   error: { details?: string; message: string } | null | undefined
