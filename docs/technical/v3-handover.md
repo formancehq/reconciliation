@@ -4,7 +4,8 @@ Audit of 2026-12-03. This document is the source of truth for what the v3 code c
 
 | Pin | Value |
 |---|---|
-| Code | `spike/control-ledger-layout` at `5aa9083b` (audited at `67069e55`; fixes `0ffd3a02`, `356815ad`, `83b6f9b0`; removals `926ae329`, `5aa9083b`) |
+| Code | `spike/control-ledger-layout` at `3fd775f7` (audited at `67069e55`; fixes `0ffd3a02`, `356815ad`, `83b6f9b0`; removals `926ae329`, `5aa9083b`; list paging B3 `17a5fd66`; UI handover alignment `cbe83714`..`3fd775f7`) |
+| Last integration run | 2026-12-07 at `3fd775f7` on Ledger `e5484eac3`, plain and auth-enabled: 182 `TestIntegration_` tests, 179 passed, 3 benchmarks skipped (they need `RECON_BENCH=1`) |
 | Ledger | `main` at `e5484eac3` (2026-12-02, protocol 40) |
 | RFC | 0022, internal-rfcs#37 at `926f034` (OPEN, CHANGES_REQUESTED) |
 | EN-1480 POC | `poc/en-1480-batch-aggregate` at `8c146a688`, not on main. Results: [EN-1480 BatchAggregateVolumes](https://claude.ai/artifact/1AEVWdvSyELx8sLohKy7q8) |
@@ -191,7 +192,7 @@ Ledger asks:
 
 ## 8. Order of work proposed to Engineering
 
-1. Review the fixes of B1 to B4 (2026-12-03). The CI pin is `nightly-e5484eac3`, past `cb000799a`; the whole integration suite, auth included, passed on that commit.
+1. Review the fixes of B1 to B4 (2026-12-03). The CI pin is `nightly-e5484eac3`, past `cb000799a`; the whole integration suite, auth included, passed on that commit, and again on 2026-12-07 at `3fd775f7` (B3 paging and the UI handover alignment included).
 2. Agree with or challenge each technical choice before the slice that ports it starts: RFC 0022 `c8b0303` (Implementation Plan, "Technical choices to validate") and the checklist on EN-2746, 80 choices in 13 use cases, owner decisions included.
 3. M1 and M3 are settled (section 1). Left for UQ5: whether the runtime keeps `ledger:WriteOps` to register its own key on a cluster with no key yet, or the platform always registers it. The RFC recommends claiming it only when a signing seed is configured (`c8b0303`).
 4. Answer laouji, request gfyrag's re-review, get flemzord's review, then the Decision Meeting on UQ1 and UQ6.
