@@ -75,7 +75,7 @@ func TestAlertsListDefaultsToTheActiveView(t *testing.T) {
 	h, l := memstateRouter(t)
 	alert := openAlert(t, h)
 	l.set("control", 100)
-	require.Equal(t, http.StatusOK, do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/resolve", `{"by":"ops","note":"done"}`).Code)
+	require.Equal(t, http.StatusOK, do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/resolve", `{"note":"done"}`).Code)
 
 	active := do(t, h, http.MethodGet, "/alerts", "")
 	require.Equal(t, http.StatusOK, active.Code, active.Body.String())

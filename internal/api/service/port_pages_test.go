@@ -112,7 +112,7 @@ func TestPortAlertsPageThroughTheActiveView(t *testing.T) {
 		f.evaluate(r.ID)
 		if i == 0 {
 			a := f.onlyAlert(r.ID)
-			_, err := f.svc.AckAlert(t.Context(), a.ID, &AckAlertRequest{By: "ops"})
+			_, err := f.svc.AckAlert(t.Context(), a.ID, &AckAlertRequest{})
 			require.NoError(t, err)
 			acked = a.ID
 		}
@@ -120,7 +120,7 @@ func TestPortAlertsPageThroughTheActiveView(t *testing.T) {
 	resolved := f.rule(true)
 	f.evaluate(resolved.ID)
 	until := f.clock.Add(24 * time.Hour)
-	_, err := f.svc.AcceptAlert(t.Context(), f.onlyAlert(resolved.ID).ID, &AcceptAlertRequest{By: "cfo", Note: "known", ExpiresAt: &until})
+	_, err := f.svc.AcceptAlert(t.Context(), f.onlyAlert(resolved.ID).ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &until})
 	require.NoError(t, err)
 
 	c := &countingReads{Store: f.cs}
