@@ -249,6 +249,21 @@ func TestIntegration_MetadataOperators(t *testing.T) {
 		"a query on an unindexed metadata key must be rejected at create time")
 }
 
+// A source on a data ledger that does not exist is named as such by the live
+// Ledger, so a rule or a preview on it answers 400, not 500.
+func TestIntegration_ValidateQueryOnAMissingLedger(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	client, err := NewClient(itAddr(), nil)
+	require.NoError(t, err)
+
+	defer func() { _ = client.Close() }()
+
+	err = NewReader(client).ValidateQuery(ctx, "recon-it-missing-"+uuid.NewString(), json.RawMessage(`{"$match":{"address":"treasury:*"}}`))
+	require.ErrorIs(t, err, ErrLedgerNotFound)
+}
+
 // listByAddress reads the matched accounts live and indexes them by address.
 func listByAddress(ctx context.Context, t *testing.T, r *Reader, ledgerName string, q json.RawMessage, limit int) map[string]Account {
 	t.Helper()

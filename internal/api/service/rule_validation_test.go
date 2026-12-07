@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"testing"
 
@@ -129,5 +130,49 @@ func TestCreateRule_ValidQueryPersists(t *testing.T) {
 	}
 	if n := persisted(t, cs); rule == nil || n != 1 {
 		t.Fatalf("rule must be persisted, got %d", n)
+	}
+}
+
+// A rule on a data ledger that does not exist is the caller's mistake: 400,
+// nothing persisted. A Ledger that is unavailable is not: 503, retry.
+func TestCreateRule_OnAMissingOrUnavailableLedger(t *testing.T) {
+	t.Parallel()
+
+	spec := paritySpec(t, "l", "r", `{"$match":{"address":"treasury:*"}}`, nil)
+
+	svc, cs := newValidatingService(t, validatingLedger{err: fmt.Errorf("%w: %q", ledger.ErrLedgerNotFound, "l")})
+	_, err := createParityRule(svc, spec)
+	if !errors.Is(err, templates.ErrInvalidSpec) {
+		t.Fatalf("missing ledger: want ErrInvalidSpec, got %v", err)
+	}
+	if n := persisted(t, cs); n != 0 {
+		t.Fatalf("rule must not be persisted, got %d", n)
+	}
+
+	svc, cs = newValidatingService(t, validatingLedger{err: fmt.Errorf("%w: %q", ledger.ErrLedgerUnavailable, "l")})
+	_, err = createParityRule(svc, spec)
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("unavailable ledger: want ErrUnavailable, got %v", err)
+	}
+	if n := persisted(t, cs); n != 0 {
+		t.Fatalf("rule must not be persisted, got %d", n)
+	}
+}
+
+// The preview validates the sources as create does, so it answers the same.
+func TestPreviewRule_OnAMissingOrUnavailableLedger(t *testing.T) {
+	t.Parallel()
+
+	spec := paritySpec(t, "l", "r", `{"$match":{"address":"treasury:*"}}`, nil)
+	preview := func(err error) error {
+		svc, _ := newValidatingService(t, validatingLedger{err: err})
+		_, perr := svc.PreviewRule(context.Background(), &PreviewRuleRequest{TemplateKind: models.TemplateBalanceEquation, TemplateSpec: spec})
+		return perr
+	}
+	if err := preview(fmt.Errorf("%w: %q", ledger.ErrLedgerNotFound, "l")); !errors.Is(err, templates.ErrInvalidSpec) {
+		t.Fatalf("missing ledger: want ErrInvalidSpec, got %v", err)
+	}
+	if err := preview(fmt.Errorf("%w: %q", ledger.ErrLedgerUnavailable, "l")); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("unavailable ledger: want ErrUnavailable, got %v", err)
 	}
 }

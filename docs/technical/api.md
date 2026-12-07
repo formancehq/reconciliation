@@ -169,8 +169,11 @@ ID and retains a machine path in the detail:
 }
 ```
 
-All source queries are validated before persistence. One invalid/unindexed query rejects the entire
-rule; transient ledger failures remain server errors rather than being misclassified as validation.
+All source queries are validated before persistence, on create, on `PATCH` and on preview. One
+invalid or unindexed query, or a source on a data ledger that does not exist, rejects the entire
+rule with `400 VALIDATION`, and the message names the ledger. A Ledger that stays unavailable
+through the client's retries answers `503 UNAVAILABLE`, which can be retried; any other read
+failure is `500 INTERNAL`.
 
 See [templates.md](./templates.md#catalog) for the complete specs, arithmetic,
 fingerprints, and evidence.
@@ -314,7 +317,8 @@ See [templates.md](./templates.md) for per-template spec schemas.
 #### `POST /rules/preview` — test a configuration
 
 Takes the `templateKind` and `templateSpec` a create would send, validates them as a create does
-(`400 VALIDATION`), and evaluates them on the current balances. It writes nothing: no rule, capture
+(`400 VALIDATION`, a data ledger that does not exist included; `503 UNAVAILABLE` when the Ledger
+cannot be reached), and evaluates them on the current balances. It writes nothing: no rule, capture
 or alert. It answers `200` with `result` (`PASS`, `FAIL` or `ERROR`), the `evidence` in the capture
 format, `error` when the sources could not be read, `pit`, `startedAt` and `endedAt`.
 

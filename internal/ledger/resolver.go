@@ -90,6 +90,13 @@ var (
 	// ErrQueryIndex is a query the ledger refuses to plan: a metadata[k] filter
 	// on a key with no ready, type-compatible accounts index.
 	ErrQueryIndex = errors.New("data-ledger query: metadata index not ready")
+
+	// ErrLedgerNotFound is a query on a data ledger that does not exist.
+	ErrLedgerNotFound = errors.New("data ledger not found")
+
+	// ErrLedgerUnavailable is a query the Ledger could not answer, through
+	// the client's retries: the caller can try again later.
+	ErrLedgerUnavailable = errors.New("data ledger unavailable")
 )
 
 // errProbeStop aborts the validation probe once the ledger has accepted the query
@@ -103,9 +110,11 @@ var errProbeStop = errors.New("probe: stop")
 // bad operator/key/value) then issues a bounded probe read: a metadata filter on a
 // key with no ready, type-compatible accounts index fails the plan with gRPC
 // FailedPrecondition/InvalidArgument (→ ErrQueryIndex, wrapping the ledger's own
-// message, which names the offending key). Zero matches is success; a transient
-// transport error (e.g. Unavailable) is returned as-is so the caller treats it as
-// 500, not 400. An address-only (or empty) query needs no index and always passes.
+// message, which names the offending key). A ledger that does not exist is
+// ErrLedgerNotFound, and a Ledger that stays Unavailable or past its deadline
+// through the retries is ErrLedgerUnavailable. Zero matches is success. Any
+// other error is returned as-is. An address-only (or empty) query needs no index
+// and always passes.
 func (r *Reader) ValidateQuery(ctx context.Context, ledgerName string, query json.RawMessage) error {
 	filter, err := schema.TranslateQuery(query, dataLedgerLeaf)
 	if err != nil {
@@ -120,6 +129,10 @@ func (r *Reader) ValidateQuery(ctx context.Context, ledgerName string, query jso
 		return nil
 	case status.Code(err) == codes.FailedPrecondition, status.Code(err) == codes.InvalidArgument:
 		return fmt.Errorf("%w on ledger %q: %v", ErrQueryIndex, ledgerName, err)
+	case status.Code(err) == codes.NotFound:
+		return fmt.Errorf("%w: %q", ErrLedgerNotFound, ledgerName)
+	case status.Code(err) == codes.Unavailable, status.Code(err) == codes.DeadlineExceeded:
+		return fmt.Errorf("%w: %q: %w", ErrLedgerUnavailable, ledgerName, err)
 	default:
 		return err
 	}

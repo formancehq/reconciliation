@@ -25,9 +25,11 @@ type queryValidator interface {
 // validateQueries probes every (ledger, query) source the template reads from so a
 // query that is untranslatable or references an unindexed / type-incompatible
 // metadata key is rejected at create time (400 VALIDATION) rather than left to
-// ERROR at evaluation. It is a no-op when the resolver cannot validate (tests) or
-// is unset. A transient transport error is returned unwrapped so the caller
-// surfaces it as 500, not 400. Call after Validate — the spec is well-formed by then.
+// ERROR at evaluation. A data ledger that does not exist is rejected the same
+// way (400 VALIDATION); a Ledger that is unavailable is ErrUnavailable (503,
+// retry). It is a no-op when the resolver cannot validate (tests) or is unset.
+// Any other error is returned unwrapped (500). Call after Validate — the spec is
+// well-formed by then.
 func (s *Service) validateQueries(ctx context.Context, ev templates.Evaluator, spec json.RawMessage) error {
 	v, ok := s.resolvers.Ledger.(queryValidator)
 	if !ok {
@@ -41,8 +43,12 @@ func (s *Service) validateQueries(ctx context.Context, ev templates.Evaluator, s
 
 	for _, src := range sources {
 		if err := v.ValidateQuery(ctx, src.Ledger, src.Query); err != nil {
-			if errors.Is(err, ledger.ErrQueryUnsupported) || errors.Is(err, ledger.ErrQueryIndex) {
+			switch {
+			case errors.Is(err, ledger.ErrQueryUnsupported), errors.Is(err, ledger.ErrQueryIndex),
+				errors.Is(err, ledger.ErrLedgerNotFound):
 				return fmt.Errorf("%w: %v", templates.ErrInvalidSpec, err)
+			case errors.Is(err, ledger.ErrLedgerUnavailable):
+				return fmt.Errorf("%w: %w", ErrUnavailable, err)
 			}
 
 			return err
