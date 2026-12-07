@@ -5,8 +5,8 @@ Audit of 2026-12-03. This document is the source of truth for what the v3 code c
 | Pin | Value |
 |---|---|
 | Code | `spike/control-ledger-layout` at `3fd775f7` (audited at `67069e55`; fixes `0ffd3a02`, `356815ad`, `83b6f9b0`; removals `926ae329`, `5aa9083b`; list paging B3 `17a5fd66`; UI handover alignment `cbe83714`..`3fd775f7`) |
-| Last integration run | 2026-12-07 at `3fd775f7` on Ledger `e5484eac3`, plain and auth-enabled: 182 `TestIntegration_` tests, 179 passed, 3 benchmarks skipped (they need `RECON_BENCH=1`) |
-| Ledger | `main` at `e5484eac3` (2026-12-02, protocol 40); re-read at `30a8654e9` (2026-12-07): still protocol 40, nothing the spike calls changed (section 7), suite not re-run there |
+| Last integration run | 2026-12-07 at `30745f3f` (code of `832e413f`) on a native build of Ledger `main` `30a8654e9`, plain and auth-enabled: 183 `TestIntegration_` tests, 180 passed, 3 benchmarks skipped (they need `RECON_BENCH=1`); unit tests green under `-race`. Before that: `3fd775f7` on `e5484eac3`, 182 tests, 179 passed |
+| Ledger | `main` at `e5484eac3` (2026-12-02, protocol 40); re-read at `30a8654e9` (2026-12-07): still protocol 40, nothing the spike calls changed (section 7), and the whole suite passes on it, auth included. The CI pin stays `nightly-e5484eac3` |
 | RFC | 0022, internal-rfcs#37 at `926f034` (OPEN, CHANGES_REQUESTED) |
 | EN-1480 POC | `poc/en-1480-batch-aggregate` at `8c146a688`, not on main. Results: [EN-1480 BatchAggregateVolumes](https://claude.ai/artifact/1AEVWdvSyELx8sLohKy7q8) |
 
@@ -190,7 +190,7 @@ Ledger asks:
 | Sink filter by ledger | EN-2724 | absent | **no longer needed**: remove from the RFC |
 | List ordering | EN-1351 | absent | no |
 
-Ledger `main` from `e5484eac3` to `30a8654e9` (31 commits, read in the code on 2026-12-07). Protocol 40 throughout; the wire changes are additive except one removed RPC. None touches a call the spike makes:
+Ledger `main` from `e5484eac3` to `30a8654e9` (31 commits, read in the code on 2026-12-07; the integration suite then passed on a native build of `30a8654e9`). Protocol 40 throughout; the wire changes are additive except one removed RPC. None touches a call the spike makes:
 
 | Change | Ledger | Effect on the spike |
 |---|---|---|
