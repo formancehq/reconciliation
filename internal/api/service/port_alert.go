@@ -46,15 +46,72 @@ func current(e controlstate.Entry, k string) string {
 	return e.Fields[k]
 }
 
-func actorOf(raw string) *models.Actor {
+func actorOf(raw string) (*models.Actor, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var a models.Actor
+	if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+// errNoAPIID marks an alert written before alerts carried an API id.
+var errNoAPIID = errors.New("alert has no API id")
+
+// alertDecoder reads an alert's stored fields. A field that is present but
+// does not read back is an error, never a zero or a dropped value: the
+// precision rule. The first error is kept.
+type alertDecoder struct {
+	f   map[string]string
+	err error
+}
+
+func (d *alertDecoder) fail(key string, err error) {
+	if d.err == nil {
+		d.err = fmt.Errorf("field %s: %w", key, err)
+	}
+}
+
+func (d *alertDecoder) json(key, raw string, dst any) {
+	if raw == "" {
+		return
+	}
+	if err := json.Unmarshal([]byte(raw), dst); err != nil {
+		d.fail(key, err)
+	}
+}
+
+func (d *alertDecoder) raw(key, raw string) json.RawMessage {
 	if raw == "" {
 		return nil
 	}
-	var a models.Actor
-	if json.Unmarshal([]byte(raw), &a) != nil {
+	if !json.Valid([]byte(raw)) {
+		d.fail(key, errors.New("not JSON"))
 		return nil
 	}
-	return &a
+	return json.RawMessage(raw)
+}
+
+func (d *alertDecoder) actor(key string) *models.Actor {
+	a, err := actorOf(d.f[key])
+	if err != nil {
+		d.fail(key, err)
+	}
+	return a
+}
+
+func (d *alertDecoder) int(key string) int64 {
+	raw := d.f[key]
+	if raw == "" {
+		return 0
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		d.fail(key, err)
+	}
+	return n
 }
 
 // alertOf decodes an alert entry into the API's model.
@@ -62,8 +119,9 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 	f := e.Fields
 	id, err := uuid.Parse(f[alertlife.FieldID])
 	if err != nil {
-		return nil, fmt.Errorf("alert %s has no API id", e.Key.ID)
+		return nil, fmt.Errorf("alert %s: %w", e.Key.ID, errNoAPIID)
 	}
+	d := &alertDecoder{f: f}
 	ruleID, _ := uuid.Parse(f[alertlife.FieldRule])
 	a := &models.Alert{
 		ID: id, RuleID: ruleID, Fingerprint: f[alertlife.FieldFingerprint], PeriodID: f[alertlife.FieldPeriod],
@@ -76,12 +134,8 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 		a.LastSeenAt = seen
 	}
 	a.LastEvaluationID, _ = uuid.Parse(current(e, alertEvaluation))
-	if ev := current(e, alertlife.FieldEvidence); ev != "" && json.Valid([]byte(ev)) {
-		a.Evidence = json.RawMessage(ev)
-	}
-	if raw := f[alertLabels]; raw != "" {
-		_ = json.Unmarshal([]byte(raw), &a.Labels)
-	}
+	a.Evidence = d.raw(alertlife.FieldEvidence, current(e, alertlife.FieldEvidence))
+	d.json(alertLabels, f[alertLabels], &a.Labels)
 	switch f[alertlife.FieldStatus] {
 	case alertlife.StatusOpen:
 		a.Status = models.AlertOpen
@@ -91,29 +145,27 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 		a.Status = models.AlertResolved
 	}
 	if by := f["ackBy"]; by != "" && a.Status == models.AlertAcknowledged {
-		a.Ack = &models.Ack{By: by, At: parseStamp(f["ackAt"]), Note: f[alertAckNote], Actor: actorOf(f[alertActor])}
+		a.Ack = &models.Ack{By: by, At: parseStamp(f["ackAt"]), Note: f[alertAckNote], Actor: d.actor(alertActor)}
 	}
 	switch f[alertlife.FieldStatus] {
 	case alertlife.StatusAccepted:
 		r := &models.Resolution{
 			Kind: models.ResolutionAcceptedByBusiness, By: f["acceptedBy"], At: parseStamp(f["acceptedAt"]), Note: f["note"],
 			AcceptedAmount: f[alertlife.FieldAcceptedAmount], AcceptMode: f[alertlife.FieldAcceptMode],
-			AcceptLimit: f[alertlife.FieldAcceptLimit], Actor: actorOf(f[alertResolveActor]),
-		}
-		if raw := f[alertSnapshot]; raw != "" && json.Valid([]byte(raw)) {
-			r.EvidenceSnapshot = json.RawMessage(raw)
+			AcceptLimit: f[alertlife.FieldAcceptLimit], Actor: d.actor(alertResolveActor),
+			EvidenceSnapshot: d.raw(alertSnapshot, f[alertSnapshot]),
 		}
 		if exp := f[alertlife.FieldExpiresAt]; exp != "" {
 			t := parseStamp(exp)
 			r.ExpiresAt = &t
 		}
-		r.AcceptMarginBps, _ = strconv.ParseInt(f[alertlife.FieldAcceptMarginBps], 10, 64)
+		r.AcceptMarginBps = d.int(alertlife.FieldAcceptMarginBps)
 		a.Resolution = r
 	case alertlife.StatusResolved:
 		r := &models.Resolution{At: parseStamp(f[alertlife.FieldResolvedAt]), By: "system", Note: f["note"]}
 		switch f[alertlife.FieldResolution] {
 		case alertlife.ResolutionManual:
-			r.Kind, r.By, r.Actor = models.ResolutionFixedByBooking, f["resolvedBy"], actorOf(f[alertResolveActor])
+			r.Kind, r.By, r.Actor = models.ResolutionFixedByBooking, f["resolvedBy"], d.actor(alertResolveActor)
 		case alertlife.ResolutionNotReported:
 			r.Kind = models.ResolutionNotReported
 		case alertlife.ResolutionAuto:
@@ -121,15 +173,13 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 		default:
 			r.Kind = models.ResolutionKind(f[alertlife.FieldResolution])
 		}
-		if raw := f[alertTxRefs]; raw != "" {
-			_ = json.Unmarshal([]byte(raw), &r.TransactionRefs)
-		}
+		d.json(alertTxRefs, f[alertTxRefs], &r.TransactionRefs)
 		a.Resolution = r
 	}
 	if until := f[alertlife.FieldSnoozedUntil]; until != "" {
 		a.Snooze = &models.Snooze{
 			Until: parseStamp(until), By: f["snoozedBy"], At: parseStamp(f["snoozedAt"]), Note: f["snoozeNote"],
-			Actor: actorOf(f[alertSnoozeActor]),
+			Actor: d.actor(alertSnoozeActor),
 		}
 	}
 	a.CreatedAt = a.FirstSeenAt
@@ -138,6 +188,9 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 		if t.After(a.UpdatedAt) {
 			a.UpdatedAt = t
 		}
+	}
+	if d.err != nil {
+		return nil, fmt.Errorf("alert %s: %w", id, d.err)
 	}
 	return a, nil
 }
@@ -170,7 +223,7 @@ func (s *PortService) GetAlert(ctx context.Context, id uuid.UUID) (*models.Alert
 // resolved then the accepted alerts. Within a status, the order is the
 // Ledger's address order: rule, period, fingerprint.
 func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*bunpaginate.Cursor[models.Alert], error) {
-	conds, err := matchConditions(q.Options.QueryBuilder)
+	conds, none, err := matchConditions(q.Options.QueryBuilder)
 	if err != nil {
 		return nil, err
 	}
@@ -209,6 +262,9 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 			return nil, fmt.Errorf("%w: unknown alert filter key %q", store.ErrInvalidQuery, k)
 		}
 	}
+	if none {
+		return ledgerPage(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.AlertsFilters]](q), []models.Alert(nil), "", 0, true), nil
+	}
 	limit := pageLimit(q.PageSize)
 	phase, cursor := q.Options.Phase, q.Options.Continue
 	if phase < 0 || phase >= len(statuses) {
@@ -224,8 +280,11 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 		}
 		for _, e := range entries {
 			a, err := alertOf(e)
-			if err != nil {
+			if errors.Is(err, errNoAPIID) {
 				continue // written before alerts carried an API id
+			}
+			if err != nil {
+				return nil, err
 			}
 			alerts = append(alerts, *a)
 		}

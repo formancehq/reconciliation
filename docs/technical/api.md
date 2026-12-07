@@ -260,6 +260,10 @@ A filter is exact matches joined by `$and`. Nothing else is supported
 | `$match` | The key equals the value. | `{"$match": {"status": "OPEN"}}` |
 | `$and` | All of a list of filters. | `{"$and": [{"$match": {"ruleID": "…"}}, {"$match": {"status": "OPEN"}}]}` |
 
+An `$and` that matches one key against two different values matches nothing: the list is empty.
+The same value twice is one filter. Every key is still checked, so an unknown key returns
+`400 VALIDATION` even then.
+
 `$or`, `$not` and the comparisons (`$gt`, `$gte`, `$lt`, `$lte`) return `400 VALIDATION`, and so
 do the datetime keys. To filter on two keys, put each in its own `$match` and join them with
 `$and`.

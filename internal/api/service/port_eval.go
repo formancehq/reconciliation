@@ -340,9 +340,9 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) models.Capture {
 }
 
 // ruleHistoryVisible checks that a rule's history can be read: the rule
-// exists and belongs to the request's contract. A deleted rule keeps its
+// exists, deleted or not, and its record reads back. A deleted rule keeps its
 // history, captures and timeline, so its alerts can still show their
-// evidence; a rule of another contract stays hidden, as on every other read.
+// evidence.
 func (s *PortService) ruleHistoryVisible(ctx context.Context, ruleID uuid.UUID) error {
 	ruleKey, _ := rulelife.Keys(ruleID.String())
 	snap, err := s.cs.Load(ctx, ruleKey)

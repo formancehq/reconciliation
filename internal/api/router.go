@@ -66,8 +66,7 @@ func newRouter(
 	})
 	// Propagate a request-scoped logger so handlers can log via
 	// log.FromContext — service.OTLPMiddleware only adds tracing, not a context
-	// logger. Honors --debug (the introspection handlers debug-log the ledger
-	// read errors they otherwise swallow into a best-effort empty response).
+	// logger. Honors --debug.
 	reqLogger := v5log.NewDefaultLogger(os.Stdout, serviceInfo.Debug, false, false)
 	r.Use(func(handler http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

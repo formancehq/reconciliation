@@ -154,7 +154,7 @@ func (s *PortService) GetRule(ctx context.Context, id uuid.UUID) (*models.Rule, 
 // filters the ledger cannot match (id, name, last verdict) are applied to that
 // set; the page is a window of it, newest first.
 func (s *PortService) ListRules(ctx context.Context, q store.GetRulesQuery) (*bunpaginate.Cursor[models.Rule], error) {
-	conds, err := matchConditions(q.Options.QueryBuilder)
+	conds, none, err := matchConditions(q.Options.QueryBuilder)
 	if err != nil {
 		return nil, err
 	}
@@ -169,6 +169,9 @@ func (s *PortService) ListRules(ctx context.Context, q store.GetRulesQuery) (*bu
 		default:
 			return nil, fmt.Errorf("%w: unknown rule filter key %q", store.ErrInvalidQuery, k)
 		}
+	}
+	if none {
+		return pageOf(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.RulesFilters]](q), []models.Rule{}), nil
 	}
 	entries, err := s.cs.List(ctx, rulelife.KindRule, match)
 	if err != nil {
@@ -399,18 +402,20 @@ func pageOf[O, T any](q bunpaginate.OffsetPaginatedQuery[O], items []T) *bunpagi
 }
 
 // matchConditions reads a list query made of exact matches joined by $and,
-// the only shape the port's lists answer, into field = value pairs.
-func matchConditions(qb any) (map[string]string, error) {
-	out := map[string]string{}
+// the only shape the port's lists answer, into field = value pairs. none is
+// true when a key is matched against two different values: equality on both
+// cannot hold, so the list is empty once the keys are checked.
+func matchConditions(qb any) (out map[string]string, none bool, err error) {
+	out = map[string]string{}
 	if qb == nil {
-		return out, nil
+		return out, false, nil
 	}
 	raw, err := json.Marshal(qb)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", store.ErrInvalidQuery, err)
+		return nil, false, fmt.Errorf("%w: %v", store.ErrInvalidQuery, err)
 	}
 	if string(raw) == "null" || string(raw) == "{}" {
-		return out, nil
+		return out, false, nil
 	}
 	var walk func(json.RawMessage) error
 	walk = func(node json.RawMessage) error {
@@ -436,7 +441,11 @@ func matchConditions(qb any) (map[string]string, error) {
 					return fmt.Errorf("%w: $match expects an object", store.ErrInvalidQuery)
 				}
 				for k, v := range m {
-					out[k] = fmt.Sprint(v)
+					value := fmt.Sprint(v)
+					if prev, ok := out[k]; ok && prev != value {
+						none = true
+					}
+					out[k] = value
 				}
 			default:
 				return fmt.Errorf("%w: operator %s is not supported on this store", store.ErrInvalidQuery, op)
@@ -445,7 +454,7 @@ func matchConditions(qb any) (map[string]string, error) {
 		return nil
 	}
 	if err := walk(raw); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return maps.Clone(out), nil
+	return maps.Clone(out), none, nil
 }

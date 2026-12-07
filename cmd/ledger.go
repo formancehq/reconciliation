@@ -228,8 +228,8 @@ func provisionV3(ctx context.Context, client *ledger.Client, st *ledgerstate.Sto
 	}
 	// With a key, every write below is a signed batch: a scope-checking
 	// ledger refuses a batch signed by a key it does not know. Registering is
-	// idempotent, and the ledgerClientModule hook doing it too may run after
-	// this one. Without a key it does nothing.
+	// idempotent, so a restart registers the same key again. Without a key it
+	// does nothing.
 	if err := client.RegisterConfiguredSigningKey(ctx); err != nil {
 		if status.Code(err) == codes.Unauthenticated && strings.Contains(err.Error(), "missing signature") {
 			// The ledger takes an unsigned registration only while it has no
