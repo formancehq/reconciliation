@@ -6,7 +6,7 @@ Audit of 2026-12-03. This document is the source of truth for what the v3 code c
 |---|---|
 | Code | `spike/control-ledger-layout` at `3fd775f7` (audited at `67069e55`; fixes `0ffd3a02`, `356815ad`, `83b6f9b0`; removals `926ae329`, `5aa9083b`; list paging B3 `17a5fd66`; UI handover alignment `cbe83714`..`3fd775f7`) |
 | Last integration run | 2026-12-07 at `3fd775f7` on Ledger `e5484eac3`, plain and auth-enabled: 182 `TestIntegration_` tests, 179 passed, 3 benchmarks skipped (they need `RECON_BENCH=1`) |
-| Ledger | `main` at `e5484eac3` (2026-12-02, protocol 40) |
+| Ledger | `main` at `e5484eac3` (2026-12-02, protocol 40); re-read at `30a8654e9` (2026-12-07): still protocol 40, nothing the spike calls changed (section 7), suite not re-run there |
 | RFC | 0022, internal-rfcs#37 at `926f034` (OPEN, CHANGES_REQUESTED) |
 | EN-1480 POC | `poc/en-1480-batch-aggregate` at `8c146a688`, not on main. Results: [EN-1480 BatchAggregateVolumes](https://claude.ai/artifact/1AEVWdvSyELx8sLohKy7q8) |
 
@@ -179,16 +179,26 @@ RFC text that contradicts the spike:
 
 Ledger asks:
 
-| Ask | Ticket | On Ledger main `e5484eac3` | Needed for v3.0.0? |
+| Ask | Ticket | On Ledger main `30a8654e9` | Needed for v3.0.0? |
 |---|---|---|---|
 | One-snapshot multi-ledger reads | EN-1480, EN-2329 | POC only (`8c146a688`) | target for stable reads |
 | Per-ledger authorization | EN-2771 | absent | no (mitigated) |
 | Published protos / Go client | EN-2813, EN-2476 (#2149) | absent | no |
 | K/V in the same batch | EN-2772 (#2487 draft) | absent | no |
-| EPHEMERAL full purge | EN-2036 (#2529) | per-volume purge only | no (phase 4, stale holds) |
+| EPHEMERAL full purge | EN-2036 (#2529) | per-volume purge only; `has asset` per cell since `30a8654e9` (#2710, EN-3436), the step the Ledger set before re-landing the purge | no (phase 4, stale holds, where `has asset` can replace the teardown write) |
 | Monthly query checkpoint | none | `SetQueryCheckpointScheduleRequest` exists | phase 4 |
 | Sink filter by ledger | EN-2724 | absent | **no longer needed**: remove from the RFC |
 | List ordering | EN-1351 | absent | no |
+
+Ledger `main` from `e5484eac3` to `30a8654e9` (31 commits, read in the code on 2026-12-07). Protocol 40 throughout; the wire changes are additive except one removed RPC. None touches a call the spike makes:
+
+| Change | Ledger | Effect on the spike |
+|---|---|---|
+| `has asset` lists the accounts that hold a volume cell, no longer every account that ever held one; an EPHEMERAL account drops out once purged | #2710 (`30a8654e9`, EN-3436), not in rc.5 | none: the spike never filters on an asset. It matters for `stale_holds` (phase 4) and ADR-005's hold listing |
+| `ClusterPolicy` gains the technical settings (bloom filters, hash, rotation) | #2691 (`cab2ce178`, EN-3340) | none: `Discovery` reads only the metadata limits, unchanged (`ledgerstate/discovery.go:68-80`) |
+| `RestoreService.ValidateRestore` removed (wire exception, rc.6) | #2718 (`b3ad0e0d4`) | none: not called |
+| Kafka sink: `acks=all`, idempotent producer, Kafka 2.1 minimum | #2722 (`eae4126e5`) | none: the relay publishes alert events, no Ledger sink |
+| New reverts post the compensating postings in reverse order | #2624 (`1042c7958`) | none: the spike reads only `reverted` on cited bookings |
 
 ## 8. Order of work proposed to Engineering
 
