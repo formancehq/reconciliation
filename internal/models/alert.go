@@ -37,10 +37,9 @@ const (
 	// ExpiresAt optionally re-raises the alert if it's still failing
 	// after the acceptance window.
 	//
-	// The literal matches the OpenAPI enum, the storage.AcceptAlert
-	// docstring, and the user-facing docs — all use the same
-	// "accepted_by_business" form to mirror the "fixed_by_booking"
-	// naming pattern.
+	// The literal matches the OpenAPI enum and the user-facing docs, which
+	// use the same "accepted_by_business" form to mirror the
+	// "fixed_by_booking" naming pattern.
 	ResolutionAcceptedByBusiness ResolutionKind = "accepted_by_business"
 	// ResolutionNotReported closes an alert the evaluation no longer reports,
 	// for example after a rule change renamed its sources: the gap did not
@@ -50,7 +49,7 @@ const (
 
 // ActorSource records how an actor identity was obtained, and therefore how far
 // it can be trusted. It travels inside the signed transition metadata, so an
-// auditor reading a `_recon` entry can tell a cryptographically-grounded actor
+// auditor reading a control-ledger entry can tell a cryptographically-grounded actor
 // apart from a free-text claim.
 type ActorSource string
 
@@ -82,8 +81,8 @@ type Actor struct {
 }
 
 // Ack captures who acknowledged an alert and when. The CURRENT ack lives on
-// the Alert row; historical acks (e.g. an alert acked, resolved, re-opened,
-// acked again) are preserved as AlertEvent rows with type='ack'.
+// the alert's record; earlier acks (e.g. an alert acked, resolved, re-opened,
+// acked again) are preserved as AlertEvent entries of type ack.
 type Ack struct {
 	By    string    `json:"by"`
 	At    time.Time `json:"at"`
@@ -107,9 +106,9 @@ type Snooze struct {
 	Actor *Actor    `json:"actor,omitempty"`
 }
 
-// Resolution is the audit-trailed closure of an alert. Stored as JSONB on
-// the alert row (the *current* resolution). Historical resolutions across
-// reopen cycles live as AlertEvent rows with type in {resolve, accept}.
+// Resolution is the audit-trailed closure of an alert. Stored on the alert's
+// record (the *current* resolution). Earlier resolutions across reopen cycles
+// live as AlertEvent entries of type resolve or accept.
 // Some fields apply to only certain kinds:
 //   - TransactionRefs:  fixed_by_booking only
 //   - EvidenceSnapshot: accepted only (frozen at decision time)
@@ -133,10 +132,11 @@ type Resolution struct {
 }
 
 // Alert is the stable, dedup'd record of a failing fingerprint within a
-// reconciliation period. A UNIQUE constraint on (rule_id, fingerprint,
-// period_id) guarantees one alert per triple — concurrent failing evaluations
-// of the same period update the same row, and re-opens within the period
-// transition status back to OPEN in place. The same fingerprint failing in a
+// reconciliation period. Its control-ledger account,
+// alert:rule:{rule}:per:{period}:fp:{fingerprint}, guarantees one alert per
+// triple: concurrent failing evaluations of the same period update the same
+// alert under its version, and re-opens within the period transition status
+// back to OPEN in place. The same fingerprint failing in a
 // new period is a separate alert (see PeriodID / models.PeriodType).
 //
 // OccurrenceCount is the count of FAIL events on this alert across reopen
@@ -180,8 +180,8 @@ type Alert struct {
 	StateVersion uint64 `json:"-"`
 }
 
-// AlertEventType discriminates the trigger of an event row. Reopen is not a
-// distinct type — a 'fail' event with prev_status='RESOLVED' IS a reopen.
+// AlertEventType discriminates the trigger of an event. Reopen is not a
+// distinct type — a fail event whose PrevStatus is RESOLVED IS a reopen.
 type AlertEventType string
 
 const (
@@ -204,13 +204,13 @@ const (
 	AlertEventUnsnooze AlertEventType = "unsnooze"
 )
 
-// AlertEvent is one row in the alert's append-only history. Together with the
-// Alert row's current state, the event log is the complete picture of an
-// alert's lifecycle — including every prior resolution across reopen cycles.
+// AlertEvent is one entry of the alert's history. Together with the alert's
+// current state, the history is the complete picture of its lifecycle,
+// including every prior resolution across reopen cycles.
 //
-// Append-only by convention (code paths never UPDATE or DELETE). Future work
-// may add a per-alert seq column + prev_hash/hash chain to make the log
-// independently verifiable, similar to how the Ledger logs transactions.
+// Each event is read back from the control-ledger transaction that recorded
+// the transition, so the history is append-only and covered by the ledger's
+// audit chain: nothing rewrites it.
 type AlertEvent struct {
 	ID           uuid.UUID       `json:"id"`
 	AlertID      uuid.UUID       `json:"alertID"`
@@ -219,12 +219,9 @@ type AlertEvent struct {
 	PrevStatus   *AlertStatus    `json:"prevStatus,omitempty"`
 	NewStatus    AlertStatus     `json:"newStatus"`
 	Payload      json.RawMessage `json:"payload,omitempty"`
-	// Notify is the notification decision for this row, computed once at write
-	// time. true (the default) → the transition is published to the message
-	// bus; false → it is recorded in the append-only log for audit but NOT
-	// paged. Only repeated, materially-identical fails are suppressed (see
-	// Storage.recordAlertEvent and docs/technical/notification-suppression.md);
-	// opens, reopens, evidence changes, and every manual transition stay true.
+	// Notify says whether the transition is published to the message bus. The
+	// control-ledger reader sets it true on every event: the relay publishes
+	// every recorded transition, and none is suppressed.
 	Notify    bool      `json:"notify"`
 	At        time.Time `json:"at"`
 	CreatedAt time.Time `json:"createdAt"`

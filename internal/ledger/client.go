@@ -1,5 +1,5 @@
 // Package ledger wraps the Ledger v3 gRPC BucketService client with the
-// convenience methods reconciliation needs to run its control-ledger (`_recon`).
+// convenience methods reconciliation needs to run its control ledger.
 //
 // Adapted from ledger-connect's internal/infra/ledger/client.go. The generated
 // proto lives in internal/ledgerpb (see `just generate-ledger-proto`) and is
@@ -276,7 +276,7 @@ func (c *Client) RegisterConfiguredSigningKey(ctx context.Context) error {
 // SigningKeyInfo is a registered signing key as served to callers: the key id,
 // the raw Ed25519 public key, and the parent key id (set on a rotated key that
 // descends from an earlier one). The public key is what an external auditor uses
-// to verify a `_recon` entry.
+// to verify a control-ledger entry.
 type SigningKeyInfo struct {
 	KeyID       string
 	PublicKey   []byte
@@ -673,7 +673,7 @@ func (c *Client) QueryAccountsFunc(ctx context.Context, ledgerName string, filte
 // ListTransactionsFunc streams every transaction matching filter (address order)
 // and invokes fn for each, paging internally via the stream's next-cursor
 // trailer — the transaction-side mirror of QueryAccountsFunc. Used to read a
-// rule's capture history from the `_recon` control ledger: captures are
+// rule's capture history from the control ledger: captures are
 // first-class transactions, so they are queryable live (no event sink needed).
 func (c *Client) ListTransactionsFunc(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter, fn func(*commonpb.Transaction) error) error {
 	var cursor string
@@ -727,7 +727,7 @@ func nextCursorFromTrailer(trailer metadata.MD) string {
 // the accounts matching filter, read from live state (the server computes it
 // against one consistent Pebble snapshot, so a single call is internally
 // consistent). Reconciliation reads its account universes live and records the
-// observed state in an immutable _recon capture (ADR-003).
+// observed state in an immutable control-ledger capture (ADR-003).
 func (c *Client) AggregateVolumes(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter) (map[string]*big.Int, error) {
 	resp, err := c.service.AggregateVolumes(ctx, &servicepb.AggregateVolumesRequest{
 		Ledger:         ledgerName,

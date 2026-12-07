@@ -18,7 +18,7 @@ import (
 // Reader reads data-ledger account universes live for the engine's
 // LedgerResolver (ADR-003). A single aggregate is computed against one
 // server-side snapshot, so it is internally consistent; the observed state is
-// recorded in an immutable _recon capture. Reads are engine-free (return
+// recorded in an immutable control-ledger capture. Reads are engine-free (return
 // ledger.Account) so internal/ledger stays a leaf — the ledgerresolver adapter
 // maps to engine.Account.
 type Reader struct {

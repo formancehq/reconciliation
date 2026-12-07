@@ -11,7 +11,7 @@ import (
 // so a rule whose universe is one ledger read is skew-free. Cross-ledger reads
 // are per-source (skew absorbed by tolerance) — the atomic multi-ledger cut is a
 // future ledger primitive (EN-1480). The observed state is recorded in an
-// immutable _recon capture (ADR-003). The production impl is
+// immutable control-ledger capture (ADR-003). The production impl is
 // internal/ledgerresolver over the ledger gRPC client; tests inject in-memory fakes.
 type LedgerResolver interface {
 	// AggregateBalance returns per-asset aggregate balance(s) for accounts

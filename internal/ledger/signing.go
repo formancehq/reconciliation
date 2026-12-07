@@ -13,7 +13,7 @@ import (
 // commits to its control-ledger. The ledger stores the signature natively on the
 // committed log entry (see servicepb/signaturepb SignedApplyBatch), so a third
 // party holding only the public key can verify — without trusting reconciliation
-// or the ledger operator — that a given `_recon` entry was produced by the holder
+// or the ledger operator — that a given control-ledger entry was produced by the holder
 // of this private key and has not been altered since.
 //
 // Asymmetric on purpose. This is the external-auditor guarantee at the heart of
@@ -27,9 +27,8 @@ import (
 // is deliberately not the ledger's former HMAC receipt scheme, which was symmetric
 // and therefore only self-checkable — removed upstream in EN-1952 for that reason.
 //
-// This mirrors internal/audit.SigningKey from the Postgres audit-chain design;
-// here the signature travels natively on the ledger log instead of on a period
-// seal, so no per-period sealing is required for the guarantee to hold.
+// The signature travels natively on the ledger log, so no per-period seal is
+// needed for the guarantee to hold.
 type SigningKey struct {
 	// ID is a short fingerprint of the public key, sent as SignedApplyBatch.key_id
 	// so the ledger — and later a verifier after a rotation — knows which

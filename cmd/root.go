@@ -29,15 +29,16 @@ const (
 	ledgerTLSSkipVerifyFlag = "ledger-tls-insecure-skip-verify"
 	ledgerInsecureFlag      = "ledger-insecure"
 
-	// Audit content-signing (EN-1930): the Ed25519 seed reconciliation signs every
-	// control-ledger write with, so the ledger stores an externally-verifiable
+	// Audit content-signing (EN-1930): the Ed25519 seed reconciliation signs its
+	// control-ledger writes with, so the ledger stores an externally-verifiable
 	// signature on each entry. Distinct from the ledger-auth JWT above, which
 	// authenticates the transport ("who is calling"); this signs the batch bytes
-	// ("this content came from recon, unaltered"). The seed is required, from the
-	// environment (AUDIT_SIGNING_KEY_SEED) or a file: a key generated at boot
-	// would change on every restart, so signatures could not be verified and a
-	// ledger that already holds a key would refuse the new one. Only an explicit
-	// development flag allows such an ephemeral key.
+	// ("this content came from recon, unaltered"). Signing is optional: without a
+	// seed, from the environment (AUDIT_SIGNING_KEY_SEED) or a file, the writes
+	// are unsigned, and startup stops on a cluster that requires signatures. A
+	// key generated at boot changes on every restart, so its signatures cannot be
+	// verified later and a ledger that already holds a key refuses the new one;
+	// only the explicit development flag allows it.
 	auditSigningKeySeedFlag      = "audit-signing-key-seed"
 	auditSigningKeySeedFileFlag  = "audit-signing-key-seed-file"
 	auditSigningKeyEphemeralFlag = "audit-signing-key-ephemeral"
