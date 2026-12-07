@@ -270,6 +270,10 @@ func minuteSteppingClock() func() time.Time {
 	}
 }
 
+// everyMillisecond waits a millisecond whatever the clock says: with
+// minuteSteppingClock every wake is already due, and the loop would spin.
+func everyMillisecond(time.Duration) <-chan time.Time { return time.After(time.Millisecond) }
+
 // blockingTickSvc holds every evaluation open until release is closed, and
 // records the state of the context each one was handed at the moment it
 // finished. That recorded error is the whole assertion: if the scheduler passed
@@ -321,6 +325,7 @@ func TestRun_DrainsInFlightEvaluationOnCancel(t *testing.T) {
 	svc := newBlockingTickSvc(rule(true, cronSched("* * * * *")))
 	s := New(svc, time.Millisecond, testLogger())
 	s.now = minuteSteppingClock()
+	s.after = everyMillisecond
 
 	ctx, cancel := context.WithCancel(context.Background())
 	returned := make(chan struct{})
@@ -372,6 +377,7 @@ func TestRun_StopsWaitingAfterTheShutdownGrace(t *testing.T) {
 	svc := newBlockingTickSvc(rule(true, cronSched("* * * * *")))
 	s := New(svc, time.Millisecond, testLogger())
 	s.now = minuteSteppingClock()
+	s.after = everyMillisecond
 	s.shutdownGrace = 20 * time.Millisecond
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -391,4 +397,139 @@ func TestRun_StopsWaitingAfterTheShutdownGrace(t *testing.T) {
 	}
 
 	close(svc.release) // let the stuck goroutine unwind so the test does not leak it
+}
+
+// --- waking on the cron instant ------------------------------------------------
+
+// The next wake is the earliest cron firing after the last tick of a rule that
+// is on, or the poll interval, whichever comes first. Rules that cannot fire
+// never pull the wake forward.
+func TestNextWake(t *testing.T) {
+	t.Parallel()
+
+	last := time.Date(2026, 3, 15, 8, 59, 59, 500_000_000, time.UTC)
+	nine := time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)
+	poll := last.Add(time.Minute)
+	badSchedule := rule(true, nil)
+	badSchedule.ScheduleErr = errors.New("decode the schedule")
+	cases := []struct {
+		name  string
+		rules []service.ScheduledRule
+		want  time.Time
+	}{
+		{"no rule → the poll", nil, poll},
+		{"a firing before the poll → the firing", []service.ScheduledRule{rule(true, cronSched("0 10 * * *")), rule(true, cronSched("0 9 * * *"))}, nine},
+		{"a firing after the poll → the poll", []service.ScheduledRule{rule(true, cronSched("0 10 * * *"))}, poll},
+		{"a rule that is off → the poll", []service.ScheduledRule{rule(false, cronSched("0 9 * * *"))}, poll},
+		{"on demand → the poll", []service.ScheduledRule{rule(true, &models.Schedule{Kind: models.ScheduleOnDemand})}, poll},
+		{"an unparseable cron → the poll", []service.ScheduledRule{rule(true, cronSched("not a cron"))}, poll},
+		{"a schedule that does not decode → the poll", []service.ScheduledRule{badSchedule}, poll},
+		{"the cron's time zone counts", []service.ScheduledRule{rule(true, &models.Schedule{Kind: models.ScheduleCron, Expr: "0 10 * * *", TZ: "Europe/Paris"})}, nine},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, nextWake(tc.rules, last, time.Minute))
+		})
+	}
+}
+
+// manualClock is a clock the test sets.
+type manualClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *manualClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *manualClock) set(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = t
+}
+
+// manualTimer records each wait Run asks for and fires when the test says.
+type manualTimer struct {
+	waits chan time.Duration
+	fire  chan time.Time
+}
+
+func newManualTimer() *manualTimer {
+	return &manualTimer{waits: make(chan time.Duration, 8), fire: make(chan time.Time)}
+}
+
+func (m *manualTimer) after(d time.Duration) <-chan time.Time {
+	m.waits <- d
+	return m.fire
+}
+
+func (m *manualTimer) nextWait(t *testing.T) time.Duration {
+	t.Helper()
+	select {
+	case d := <-m.waits:
+		return d
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run asked for no wait")
+		return 0
+	}
+}
+
+func runInBackground(t *testing.T, s *Scheduler) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		s.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-returned
+	})
+}
+
+// Run sleeps until the cron instant, not until its next poll: a rule due at
+// 09:00 is evaluated when the clock reads 09:00, whenever the process started.
+func TestRun_WakesAtTheCronInstant(t *testing.T) {
+	t.Parallel()
+
+	r := rule(true, cronSched("0 9 * * *"))
+	svc := &fakeTickSvc{rules: []service.ScheduledRule{r}}
+	s := New(svc, time.Minute, testLogger())
+	clock := &manualClock{now: time.Date(2026, 3, 15, 8, 59, 59, 500_000_000, time.UTC)}
+	timer := newManualTimer()
+	s.now, s.after = clock.Now, timer.after
+	runInBackground(t, s)
+
+	require.Equal(t, 500*time.Millisecond, timer.nextWait(t), "the first wait ends at 09:00, not a minute after the start")
+
+	clock.set(time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC))
+	timer.fire <- time.Time{}
+	require.Equal(t, time.Minute, timer.nextWait(t), "with no firing before it, the next wake is the poll")
+	require.Eventually(t, func() bool { return len(svc.evaluatedAt(r.ID)) == 1 }, 5*time.Second, time.Millisecond)
+	require.Equal(t, []time.Time{time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)}, svc.evaluatedAt(r.ID))
+}
+
+// A timer that fires before the wall clock reaches the instant does not tick:
+// the instant would fall outside the window and wait for the next poll. Run
+// sleeps the rest instead.
+func TestRun_SleepsTheRestWhenTheTimerFiresEarly(t *testing.T) {
+	t.Parallel()
+
+	r := rule(true, cronSched("0 9 * * *"))
+	svc := &fakeTickSvc{rules: []service.ScheduledRule{r}}
+	s := New(svc, time.Minute, testLogger())
+	clock := &manualClock{now: time.Date(2026, 3, 15, 8, 59, 59, 500_000_000, time.UTC)}
+	timer := newManualTimer()
+	s.now, s.after = clock.Now, timer.after
+	runInBackground(t, s)
+
+	require.Equal(t, 500*time.Millisecond, timer.nextWait(t))
+	clock.set(time.Date(2026, 3, 15, 8, 59, 59, 999_000_000, time.UTC))
+	timer.fire <- time.Time{}
+	require.Equal(t, time.Millisecond, timer.nextWait(t), "Run sleeps the millisecond left")
+	require.Empty(t, svc.evaluatedAt(r.ID), "nothing runs before 09:00")
 }

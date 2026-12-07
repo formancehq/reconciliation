@@ -18,8 +18,14 @@ discovered at run time.
 
 ## How it works
 
-A goroutine ([internal/scheduler/](../../internal/scheduler/)) ticks once per
-interval (cron is minute-granular). On each tick:
+A goroutine ([internal/scheduler/](../../internal/scheduler/)) sleeps until
+the next cron firing of the rules it listed at its previous wake, or until the
+poll interval has passed, whichever comes first (`nextWake`). A rule due at
+00:00 is evaluated when the clock reads 00:00, not at the scheduler's next
+poll, which could fall up to an interval later. A timer that fires before the
+wall clock reaches the instant sleeps the rest (`sleepUntil`). A rule created,
+changed or turned on since the previous wake is seen at the next poll, so its
+first firing can still run up to one interval late. On each wake:
 
 1. It lists the rules that are not deleted, on or off
    (`PortService.ActiveRules`, one list on `state=active`). The same call reads
@@ -44,7 +50,12 @@ interval (cron is minute-granular). On each tick:
 every scheduler names the same one. The evaluation itself is dated by the
 service's clock, which is when the sources are read: its capture records that
 read time and belongs to that time's period, even when a late tick runs after a
-cut-off.
+cut-off. Waking on the instant keeps that read close to it, but never at it: the
+list of rules, the expiry sweep, the rule's reload and the reads themselves
+come first, the Ledger reads are live, and a transient failure retries. A rule
+due at `0 0 * * *` therefore reads just after midnight and its capture belongs
+to the day that starts. A read at the exact cut-off needs a Ledger query
+checkpoint (phase 4).
 
 Each rule runs in its own goroutine. A failure is logged and never stops the
 loop. A failure that another attempt would not change is recorded under the
@@ -61,7 +72,10 @@ writes nothing; the tick is then tried again on the next interval.
 local zone).
 
 **Enabling it:** off by default. `--scheduler-enabled` turns it on;
-`--scheduler-interval` (default `1m`) sets the tick granularity. The alert event
+`--scheduler-interval` (default `1m`) sets the poll interval: the longest the
+scheduler sleeps, so how late it sees a new or changed rule and how often it
+sweeps expired acceptances. Cron firings wake it on time whatever the interval.
+The alert event
 relay runs on the same replica (see [Event delivery](./architecture.md#event-delivery)).
 
 ## Several replicas
@@ -83,6 +97,8 @@ correctness comes from the sequence. Tests: the contract scenarios
 `TestTick_RunsTheLatestMissedFiringOnce`,
 `TestTick_SweepsOnlyRulesThatHoldAnAcceptance`,
 `TestTick_SkipsARuleWhoseScheduleDoesNotDecode` and `TestTickOnTheService`.
+The wake on the instant: `TestNextWake`, `TestRun_WakesAtTheCronInstant` and
+`TestRun_SleepsTheRestWhenTheTimerFiresEarly`.
 
 Run the scheduler, and so the event relay, on one replica anyway: every other
 replica would publish the same events again. Webhooks deduplicates them on the

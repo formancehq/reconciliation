@@ -1,9 +1,12 @@
 // Package scheduler runs cron-scheduled rule evaluations in-process.
 //
-// A goroutine ticks once per interval, lists the rules that are not deleted,
-// reopens their expired acceptances, and evaluates each rule that is on and
-// whose cron expression came due in the last tick window, for the cron instant
-// it came due at. It is the automated counterpart to the on-demand
+// A goroutine wakes at the next cron firing of a rule it knows, or after the
+// poll interval, whichever comes first. Each wake lists the rules that are not
+// deleted, reopens their expired acceptances, and evaluates each rule that is
+// on and whose cron expression came due since the previous wake, for the cron
+// instant it came due at. Waking on the instant keeps the read close to it: a
+// rule due at 09:00 reads at 09:00 plus the time of its reads, not up to a
+// poll interval later. It is the automated counterpart to the on-demand
 // POST /rules/{id}/evaluate.
 //
 // Several replicas are safe: tick.Commit lands one capture per rule and tick,
@@ -13,6 +16,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"sync"
@@ -56,6 +60,8 @@ type Scheduler struct {
 	interval time.Duration
 	logger   v5log.Logger
 	now      func() time.Time // injectable for tests
+	// after waits like time.After; injectable for tests.
+	after func(time.Duration) <-chan time.Time
 
 	// shutdownGrace bounds the drain; defaultShutdownGrace unless a test lowers it.
 	shutdownGrace time.Duration
@@ -65,17 +71,22 @@ type Scheduler struct {
 	inFlight sync.WaitGroup
 }
 
-// New builds a Scheduler. interval is the tick granularity (cron is
-// minute-granular, so 1m is the natural value).
+// New builds a Scheduler. interval is the poll interval: the longest the
+// scheduler sleeps, so how late it sees a rule created, changed or turned on,
+// and how often it sweeps expired acceptances. Cron firings of the rules it
+// knows wake it on time whatever the interval.
 func New(svc TickService, interval time.Duration, logger v5log.Logger) *Scheduler {
 	if interval <= 0 {
 		interval = time.Minute
 	}
-	return &Scheduler{svc: svc, interval: interval, logger: logger, now: time.Now, shutdownGrace: defaultShutdownGrace}
+	return &Scheduler{svc: svc, interval: interval, logger: logger, now: time.Now, after: time.After, shutdownGrace: defaultShutdownGrace}
 }
 
-// Run loops until ctx is cancelled, ticking every interval. Each tick fires any
-// rule whose cron expression came due in the window since the previous tick.
+// Run loops until ctx is cancelled. It wakes at the next cron firing of the
+// rules listed at the previous wake, or after the poll interval, whichever
+// comes first, and ticks the window since the previous wake. A rule created
+// or changed since the previous wake is seen at the next poll, so its first
+// firing can still run up to one interval late.
 //
 // Cancelling ctx stops the loop from starting new work; it does **not** cancel
 // the evaluations already running. Those hold a separate, deliberately detached
@@ -87,21 +98,60 @@ func (s *Scheduler) Run(ctx context.Context) {
 	workCtx, cancelWork := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelWork()
 
-	s.logger.Infof("reconciliation scheduler started (tick %s)", s.interval)
-	ticker := time.NewTicker(s.interval)
-	defer ticker.Stop()
+	s.logger.Infof("reconciliation scheduler started (poll %s, wakes on each cron firing)", s.interval)
 	last := s.now()
+	rules, err := s.svc.ActiveRules(ctx)
+	if err != nil {
+		s.logger.Errorf("scheduler: list rules: %s", err)
+	}
 	for {
-		select {
-		case <-ctx.Done():
+		if !s.sleepUntil(ctx, nextWake(rules, last, s.interval)) {
 			s.drain()
 			return
-		case <-ticker.C:
-			now := s.now()
-			s.tick(workCtx, last, now)
-			last = now
+		}
+		now := s.now()
+		if listed, ok := s.tick(workCtx, last, now); ok {
+			rules = listed
+		}
+		last = now
+	}
+}
+
+// sleepUntil waits until the clock reads wake, and reports false when ctx is
+// cancelled first. A timer that fires early on the wall clock sleeps the rest:
+// waking before a cron instant would leave it outside the tick window until
+// the next poll.
+func (s *Scheduler) sleepUntil(ctx context.Context, wake time.Time) bool {
+	for {
+		d := max(wake.Sub(s.now()), 0)
+		select {
+		case <-ctx.Done():
+			return false
+		case <-s.after(d):
+		}
+		if !s.now().Before(wake) {
+			return true
 		}
 	}
+}
+
+// nextWake is the earliest cron firing after last of a rule that is on, or
+// last plus the poll interval when none comes before it.
+func nextWake(rules []service.ScheduledRule, last time.Time, interval time.Duration) time.Time {
+	wake := last.Add(interval)
+	for _, r := range rules {
+		if !r.Enabled || r.ScheduleErr != nil {
+			continue
+		}
+		schedule, err := parseSchedule(r.Schedule)
+		if err != nil || schedule == nil {
+			continue
+		}
+		if next := schedule.Next(last); !next.IsZero() && next.Before(wake) {
+			wake = next
+		}
+	}
+	return wake
 }
 
 // drain waits for the in-flight evaluations, bounded by s.shutdownGrace. On expiry
@@ -140,12 +190,14 @@ type TickService interface {
 // instant it came due at, not for the wall clock, so two replicas that run the
 // same tick name the same one and only one capture lands. Every rule that is
 // not deleted, on or off, has its expired acceptances reopened.
-func (s *Scheduler) tick(ctx context.Context, last, now time.Time) {
+//
+// It returns the rules it listed, and false when the list failed.
+func (s *Scheduler) tick(ctx context.Context, last, now time.Time) ([]service.ScheduledRule, bool) {
 	ts := s.svc
 	rules, err := ts.ActiveRules(ctx)
 	if err != nil {
 		s.logger.Errorf("scheduler: list rules: %s", err)
-		return
+		return nil, false
 	}
 	for _, r := range rules {
 		s.inFlight.Add(1)
@@ -188,6 +240,7 @@ func (s *Scheduler) tick(ctx context.Context, last, now time.Time) {
 			s.logger.Debugf("scheduler: rule %s tick %s: %s", r.ID, at.UTC().Format(time.RFC3339), out)
 		}()
 	}
+	return rules, true
 }
 
 func cronExpr(sched *models.Schedule) string {
@@ -201,17 +254,9 @@ func cronExpr(sched *models.Schedule) string {
 // whether there is one. Firings missed in between collapse into the latest:
 // a scheduler that slept does not replay them.
 func dueAt(sched *models.Schedule, last, now time.Time) (time.Time, bool, error) {
-	if sched == nil || sched.Kind != models.ScheduleCron || sched.Expr == "" {
-		return time.Time{}, false, nil
-	}
-	tz := sched.TZ
-	if tz == "" {
-		tz = "UTC"
-	}
-	spec := fmt.Sprintf("CRON_TZ=%s %s", tz, sched.Expr)
-	schedule, err := cron.ParseStandard(spec)
-	if err != nil {
-		return time.Time{}, false, fmt.Errorf("parse cron %q (tz %s): %w", sched.Expr, tz, err)
+	schedule, err := parseSchedule(sched)
+	if err != nil || schedule == nil {
+		return time.Time{}, false, err
 	}
 	next := schedule.Next(last)
 	if next.After(now) {
@@ -224,4 +269,18 @@ func dueAt(sched *models.Schedule, last, now time.Time) (time.Time, bool, error)
 		}
 		next = after
 	}
+}
+
+// parseSchedule returns the cron schedule of sched in its time zone (UTC by
+// default), and nil when sched is not a cron schedule.
+func parseSchedule(sched *models.Schedule) (cron.Schedule, error) {
+	if sched == nil || sched.Kind != models.ScheduleCron || sched.Expr == "" {
+		return nil, nil
+	}
+	tz := cmp.Or(sched.TZ, "UTC")
+	schedule, err := cron.ParseStandard(fmt.Sprintf("CRON_TZ=%s %s", tz, sched.Expr))
+	if err != nil {
+		return nil, fmt.Errorf("parse cron %q (tz %s): %w", sched.Expr, tz, err)
+	}
+	return schedule, nil
 }

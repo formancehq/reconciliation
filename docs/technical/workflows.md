@@ -119,8 +119,9 @@ sequenceDiagram
   evidence is summarised first, then it lists fewer transitions (`transitionsListed`).
 - **Scheduled runs.** `tick.Commit` commits the capture of a cron instant at most once, whatever
   the number of schedulers: the sequence keeps `lastTick`, and a tick already captured writes
-  nothing. The cron instant only names the tick: the capture is dated by its read time. Missed
-  firings collapse into the latest. See [scheduler.md](./scheduler.md).
+  nothing. The cron instant only names the tick: the capture is dated by its read time. The
+  scheduler wakes at the cron instant, so the read follows it by the time of the reads, not by up
+  to a poll interval. Missed firings collapse into the latest. See [scheduler.md](./scheduler.md).
 - **Errors.** A read or evaluation failure moves no data alert. The capture records the error and
   its `failedStage` (`read` or `evaluate`), and the `evaluation.failed` meta-alert opens (§6).
 - **The cap.** A plan with more alert transitions than the cap moves no data alert and opens the
