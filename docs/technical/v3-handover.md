@@ -113,7 +113,7 @@ Items 1, 3, 4 and 5 were offered to the owner for v3.0.0 on 2026-12-03 and left 
 |---|---|---|
 | If-Match / ETag on rules and alerts, checked inside the write | `port_rule.go:239-242`, `actions.go:280-308`; `TestPatchRule_IfMatchStale`, `TestIfMatch` | proven. A stale `If-Match` answers `409` even on a no-op `PATCH` (`TestPortNoOpPatchChecksIfMatch`, `356815ad`). Alert actions without `If-Match` skip the check. |
 | Ledger idempotency keys | `ledgerstate.go:345-353`; contracts `ReplayReturnsFirstOutcome`, `RejectedKeyStaysConsumed` | proven |
-| API `Idempotency-Key` header | none | **missing**: a retried `POST /rules` creates a second rule. RFC 0022 promises it (L230 at `63e1e8e`), and the owner kept it in v3.0.0 (section 1). Recommended storage (RFC `63e1e8e`): no key table; the Ledger key and the new entity's ID derive from (caller, operation, key), the entity keeps the request fingerprint, and a request reads before it writes. The Ledger keeps each key's hash and outcome for 24 h (Ledger `main` `c032c7913`, `internal/infra/state/idempotency_store.go`), but that hash alone fails because what Reconciliation writes changes between attempts. Connectivity has none. |
+| API `Idempotency-Key` header | `internal/api/idempotency.go`, `controlstate/claim.go`, `ledgerstate/claim.go`; claim scenarios of the contract suite, `TestIdempotencyKey*`, `TestIntegration_IdempotencyKeyOnTheControlLedger` | proven since 2026-12-07, on the eight writes. Storage as RFC 0022 `895cd22` decides: a marker transaction `idem:{h}` rides on the request's first commit, with the fingerprint, and stores no response. A replay answers `Idempotent-Replay: true` with the success status and the entity as it is now (read like a `GET`), another request under the key 409 `IDEMPOTENCY_KEY_REUSED`, and a request that wrote nothing records a final answer (a no-op success, replayed like a write, or 409 `INVALID_TRANSITION`, `TRANSACTION_REF_MISMATCH`, stale `If-Match`, replayed word for word). See `control-ledger-layout-spike.md`, Idempotency-Key |
 | Occurrence hold, ownership marker | see section 3 | proven |
 | Transaction references on a resolution | `port_alert.go`, `port_refs.go`; `TestPortResolveChecksTransactionRefs`, `TestPortTransactionRefsBelongToTheCurrentEpisode` | proven since `356815ad`: checked against the current episode (`openedAt`, else `firstSeenAt`); at most 10 per resolution, bounded at the API (B4) |
 | Evidence summarized above 4 KiB per outcome; every alert write under 14 KiB | `evidence.go` (`TruncateEvidence`, `FitAlert`), `discovery.go:92-133`; `TestOversizedEvidenceIsTruncatedDeterministically`, `TestFitAlertKeepsTheFieldsUnderTheBudget` | proven (B4 fixed) |
@@ -135,7 +135,7 @@ Sources: Ledger `main` `e5484eac3` (AGENTS.md, 245 lines), Connectivity `main` `
 | A real readiness check, switched off first at shutdown | `/_healthcheck` stays process-local by decision (section 1) |
 | `X-Request-ID` on every response, in logs and audit records, passed to the Ledger | missing; stays in v3.0.0 by decision (section 1), slice S12 |
 | `Retry-After` on every 503 (Ledger `error_handler.go:112-126`) | missing; out of v3.0.0 by decision (section 1) |
-| `Idempotency-Key` on POST, with a documented replay window (Ledger keeps keys 24 h) | missing (section 5) |
+| `Idempotency-Key` on POST, with a documented replay window (Ledger keeps keys 24 h) | built 2026-12-07 (section 5); markers last as long as the control ledger |
 | Scopes per route, checked by a test; OpenTelemetry on the Ledger gRPC client | any valid token reaches every route; traces stop at the gRPC call |
 | An ADR index with status and implementation columns (Connectivity `docs/decisions`) | ADRs under `docs/prd/`, no index |
 | One go-libs major | `go.mod:7-8`: v1.7.2 and v5.6.1, with a logger bridge |
@@ -195,5 +195,5 @@ Ledger asks:
 3. M1 and M3 are settled (section 1). Left for UQ5: whether the runtime keeps `ledger:WriteOps` to register its own key on a cluster with no key yet, or the platform always registers it. The RFC recommends claiming it only when a signing seed is configured (`c8b0303`).
 4. Answer laouji, request gfyrag's re-review, get flemzord's review, then the Decision Meeting on UQ1 and UQ6.
 5. Fix the RFC text (M2, M5 to M14, the two bot threads).
-6. Build `Idempotency-Key` on `POST` and `PATCH`, the one API promise kept in v3.0.0, with the storage RFC `63e1e8e` recommends (section 5); first check that the control ledger has the transaction reference index `evaluate` needs.
+6. ~~Build `Idempotency-Key` on `POST` and `PATCH`~~: built on the spike on 2026-12-07 (section 5); the reference index is now provisioned at startup.
 7. Then the workflow gaps of section 4 and the conventions of section 6.

@@ -23,9 +23,16 @@ info:
     - **Paths.** Routes carry no version prefix in `v3.0.0`, and `/_healthcheck` and `/_info` sit at
       the root (decided 2026-12-03). A `/v3/` prefix, as Ledger v3 and Payments v3 use, is left for a
       later minor.
-    - **Idempotency.** Every `POST` and `PATCH` accepts an `Idempotency-Key`. The request fingerprint
-      and the outcome are recorded with the write, so a replay within 24 hours returns the first
-      outcome with `Idempotent-Replay: true`, even after a lost response.
+    - **Idempotency.** Every `POST` and `PATCH` that writes accepts an `Idempotency-Key`, scoped by
+      caller and operation. The request fingerprint lands in the same batch as the request's first
+      write, so the same key with the same request never runs again, even after a lost response,
+      for at least 24 hours. A replay answers `Idempotent-Replay: true` with the operation's
+      success status and what the request acted on as it is now, read like a `GET`: a change made
+      since shows, and an entity deleted since answers 404. A request that writes nothing records
+      its answer when it is final: a success with nothing to change, replayed like a write, or a
+      refusal by the current state (`INVALID_TRANSITION`, `TRANSACTION_REF_MISMATCH`, `CONFLICT` on
+      a stale `If-Match`), replayed word for word. Its validation, authentication, not-found and
+      5xx answers are not recorded: a retry runs again.
     - **Actor.** Alert actions record the caller's identity from its token. Requests carry no `by`.
     - **Request IDs.** Every request has an identifier: the caller's `X-Request-ID` when valid (at
       most 128 characters), otherwise one the server generates. Every response carries it, on
@@ -647,12 +654,16 @@ components:
       required: false
       schema:
         type: string
+        minLength: 1
         maxLength: 256
+        pattern: '^[\x21-\x7E]+$'
       description: |
-        Client key for safe retries, scoped by caller and operation and kept 24 hours. The request
-        fingerprint and the outcome are recorded with the write, so the same key with the same
-        request replays the first outcome without executing again. The same key with a different
-        request answers 409 `IDEMPOTENCY_KEY_REUSED`.
+        Client key for safe retries, scoped by caller and operation and kept at least 24 hours. One
+        header of visible ASCII characters; anything else answers 400 `VALIDATION`. The request
+        fingerprint (path, query, `If-Match` and the body's JSON content) is recorded with the
+        write, so the same key with the same request does not execute again: it answers the
+        success status with the entity as it is now. The same key with a different request
+        answers 409 `IDEMPOTENCY_KEY_REUSED`.
     RuleEnabled:
       name: enabled
       in: query
@@ -729,7 +740,7 @@ components:
       schema:
         type: string
     IdempotentReplay:
-      description: '`true` when the response replays the outcome of an earlier request with the same `Idempotency-Key`.'
+      description: '`true` when the response answers a replay of an earlier request with the same `Idempotency-Key`: the entity as it is now, or the refusal that request recorded.'
       schema:
         type: boolean
   responses:

@@ -123,6 +123,7 @@ func (s *PortService) EvaluateRule(ctx context.Context, id uuid.UUID, req Evalua
 		return nil, fmt.Errorf("%w: turn rule %s on to evaluate it", ErrRuleDisabled, rule.ID)
 	}
 	run := s.run(rule, s.now(), cmp.Or(req.Trigger, TriggerManual), "")
+	controlstate.AnnotateClaim(ctx, ClaimEvaluationField, run.EvaluationID)
 	var last evalResult
 	sum, err := alertlife.Evaluate(ctx, s.cs, run, withEvaluationID(s.evaluator(ctx, rule, &last, run.Capture), run.EvaluationID), s.attempts)
 	if err != nil {

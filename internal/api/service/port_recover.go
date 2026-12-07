@@ -79,7 +79,7 @@ func (s *PortService) Recover(ctx context.Context) (Recovery, error) {
 // gauges reads the gauges of a page of rules; nil without the capability,
 // which makes every rule a candidate.
 func (s *PortService) gauges(ctx context.Context, rules []controlstate.Entry) (map[controlstate.Key]map[string]int64, error) {
-	g, ok := s.cs.(gaugeReader)
+	g, ok := gaugesOf(s.cs)
 	if !ok {
 		return nil, nil
 	}

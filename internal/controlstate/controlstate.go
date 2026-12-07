@@ -157,6 +157,11 @@ type UnitOfWork struct {
 	Put            []Write
 	Bumps          []Bump
 	Records        []Record
+	// Claim, when set, commits an idempotency marker with the unit of work:
+	// the unit lands with its marker, or neither does. A marker whose Ref
+	// another commit holds refuses the whole unit with a *ClaimedError. A
+	// unit of work may hold a claim and nothing else.
+	Claim *Claim
 }
 
 // Validate checks the rules every adapter enforces before it accepts a unit
@@ -165,8 +170,13 @@ func (u UnitOfWork) Validate() error {
 	if u.IdempotencyKey == "" {
 		return fmt.Errorf("%w: empty idempotency key", ErrInvalid)
 	}
-	if len(u.Put) == 0 && len(u.Records) == 0 && len(u.Bumps) == 0 {
+	if len(u.Put) == 0 && len(u.Records) == 0 && len(u.Bumps) == 0 && u.Claim == nil {
 		return fmt.Errorf("%w: nothing to commit", ErrInvalid)
+	}
+	if u.Claim != nil {
+		if err := u.Claim.validate(); err != nil {
+			return err
+		}
 	}
 	expected := make(map[Key]Version, len(u.Expect))
 	for _, p := range u.Expect {
@@ -317,6 +327,9 @@ type Receipt struct {
 	// Replayed is true when the store returned the outcome of an earlier
 	// commit under the same key instead of applying the unit of work again.
 	Replayed bool
+	// Claim is the position of the unit of work's claim marker, zero when it
+	// has none; on a ledger, its transaction ID.
+	Claim uint64
 }
 
 // ReceiptCommitter is the optional capability of returning a Receipt. Commit
@@ -379,4 +392,5 @@ type Store interface {
 	Lister
 	RecordReader
 	Feeder
+	ClaimStore
 }

@@ -30,6 +30,7 @@ type outcome struct {
 	fingerprint [sha256.Size]byte
 	versions    controlstate.Versions
 	records     []uint64
+	claim       uint64
 	err         error
 }
 
@@ -40,6 +41,8 @@ type Store struct {
 	entities map[controlstate.Key]entity
 	records  map[controlstate.Key][]controlstate.Recorded
 	outcomes map[string]outcome
+	claims   map[string]controlstate.Claimed
+	bySeq    map[uint64]string // claim marker position to its Ref
 	seq      uint64
 }
 
@@ -54,6 +57,8 @@ func New() *Store {
 		entities: map[controlstate.Key]entity{},
 		records:  map[controlstate.Key][]controlstate.Recorded{},
 		outcomes: map[string]outcome{},
+		claims:   map[string]controlstate.Claimed{},
+		bySeq:    map[uint64]string{},
 	}
 }
 
@@ -98,25 +103,67 @@ func (s *Store) CommitReceipt(ctx context.Context, uow controlstate.UnitOfWork) 
 		if prev.fingerprint != fp {
 			return controlstate.Receipt{}, fmt.Errorf("%w: %s", controlstate.ErrKeyReused, uow.IdempotencyKey)
 		}
-		return controlstate.Receipt{Versions: maps.Clone(prev.versions), Records: slices.Clone(prev.records), Replayed: true}, prev.err
+		return controlstate.Receipt{Versions: maps.Clone(prev.versions), Records: slices.Clone(prev.records), Claim: prev.claim, Replayed: true}, prev.err
 	}
 
 	var versions controlstate.Versions
+	var claim uint64
+	// The marker comes first, as in a ledger batch: its position precedes
+	// the records' (apply takes it).
 	first := s.seq
 	err = s.apply(uow)
 	var records []uint64
 	if err == nil {
 		versions = uow.Versions()
+		if uow.Claim != nil {
+			first++
+			claim = first
+			s.claims[uow.Claim.Ref] = controlstate.Claimed{Ref: uow.Claim.Ref, Seq: claim, Fields: maps.Clone(uow.Claim.Fields)}
+			s.bySeq[claim] = uow.Claim.Ref
+		}
 		for i := range uow.Records {
 			records = append(records, first+uint64(i)+1)
 		}
 	}
-	s.outcomes[uow.IdempotencyKey] = outcome{fingerprint: fp, versions: versions, records: records, err: err}
-	return controlstate.Receipt{Versions: maps.Clone(versions), Records: slices.Clone(records)}, err
+	s.outcomes[uow.IdempotencyKey] = outcome{fingerprint: fp, versions: versions, records: records, claim: claim, err: err}
+	return controlstate.Receipt{Versions: maps.Clone(versions), Records: slices.Clone(records), Claim: claim}, err
+}
+
+// LookupClaim implements controlstate.ClaimStore.
+func (s *Store) LookupClaim(ctx context.Context, ref string) (controlstate.Claimed, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return controlstate.Claimed{}, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.claims[ref]
+	c.Fields = maps.Clone(c.Fields)
+	return c, ok, nil
+}
+
+// ReadClaim implements controlstate.ClaimStore.
+func (s *Store) ReadClaim(ctx context.Context, seq uint64) (controlstate.Claimed, error) {
+	if err := ctx.Err(); err != nil {
+		return controlstate.Claimed{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ref, ok := s.bySeq[seq]
+	if !ok {
+		return controlstate.Claimed{}, fmt.Errorf("%w: no claim marker %d", controlstate.ErrInvalid, seq)
+	}
+	c := s.claims[ref]
+	c.Fields = maps.Clone(c.Fields)
+	return c, nil
 }
 
 // apply checks every precondition, then writes. The caller holds s.mu.
 func (s *Store) apply(uow controlstate.UnitOfWork) error {
+	if uow.Claim != nil {
+		if held, ok := s.claims[uow.Claim.Ref]; ok {
+			return &controlstate.ClaimedError{Ref: uow.Claim.Ref, Seq: held.Seq}
+		}
+	}
 	for _, p := range uow.Expect {
 		if got := s.entities[p.Key].version; got != p.Version {
 			return fmt.Errorf("%w: %s is at version %d, expected %d", controlstate.ErrConflict, p.Key, got, p.Version)
@@ -169,6 +216,9 @@ func (s *Store) apply(uow controlstate.UnitOfWork) error {
 			e.live[k] = v
 		}
 		s.entities[b.Key] = e
+	}
+	if uow.Claim != nil {
+		s.seq++ // the marker's position
 	}
 	for _, r := range uow.Records {
 		r.Fields = maps.Clone(r.Fields)
@@ -304,7 +354,8 @@ func fingerprint(uow controlstate.UnitOfWork) ([sha256.Size]byte, error) {
 		Put     []controlstate.Write
 		Bumps   []controlstate.Bump
 		Records []controlstate.Record
-	}{expect, put, bumps, uow.Records})
+		Claim   *controlstate.Claim
+	}{expect, put, bumps, uow.Records, uow.Claim})
 	if err != nil {
 		return [sha256.Size]byte{}, fmt.Errorf("fingerprint: %w", err)
 	}

@@ -42,6 +42,9 @@ const (
 	// reference is well formed but does not back it: missing, reverted, on
 	// another ledger, or older than the alert.
 	ErrTransactionRefMismatch = "TRANSACTION_REF_MISMATCH"
+	// ErrIdempotencyKeyReused means the Idempotency-Key was used for
+	// another request by the same caller on the same operation.
+	ErrIdempotencyKeyReused = "IDEMPOTENCY_KEY_REUSED"
 )
 
 func healthCheckModule() fx.Option {
@@ -119,6 +122,10 @@ func handleServiceErrors(w http.ResponseWriter, r *http.Request, err error) {
 		api.NotFound(w, err)
 	case errors.Is(err, service.ErrConflict):
 		api.WriteErrorResponse(w, http.StatusConflict, ErrConflict, err)
+	case errors.Is(err, controlstate.ErrClaimed):
+		// The idempotency middleware answers instead, as a replay; this only
+		// shows if a request without it hits a held marker.
+		api.WriteErrorResponse(w, http.StatusConflict, ErrConflict, errors.New("a request with the same Idempotency-Key ran first"))
 	case errors.Is(err, service.ErrTransactionRefMismatch):
 		api.WriteErrorResponse(w, http.StatusConflict, ErrTransactionRefMismatch, err)
 	case errors.Is(err, service.ErrRuleDisabled), errors.Is(err, service.ErrAlertStillFailing), errors.Is(err, service.ErrInvalidTransition):

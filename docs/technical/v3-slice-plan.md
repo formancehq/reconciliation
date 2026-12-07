@@ -82,7 +82,7 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 - **Take:** `internal/api` (router, `If-Match`, `ETag` from the version, error mapping), `PortService` wiring and startup in `cmd/ledger.go` (Discovery, signing key, `Claim`, `Provision`, `Recover`), `openapi.yaml`; `POST /rules/preview` (`api/service/preview.go`, `api/evaluation.go`), in `v3.0.0` since 2026-12-04, with the capture's `verdict` and `failedStage` instead of `result` and `pit`.
 - **Tests:** `handlers_test.go`, `preview_test.go`, `TestPortErrMapsLostRacesToConflict`, `TestPortRecoverFinishesCutSweeps`.
 - **Ticket predates the spike:** the 422 row (no 422, see S4).
-- **Not in the spike:** the `Idempotency-Key` header with `Idempotent-Replay` and `IDEMPOTENCY_KEY_REUSED` (a retried `POST /rules` creates a second rule); `VERSION_MISMATCH` instead of `CONFLICT`; `Retry-After` on 503.
+- **Not in the spike:** `VERSION_MISMATCH` instead of `CONFLICT`; `Retry-After` on 503. Both left `v3.0.0` (decided 2026-12-03). The `Idempotency-Key` header is in the spike since 2026-12-07: take `internal/api/idempotency.go`, `controlstate.Claiming` and the claim marker of the Ledger adapter (see `control-ledger-layout-spike.md`, Idempotency-Key).
 
 ### S13, EN-2763: scheduler, events, metrics
 

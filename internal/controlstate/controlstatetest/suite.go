@@ -21,6 +21,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -79,6 +80,14 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"BumpHoldGuardsTheStatus", testBumpHoldGuardsTheStatus},
 		{"ReceiptNamesTheRecords", testReceiptNamesTheRecords},
 		{"FeedReadsRecordsInCommitOrder", testFeedReadsRecordsInCommitOrder},
+		{"ClaimLandsWithTheWrite", testClaimLandsWithTheWrite},
+		{"HeldClaimRefusesTheUnit", testHeldClaimRefusesTheUnit},
+		{"RefusedUnitFreesItsClaim", testRefusedUnitFreesItsClaim},
+		{"ClaimOnlyUnit", testClaimOnlyUnit},
+		{"ConcurrentClaimsOneWinner", testConcurrentClaimsOneWinner},
+		{"ClaimingRidesOnTheFirstCommit", testClaimingRidesOnTheFirstCommit},
+		{"HeldClaimWinsOverAStaleVersion", testHeldClaimWinsOverAStaleVersion},
+		{"ClaimFieldsAreBounded", testClaimFieldsAreBounded},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t, newStore(t)) })
 	}
@@ -1180,4 +1189,255 @@ func testFeedReadsRecordsInCommitOrder(t *testing.T, s Store) {
 	assert.Equal(t, second.Records[0], events["capture"].Seq)
 	assert.Equal(t, second.Records[1], events["occurred"].Seq)
 	assert.Empty(t, mine(max(second.Records[0], second.Records[1]), 10), "nothing after the last record")
+}
+
+func newClaimRef() string { return "contract-" + uuid.NewString() }
+
+// testClaimLandsWithTheWrite: a claim commits with its unit of work, the
+// receipt names its marker, and a replay returns the same marker. The marker
+// is no record: Records and Feed never return it.
+func testClaimLandsWithTheWrite(t *testing.T, s Store) {
+	ctx := t.Context()
+	rule := newKey("rule")
+	ref := newClaimRef()
+	uow := controlstate.UnitOfWork{
+		IdempotencyKey: newIdemKey(),
+		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(rule)},
+		Put:            []controlstate.Write{{Key: rule, Fields: map[string]string{"n": "1"}}},
+		Records:        []controlstate.Record{{Kind: "activity", Subject: rule, Fields: map[string]string{"on": "create"}}},
+		Claim:          &controlstate.Claim{Ref: ref, Subject: rule, Fields: map[string]string{"fp": "abc"}},
+	}
+	r, err := controlstate.CommitReceipt(ctx, s, uow)
+	require.NoError(t, err)
+	require.NotZero(t, r.Claim)
+	require.Len(t, r.Records, 1)
+	assert.NotEqual(t, r.Claim, r.Records[0])
+
+	got, found, err := s.LookupClaim(ctx, ref)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, controlstate.Claimed{Ref: ref, Seq: r.Claim, Fields: map[string]string{"fp": "abc"}}, got)
+	bySeq, err := s.ReadClaim(ctx, r.Claim)
+	require.NoError(t, err)
+	assert.Equal(t, got, bySeq)
+
+	_, found, err = s.LookupClaim(ctx, newClaimRef())
+	require.NoError(t, err)
+	assert.False(t, found)
+
+	again, err := controlstate.CommitReceipt(ctx, s, uow)
+	require.NoError(t, err)
+	assert.True(t, again.Replayed)
+	assert.Equal(t, r.Claim, again.Claim)
+
+	assert.Len(t, records(t, s, rule), 1, "the marker is not a record")
+	feed, err := s.Feed(ctx, r.Claim-1, 10)
+	require.NoError(t, err)
+	for _, rec := range feed {
+		assert.NotEqual(t, r.Claim, rec.Seq, "the feed skips the marker")
+	}
+}
+
+// testHeldClaimRefusesTheUnit: a second unit of work with the same Ref,
+// under another key and on another entity, is refused as a whole, and the
+// refusal names the marker that holds the Ref.
+func testHeldClaimRefusesTheUnit(t *testing.T, s Store) {
+	ctx := t.Context()
+	first, other := newKey("rule"), newKey("rule")
+	ref := newClaimRef()
+	r, err := controlstate.CommitReceipt(ctx, s, controlstate.UnitOfWork{
+		IdempotencyKey: newIdemKey(),
+		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(first)},
+		Put:            []controlstate.Write{{Key: first, Fields: map[string]string{"n": "1"}}},
+		Claim:          &controlstate.Claim{Ref: ref, Subject: first},
+	})
+	require.NoError(t, err)
+
+	_, err = controlstate.CommitReceipt(ctx, s, controlstate.UnitOfWork{
+		IdempotencyKey: newIdemKey(),
+		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(other)},
+		Put:            []controlstate.Write{{Key: other, Fields: map[string]string{"n": "1"}}},
+		Claim:          &controlstate.Claim{Ref: ref, Subject: other},
+	})
+	require.ErrorIs(t, err, controlstate.ErrClaimed)
+	assert.NotErrorIs(t, err, controlstate.ErrConflict, "a held claim is no conflict to re-plan")
+	var ce *controlstate.ClaimedError
+	require.ErrorAs(t, err, &ce)
+	assert.Equal(t, r.Claim, ce.Seq)
+	assert.False(t, load(t, s, other).Exists(), "nothing of the refused unit landed")
+}
+
+// testRefusedUnitFreesItsClaim: a unit of work refused on a precondition
+// leaves its Ref free for the next one.
+func testRefusedUnitFreesItsClaim(t *testing.T, s Store) {
+	ctx := t.Context()
+	rule := newKey("rule")
+	e := create(t, s, rule, map[string]string{"n": "1"})
+	require.NoError(t, commitErr(ctx, s, replace(e, map[string]string{"n": "2"})))
+	ref := newClaimRef()
+	stale := replace(e, map[string]string{"n": "3"}) // expects version 1, the entity is at 2
+	stale.Claim = &controlstate.Claim{Ref: ref, Subject: rule}
+	require.ErrorIs(t, commitErr(ctx, s, stale), controlstate.ErrConflict)
+	_, found, err := s.LookupClaim(ctx, ref)
+	require.NoError(t, err)
+	assert.False(t, found)
+
+	ok := replace(load(t, s, rule), map[string]string{"n": "3"})
+	ok.Claim = &controlstate.Claim{Ref: ref, Subject: rule}
+	r, err := controlstate.CommitReceipt(ctx, s, ok)
+	require.NoError(t, err)
+	assert.NotZero(t, r.Claim)
+}
+
+// testClaimOnlyUnit: a unit of work may hold a claim alone; it writes no
+// version, and its fields read back by reference and by position.
+func testClaimOnlyUnit(t *testing.T, s Store) {
+	ctx := t.Context()
+	rule := newKey("rule")
+	create(t, s, rule, map[string]string{"n": "1"})
+	ref := newClaimRef()
+	fields := map[string]string{"fp": "f1", "status": "409", "body": `{"errorCode":"CONFLICT","errorMessage":"réconciliation €"}`}
+	r, err := controlstate.CommitReceipt(ctx, s, controlstate.UnitOfWork{
+		IdempotencyKey: newIdemKey(),
+		Claim:          &controlstate.Claim{Ref: ref, Subject: rule, Fields: fields},
+	})
+	require.NoError(t, err)
+	require.NotZero(t, r.Claim)
+	assert.Equal(t, controlstate.Version(1), load(t, s, rule).Version, "a marker writes no version")
+
+	got, found, err := s.LookupClaim(ctx, ref)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, r.Claim, got.Seq)
+	assert.Equal(t, fields, got.Fields)
+	byPos, err := s.ReadClaim(ctx, r.Claim)
+	require.NoError(t, err)
+	assert.Equal(t, got, byPos)
+
+	_, err = s.ReadClaim(ctx, r.Claim+1_000_000)
+	assert.Error(t, err, "no marker there")
+}
+
+// testConcurrentClaimsOneWinner: requests racing on one Ref, each on its own
+// entity, commit exactly once; the others are refused on the marker.
+func testConcurrentClaimsOneWinner(t *testing.T, s Store) {
+	ctx := t.Context()
+	ref := newClaimRef()
+	const n = 4
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			k := newKey("rule")
+			_, errs[i] = s.Commit(ctx, controlstate.UnitOfWork{
+				IdempotencyKey: newIdemKey(),
+				Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(k)},
+				Put:            []controlstate.Write{{Key: k, Fields: map[string]string{"i": strconv.Itoa(i)}}},
+				Claim:          &controlstate.Claim{Ref: ref, Subject: k},
+			})
+		})
+	}
+	wg.Wait()
+	won := 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			won++
+		case errors.Is(err, controlstate.ErrClaimed):
+		default:
+			t.Errorf("unexpected error: %v", err)
+		}
+	}
+	assert.Equal(t, 1, won, "exactly one request commits")
+}
+
+// testClaimingRidesOnTheFirstCommit: through Claiming, the first commit of a
+// request carries its intent and the later ones do not. A second request
+// with the same Ref is refused at its first commit and learns the marker.
+func testClaimingRidesOnTheFirstCommit(t *testing.T, s Store) {
+	cs := controlstate.Claiming(s)
+	ref := newClaimRef()
+	in := controlstate.NewClaimIntent(ref, map[string]string{"fp": "f"})
+	ctx := controlstate.WithClaimIntent(t.Context(), in)
+	rule := newKey("rule")
+	_, err := cs.Load(ctx, rule)
+	require.NoError(t, err)
+	_, err = cs.Commit(ctx, controlstate.UnitOfWork{
+		IdempotencyKey: newIdemKey(),
+		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(rule)},
+		Put:            []controlstate.Write{{Key: rule, Fields: map[string]string{"n": "1"}}},
+	})
+	require.NoError(t, err)
+	seq := in.Committed()
+	require.NotZero(t, seq)
+	subject, ok := in.Subject()
+	require.True(t, ok)
+	assert.Equal(t, rule, subject)
+	_, err = cs.Commit(ctx, replace(load(t, s, rule), map[string]string{"n": "2"}))
+	require.NoError(t, err, "a later commit carries no marker")
+	assert.Equal(t, seq, in.Committed())
+
+	again := controlstate.NewClaimIntent(ref, map[string]string{"fp": "f"})
+	actx := controlstate.WithClaimIntent(t.Context(), again)
+	other := newKey("rule")
+	err = commitErr(actx, cs, controlstate.UnitOfWork{
+		IdempotencyKey: newIdemKey(),
+		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(other)},
+		Put:            []controlstate.Write{{Key: other, Fields: map[string]string{"n": "1"}}},
+	})
+	require.ErrorIs(t, err, controlstate.ErrClaimed)
+	by, claimed := again.ClaimedBy()
+	require.True(t, claimed)
+	assert.Equal(t, seq, by)
+	assert.Zero(t, again.Committed())
+
+	// A request that wrote nothing records its outcome on a claim-only marker.
+	refused := controlstate.NewClaimIntent(newClaimRef(), map[string]string{"fp": "g"})
+	rctx := controlstate.WithClaimIntent(t.Context(), refused)
+	_, err = cs.Load(rctx, rule)
+	require.NoError(t, err)
+	r, err := controlstate.CommitClaim(rctx, cs, refused, map[string]string{"status": "409"})
+	require.NoError(t, err)
+	assert.Equal(t, r.Claim, refused.Committed())
+	got, err := s.ReadClaim(t.Context(), r.Claim)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"fp": "g", "status": "409"}, got.Fields)
+}
+
+// testHeldClaimWinsOverAStaleVersion: the replay of a request that already
+// wrote an entity is stale on that entity too; the refusal must name the
+// claim, so the caller replays instead of re-planning.
+func testHeldClaimWinsOverAStaleVersion(t *testing.T, s Store) {
+	ctx := t.Context()
+	rule := newKey("rule")
+	e := create(t, s, rule, map[string]string{"n": "1"})
+	ref := newClaimRef()
+	first := replace(e, map[string]string{"n": "2"})
+	first.Claim = &controlstate.Claim{Ref: ref, Subject: rule}
+	require.NoError(t, commitErr(ctx, s, first))
+	again := replace(e, map[string]string{"n": "2"})
+	again.Claim = &controlstate.Claim{Ref: ref, Subject: rule}
+	require.ErrorIs(t, commitErr(ctx, s, again), controlstate.ErrClaimed)
+}
+
+// testClaimFieldsAreBounded: a claim whose fields would not fit a marker is
+// refused before anything is written, and its Ref stays free.
+func testClaimFieldsAreBounded(t *testing.T, s Store) {
+	ctx := t.Context()
+	rule := newKey("rule")
+	create(t, s, rule, map[string]string{"n": "1"})
+	ref := newClaimRef()
+	for name, fields := range map[string]map[string]string{
+		"value too long": {"body": strings.Repeat("x", controlstate.MaxClaimFieldBytes+1)},
+		"bad name":       {"Body#1": "x"},
+	} {
+		_, err := controlstate.CommitReceipt(ctx, s, controlstate.UnitOfWork{
+			IdempotencyKey: newIdemKey(),
+			Claim:          &controlstate.Claim{Ref: ref, Subject: rule, Fields: fields},
+		})
+		require.ErrorIs(t, err, controlstate.ErrInvalid, name)
+	}
+	_, found, err := s.LookupClaim(ctx, ref)
+	require.NoError(t, err)
+	assert.False(t, found)
 }

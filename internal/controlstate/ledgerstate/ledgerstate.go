@@ -119,7 +119,9 @@ func (s *Store) Provision(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list indexes: %w", err)
 	}
-	var want []*commonpb.IndexID
+	// The reference index serves LookupClaim, the Idempotency-Key check
+	// before a request runs (RFC 0022). An index created later backfills.
+	want := []*commonpb.IndexID{commonpb.TxBuiltinIndexID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_REFERENCE)}
 	for _, k := range s.txIndexes() {
 		want = append(want, commonpb.TxMetadataIndexID(k))
 	}
@@ -347,6 +349,16 @@ func (s *Store) CommitReceipt(ctx context.Context, uow controlstate.UnitOfWork) 
 	if err != nil {
 		return controlstate.Receipt{}, err
 	}
+	if uow.Claim != nil {
+		marker, err := s.claimRequest(uow.Claim)
+		if err != nil {
+			return controlstate.Receipt{}, err
+		}
+		requests = append([]*servicepb.Request{marker}, requests...)
+		for i := range recIdx {
+			recIdx[i]++
+		}
+	}
 	if err := checkLimits(s.limits, requests); err != nil {
 		return controlstate.Receipt{}, err
 	}
@@ -356,9 +368,15 @@ func (s *Store) CommitReceipt(ctx context.Context, uow controlstate.UnitOfWork) 
 	}
 	r := controlstate.Receipt{Versions: uow.Versions(), Replayed: replayed}
 	// One log per request, in order (ledger main 547874fe3, ApplyResponse.logs).
+	txID := func(log *commonpb.Log) uint64 {
+		return log.GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetId()
+	}
 	if logs := resp.GetLogs(); len(logs) == len(requests) {
 		for _, j := range recIdx {
-			r.Records = append(r.Records, logs[j].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetId())
+			r.Records = append(r.Records, txID(logs[j]))
+		}
+		if uow.Claim != nil {
+			r.Claim = txID(logs[0])
 		}
 	}
 	return r, nil
@@ -655,6 +673,9 @@ func mapError(err error) error {
 	st, ok := status.FromError(err) // unwraps to the gRPC status
 	if !ok || err == nil {
 		return err
+	}
+	if ce, ok := claimedError(st); ok {
+		return ce
 	}
 	reason := reasonOf(st)
 	switch {

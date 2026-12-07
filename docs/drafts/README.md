@@ -62,7 +62,7 @@ The branch `spike/control-ledger-layout` serves the contract on the control ledg
 | Target contract | What the spike does |
 |---|---|
 | `X-Request-ID` on every response | Not sent |
-| `Idempotency-Key` with `Idempotent-Replay` | Not read. A client retry of `POST /rules` creates a second rule. Internal writes still carry ledger idempotency keys. S12 adds a marker transaction per write (RFC 0022 `895cd22`) |
+| `Idempotency-Key` with `Idempotent-Replay` | Served on the eight writes since 2026-12-07, with the marker transaction of RFC 0022 `895cd22`. The marker rides on the request's first commit and stores no response: a replay answers the success status with the entity as it is now; a recorded refusal replays word for word. See `../technical/control-ledger-layout-spike.md`, Idempotency-Key. Markers are kept for the life of the control ledger, beyond 24 hours |
 | 503 `UNAVAILABLE` | 503 `SERVICE_UNAVAILABLE` |
 | `version` an integer, `ETag` `"3"` | `version` a string, `ETag` `"3"` |
 | Error codes `VALIDATION`, `NOT_FOUND`, `INTERNAL` | Also `INVALID_ID` and `MISSING_OR_INVALID_BODY`, which the target folds into `VALIDATION` |

@@ -208,6 +208,32 @@ Send it back in `If-Match` on `PATCH /rules/{id}`, `DELETE /rules/{id}` and the 
 - An occurrence (a repeat failure) does not change an alert's version, so an action based on a
   read made before it still lands.
 
+### Idempotency-Key
+
+`POST /rules`, `PATCH /rules/{id}`, `POST /rules/{id}/evaluate` and the five alert actions take an
+`Idempotency-Key` header: one value of 1 to 256 visible ASCII characters, or `400 VALIDATION`.
+Preview writes nothing and `DELETE` is idempotent by itself, so neither takes one. The key is
+scoped by caller (the token subject) and operation; the request it guards is its path, query,
+`If-Match` and body, the JSON body by content (key order and spacing do not count).
+
+- The same key with the same request runs nothing again, even after a lost response. It answers
+  with `Idempotent-Replay: true` and the operation's success status (`201` for `POST /rules`,
+  `200` otherwise), with what the request acted on as it is now, read like a `GET`: the rule
+  with its `ETag`, the alert with its `ETag`, or the capture of that evaluation. If the entity
+  changed since, the replay shows the change; if it is gone, the replay answers `404`. The same
+  key with another request answers `409 IDEMPOTENCY_KEY_REUSED`.
+- A request that wrote nothing keeps its answer only when it is final: a success with nothing to
+  change (a `PATCH` equal to the rule, an unsnooze of an alert not snoozed), replayed like a
+  write, or `409 INVALID_TRANSITION`, `TRANSACTION_REF_MISMATCH` or `CONFLICT` on a stale
+  `If-Match`, replayed word for word, with its `ETag`. Its 400, 401, 403, 404, 5xx answers, and
+  a `409 CONFLICT` without `If-Match` (a lost race), keep nothing: a retry runs again.
+- Two requests with one key at once run once: the second is refused at its first write, having
+  written nothing, and answers as a replay of the first.
+- Keys are kept as long as the control ledger, at least the 24 hours the contract promises.
+
+How it is stored: [control-ledger-layout-spike.md](./control-ledger-layout-spike.md),
+Idempotency-Key.
+
 ### Filtering lists
 
 `GET /rules` and `GET /alerts` take one filter, as JSON in the `query` parameter. They read only
@@ -790,6 +816,7 @@ All endpoints share the `ErrorResponse` shape. The mapping is in
 | 409 | `CONFLICT`                  | A stale `If-Match`, or a write that lost a race to a concurrent one |
 | 409 | `INVALID_TRANSITION`        | The entity's state forbids the action: evaluating a rule that is off, acknowledging an alert that is not open, resolving, accepting or snoozing a closed alert, resolving a continuous rule's alert that still fails |
 | 409 | `TRANSACTION_REF_MISMATCH`  | A transaction reference does not back the resolution |
+| 409 | `IDEMPOTENCY_KEY_REUSED`    | The `Idempotency-Key` was used for another request on the same operation |
 | 503 | `SERVICE_UNAVAILABLE`       | The control ledger or the data ledgers cannot be read; the check of a resolution could not run |
 | 500 | `INTERNAL`                  | Anything else. The message is generic; the cause is in the logs |
 

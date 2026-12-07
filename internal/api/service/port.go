@@ -30,6 +30,8 @@ import (
 // a resolution on a continuous rule lands with the capture of the evaluation
 // that checked it.
 type PortService struct {
+	// cs is the adapter behind controlstate.Claiming: the first commit of a
+	// request with an Idempotency-Key carries its claim marker.
 	cs        controlstate.Store
 	base      *Service // the template, engine and preview helpers
 	engine    *engine.Engine
@@ -66,7 +68,7 @@ func WithTransactionChecker(c TransactionChecker) PortOption {
 // NewPortService returns the service on the given adapter.
 func NewPortService(cs controlstate.Store, eng *engine.Engine, reg *templates.Registry, res engine.Resolvers, opts ...PortOption) *PortService {
 	s := &PortService{
-		cs:        cs,
+		cs:        controlstate.Claiming(cs),
 		base:      NewService(eng, reg, res),
 		engine:    eng,
 		templates: reg,

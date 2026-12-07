@@ -131,6 +131,7 @@ func (s *PortService) CreateRule(ctx context.Context, req *CreateRuleRequest) (*
 		Schedule: req.Schedule, Labels: req.Labels, CreatedAt: now, UpdatedAt: now,
 	}
 	r.Revision = ruleRevision(r)
+	controlstate.AnnotateClaim(ctx, ClaimRuleField, r.ID.String())
 	versions, err := rulelife.CreateWith(ctx, s.cs, r.ID.String(), ruleFields(r), "rule.create:"+r.ID.String(), map[string]string{
 		"at": stamp(now), "revision": r.Revision, "snapshot": ruleSnapshot(r),
 	})
@@ -311,11 +312,25 @@ type gaugeReader interface {
 	Gauges(ctx context.Context, keys ...controlstate.Key) (map[controlstate.Key]map[string]int64, error)
 }
 
+// gaugesOf finds the gauge capability of a store, under its wrappers.
+func gaugesOf(cs controlstate.Store) (gaugeReader, bool) {
+	for {
+		if g, ok := cs.(gaugeReader); ok {
+			return g, true
+		}
+		u, ok := cs.(interface{ Unwrap() controlstate.Store })
+		if !ok {
+			return nil, false
+		}
+		cs = u.Unwrap()
+	}
+}
+
 // AlertCountsByRule reads each rule's live alert counts from its gauge, one
 // read for the page. An adapter without gauges counts by listing.
 func (s *PortService) AlertCountsByRule(ctx context.Context, ruleIDs []uuid.UUID) (map[uuid.UUID]models.AlertCounts, error) {
 	out := make(map[uuid.UUID]models.AlertCounts, len(ruleIDs))
-	if g, ok := s.cs.(gaugeReader); ok {
+	if g, ok := gaugesOf(s.cs); ok {
 		keys := make([]controlstate.Key, 0, len(ruleIDs))
 		for _, id := range ruleIDs {
 			k, _ := rulelife.Keys(id.String())

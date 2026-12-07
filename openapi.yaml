@@ -23,9 +23,15 @@ paths:
       summary: Create a rule
       operationId: createRule
       tags: [reconciliation]
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody: { $ref: '#/components/requestBodies/Rule' }
       responses:
         '201': { $ref: '#/components/responses/Rule' }
+        '409':
+          description: '`IDEMPOTENCY_KEY_REUSED`: the `Idempotency-Key` was used for another request.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         default: { $ref: '#/components/responses/ErrorResponse' }
       security:
         - Authorization: [reconciliation:write]
@@ -100,12 +106,12 @@ paths:
       description: Changing the operation requires both `templateKind` and its matching typed `templateSpec`.
       operationId: patchRule
       tags: [reconciliation]
-      parameters: [{ $ref: '#/components/parameters/IfMatch' }]
+      parameters: [{ $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody: { $ref: '#/components/requestBodies/RulePatch' }
       responses:
         '200': { $ref: '#/components/responses/Rule' }
         '409':
-          description: The rule changed since the caller read it (`If-Match` no longer matches). The response carries the current `ETag`.
+          description: The rule changed since the caller read it (`If-Match` no longer matches). The response carries the current `ETag`. Also `IDEMPOTENCY_KEY_REUSED` when the `Idempotency-Key` was used for another request.
           headers:
             ETag:
               schema: { type: string }
@@ -130,7 +136,7 @@ paths:
       summary: Evaluate a rule now
       operationId: evaluateRule
       tags: [reconciliation]
-      parameters: [{ $ref: '#/components/parameters/RuleID' }]
+      parameters: [{ $ref: '#/components/parameters/RuleID' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
         required: false
         content:
@@ -139,6 +145,10 @@ paths:
       responses:
         '200':
           description: The capture the evaluation committed (RFC 0022, evaluate returns a capture).
+          headers:
+            Idempotent-Replay:
+              description: '`true` when the response answers a replay under the same `Idempotency-Key`: the entity as it is now, or the refusal recorded.'
+              schema: { type: string, enum: ['true'] }
           content:
             application/json:
               schema:
@@ -147,7 +157,7 @@ paths:
                 properties:
                   data: { $ref: '#/components/schemas/Capture' }
         '409':
-          description: The rule is turned off (`INVALID_TRANSITION`). Turn it on to evaluate it.
+          description: The rule is turned off (`INVALID_TRANSITION`). Turn it on to evaluate it. Also `IDEMPOTENCY_KEY_REUSED` when the `Idempotency-Key` was used for another request.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -254,7 +264,7 @@ paths:
       summary: Acknowledge an alert
       operationId: ackAlert
       tags: [reconciliation]
-      parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }]
+      parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
         required: true
         content:
@@ -272,7 +282,7 @@ paths:
       summary: Resolve an alert (fixed_by_booking)
       operationId: resolveAlert
       tags: [reconciliation]
-      parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }]
+      parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
         required: true
         content:
@@ -296,7 +306,7 @@ paths:
       summary: Accept an alert (accepted_by_business)
       operationId: acceptAlert
       tags: [reconciliation]
-      parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }]
+      parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
         required: true
         content:
@@ -314,7 +324,7 @@ paths:
       summary: Snooze an alert's notifications until a future instant
       operationId: snoozeAlert
       tags: [reconciliation]
-      parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }]
+      parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
         required: true
         content:
@@ -332,7 +342,7 @@ paths:
       summary: Lift an alert snooze early
       operationId: unsnoozeAlert
       tags: [reconciliation]
-      parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }]
+      parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
         required: true
         content:
@@ -372,6 +382,21 @@ components:
       schema:
         type: string
         example: aHR0cHM6Ly9nLnBhZ2UvTmVrby1SYW1lbj9zaGFyZQ==
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: >-
+        Client key for safe retries, scoped by caller and operation, kept as long as the control
+        ledger (at least 24 hours). The same key with the same request runs nothing again: it
+        answers the operation's success status with what the request acted on as it is now (the
+        rule, the alert or the capture of that evaluation, read like a GET; 404 if deleted since),
+        with `Idempotent-Replay: true`. With another request, `409 IDEMPOTENCY_KEY_REUSED`. A
+        refusal by the current state (`409 INVALID_TRANSITION`, `TRANSACTION_REF_MISMATCH`, or
+        `CONFLICT` on a stale `If-Match`) is recorded and replayed word for word, and so is a
+        success that had nothing to write, replayed like a write; a request that wrote nothing
+        records no 400, 401, 403, 404 or 5xx answer.
+      schema: { type: string, minLength: 1, maxLength: 256, pattern: '^[\x21-\x7E]+$' }
     IfMatch:
       name: If-Match
       in: header
@@ -427,6 +452,9 @@ components:
         ETag:
           description: The rule's entity tag. Send it back in `If-Match` on a PATCH.
           schema: { type: string }
+        Idempotent-Replay:
+          description: '`true` when the response answers a replay under the same `Idempotency-Key`: the entity as it is now, or the refusal recorded.'
+          schema: { type: string, enum: ['true'] }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/RuleResponse' }
@@ -440,14 +468,20 @@ components:
       headers:
         ETag:
           schema: { type: string }
+        Idempotent-Replay:
+          description: '`true` when the response answers a replay under the same `Idempotency-Key`: the entity as it is now, or the refusal recorded.'
+          schema: { type: string, enum: ['true'] }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/AlertResponse' }
     AlertConflict:
-      description: The alert changed since the caller read it (`If-Match` no longer matches). The response carries the current `ETag`; the action is not applied.
+      description: The alert changed since the caller read it (`If-Match` no longer matches). The response carries the current `ETag`; the action is not applied. Also `IDEMPOTENCY_KEY_REUSED` when the `Idempotency-Key` was used for another request, and the replay of a recorded refusal (`Idempotent-Replay` set).
       headers:
         ETag:
           schema: { type: string }
+        Idempotent-Replay:
+          description: '`true` when the response answers a replay under the same `Idempotency-Key`: the entity as it is now, or the refusal recorded.'
+          schema: { type: string, enum: ['true'] }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }

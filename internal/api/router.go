@@ -19,14 +19,17 @@ import (
 	"github.com/formancehq/reconciliation/internal/api/backend"
 )
 
+// mountRuleAndAlertRoutes mounts the rule and alert surface. Every POST and
+// PATCH that writes takes an Idempotency-Key (RFC 0022); preview writes
+// nothing and DELETE is idempotent by itself.
 func mountRuleAndAlertRoutes(r chi.Router, b backend.Backend) {
-	r.Post("/rules", createRuleHandler(b))
+	r.Post("/rules", idempotent(b, "POST /rules", replayCreatedRule, createRuleHandler(b)))
 	r.Post("/rules/preview", previewRuleHandler(b))
 	r.Get("/rules", listRulesHandler(b))
 	r.Get("/rules/{ruleID}", getRuleHandler(b))
-	r.Patch("/rules/{ruleID}", patchRuleHandler(b))
+	r.Patch("/rules/{ruleID}", idempotent(b, "PATCH /rules/{ruleID}", replayRule, patchRuleHandler(b)))
 	r.Delete("/rules/{ruleID}", deleteRuleHandler(b))
-	r.Post("/rules/{ruleID}/evaluate", evaluateRuleHandler(b))
+	r.Post("/rules/{ruleID}/evaluate", idempotent(b, "POST /rules/{ruleID}/evaluate", replayEvaluation, evaluateRuleHandler(b)))
 	r.Get("/rules/{ruleID}/captures", listRuleCapturesHandler(b))
 	r.Get("/rules/{ruleID}/timeline", listRuleActivitiesHandler(b))
 
@@ -36,11 +39,11 @@ func mountRuleAndAlertRoutes(r chi.Router, b backend.Backend) {
 	// (PortService.ListAlertEvents); each event carries its transaction ID, so it
 	// cross-references to the signed audit chain.
 	r.Get("/alerts/{alertID}/events", listAlertEventsHandler(b))
-	r.Post("/alerts/{alertID}/ack", ackAlertHandler(b))
-	r.Post("/alerts/{alertID}/resolve", resolveAlertHandler(b))
-	r.Post("/alerts/{alertID}/accept", acceptAlertHandler(b))
-	r.Post("/alerts/{alertID}/snooze", snoozeAlertHandler(b))
-	r.Post("/alerts/{alertID}/unsnooze", unsnoozeAlertHandler(b))
+	r.Post("/alerts/{alertID}/ack", idempotent(b, "POST /alerts/{alertID}/ack", replayAlert, ackAlertHandler(b)))
+	r.Post("/alerts/{alertID}/resolve", idempotent(b, "POST /alerts/{alertID}/resolve", replayAlert, resolveAlertHandler(b)))
+	r.Post("/alerts/{alertID}/accept", idempotent(b, "POST /alerts/{alertID}/accept", replayAlert, acceptAlertHandler(b)))
+	r.Post("/alerts/{alertID}/snooze", idempotent(b, "POST /alerts/{alertID}/snooze", replayAlert, snoozeAlertHandler(b)))
+	r.Post("/alerts/{alertID}/unsnooze", idempotent(b, "POST /alerts/{alertID}/unsnooze", replayAlert, unsnoozeAlertHandler(b)))
 }
 
 func newRouter(
