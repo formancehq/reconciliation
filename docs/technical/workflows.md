@@ -204,7 +204,7 @@ flowchart LR
 |---|---|---|---|---|---|
 | A run passes | `auto` | system | — | — | — |
 | A run no longer reports it | `not_reported` | system | — | — | — |
-| `POST /resolve` | `fixed_by_booking` | operator | **required** | optional, checked | — |
+| `POST /resolve` | `fixed_by_booking` | operator | optional | optional, checked | — |
 | Rule deleted | `rule_deleted` | system | — | — | — |
 | `POST /accept` | `accepted_by_business` | operator | **required** | — | frozen at acceptance |
 

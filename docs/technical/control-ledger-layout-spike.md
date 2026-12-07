@@ -308,7 +308,7 @@ On 2026-12-01 the service and the console moved to the port. `internal/api/servi
 - `If-Match` uses `version`.
 - A 409 counts as a conflict only with the code `CONFLICT`.
 - Transaction references are typed `ledger#id` or `ledger@reference`.
-- A resolution needs a note.
+- A resolution note is optional (owner decision 2026-12-07); an acceptance still needs one.
 - Captures triggered by a resolution read "Resolution check".
 - Evaluation IDs are UUIDv7, whose first characters are a timestamp, so short IDs are now their last 8 characters.
 
