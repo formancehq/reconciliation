@@ -127,11 +127,11 @@ func TestPortTransactionRefsBelongToTheCurrentEpisode(t *testing.T) {
 	f.txs["control#2"] = CheckedTransaction{ID: late, InsertedAt: reopened.LastSeenAt.Add(time.Minute)}
 	f.l.balances["control"]["USD/2"] = big.NewInt(100)
 
-	_, err := f.svc.ResolveAlert(ctx, first.ID, &ResolveAlertRequest{By: "ops", Note: "booked",
+	_, err := f.svc.ResolveAlert(ctx, first.ID, &ResolveAlertRequest{Note: "booked",
 		TransactionRefs: TransactionRefs{{Ledger: "control", TransactionID: &early}}})
 	require.ErrorIs(t, err, ErrTransactionRefMismatch, "committed between the first failure and the reopen")
 
-	_, err = f.svc.ResolveAlert(ctx, first.ID, &ResolveAlertRequest{By: "ops", Note: "booked",
+	_, err = f.svc.ResolveAlert(ctx, first.ID, &ResolveAlertRequest{Note: "booked",
 		TransactionRefs: TransactionRefs{{Ledger: "control", TransactionID: &late}}})
 	require.NoError(t, err)
 }

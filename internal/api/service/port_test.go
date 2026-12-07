@@ -203,21 +203,21 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	assert.Equal(t, version, a.StateVersion, "an occurrence keeps the version")
 	assert.Equal(t, ev2.EvaluationID, a.LastEvaluationID, "the live fields follow the latest run")
 
-	_, err = f.svc.AckAlert(ifMatchCtx(ctx, version+1), a.ID, &AckAlertRequest{By: "ops"})
+	_, err = f.svc.AckAlert(ifMatchCtx(ctx, version+1), a.ID, &AckAlertRequest{})
 	require.ErrorIs(t, err, ErrConflict)
-	acked, err := f.svc.AckAlert(ifMatchCtx(ctx, version), a.ID, &AckAlertRequest{By: "ops", Note: "looking"})
+	acked, err := f.svc.AckAlert(ifMatchCtx(ctx, version), a.ID, &AckAlertRequest{Note: "looking"})
 	require.NoError(t, err)
 	assert.Equal(t, models.AlertAcknowledged, acked.Status)
 	require.NotNil(t, acked.Ack)
 	assert.Equal(t, "looking", acked.Ack.Note)
-	_, err = f.svc.AckAlert(ctx, a.ID, &AckAlertRequest{By: "ops"})
+	_, err = f.svc.AckAlert(ctx, a.ID, &AckAlertRequest{})
 	require.ErrorIs(t, err, ErrInvalidTransition)
 
-	_, err = f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{By: "ops", Note: "fixed?"})
+	_, err = f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{Note: "fixed?"})
 	require.ErrorIs(t, err, ErrAlertStillFailing, "a continuous rule checks the resolution")
 
 	f.l.balances["control"]["USD/2"] = big.NewInt(100)
-	resolved, err := f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{By: "ops", Note: "booked the fix"})
+	resolved, err := f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{Note: "booked the fix"})
 	require.NoError(t, err)
 	assert.Equal(t, models.AlertResolved, resolved.Status)
 	require.NotNil(t, resolved.Resolution)
@@ -268,7 +268,7 @@ func TestPortAcceptanceAndExpiry(t *testing.T) {
 	a := f.onlyAlert(r.ID)
 
 	expires := f.clock.Add(time.Hour)
-	_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo", Note: "known", ExpiresAt: &expires, Mode: "up_to", MarginBps: 1000})
+	_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &expires, Mode: "up_to", MarginBps: 1000})
 	require.NoError(t, err)
 	a = f.onlyAlert(r.ID)
 	require.NotNil(t, a.Resolution)
@@ -354,7 +354,7 @@ func TestPortResolveChecksTransactionRefs(t *testing.T) {
 
 	resolve := func(refs string) error {
 		var req ResolveAlertRequest
-		require.NoError(t, json.Unmarshal([]byte(`{"by":"ops","note":"booked","transactionRefs":`+refs+`}`), &req))
+		require.NoError(t, json.Unmarshal([]byte(`{"note":"booked","transactionRefs":`+refs+`}`), &req))
 		_, err := f.svc.ResolveAlert(ctx, a.ID, &req)
 		return err
 	}
@@ -378,7 +378,7 @@ func TestPortResolveChecksTransactionRefs(t *testing.T) {
 	assert.Equal(t, models.AlertOpen, f.onlyAlert(r.ID).Status, "nothing was written")
 
 	ok := TransactionRefs{{Ledger: "control", TransactionID: &id}}
-	resolved, err := f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{By: "ops", Note: "booked", TransactionRefs: ok})
+	resolved, err := f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{Note: "booked", TransactionRefs: ok})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"control#42"}, resolved.Resolution.TransactionRefs)
 }
@@ -391,7 +391,7 @@ func TestPortRecoverFinishesCutSweeps(t *testing.T) {
 	f.evaluate(accepted.ID)
 	a := f.onlyAlert(accepted.ID)
 	expires := f.clock.Add(time.Hour)
-	_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo", Note: "known", ExpiresAt: &expires})
+	_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &expires})
 	require.NoError(t, err)
 
 	// A crash between the deletion and its sweep: the rule is deleted, its
@@ -459,4 +459,30 @@ func TestPortPatchWithoutIfMatchDoesNotLoseAConcurrentChange(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "renamed meanwhile", got.Name, "the concurrent change stays")
 	assert.Equal(t, models.SeverityHigh, got.Severity)
+}
+
+// The note is optional on resolve (owner decision 2026-12-07): the checked
+// run and the manual resolution both land without one.
+func TestPortResolveNeedsNoNote(t *testing.T) {
+	f := newPortFixture(t)
+	r := f.rule(true)
+	f.evaluate(r.ID)
+	a := f.onlyAlert(r.ID)
+	f.l.balances["control"]["USD/2"] = big.NewInt(100)
+
+	resolved, err := f.svc.ResolveAlert(t.Context(), a.ID, &ResolveAlertRequest{})
+	require.NoError(t, err, "checked run")
+	assert.Equal(t, models.AlertResolved, resolved.Status)
+	assert.Empty(t, resolved.Resolution.Note)
+
+	// A rule that is turned off is resolved by hand, without a run.
+	g := newPortFixture(t)
+	off := g.rule(true)
+	g.evaluate(off.ID)
+	alert := g.onlyAlert(off.ID)
+	disabled := false
+	require.NoError(t, g.svc.PatchRule(t.Context(), off.ID, store.RulePatch{Enabled: &disabled}))
+	resolved, err = g.svc.ResolveAlert(t.Context(), alert.ID, &ResolveAlertRequest{})
+	require.NoError(t, err, "manual resolution")
+	assert.Equal(t, models.AlertResolved, resolved.Status)
 }

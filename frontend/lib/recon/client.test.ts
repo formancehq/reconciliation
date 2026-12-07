@@ -33,11 +33,11 @@ afterEach(() => {
 })
 
 const alertActions = [
-  ["ack", (v?: string) => reconClient.ackAlert("a/1", { by: "ops" }, v)],
-  ["resolve", (v?: string) => reconClient.resolveAlert("a/1", { by: "ops" }, v)],
-  ["accept", (v?: string) => reconClient.acceptAlert("a/1", { by: "ops", note: "known" }, v)],
-  ["snooze", (v?: string) => reconClient.snoozeAlert("a/1", { by: "ops", until: "2030-01-01T00:00:00Z" }, v)],
-  ["unsnooze", (v?: string) => reconClient.unsnoozeAlert("a/1", { by: "ops" }, v)],
+  ["ack", (v?: string) => reconClient.ackAlert("a/1", {}, v)],
+  ["resolve", (v?: string) => reconClient.resolveAlert("a/1", {}, v)],
+  ["accept", (v?: string) => reconClient.acceptAlert("a/1", { note: "known" }, v)],
+  ["snooze", (v?: string) => reconClient.snoozeAlert("a/1", { until: "2030-01-01T00:00:00Z" }, v)],
+  ["unsnooze", (v?: string) => reconClient.unsnoozeAlert("a/1", {}, v)],
 ] as const
 
 for (const [name, call] of alertActions) {
@@ -49,6 +49,12 @@ for (const [name, call] of alertActions) {
     assert.equal(calls[0].url, `/api/recon/alerts/a%2F1/${name}`)
     assert.equal(calls[0].headers["If-Match"], '"7"')
     assert.equal(calls[0].headers["Content-Type"], "application/json")
+  })
+
+  test(`${name} sends a fresh Idempotency-Key`, async () => {
+    stubFetch(200, { data: { id: "a/1" } })
+    await call("7")
+    assert.match(calls[0].headers["Idempotency-Key"], /^[0-9a-f-]{36}$/)
   })
 
   test(`${name} without a version sends no If-Match`, async () => {
@@ -68,6 +74,28 @@ test("patchRule sends the version as a quoted If-Match", async () => {
   assert.deepEqual(calls[0].body, { name: "renamed" })
 })
 
+test("rule writes send an Idempotency-Key, the caller's when given", async () => {
+  stubFetch(200, { data: { id: "r1" } })
+  await reconClient.createRule({ name: "n" } as never, "create-1")
+  await reconClient.patchRule("r1", { name: "renamed" }, "12", "patch-1")
+  await reconClient.evaluateRule("r1")
+  assert.equal(calls[0].headers["Idempotency-Key"], "create-1")
+  assert.equal(calls[1].headers["Idempotency-Key"], "patch-1")
+  assert.match(calls[2].headers["Idempotency-Key"], /^[0-9a-f-]{36}$/)
+})
+
+test("an alert action sends the caller's Idempotency-Key", async () => {
+  stubFetch(200, { data: { id: "a1" } })
+  await reconClient.ackAlert("a1", {}, "3", "ack-1")
+  assert.equal(calls[0].headers["Idempotency-Key"], "ack-1")
+})
+
+test("reads send no Idempotency-Key", async () => {
+  stubFetch(200, { data: { id: "a1" } })
+  await reconClient.getAlert("a1")
+  assert.equal(calls[0].headers["Idempotency-Key"], undefined)
+})
+
 async function rejection(promise: Promise<unknown>): Promise<ReconError> {
   try {
     await promise
@@ -80,7 +108,7 @@ async function rejection(promise: Promise<unknown>): Promise<ReconError> {
 
 test("409 CONFLICT is a conflict, not an invalid transition", async () => {
   stubFetch(409, { errorCode: "CONFLICT", errorMessage: "alert changed" })
-  const err = await rejection(reconClient.ackAlert("a1", { by: "ops" }, "3"))
+  const err = await rejection(reconClient.ackAlert("a1", {}, "3"))
   assert.equal(err.status, 409)
   assert.equal(err.message, "alert changed")
   assert.equal(err.isConflict, true)
@@ -89,7 +117,7 @@ test("409 CONFLICT is a conflict, not an invalid transition", async () => {
 
 test("409 INVALID_TRANSITION is an invalid transition, not a conflict", async () => {
   stubFetch(409, { errorCode: "INVALID_TRANSITION", errorMessage: "gap still there" })
-  const err = await rejection(reconClient.resolveAlert("a1", { by: "ops" }, "3"))
+  const err = await rejection(reconClient.resolveAlert("a1", {}, "3"))
   assert.equal(err.isInvalidTransition, true)
   assert.equal(err.isConflict, false)
 })

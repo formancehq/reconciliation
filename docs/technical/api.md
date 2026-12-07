@@ -605,19 +605,21 @@ Each event also carries the `transactionId` of the control-ledger write behind i
 #### `POST /alerts/{id}/ack`
 
 ```json
-{ "by": "ops@buildr.com", "note": "investigating" }
+{ "note": "investigating" }
 ```
 
-`OPEN → ACKNOWLEDGED`. Any other status returns `409 INVALID_TRANSITION`. With auth on, the actor
-is the token's subject and `by` is kept as declared. A token without `sub` falls back to its
-`client_id`, as `client:<id>`; a token with neither is refused (`400 VALIDATION`), and the action
-is never attributed to the declared `by`. Without auth, `by` is required (`400 VALIDATION`).
+`OPEN → ACKNOWLEDGED`. Any other status returns `409 INVALID_TRANSITION`.
+
+**Who acts.** Alert actions name no actor: a body with `by` answers `400 MISSING_OR_INVALID_BODY`
+(unknown field). With auth on, the actor is the token's subject; a token without `sub` falls back to
+its `client_id`, as `client:<id>`, and a token with neither is refused (`400 VALIDATION`). Without
+auth, the action is recorded as `anonymous`, with `actor.source = "anonymous"`. Transitions
+recorded before requests stopped carrying `by` keep `actor.source = "declared"`.
 
 #### `POST /alerts/{id}/resolve`
 
 ```json
 {
-  "by": "ops@buildr.com",
   "note": "GBP corridor caught up",
   "transactionRefs": [
     { "ledger": "main", "transactionID": 4211 },
@@ -626,7 +628,7 @@ is never attributed to the declared `by`. Without auth, `by` is required (`400 V
 }
 ```
 
-`note` is required. The alert must be open or acknowledged (`409 INVALID_TRANSITION` otherwise).
+`note` is optional. The alert must be open or acknowledged (`409 INVALID_TRANSITION` otherwise).
 The result is `RESOLVED` with `resolution.kind = "fixed_by_booking"`.
 
 **The check.** On a `continuous` rule that is on, the service first runs an evaluation. If the gap
@@ -654,7 +656,6 @@ ledger is not checked, only existence, revert and time.
 
 ```json
 {
-  "by":        "treasurer@buildr.com",
   "note":      "Settlement lag on GBP corridor — confirmed by treasury.",
   "expiresAt": "2026-07-17T00:00:00Z",
   "mode":      "up_to",
@@ -684,7 +685,7 @@ whose amount is outside it reopens the alert (reason `amount_changed`). A passin
 #### `POST /alerts/{id}/snooze` — mute notifications until a future instant
 
 ```json
-{ "by": "ops@buildr.com", "until": "2026-06-25T18:00:00Z", "note": "migration in flight" }
+{ "until": "2026-06-25T18:00:00Z", "note": "migration in flight" }
 ```
 
 Records a mute until `until`, which must be in the future (`400 VALIDATION` otherwise). The alert
@@ -698,9 +699,7 @@ acceptance, and the deletion sweep. A reopened alert is never muted by an old sn
 
 #### `POST /alerts/{id}/unsnooze` — lift a snooze early
 
-```json
-{ "by": "ops@buildr.com" }
-```
+The body may be absent, or `{}`.
 
 Clears an active snooze before its window ends. Unsnoozing an alert that is not snoozed returns it
 unchanged, writes nothing and publishes no event.
@@ -817,7 +816,7 @@ All endpoints share the `ErrorResponse` shape. The mapping is in
 
 | HTTP | `errorCode` | When |
 |---|---|---|
-| 400 | `VALIDATION`                | Unknown templateKind, invalid spec, invalid list filter, unknown query parameter, a missing note, a missing `by` (auth off) or a token that names no subject, an invalid `expiresAt`, `until` or transaction reference, or a value past its bound (below) |
+| 400 | `VALIDATION`                | Unknown templateKind, invalid spec, invalid list filter, unknown query parameter, a missing note on an acceptance, a token that names no subject, an invalid `expiresAt`, `until` or transaction reference, or a value past its bound (below) |
 | 400 | `MISSING_OR_INVALID_BODY`   | The request body is missing, is not valid JSON, names an unknown field, or is above 1 MiB |
 | 400 | `INVALID_ID`                | Path UUID malformed |
 | 401 | `UNAUTHORIZED`              | Missing/invalid token |
@@ -832,7 +831,7 @@ All endpoints share the `ErrorResponse` shape. The mapping is in
 
 **Bounds on what people type.** An alert keeps its fields in one control-ledger value of at most
 16 KiB, next to its evidence, so the text a person adds is bounded and refused with `400
-VALIDATION` past it: a `note` (ack, resolve, accept, snooze) is at most 1024 bytes, `by` and the
+VALIDATION` past it: a `note` (ack, resolve, accept, snooze) is at most 1024 bytes, the
 token subject at most 256, a rule's `labels` at most 32 entries and 1024 bytes as JSON, and a
 resolution at most 10 `transactionRefs`, each `ledger` and `reference` at most 128 bytes. Behind
 them, `alertlife.FitAlert` keeps every alert write under 14 KiB: past it, the evidence the alert

@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/formancehq/reconciliation/internal/models"
 )
@@ -41,43 +40,34 @@ func authEnforced(ctx context.Context) bool {
 	return on
 }
 
-// resolveActor decides the authoritative actor for a lifecycle transition and
-// records its provenance (EN-1930, P1.2). When the caller is authenticated the
-// verified subject is authoritative and any self-declared name is demoted to a
-// note; otherwise the self-declared `by` stands in, tagged as unverified — and
-// is then required, since an entirely unattributed transition is not acceptable.
-//
-// The returned `by` is what lands in the model's existing By field (so read
-// paths and the UI keep working); the returned Actor is the tamper-evident
-// provenance that travels inside the signed metadata alongside it.
-func resolveActor(ctx context.Context, declaredBy string) (string, *models.Actor, error) {
-	declaredBy = strings.TrimSpace(declaredBy)
-	if len(declaredBy) > MaxActorBytes {
-		return "", nil, fmt.Errorf("%w: 'by' is %d bytes, at most %d", ErrValidation, len(declaredBy), MaxActorBytes)
-	}
+// AnonymousActor is the actor recorded when the caller is not authenticated
+// (auth disabled, as in local development): nobody vouches for an identity, so
+// none is recorded.
+const AnonymousActor = "anonymous"
 
+// resolveActor decides the actor of a lifecycle transition and records its
+// provenance (EN-1930, P1.2). The actor comes from the caller's token, never
+// from the request: alert actions carry no `by` (RFC 0022). With auth enforced,
+// a token that names no subject is refused. With auth off, the action is
+// recorded as AnonymousActor, tagged as such.
+//
+// The returned `by` is what lands in the model's By field (so read paths and
+// the UI keep working); the returned Actor is the tamper-evident provenance
+// that travels inside the signed metadata alongside it.
+func resolveActor(ctx context.Context) (string, *models.Actor, error) {
 	if subject, ok := SubjectFromContext(ctx); ok {
 		if len(subject) > MaxActorBytes {
 			return "", nil, fmt.Errorf("%w: the access token's subject is %d bytes, at most %d", ErrValidation, len(subject), MaxActorBytes)
 		}
 		return subject, &models.Actor{
-			Subject:  subject,
-			Source:   models.ActorSourceToken,
-			Declared: declaredBy,
+			Subject: subject,
+			Source:  models.ActorSourceToken,
 		}, nil
 	}
 
 	if authEnforced(ctx) {
-		// An authenticated token that names no subject: a declared `by` would
-		// let it name anyone, so the action is refused.
 		return "", nil, fmt.Errorf("%w: the access token names no subject (sub or client_id), so the action cannot be attributed", ErrValidation)
 	}
-	if declaredBy == "" {
-		return "", nil, fmt.Errorf("%w: 'by' is required when the caller is not authenticated", ErrValidation)
-	}
 
-	return declaredBy, &models.Actor{
-		Source:   models.ActorSourceDeclared,
-		Declared: declaredBy,
-	}, nil
+	return AnonymousActor, &models.Actor{Source: models.ActorSourceAnonymous}, nil
 }

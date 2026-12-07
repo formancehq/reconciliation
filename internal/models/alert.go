@@ -60,17 +60,21 @@ const (
 	// signed write. Only reconciliation's own service identity is what the
 	// ledger's CallerSnapshot records; this is what pins the *human*.
 	ActorSourceToken ActorSource = "token"
-	// ActorSourceDeclared means no verified subject was available and the actor
-	// is only the self-declared `by` from the request body — spoofable, kept for
-	// display but never a trust anchor.
+	// ActorSourceDeclared means the actor is a self-declared `by` from the
+	// request body: spoofable, never a trust anchor. Requests no longer carry
+	// `by` (RFC 0022); the value stays to read transitions recorded before.
 	ActorSourceDeclared ActorSource = "declared"
+	// ActorSourceAnonymous means the caller was not authenticated (auth
+	// disabled), so no identity is recorded.
+	ActorSourceAnonymous ActorSource = "anonymous"
 )
 
 // Actor is who performed a lifecycle transition, carrying its provenance so the
 // signed record is self-describing (EN-1930, P1.2). When Source is
 // ActorSourceToken, Subject is the authenticated principal and is authoritative;
-// Declared preserves any self-declared display name the caller also sent. When
-// Source is ActorSourceDeclared, only Declared is meaningful.
+// Declared holds the self-declared `by` of transitions recorded before requests
+// stopped carrying it. When Source is ActorSourceDeclared, only Declared is
+// meaningful; when it is ActorSourceAnonymous, nothing is.
 type Actor struct {
 	Subject  string      `json:"subject,omitempty"`
 	Source   ActorSource `json:"source"`

@@ -152,11 +152,11 @@ func TestIdempotencyKeyOnAlertActions(t *testing.T) {
 	alert := openAlert(t, h)
 	ack := "/alerts/" + alert.ID + "/ack"
 
-	first := do(t, h, http.MethodPost, ack, `{"by":"ops"}`, headerIdempotencyKey, "ack-1")
+	first := do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "ack-1")
 	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
 
 	t.Run("a replay answers like the first request and acts once", func(t *testing.T) {
-		again := do(t, h, http.MethodPost, ack, `{"by":"ops"}`, headerIdempotencyKey, "ack-1")
+		again := do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "ack-1")
 		requireReplay(t, first, again)
 		events := do(t, h, http.MethodGet, "/alerts/"+alert.ID+"/events", "")
 		require.Equal(t, http.StatusOK, events.Code)
@@ -164,23 +164,23 @@ func TestIdempotencyKeyOnAlertActions(t *testing.T) {
 	})
 
 	t.Run("a refused transition is recorded and replayed word for word", func(t *testing.T) {
-		refused := do(t, h, http.MethodPost, ack, `{"by":"ops"}`, headerIdempotencyKey, "ack-2")
+		refused := do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "ack-2")
 		require.Equal(t, http.StatusConflict, refused.Code, refused.Body.String())
 		refusal := refused.Body.String()
 		require.Equal(t, ErrInvalidTransition, errorCode(t, refused))
 		// The alert changes (the balances agree again, it is resolved): the
 		// replay still answers the recorded refusal.
 		l.set("control", 100)
-		resolved := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/resolve", `{"by":"ops","note":"done"}`)
+		resolved := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/resolve", `{"note":"done"}`)
 		require.Equal(t, http.StatusOK, resolved.Code, resolved.Body.String())
-		again := do(t, h, http.MethodPost, ack, `{"by":"ops"}`, headerIdempotencyKey, "ack-2")
+		again := do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "ack-2")
 		require.Equal(t, http.StatusConflict, again.Code)
 		assert.Equal(t, refusal, again.Body.String())
 		assert.Equal(t, "true", again.Header().Get(headerIdempotentReplay))
 	})
 
 	t.Run("a replay after the state moved answers the alert as it is now", func(t *testing.T) {
-		again := do(t, h, http.MethodPost, ack, `{"by":"ops"}`, headerIdempotencyKey, "ack-1")
+		again := do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "ack-1")
 		require.Equal(t, http.StatusOK, again.Code, again.Body.String())
 		assert.Equal(t, "true", again.Header().Get(headerIdempotentReplay))
 		var got sharedapi.BaseResponse[alertResponse]

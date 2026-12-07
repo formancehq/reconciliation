@@ -5,6 +5,10 @@
  * severity), how the rule fleet looks, and the most recent alert activity.
  * Every tile/row is a shortcut into Rules or Alerts.
  *
+ * The counts come from the rules list, where each rule carries its live alert
+ * counts; the recent list reads one page of open and one of acknowledged
+ * alerts. The Overview never lists every alert.
+ *
  * (There is no global captures feed in the API — captures are per-rule — so
  * recent activity is derived from alerts; per-rule history lives in rule detail.)
  */
@@ -14,10 +18,11 @@ import { Card } from "@/components/ui/card"
 import { cn } from "@workspace/ui/lib/utils"
 import {
   useReconResource,
-  listAllAlerts,
   listAllRules,
+  reconClient,
   resourceKey,
-  SEVERITY_ORDER,
+  overviewFigures,
+  recentActiveAlerts,
   formatRelative,
   isOnDemand,
   outcomeGap,
@@ -28,46 +33,42 @@ import { useReconNav } from "../ReconContext"
 import { Loading, ErrorState, SeverityBadge, StatusBadge } from "../ui"
 
 interface Data {
-  alerts: Alert[]
+  /** One page of open and one of acknowledged alerts, for the recent list. */
+  recent: Alert[]
   rules: Rule[]
 }
+
+const RECENT = 6
 
 export function OverviewPanel() {
   const { goAlerts, goRules, openAlert, dataVersion } = useReconNav()
 
   const res = useReconResource<Data>(async (signal) => {
-    const [alerts, rules] = await Promise.all([
-      listAllAlerts(signal),
+    const [open, acknowledged, rules] = await Promise.all([
+      reconClient.listAlertsInStatus("OPEN", RECENT, signal),
+      reconClient.listAlertsInStatus("ACKNOWLEDGED", RECENT, signal),
       listAllRules(signal),
     ])
-    return { alerts, rules }
+    return { recent: recentActiveAlerts([...open, ...acknowledged], RECENT), rules }
   }, [dataVersion])
 
   if (res.loading) return <Loading label="Loading overview…" />
   if (res.error) return <ErrorState error={res.error} onRetry={res.refetch} />
 
-  const alerts = res.data?.alerts ?? []
+  const recent = res.data?.recent ?? []
   const rules = res.data?.rules ?? []
+  const figures = overviewFigures(rules)
   const ruleName = (alert: Alert) =>
     rules.find(
       (rule) =>
         rule.id === alert.ruleID
     )?.name ?? alert.ruleID
 
-  const open = alerts.filter((a) => a.status === "OPEN")
-  const ack = alerts.filter((a) => a.status === "ACKNOWLEDGED")
-  const resolved = alerts.filter((a) => a.status === "RESOLVED")
   const enabledRules = rules.filter((r) => r.enabled)
   const failingRules = rules.filter((r) => r.lastVerdict === "fail" || r.lastVerdict === "error")
   const neverRun = rules.filter((r) => !r.lastVerdict)
   const onDemandOnly = enabledRules.filter((r) => isOnDemand(r.schedule))
 
-  const openBySeverity = SEVERITY_ORDER.map((s) => ({
-    severity: s,
-    count: open.filter((a) => a.severity === s).length,
-  })).filter((x) => x.count > 0)
-
-  const recent = recentOpenAlerts(alerts)
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-3 sm:p-4">
@@ -77,34 +78,37 @@ export function OverviewPanel() {
           onClick={() => goAlerts("OPEN")}
           icon={<Bell className="h-4 w-4" />}
           label="To handle"
-          value={open.length}
+          value={figures.open}
           accent={
-            open.length > 0
-              ? "text-destructive-foreground"
-              : "text-green-foreground"
+            figures.open === undefined
+              ? undefined
+              : figures.open > 0
+                ? "text-destructive-foreground"
+                : "text-green-foreground"
           }
         >
-          {openBySeverity.length > 0 ? (
+          {figures.highestOpenSeverity ? (
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted-foreground">
                 Highest severity
               </span>
-              <SeverityBadge severity={openBySeverity[0].severity} />
+              <SeverityBadge severity={figures.highestOpenSeverity} />
             </div>
-          ) : (
+          ) : figures.open === 0 ? (
             <span className="text-xs text-muted-foreground">All clear</span>
-          )}
+          ) : null}
         </Tile>
 
         <Tile
           onClick={() => goAlerts("ACKNOWLEDGED")}
           icon={<ShieldCheck className="h-4 w-4" />}
           label="In progress"
-          value={ack.length}
-          accent={ack.length > 0 ? "text-warning-foreground" : undefined}
+          value={figures.acknowledged}
+          accent={figures.acknowledged ? "text-warning-foreground" : undefined}
         >
           <span className="text-xs text-muted-foreground">
-            Acknowledged and still failing · {resolved.length} closed
+            Acknowledged and still failing
+            {figures.accepted !== undefined && <> · {figures.accepted} accepted</>}
           </span>
         </Tile>
 
@@ -127,7 +131,7 @@ export function OverviewPanel() {
         </Tile>
       </div>
 
-      {rules.length === 0 && alerts.length === 0 && (
+      {rules.length === 0 && recent.length === 0 && (
         <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed py-10 text-center">
           <p className="text-sm text-muted-foreground">
             No rules yet. Create one to start observing your ledgers.
@@ -142,11 +146,7 @@ export function OverviewPanel() {
         <section>
           <SectionHead
             title="Active alerts"
-            action={
-              alerts.length > 0
-                ? { label: "All alerts", onClick: () => goAlerts("ALL") }
-                : undefined
-            }
+            action={{ label: "All alerts", onClick: () => goAlerts("ALL") }}
           />
           {recent.length === 0 ? (
             <p className="rounded-md border border-dashed px-3 py-8 text-center text-sm text-muted-foreground">
@@ -188,16 +188,6 @@ export function OverviewPanel() {
   )
 }
 
-export function recentOpenAlerts(alerts: Alert[]) {
-  return alerts
-    .filter((alert) => alert.status !== "RESOLVED")
-    .sort(
-      (a, b) =>
-        new Date(b.lastSeenAt).getTime() - new Date(a.lastSeenAt).getTime()
-    )
-    .slice(0, 6)
-}
-
 function Tile({
   icon,
   label,
@@ -208,7 +198,8 @@ function Tile({
 }: {
   icon: React.ReactNode
   label: string
-  value: number
+  /** Undefined when the figure could not be read: shown as a dash, never 0. */
+  value: number | undefined
   accent?: string
   onClick?: () => void
   children?: React.ReactNode
@@ -243,7 +234,7 @@ function Tile({
         {onClick && <ArrowRight className="ml-auto h-3.5 w-3.5 opacity-40" />}
       </div>
       <div className={cn("text-3xl font-semibold tabular-nums", accent)}>
-        {value}
+        {value ?? "—"}
       </div>
       {children}
     </Card>

@@ -53,12 +53,12 @@ func TestPortGaugePath(t *testing.T) {
 	f.evaluate(open.ID)
 	acked := f.rule(true)
 	f.evaluate(acked.ID)
-	_, err := f.svc.AckAlert(ctx, f.onlyAlert(acked.ID).ID, &AckAlertRequest{By: "ops"})
+	_, err := f.svc.AckAlert(ctx, f.onlyAlert(acked.ID).ID, &AckAlertRequest{})
 	require.NoError(t, err)
 	accepted := f.rule(true)
 	f.evaluate(accepted.ID)
 	until := f.clock.Add(time.Hour)
-	_, err = f.svc.AcceptAlert(ctx, f.onlyAlert(accepted.ID).ID, &AcceptAlertRequest{By: "cfo", Note: "known", ExpiresAt: &until})
+	_, err = f.svc.AcceptAlert(ctx, f.onlyAlert(accepted.ID).ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &until})
 	require.NoError(t, err)
 
 	ids := []uuid.UUID{open.ID, acked.ID, accepted.ID}
@@ -101,12 +101,12 @@ func TestPortListAlertsFilters(t *testing.T) {
 	f.evaluate(a.ID) // open
 	b := f.rule(true)
 	f.evaluate(b.ID)
-	_, err := f.svc.AckAlert(ctx, f.onlyAlert(b.ID).ID, &AckAlertRequest{By: "ops"})
+	_, err := f.svc.AckAlert(ctx, f.onlyAlert(b.ID).ID, &AckAlertRequest{})
 	require.NoError(t, err)
 	c := f.rule(true)
 	f.evaluate(c.ID)
 	until := f.clock.Add(time.Hour)
-	_, err = f.svc.AcceptAlert(ctx, f.onlyAlert(c.ID).ID, &AcceptAlertRequest{By: "cfo", Note: "known", ExpiresAt: &until})
+	_, err = f.svc.AcceptAlert(ctx, f.onlyAlert(c.ID).ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &until})
 	require.NoError(t, err)
 
 	list := func(q string) []uuid.UUID {

@@ -18,28 +18,28 @@ func TestPortBoundsWhatPeopleType(t *testing.T) {
 	alert := f.onlyAlert(r.ID)
 	long := strings.Repeat("n", MaxNoteBytes+1)
 
-	_, err := f.svc.AckAlert(t.Context(), alert.ID, &AckAlertRequest{By: "ops", Note: long})
+	_, err := f.svc.AckAlert(t.Context(), alert.ID, &AckAlertRequest{Note: long})
 	assert.ErrorIs(t, err, ErrValidation)
-	_, err = f.svc.AcceptAlert(t.Context(), alert.ID, &AcceptAlertRequest{By: "ops", Note: long})
+	_, err = f.svc.AcceptAlert(t.Context(), alert.ID, &AcceptAlertRequest{Note: long})
 	assert.ErrorIs(t, err, ErrValidation)
-	_, err = f.svc.ResolveAlert(t.Context(), alert.ID, &ResolveAlertRequest{By: "ops", Note: long})
+	_, err = f.svc.ResolveAlert(t.Context(), alert.ID, &ResolveAlertRequest{Note: long})
 	assert.ErrorIs(t, err, ErrValidation)
-	_, err = f.svc.SnoozeAlert(t.Context(), alert.ID, &SnoozeAlertRequest{By: "ops", Note: long, Until: f.now().Add(3600e9)})
+	_, err = f.svc.SnoozeAlert(t.Context(), alert.ID, &SnoozeAlertRequest{Note: long, Until: f.now().Add(3600e9)})
 	assert.ErrorIs(t, err, ErrValidation)
-	_, err = f.svc.AckAlert(t.Context(), alert.ID, &AckAlertRequest{By: strings.Repeat("b", MaxActorBytes+1)})
+	_, err = f.svc.AckAlert(WithSubject(t.Context(), strings.Repeat("b", MaxActorBytes+1)), alert.ID, &AckAlertRequest{})
 	assert.ErrorIs(t, err, ErrValidation)
 
 	refs := make(TransactionRefs, MaxTransactionRefs+1)
 	for i := range refs {
 		refs[i] = TransactionRef{Ledger: "main", Reference: "r"}
 	}
-	_, err = f.svc.ResolveAlert(t.Context(), alert.ID, &ResolveAlertRequest{By: "ops", Note: "fixed", TransactionRefs: refs})
+	_, err = f.svc.ResolveAlert(t.Context(), alert.ID, &ResolveAlertRequest{Note: "fixed", TransactionRefs: refs})
 	assert.ErrorIs(t, err, ErrValidation)
 	_, err = ParseTransactionRefs(TransactionRefs{{Ledger: "main", Reference: strings.Repeat("r", MaxRefBytes+1)}})
 	assert.ErrorIs(t, err, ErrValidation)
 
 	// Within the bounds, the action lands.
-	_, err = f.svc.AckAlert(t.Context(), alert.ID, &AckAlertRequest{By: "ops", Note: strings.Repeat("n", MaxNoteBytes)})
+	_, err = f.svc.AckAlert(t.Context(), alert.ID, &AckAlertRequest{Note: strings.Repeat("n", MaxNoteBytes)})
 	require.NoError(t, err)
 }
 

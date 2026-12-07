@@ -332,7 +332,7 @@ func unsnoozeAlertHandler(b backend.Backend) http.HandlerFunc {
 			return
 		}
 		var req service.UnsnoozeAlertRequest
-		if err := decodeStrict(r, &req); err != nil {
+		if err := decodeOptionalBody(r, &req); err != nil {
 			api.BadRequest(w, ErrMissingOrInvalidBody, err)
 			return
 		}

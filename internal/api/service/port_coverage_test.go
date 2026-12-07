@@ -27,8 +27,8 @@ func (f *portFixture) openAlert() models.Alert {
 	return f.onlyAlert(r.ID)
 }
 
-// Every alert action binds the verified subject of the caller's token, and
-// keeps the self-declared name only as a note.
+// Every alert action binds the verified subject of the caller's token; the
+// request names no actor.
 func TestPortAlertActionsBindTheActor(t *testing.T) {
 	f := newPortFixture(t)
 	ctx := WithSubject(t.Context(), "auth0|alice")
@@ -40,33 +40,40 @@ func TestPortAlertActionsBindTheActor(t *testing.T) {
 		require.NotNil(t, actor)
 		assert.Equal(t, models.ActorSourceToken, actor.Source)
 		assert.Equal(t, "auth0|alice", actor.Subject)
-		assert.Equal(t, "mallory", actor.Declared)
+		assert.Empty(t, actor.Declared)
 	}
 
-	acked, err := f.svc.AckAlert(ctx, a.ID, &AckAlertRequest{By: "mallory"})
+	acked, err := f.svc.AckAlert(ctx, a.ID, &AckAlertRequest{})
 	require.NoError(t, err)
 	require.NotNil(t, acked.Ack)
 	requireToken(t, acked.Ack.By, acked.Ack.Actor)
 
-	snoozed, err := f.svc.SnoozeAlert(ctx, a.ID, &SnoozeAlertRequest{By: "mallory", Until: f.clock.Add(time.Hour)})
+	snoozed, err := f.svc.SnoozeAlert(ctx, a.ID, &SnoozeAlertRequest{Until: f.clock.Add(time.Hour)})
 	require.NoError(t, err)
 	require.NotNil(t, snoozed.Snooze)
 	requireToken(t, snoozed.Snooze.By, snoozed.Snooze.Actor)
 
-	accepted, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "mallory", Note: "known gap", ExpiresAt: new(f.clock.Add(time.Hour))})
+	accepted, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "known gap", ExpiresAt: new(f.clock.Add(time.Hour))})
 	require.NoError(t, err)
 	require.NotNil(t, accepted.Resolution)
 	requireToken(t, accepted.Resolution.By, accepted.Resolution.Actor)
 
 	b := f.openAlert()
 	f.l.balances["control"]["USD/2"] = big.NewInt(100)
-	resolved, err := f.svc.ResolveAlert(ctx, b.ID, &ResolveAlertRequest{By: "mallory", Note: "booked"})
+	resolved, err := f.svc.ResolveAlert(ctx, b.ID, &ResolveAlertRequest{Note: "booked"})
 	require.NoError(t, err)
 	require.NotNil(t, resolved.Resolution)
 	requireToken(t, resolved.Resolution.By, resolved.Resolution.Actor)
 
-	_, err = f.svc.AckAlert(t.Context(), b.ID, &AckAlertRequest{})
-	require.Error(t, err, "no subject and no name: the action has no author")
+	_, err = f.svc.AckAlert(WithAuthEnforced(t.Context()), b.ID, &AckAlertRequest{})
+	require.ErrorIs(t, err, ErrValidation, "an authenticated token without a subject cannot act")
+
+	g := newPortFixture(t)
+	anonymous, err := g.svc.AckAlert(t.Context(), g.openAlert().ID, &AckAlertRequest{})
+	require.NoError(t, err, "with auth off the action is recorded as anonymous")
+	require.NotNil(t, anonymous.Ack)
+	assert.Equal(t, AnonymousActor, anonymous.Ack.By)
+	assert.Equal(t, models.ActorSourceAnonymous, anonymous.Ack.Actor.Source)
 }
 
 func TestPortSnoozeAndUnsnooze(t *testing.T) {
@@ -74,23 +81,23 @@ func TestPortSnoozeAndUnsnooze(t *testing.T) {
 	ctx := t.Context()
 	a := f.openAlert()
 
-	_, err := f.svc.SnoozeAlert(ctx, a.ID, &SnoozeAlertRequest{By: "ops", Until: f.clock.Add(-time.Minute)})
+	_, err := f.svc.SnoozeAlert(ctx, a.ID, &SnoozeAlertRequest{Until: f.clock.Add(-time.Minute)})
 	require.ErrorIs(t, err, ErrValidation, "until must be in the future")
 	_, err = f.svc.SnoozeAlert(ctx, a.ID, nil)
 	require.ErrorIs(t, err, ErrValidation)
 
 	until := f.clock.Add(time.Hour)
-	snoozed, err := f.svc.SnoozeAlert(ctx, a.ID, &SnoozeAlertRequest{By: "ops", Until: until, Note: "weekend"})
+	snoozed, err := f.svc.SnoozeAlert(ctx, a.ID, &SnoozeAlertRequest{Until: until, Note: "weekend"})
 	require.NoError(t, err)
 	require.NotNil(t, snoozed.Snooze)
 	assert.True(t, until.Equal(snoozed.Snooze.Until))
 	assert.Equal(t, "weekend", snoozed.Snooze.Note)
 	assert.Equal(t, models.AlertOpen, snoozed.Status, "a snoozed alert stays open")
 
-	unsnoozed, err := f.svc.UnsnoozeAlert(ctx, a.ID, &UnsnoozeAlertRequest{By: "ops"})
+	unsnoozed, err := f.svc.UnsnoozeAlert(ctx, a.ID, &UnsnoozeAlertRequest{})
 	require.NoError(t, err)
 	assert.Nil(t, unsnoozed.Snooze)
-	again, err := f.svc.UnsnoozeAlert(ctx, a.ID, &UnsnoozeAlertRequest{By: "ops"})
+	again, err := f.svc.UnsnoozeAlert(ctx, a.ID, &UnsnoozeAlertRequest{})
 	require.NoError(t, err, "unsnoozing an alert that is not snoozed is a no-op")
 	assert.Equal(t, unsnoozed.StateVersion, again.StateVersion, "and writes nothing")
 
@@ -101,9 +108,9 @@ func TestPortSnoozeAndUnsnooze(t *testing.T) {
 	assert.Equal(t, models.AlertEventSnooze, events.Data[1].Type)
 
 	f.l.balances["control"]["USD/2"] = big.NewInt(100)
-	_, err = f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{By: "ops", Note: "booked"})
+	_, err = f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{Note: "booked"})
 	require.NoError(t, err)
-	_, err = f.svc.SnoozeAlert(ctx, a.ID, &SnoozeAlertRequest{By: "ops", Until: f.clock.Add(time.Hour)})
+	_, err = f.svc.SnoozeAlert(ctx, a.ID, &SnoozeAlertRequest{Until: f.clock.Add(time.Hour)})
 	require.ErrorIs(t, err, ErrInvalidTransition, "a resolved alert cannot be snoozed")
 }
 
@@ -154,20 +161,19 @@ func TestPortAlertActionValidation(t *testing.T) {
 	a := f.openAlert()
 	for name, call := range map[string]func() error{
 		"accept without a body": func() error { _, err := f.svc.AcceptAlert(ctx, a.ID, nil); return err },
-		"accept without a note": func() error { _, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo"}); return err },
+		"accept without a note": func() error { _, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{}); return err },
 		"accept with a bad mode": func() error {
-			_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo", Note: "n", Mode: "most"})
+			_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "n", Mode: "most"})
 			return err
 		},
 		"accept without expiry": func() error {
-			_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo", Note: "n"})
+			_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "n"})
 			return err
 		},
 		"accept with a bad limit": func() error {
-			_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo", Note: "n", ExpiresAt: new(f.clock.Add(time.Hour)), Limit: "1.5"})
+			_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "n", ExpiresAt: new(f.clock.Add(time.Hour)), Limit: "1.5"})
 			return err
 		},
-		"resolve without a note":  func() error { _, err := f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{By: "ops"}); return err },
 		"resolve without a body":  func() error { _, err := f.svc.ResolveAlert(ctx, a.ID, nil); return err },
 		"ack without a body":      func() error { _, err := f.svc.AckAlert(ctx, a.ID, nil); return err },
 		"unsnooze without a body": func() error { _, err := f.svc.UnsnoozeAlert(ctx, a.ID, nil); return err },
@@ -232,16 +238,16 @@ func TestPortPeriodicRuleOpensACasePerPeriod(t *testing.T) {
 	require.Contains(t, periods, "2026-12")
 	require.Contains(t, periods, "2027-01")
 
-	resolved, err := f.svc.ResolveAlert(ctx, periods["2026-12"].ID, &ResolveAlertRequest{By: "ops", Note: "closed by hand"})
+	resolved, err := f.svc.ResolveAlert(ctx, periods["2026-12"].ID, &ResolveAlertRequest{Note: "closed by hand"})
 	require.NoError(t, err, "the ledger still disagrees, yet a period's case resolves without a check")
 	assert.Equal(t, models.AlertResolved, resolved.Status)
 
-	accepted, err := f.svc.AcceptAlert(ctx, periods["2027-01"].ID, &AcceptAlertRequest{By: "cfo", Note: "known"})
+	accepted, err := f.svc.AcceptAlert(ctx, periods["2027-01"].ID, &AcceptAlertRequest{Note: "known"})
 	require.NoError(t, err, "a periodic acceptance ends with its period: no expiry")
 	assert.Nil(t, accepted.Resolution.ExpiresAt)
 	expires := f.clock.Add(time.Hour)
 	b := f.onlyAlertIn(r.ID, "2027-01")
-	_, err = f.svc.AcceptAlert(ctx, b.ID, &AcceptAlertRequest{By: "cfo", Note: "known", ExpiresAt: &expires})
+	_, err = f.svc.AcceptAlert(ctx, b.ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &expires})
 	require.Error(t, err)
 }
 
@@ -316,7 +322,7 @@ func TestPortClosingAnAlertClearsItsSnooze(t *testing.T) {
 	snoozed := func(t *testing.T) (*portFixture, models.Alert) {
 		f := newPortFixture(t)
 		a := f.openAlert()
-		_, err := f.svc.SnoozeAlert(t.Context(), a.ID, &SnoozeAlertRequest{By: "ops", Until: f.clock.Add(time.Hour), Note: "weekend"})
+		_, err := f.svc.SnoozeAlert(t.Context(), a.ID, &SnoozeAlertRequest{Until: f.clock.Add(time.Hour), Note: "weekend"})
 		require.NoError(t, err)
 		return f, a
 	}
@@ -324,13 +330,13 @@ func TestPortClosingAnAlertClearsItsSnooze(t *testing.T) {
 	for name, close := range map[string]func(t *testing.T, f *portFixture, a models.Alert){
 		"a checked resolution": func(t *testing.T, f *portFixture, a models.Alert) {
 			fix(f)
-			_, err := f.svc.ResolveAlert(t.Context(), a.ID, &ResolveAlertRequest{By: "ops", Note: "booked"})
+			_, err := f.svc.ResolveAlert(t.Context(), a.ID, &ResolveAlertRequest{Note: "booked"})
 			require.NoError(t, err)
 		},
 		"a resolution without a check (rule off)": func(t *testing.T, f *portFixture, a models.Alert) {
 			off := false
 			require.NoError(t, f.svc.PatchRule(t.Context(), a.RuleID, store.RulePatch{Enabled: &off}))
-			_, err := f.svc.ResolveAlert(t.Context(), a.ID, &ResolveAlertRequest{By: "ops", Note: "closed"})
+			_, err := f.svc.ResolveAlert(t.Context(), a.ID, &ResolveAlertRequest{Note: "closed"})
 			require.NoError(t, err)
 		},
 		"an evaluation that passes": func(t *testing.T, f *portFixture, a models.Alert) {
@@ -338,7 +344,7 @@ func TestPortClosingAnAlertClearsItsSnooze(t *testing.T) {
 			f.evaluate(a.RuleID)
 		},
 		"an acceptance": func(t *testing.T, f *portFixture, a models.Alert) {
-			_, err := f.svc.AcceptAlert(t.Context(), a.ID, &AcceptAlertRequest{By: "cfo", Note: "known", ExpiresAt: new(f.clock.Add(time.Hour))})
+			_, err := f.svc.AcceptAlert(t.Context(), a.ID, &AcceptAlertRequest{Note: "known", ExpiresAt: new(f.clock.Add(time.Hour))})
 			require.NoError(t, err)
 		},
 		"a rule deletion": func(t *testing.T, f *portFixture, a models.Alert) {
@@ -349,7 +355,7 @@ func TestPortClosingAnAlertClearsItsSnooze(t *testing.T) {
 			f, a := snoozed(t)
 			ctx := t.Context()
 			f.evaluate(a.RuleID)
-			_, err := f.svc.AckAlert(ctx, a.ID, &AckAlertRequest{By: "ops"})
+			_, err := f.svc.AckAlert(ctx, a.ID, &AckAlertRequest{})
 			require.NoError(t, err)
 			got, err := f.svc.GetAlert(ctx, a.ID)
 			require.NoError(t, err)
@@ -381,13 +387,13 @@ func TestPortAlertCountsIncludeAcceptedAlerts(t *testing.T) {
 	ctx := t.Context()
 	a := f.openAlert()
 
-	_, err := f.svc.AckAlert(ctx, a.ID, &AckAlertRequest{By: "ops"})
+	_, err := f.svc.AckAlert(ctx, a.ID, &AckAlertRequest{})
 	require.NoError(t, err)
 	counts, err := f.svc.AlertCountsByRule(ctx, []uuid.UUID{a.RuleID})
 	require.NoError(t, err)
 	require.Equal(t, models.AlertCounts{Acknowledged: 1}, counts[a.RuleID])
 
-	_, err = f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{By: "cfo", Note: "known gap", ExpiresAt: new(f.clock.Add(time.Hour))})
+	_, err = f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "known gap", ExpiresAt: new(f.clock.Add(time.Hour))})
 	require.NoError(t, err)
 	counts, err = f.svc.AlertCountsByRule(ctx, []uuid.UUID{a.RuleID})
 	require.NoError(t, err)
@@ -402,7 +408,7 @@ func TestPortTimelineNamesWhoResolved(t *testing.T) {
 	a := f.openAlert()
 	failing := new(big.Int).Set(f.l.balances["control"]["USD/2"])
 	f.l.balances["control"]["USD/2"] = big.NewInt(100)
-	_, err := f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{By: "ops", Note: "booked"})
+	_, err := f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{Note: "booked"})
 	require.NoError(t, err, "a person's checked resolution")
 
 	f.l.balances["control"]["USD/2"] = failing

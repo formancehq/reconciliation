@@ -62,10 +62,10 @@ func TestIntegration_EventRelayOnTheControlLedger(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, alerts.Data, 1)
 	a := alerts.Data[0]
-	_, err = svc.AckAlert(ctx, a.ID, &AckAlertRequest{By: "ops"})
+	_, err = svc.AckAlert(ctx, a.ID, &AckAlertRequest{})
 	require.NoError(t, err)
 	l.balances["control"]["USD/2"] = big.NewInt(100)
-	_, err = svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{By: "ops", Note: "booked"})
+	_, err = svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{Note: "booked"})
 	require.NoError(t, err)
 
 	broker := &fakeBroker{}

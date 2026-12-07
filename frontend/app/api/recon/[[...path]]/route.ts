@@ -35,6 +35,9 @@ async function proxy(req: Request): Promise<Response> {
   // Optimistic concurrency (RFC 0022): forward the caller's If-Match.
   const ifMatch = req.headers.get('if-match');
   if (ifMatch) headers['If-Match'] = ifMatch;
+  // Safe retries (RFC 0022): forward the caller's Idempotency-Key.
+  const idempotencyKey = req.headers.get('idempotency-key');
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
 
   const init: RequestInit = {
     method: req.method,
@@ -76,6 +79,8 @@ async function proxy(req: Request): Promise<Response> {
   const out: Record<string, string> = { 'Content-Type': 'application/json' };
   const etag = upstream.headers.get('etag');
   if (etag) out['ETag'] = etag;
+  const replay = upstream.headers.get('idempotent-replay');
+  if (replay) out['Idempotent-Replay'] = replay;
   return new Response(text, { status: upstream.status, headers: out });
 }
 

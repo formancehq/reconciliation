@@ -31,6 +31,7 @@ import {
   captureEvidenceOutcomes,
   changeRuleTemplate,
   createRuleFormDraft,
+  IdempotencyKeys,
   ReconError,
   reconClient,
   renameRuleSource,
@@ -177,22 +178,36 @@ function CreateRuleDialogOpen({
     setServerError(null)
   }
 
+  // One idempotency key per distinct request while the dialog is open: saving
+  // again after a lost response replays the first save, so a retry never
+  // creates the rule twice.
+  const [keys] = useState(() => new IdempotencyKeys())
+
   const submit = async () => {
     setSubmitting(true)
     setServerError(null)
     try {
       const request = serializeRuleForm(draft)
-      const rule =
-        isEdit && editRule
-          ? await reconClient.patchRule(editRule.id, {
-              name: request.name,
-              templateKind: request.templateKind,
-              templateSpec: request.templateSpec,
-              severity: request.severity,
-              schedule: request.schedule,
-              enabled: request.enabled,
-            }, ruleETag(editRule))
-          : await reconClient.createRule(request)
+      let rule: Rule
+      if (isEdit && editRule) {
+        const patch = {
+          name: request.name,
+          templateKind: request.templateKind,
+          templateSpec: request.templateSpec,
+          severity: request.severity,
+          schedule: request.schedule,
+          enabled: request.enabled,
+        }
+        const version = ruleETag(editRule)
+        rule = await reconClient.patchRule(
+          editRule.id,
+          patch,
+          version,
+          keys.keyFor(["patch", editRule.id, patch, version])
+        )
+      } else {
+        rule = await reconClient.createRule(request, keys.keyFor(["create", request]))
+      }
       toast.success(
         isEdit
           ? "Rule updated"

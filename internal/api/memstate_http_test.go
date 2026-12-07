@@ -111,23 +111,24 @@ func TestHTTPOnMemstate(t *testing.T) {
 	})
 
 	t.Run("a stale If-Match on an alert answers 409 with the current ETag", func(t *testing.T) {
-		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/ack", `{"by":"ops"}`, "If-Match", `"9"`)
+		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/ack", `{}`, "If-Match", `"9"`)
 		require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 		require.Equal(t, `"`+alert.Version+`"`, rec.Header().Get("ETag"))
 	})
 
 	t.Run("a weak or bare If-Match that matches is accepted", func(t *testing.T) {
-		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/ack", `{"by":"ops"}`, "If-Match", `W/"`+alert.Version+`"`)
+		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/ack", `{}`, "If-Match", `W/"`+alert.Version+`"`)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	})
 
-	t.Run("an action without by answers 400, not 500", func(t *testing.T) {
-		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/snooze", `{"until":"2099-01-01T00:00:00Z"}`)
+	t.Run("an action that names its actor in by answers 400: the actor comes from the token", func(t *testing.T) {
+		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/snooze", `{"by":"ops","until":"2099-01-01T00:00:00Z"}`)
 		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), `unknown field \"by\"`)
 	})
 
 	t.Run("an unknown field answers 400", func(t *testing.T) {
-		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/snooze", `{"by":"ops","untill":"2099-01-01T00:00:00Z"}`)
+		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/snooze", `{"untill":"2099-01-01T00:00:00Z"}`)
 		require.Equal(t, http.StatusBadRequest, rec.Code)
 		require.Contains(t, rec.Body.String(), "untill")
 	})

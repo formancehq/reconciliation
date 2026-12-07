@@ -64,12 +64,11 @@ import {
   ruleResourceKey,
   outcomeGap,
   acknowledgeAlert,
+  IdempotencyKeys,
   resolveAlert,
   acceptAlert,
   snoozeAlert,
   unsnoozeAlert,
-  rememberReconActor,
-  resolveReconActor,
   type AlertStatus,
   type AlertCaptureEvidenceSelection,
   type Alert,
@@ -1603,7 +1602,6 @@ export function AlertActionDialog({
 }) {
   const meta = ACTION_META[kind]
   const n = targets.length
-  const [by, setBy] = useState(() => resolveReconActor())
   const [note, setNote] = useState("")
   const [refs, setRefs] = useState("")
   const [until, setUntil] = useState(defaultSnoozeUntil())
@@ -1614,9 +1612,8 @@ export function AlertActionDialog({
   const [marginText, setMarginText] = useState("10")
   const [busy, setBusy] = useState(false)
 
-  // A resolution, like an acceptance, needs a note (RFC 0022): it is the
-  // audit trail of a person closing a break by hand.
-  const noteRequired = kind === "accept" || kind === "resolve"
+  // An acceptance needs a note: it is the business reason the gap stays.
+  const noteRequired = kind === "accept"
   // A continuous alert's acceptance ends at a date; a periodic one ends with
   // its period, and the server refuses a date for it.
   const continuousTargets = targets.filter((t) => (t.periodID ?? "continuous") === "continuous")
@@ -1652,7 +1649,7 @@ export function AlertActionDialog({
             : undefined
   const acceptTermsValid = kind !== "accept" || (limitValid && marginValid)
   const untilFuture = (kind !== "snooze" || isFuture(until)) && acceptWithinWindow
-  const valid = !!by.trim() && (!noteRequired || !!note.trim()) && untilFuture && acceptTermsValid
+  const valid = (!noteRequired || !!note.trim()) && untilFuture && acceptTermsValid
   const verb =
     kind === "ack"
       ? "acknowledged"
@@ -1664,48 +1661,49 @@ export function AlertActionDialog({
             ? "snoozed"
             : "unsnoozed"
 
+  // One idempotency key per distinct request while the dialog is open: sending
+  // the same action again after a failure replays it instead of running it twice.
+  const [keys] = useState(() => new IdempotencyKeys())
+
   const applyOne = ({ id, version, periodID, gap }: AlertActionTarget) => {
-    if (kind === "ack")
-      return acknowledgeAlert(id, {
-        by: by.trim(),
-        note: note.trim() || undefined,
-      }, version)
+    const key = (body: unknown) => keys.keyFor([kind, id, body, version])
+    if (kind === "ack") {
+      const body = { note: note.trim() || undefined }
+      return acknowledgeAlert(id, body, version, key(body))
+    }
     if (kind === "resolve") {
       const transactionRefs = parseTransactionRefs(refs)
-      return resolveAlert(id, {
-        by: by.trim(),
+      const body = {
         note: note.trim() || undefined,
         transactionRefs: transactionRefs.length ? transactionRefs : undefined,
-      }, version)
+      }
+      return resolveAlert(id, body, version, key(body))
     }
-    if (kind === "accept")
-      return acceptAlert(id, {
-        by: by.trim(),
+    if (kind === "accept") {
+      const body = {
         note: note.trim(),
         expiresAt:
           (periodID ?? "continuous") === "continuous"
             ? new Date(acceptUntil).toISOString()
             : undefined,
-        mode: acceptChoice === "exact" ? undefined : "up_to",
+        mode: acceptChoice === "exact" ? undefined : ("up_to" as const),
         limit:
           acceptChoice === "limit" && limitMinor && gap
             ? withSignOf(limitMinor, gap)
             : undefined,
         marginBps: acceptChoice === "margin" ? marginBps : undefined,
-      }, version)
-    if (kind === "unsnooze")
-      return unsnoozeAlert(id, {
-        by: by.trim(),
-      }, version)
-    return snoozeAlert(id, {
-      by: by.trim(),
+      }
+      return acceptAlert(id, body, version, key(body))
+    }
+    if (kind === "unsnooze") return unsnoozeAlert(id, {}, version, key({}))
+    const body = {
       until: new Date(until).toISOString(),
       note: note.trim() || undefined,
-    }, version)
+    }
+    return snoozeAlert(id, body, version, key(body))
   }
 
   const submit = async () => {
-    rememberReconActor(by)
     setBusy(true)
     const results = await Promise.allSettled(targets.map(applyOne))
     const ok = results.filter((r) => r.status === "fulfilled").length
@@ -1797,15 +1795,6 @@ export function AlertActionDialog({
           <DialogDescription>{meta.desc}</DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-1">
-          <div className="space-y-1.5">
-            <Label htmlFor="recon-alert-actor" className="text-sm">Actor</Label>
-            <Input
-              id="recon-alert-actor"
-              value={by}
-              onChange={(e) => setBy(e.target.value)}
-              placeholder="you@company.com"
-            />
-          </div>
           {kind === "resolve" && (
             <div className="space-y-1.5">
               <Label htmlFor="recon-alert-transaction-refs" className="text-sm">

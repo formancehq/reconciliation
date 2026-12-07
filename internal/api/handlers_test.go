@@ -244,7 +244,7 @@ func TestAckAlert_Nominal(t *testing.T) {
 	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
 
 	id := uuid.New()
-	req := &service.AckAlertRequest{By: "ops@buildr.com", Note: "investigating"}
+	req := &service.AckAlertRequest{Note: "investigating"}
 	resp := &models.Alert{
 		ID:               id,
 		RuleID:           uuid.New(),
@@ -272,7 +272,7 @@ func TestResolveAlert_FixedByBooking(t *testing.T) {
 	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
 
 	id := uuid.New()
-	req := &service.ResolveAlertRequest{By: "ops", Note: "posted tx_abc", TransactionRefs: service.TransactionRefs{{Ledger: "main", TransactionID: new(uint64(42))}}}
+	req := &service.ResolveAlertRequest{Note: "posted tx_abc", TransactionRefs: service.TransactionRefs{{Ledger: "main", TransactionID: new(uint64(42))}}}
 	resp := &models.Alert{
 		ID:               id,
 		RuleID:           uuid.New(),
@@ -282,7 +282,7 @@ func TestResolveAlert_FixedByBooking(t *testing.T) {
 		LastEvaluationID: uuid.New(),
 		Resolution: &models.Resolution{
 			Kind: models.ResolutionFixedByBooking,
-			By:   req.By,
+			By:   service.AnonymousActor,
 			At:   time.Now().UTC(),
 		},
 	}
@@ -302,7 +302,7 @@ func TestAcceptAlert_Nominal(t *testing.T) {
 	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
 
 	id := uuid.New()
-	req := &service.AcceptAlertRequest{By: "treasurer", Note: "settlement lag"}
+	req := &service.AcceptAlertRequest{Note: "settlement lag"}
 	resp := &models.Alert{
 		ID:               id,
 		RuleID:           uuid.New(),
@@ -312,7 +312,7 @@ func TestAcceptAlert_Nominal(t *testing.T) {
 		LastEvaluationID: uuid.New(),
 		Resolution: &models.Resolution{
 			Kind: models.ResolutionAcceptedByBusiness,
-			By:   req.By,
+			By:   service.AnonymousActor,
 			Note: req.Note,
 			At:   time.Now().UTC(),
 		},
@@ -334,7 +334,7 @@ func TestSnoozeAlert_Nominal(t *testing.T) {
 
 	id := uuid.New()
 	until := time.Now().UTC().Add(time.Hour).Round(time.Millisecond)
-	req := &service.SnoozeAlertRequest{By: "alice", Until: until, Note: "migration"}
+	req := &service.SnoozeAlertRequest{Until: until, Note: "migration"}
 	resp := &models.Alert{
 		ID:               id,
 		RuleID:           uuid.New(),
@@ -342,7 +342,7 @@ func TestSnoozeAlert_Nominal(t *testing.T) {
 		Status:           models.AlertOpen,
 		Severity:         models.SeverityHigh,
 		LastEvaluationID: uuid.New(),
-		Snooze:           &models.Snooze{Until: until, By: req.By, At: time.Now().UTC(), Note: req.Note},
+		Snooze:           &models.Snooze{Until: until, By: service.AnonymousActor, At: time.Now().UTC(), Note: req.Note},
 	}
 	mockSvc.EXPECT().SnoozeAlert(gomock.Any(), id, req).Return(resp, nil)
 
@@ -360,7 +360,7 @@ func TestUnsnoozeAlert_Nominal(t *testing.T) {
 	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
 
 	id := uuid.New()
-	req := &service.UnsnoozeAlertRequest{By: "bob"}
+	req := &service.UnsnoozeAlertRequest{}
 	resp := &models.Alert{
 		ID:               id,
 		RuleID:           uuid.New(),
@@ -748,7 +748,7 @@ func TestAckAlert_StaleIfMatchConflicts(t *testing.T) {
 		mockSvc.EXPECT().GetAlert(gomock.Any(), id).Return(current, nil),
 	)
 
-	r := httptest.NewRequest(http.MethodPost, "/alerts/"+id.String()+"/ack", strings.NewReader(`{"by":"ops"}`))
+	r := httptest.NewRequest(http.MethodPost, "/alerts/"+id.String()+"/ack", strings.NewReader(`{}`))
 	r.Header.Set("If-Match", `"1"`)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, r)
@@ -775,7 +775,7 @@ func TestAckAlert_CurrentIfMatchApplies(t *testing.T) {
 	after.Ack = &models.Ack{By: "ops", At: time.Now()}
 	mockSvc.EXPECT().AckAlert(gomock.Any(), id, gomock.Any()).Return(&after, nil)
 
-	r := httptest.NewRequest(http.MethodPost, "/alerts/"+id.String()+"/ack", strings.NewReader(`{"by":"ops"}`))
+	r := httptest.NewRequest(http.MethodPost, "/alerts/"+id.String()+"/ack", strings.NewReader(`{}`))
 	r.Header.Set("If-Match", `"`+alertVersion(before)+`"`)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, r)

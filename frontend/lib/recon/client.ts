@@ -13,9 +13,11 @@
  */
 import { getReconEndpoint } from "./endpoint.ts"
 import { collectReconPages } from "./pagination.ts"
+import { newIdempotencyKey } from "./idempotency.ts"
 import type {
   AcceptAlertRequest,
   AckAlertRequest,
+  AlertStatus,
   Cursor,
   ResolveAlertRequest,
   SnoozeAlertRequest,
@@ -99,6 +101,8 @@ export async function reconRequest<T>(
     query?: ReconQuery
     signal?: AbortSignal
     ifMatch?: string
+    /** Sent as Idempotency-Key: the server replays a request it already ran. */
+    idempotencyKey?: string
   }
 ): Promise<T> {
   // Per-request headers, incl. the optional recon endpoint override + token
@@ -109,6 +113,7 @@ export async function reconRequest<T>(
   if (ep.url) headers["X-Recon-Url"] = ep.url
   if (ep.token) headers["Authorization"] = `Bearer ${ep.token}`
   if (opts?.ifMatch) headers["If-Match"] = opts.ifMatch
+  if (opts?.idempotencyKey) headers["Idempotency-Key"] = opts.idempotencyKey
 
   let res: Response
   try {
@@ -196,11 +201,15 @@ export const reconClient = {
     )
     return response.data
   },
-  async createRule(body: RuleRequest) {
+  /**
+   * Every write sends an Idempotency-Key: the caller's, to retry a request
+   * without running it twice (see IdempotencyKeys), or a fresh one.
+   */
+  async createRule(body: RuleRequest, idempotencyKey = newIdempotencyKey()) {
     const response = await reconRequest<RuleResponse>(
       "POST",
       "/rules",
-      { body }
+      { body, idempotencyKey }
     )
     return response.data
   },
@@ -208,11 +217,16 @@ export const reconClient = {
    * Patch a rule. Pass the version the caller last read: the server answers
    * 409 (ReconError.isConflict) when the rule changed since.
    */
-  async patchRule(id: string, body: RulePatchRequest, version?: string) {
+  async patchRule(
+    id: string,
+    body: RulePatchRequest,
+    version?: string,
+    idempotencyKey = newIdempotencyKey()
+  ) {
     const response = await reconRequest<RuleResponse>(
       "PATCH",
       `/rules/${encodeURIComponent(id)}`,
-      { body, ifMatch: version ? `"${version}"` : undefined }
+      { body, ifMatch: version ? `"${version}"` : undefined, idempotencyKey }
     )
     return response.data
   },
@@ -229,10 +243,11 @@ export const reconClient = {
     return response.data
   },
   /** Evaluates the rule now and returns the capture it committed. */
-  async evaluateRule(id: string) {
+  async evaluateRule(id: string, idempotencyKey = newIdempotencyKey()) {
     const response = await reconRequest<EvaluationResponse>(
       "POST",
-      `/rules/${encodeURIComponent(id)}/evaluate`
+      `/rules/${encodeURIComponent(id)}/evaluate`,
+      { idempotencyKey }
     )
     return response.data
   },
@@ -298,6 +313,18 @@ export const reconClient = {
     ])
     return [...active, ...resolved]
   },
+  /**
+   * One page of the alerts in one status. The spike serves alerts most
+   * recently seen first; the v3.0.0 contract orders them by id.
+   */
+  async listAlertsInStatus(status: AlertStatus, pageSize: number, signal?: AbortSignal) {
+    const response = await reconRequest<AlertsResponse>(
+      "GET",
+      "/alerts",
+      { query: { pageSize, query: JSON.stringify({ $match: { status } }) }, signal }
+    )
+    return cursorItems(response.cursor)
+  },
   async getAlert(id: string, signal?: AbortSignal) {
     const response = await reconRequest<AlertResponse>(
       "GET",
@@ -306,43 +333,68 @@ export const reconClient = {
     )
     return response.data
   },
-  async ackAlert(id: string, body: AckAlertRequest, version?: string) {
+  async ackAlert(
+    id: string,
+    body: AckAlertRequest,
+    version?: string,
+    idempotencyKey = newIdempotencyKey()
+  ) {
     const response = await reconRequest<AlertResponse>(
       "POST",
       `/alerts/${encodeURIComponent(id)}/ack`,
-      { body, ifMatch: version ? `"${version}"` : undefined }
+      { body, ifMatch: version ? `"${version}"` : undefined, idempotencyKey }
     )
     return response.data
   },
-  async resolveAlert(id: string, body: ResolveAlertRequest, version?: string) {
+  async resolveAlert(
+    id: string,
+    body: ResolveAlertRequest,
+    version?: string,
+    idempotencyKey = newIdempotencyKey()
+  ) {
     const response = await reconRequest<AlertResponse>(
       "POST",
       `/alerts/${encodeURIComponent(id)}/resolve`,
-      { body, ifMatch: version ? `"${version}"` : undefined }
+      { body, ifMatch: version ? `"${version}"` : undefined, idempotencyKey }
     )
     return response.data
   },
-  async acceptAlert(id: string, body: AcceptAlertRequest, version?: string) {
+  async acceptAlert(
+    id: string,
+    body: AcceptAlertRequest,
+    version?: string,
+    idempotencyKey = newIdempotencyKey()
+  ) {
     const response = await reconRequest<AlertResponse>(
       "POST",
       `/alerts/${encodeURIComponent(id)}/accept`,
-      { body, ifMatch: version ? `"${version}"` : undefined }
+      { body, ifMatch: version ? `"${version}"` : undefined, idempotencyKey }
     )
     return response.data
   },
-  async snoozeAlert(id: string, body: SnoozeAlertRequest, version?: string) {
+  async snoozeAlert(
+    id: string,
+    body: SnoozeAlertRequest,
+    version?: string,
+    idempotencyKey = newIdempotencyKey()
+  ) {
     const response = await reconRequest<AlertResponse>(
       "POST",
       `/alerts/${encodeURIComponent(id)}/snooze`,
-      { body, ifMatch: version ? `"${version}"` : undefined }
+      { body, ifMatch: version ? `"${version}"` : undefined, idempotencyKey }
     )
     return response.data
   },
-  async unsnoozeAlert(id: string, body: UnsnoozeAlertRequest, version?: string) {
+  async unsnoozeAlert(
+    id: string,
+    body: UnsnoozeAlertRequest,
+    version?: string,
+    idempotencyKey = newIdempotencyKey()
+  ) {
     const response = await reconRequest<AlertResponse>(
       "POST",
       `/alerts/${encodeURIComponent(id)}/unsnooze`,
-      { body, ifMatch: version ? `"${version}"` : undefined }
+      { body, ifMatch: version ? `"${version}"` : undefined, idempotencyKey }
     )
     return response.data
   },

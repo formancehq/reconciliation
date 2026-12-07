@@ -55,14 +55,11 @@ func Ack(ctx context.Context, cs controlstate.ControlState, a Action) (controlst
 	})
 }
 
-// Resolve resolves an open or acknowledged alert by hand, with a note,
-// without checking the sources. It serves periodic rules after their
+// Resolve resolves an open or acknowledged alert by hand, with an optional
+// note, without checking the sources. It serves periodic rules after their
 // cut-off, which cannot be evaluated again, rules that are turned off, and
 // the meta-alerts. A continuous rule uses ResolveCheckedRun.
 func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (controlstate.Versions, error) {
-	if a.Note == "" {
-		return nil, fmt.Errorf("%w: a resolution needs a note", controlstate.ErrInvalid)
-	}
 	return act(ctx, cs, a, "alert.resolved", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
 		unit, err := liveUnit(e, "resolved")
 		if err != nil {
@@ -90,9 +87,6 @@ func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (contr
 // the checking evaluation: its evaluation ID, capture and meta-alert fields.
 // The rule, period, time, trigger and resolution are the action's.
 func ResolveCheckedRun(ctx context.Context, s Store, a Action, eval Evaluator, maxAttempts int, base Run) (Summary, error) {
-	if a.Note == "" {
-		return Summary{}, fmt.Errorf("%w: a resolution needs a note", controlstate.ErrInvalid)
-	}
 	if a.At.IsZero() || a.Actor == "" {
 		return Summary{}, fmt.Errorf("%w: time and actor are required", controlstate.ErrInvalid)
 	}

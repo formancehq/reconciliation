@@ -91,10 +91,10 @@ func TestEventRelayPublishesEachAlertEventOnce(t *testing.T) {
 	f.evaluate(r.ID) // opens
 	f.evaluate(r.ID) // occurs again
 	a := f.onlyAlert(r.ID)
-	_, err := f.svc.AckAlert(ctx, a.ID, &AckAlertRequest{By: "ops"})
+	_, err := f.svc.AckAlert(ctx, a.ID, &AckAlertRequest{})
 	require.NoError(t, err)
 	f.l.balances["control"]["USD/2"] = big.NewInt(100)
-	_, err = f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{By: "ops", Note: "booked"})
+	_, err = f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{Note: "booked"})
 	require.NoError(t, err)
 
 	broker := &fakeBroker{}

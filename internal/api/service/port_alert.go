@@ -341,7 +341,7 @@ func (s *PortService) AckAlert(ctx context.Context, id uuid.UUID, req *AckAlertR
 	if err := checkNote("ack", req.Note); err != nil {
 		return nil, err
 	}
-	by, actor, err := resolveActor(ctx, req.By)
+	by, actor, err := resolveActor(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("ack: %w", err)
 	}
@@ -367,16 +367,13 @@ func (s *PortService) ResolveAlert(ctx context.Context, id uuid.UUID, req *Resol
 	if req == nil {
 		return nil, fmt.Errorf("%w: resolve: request is required", ErrValidation)
 	}
-	if req.Note == "" {
-		return nil, fmt.Errorf("%w: resolve: a note is required", ErrValidation)
-	}
 	if err := checkNote("resolve", req.Note); err != nil {
 		return nil, err
 	}
 	if len(req.TransactionRefs) > MaxTransactionRefs {
 		return nil, fmt.Errorf("%w: resolve: %d transaction references, at most %d", ErrValidation, len(req.TransactionRefs), MaxTransactionRefs)
 	}
-	by, actor, err := resolveActor(ctx, req.By)
+	by, actor, err := resolveActor(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("resolve: %w", err)
 	}
@@ -432,7 +429,7 @@ func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *Accept
 	if req.Mode != "" && req.Mode != alertlife.AcceptExact && req.Mode != alertlife.AcceptUpTo {
 		return nil, fmt.Errorf("%w: accept: mode must be %q or %q", ErrValidation, alertlife.AcceptExact, alertlife.AcceptUpTo)
 	}
-	by, actor, err := resolveActor(ctx, req.By)
+	by, actor, err := resolveActor(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("accept: %w", err)
 	}
@@ -469,7 +466,7 @@ func (s *PortService) SnoozeAlert(ctx context.Context, id uuid.UUID, req *Snooze
 	if err := checkNote("snooze", req.Note); err != nil {
 		return nil, err
 	}
-	by, actor, err := resolveActor(ctx, req.By)
+	by, actor, err := resolveActor(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("snooze: %w", err)
 	}
@@ -491,7 +488,7 @@ func (s *PortService) UnsnoozeAlert(ctx context.Context, id uuid.UUID, req *Unsn
 	if req == nil {
 		return nil, fmt.Errorf("%w: unsnooze: request is required", ErrValidation)
 	}
-	by, actor, err := resolveActor(ctx, req.By)
+	by, actor, err := resolveActor(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("unsnooze: %w", err)
 	}

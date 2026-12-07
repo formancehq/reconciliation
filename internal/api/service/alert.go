@@ -6,16 +6,15 @@ import (
 
 // AckAlertRequest is the body of POST /alerts/{id}/ack.
 type AckAlertRequest struct {
-	By   string `json:"by"`
 	Note string `json:"note,omitempty"`
 }
 
 // ResolveAlertRequest is the body of POST /alerts/{id}/resolve. When
 // TransactionRefs is non-empty the resolution kind is `fixed_by_booking`;
-// otherwise the caller is recording a system-attributed auto-resolution. The
-// `accepted_by_business` path is a separate endpoint (AcceptAlert).
+// otherwise the caller closes it without citing a booking. The note is
+// optional. The `accepted_by_business` path is a separate endpoint
+// (AcceptAlert).
 type ResolveAlertRequest struct {
-	By   string `json:"by"`
 	Note string `json:"note,omitempty"`
 	// TransactionRefs cite the bookings that fixed the gap: objects
 	// {ledger, transactionID | reference}, checked against the ledgers.
@@ -32,7 +31,6 @@ type ResolveAlertRequest struct {
 // (a signed integer in minor units) or MarginBps (basis points on the gap
 // accepted) set that ceiling, and imply up_to.
 type AcceptAlertRequest struct {
-	By        string     `json:"by"`
 	Note      string     `json:"note"`
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 	Mode      string     `json:"mode,omitempty"`
@@ -44,13 +42,10 @@ type AcceptAlertRequest struct {
 // instant the mute lifts; it must be in the future. The alert stays OPEN and
 // keeps counting against period-green — only its notifications are silenced.
 type SnoozeAlertRequest struct {
-	By    string    `json:"by"`
 	Until time.Time `json:"until"`
 	Note  string    `json:"note,omitempty"`
 }
 
-// UnsnoozeAlertRequest is the body of POST /alerts/{id}/unsnooze. `by`
-// attributes the action in the append-only log.
-type UnsnoozeAlertRequest struct {
-	By string `json:"by"`
-}
+// UnsnoozeAlertRequest is the body of POST /alerts/{id}/unsnooze, which may be
+// absent. The actor comes from the caller's token.
+type UnsnoozeAlertRequest struct{}

@@ -82,18 +82,18 @@ func TestIntegration_IdempotencyKeyOnTheControlLedger(t *testing.T) {
 	require.Len(t, alerts.Cursor.Data, 1)
 	ack := "/alerts/" + alerts.Cursor.Data[0].ID + "/ack"
 
-	acked := do(t, h, http.MethodPost, ack, `{"by":"ops"}`, headerIdempotencyKey, "it-ack")
+	acked := do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "it-ack")
 	require.Equal(t, http.StatusOK, acked.Code, acked.Body.String())
-	requireReplay(t, acked, do(t, h, http.MethodPost, ack, `{"by":"ops"}`, headerIdempotencyKey, "it-ack"))
+	requireReplay(t, acked, do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "it-ack"))
 
-	refused := do(t, h, http.MethodPost, ack, `{"by":"ops"}`, headerIdempotencyKey, "it-ack-2")
+	refused := do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "it-ack-2")
 	require.Equal(t, http.StatusConflict, refused.Code, refused.Body.String())
 	l.set("control", 100)
-	resolved := do(t, h, http.MethodPost, "/alerts/"+alerts.Cursor.Data[0].ID+"/resolve", `{"by":"ops","note":"done"}`)
+	resolved := do(t, h, http.MethodPost, "/alerts/"+alerts.Cursor.Data[0].ID+"/resolve", `{"note":"done"}`)
 	require.Equal(t, http.StatusOK, resolved.Code, resolved.Body.String())
-	requireReplay(t, refused, do(t, h, http.MethodPost, ack, `{"by":"ops"}`, headerIdempotencyKey, "it-ack-2"))
+	requireReplay(t, refused, do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "it-ack-2"))
 
-	again := do(t, h, http.MethodPost, ack, `{"by":"ops"}`, headerIdempotencyKey, "it-ack")
+	again := do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "it-ack")
 	require.Equal(t, http.StatusOK, again.Code, again.Body.String())
 	var now sharedapi.BaseResponse[alertResponse]
 	sharedapi.Decode(t, again.Body, &now)

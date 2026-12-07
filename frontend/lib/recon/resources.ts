@@ -100,41 +100,46 @@ export async function deleteRule(
 export function acknowledgeAlert(
   alertId: string,
   body: AckAlertRequest,
-  version?: string
+  version?: string,
+  idempotencyKey?: string
 ): Promise<Alert> {
-  return reconClient.ackAlert(alertId, body, version)
+  return reconClient.ackAlert(alertId, body, version, idempotencyKey)
 }
 
 export function resolveAlert(
   alertId: string,
   body: ResolveAlertRequest,
-  version?: string
+  version?: string,
+  idempotencyKey?: string
 ): Promise<Alert> {
-  return reconClient.resolveAlert(alertId, body, version)
+  return reconClient.resolveAlert(alertId, body, version, idempotencyKey)
 }
 
 export function acceptAlert(
   alertId: string,
   body: AcceptAlertRequest,
-  version?: string
+  version?: string,
+  idempotencyKey?: string
 ): Promise<Alert> {
-  return reconClient.acceptAlert(alertId, body, version)
+  return reconClient.acceptAlert(alertId, body, version, idempotencyKey)
 }
 
 export function snoozeAlert(
   alertId: string,
   body: SnoozeAlertRequest,
-  version?: string
+  version?: string,
+  idempotencyKey?: string
 ): Promise<Alert> {
-  return reconClient.snoozeAlert(alertId, body, version)
+  return reconClient.snoozeAlert(alertId, body, version, idempotencyKey)
 }
 
 export function unsnoozeAlert(
   alertId: string,
   body: UnsnoozeAlertRequest,
-  version?: string
+  version?: string,
+  idempotencyKey?: string
 ): Promise<Alert> {
-  return reconClient.unsnoozeAlert(alertId, body, version)
+  return reconClient.unsnoozeAlert(alertId, body, version, idempotencyKey)
 }
 
 /** The tag a rule write sends as If-Match: the rule's version on the control ledger. */

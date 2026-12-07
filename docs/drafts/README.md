@@ -69,7 +69,6 @@ The branch `spike/control-ledger-layout` serves the contract on the control ledg
 | `GET /alerts` defaults to `OPEN` and `ACKNOWLEDGED` | Every status unless the query filters on `status` |
 | Query parameters (`status`, `ruleID`, `periodID`, `severity`, `enabled`, `templateKind`, `verdict`) | A `query` filter DSL on lists, and `period` on captures |
 | Lists ordered by `id` with opaque cursors | Alerts most recently seen first, offset cursors, paged in memory |
-| No `by` in alert action bodies; the actor comes from the token | `by` accepted. With authentication on, the actor is the token's `sub`, else `client:<client_id>`; a token with neither is refused, never attributed to `by` |
 | `resolution.transactionRefs` as `{ledger, transactionID \| reference}` | Strings `ledger#id` or `ledger@reference` |
 | Evidence `schemaVersion` `3` | `2` |
 | `POST /rules/preview` answers `verdict` (`pass`, `fail`, `error`), `failedStage`, `startedAt` and `endedAt`, like a capture | Answers `result` (`PASS`, `FAIL`, `ERROR`), `pit`, `startedAt` and `endedAt` |

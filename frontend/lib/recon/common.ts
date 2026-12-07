@@ -90,12 +90,14 @@ export interface Schedule {
 }
 
 /** How an actor identity was obtained, and therefore how far it can be trusted. */
-export type ActorSource = "token" | "declared";
+export type ActorSource = "token" | "anonymous" | "declared";
 
 /**
- * Who performed a lifecycle transition, with provenance. `source: "token"` means
- * `subject` is the verified subject of an authenticated token (authoritative);
- * `source: "declared"` means only the self-declared `declared` name is known.
+ * Who performed a lifecycle transition, with provenance. The actor comes from
+ * the caller's token, never from the request. `source: "token"` means `subject`
+ * is the verified subject of an authenticated token; `source: "anonymous"` means
+ * the server ran without authentication; `source: "declared"` only appears on
+ * transitions recorded before requests stopped carrying `by`.
  */
 export interface Actor {
   source: ActorSource;
@@ -300,13 +302,11 @@ export interface AlertEvent {
 // --- Alert action request bodies -------------------------------------------
 
 export interface AckAlertRequest {
-  by: string;
   note?: string;
 }
 
-/** transactionRefs non-empty ⇒ resolution kind recorded as fixed_by_booking. */
+/** The note is optional. transactionRefs non-empty ⇒ resolution kind recorded as fixed_by_booking. */
 export interface ResolveAlertRequest {
-  by: string;
   note?: string;
   /** Objects {ledger, transactionID | reference}, each checked before the alert closes. */
   transactionRefs?: (import("./transactionRefs").TransactionRef | string)[];
@@ -314,7 +314,6 @@ export interface ResolveAlertRequest {
 
 /** Business acceptance — note is required. */
 export interface AcceptAlertRequest {
-  by: string;
   note: string;
   /** Required on a continuous rule (90 days at most); refused on a periodic rule. */
   expiresAt?: string;
@@ -327,14 +326,12 @@ export interface AcceptAlertRequest {
 
 /** until must be in the future. */
 export interface SnoozeAlertRequest {
-  by: string;
   until: string;
   note?: string;
 }
 
-export interface UnsnoozeAlertRequest {
-  by: string;
-}
+/** Unsnooze takes no field: the actor comes from the token. */
+export type UnsnoozeAlertRequest = Record<string, never>;
 
 // ---------------------------------------------------------------------------
 // Endpoint result aliases (what each call returns)

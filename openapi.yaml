@@ -354,7 +354,7 @@ paths:
       tags: [reconciliation]
       parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema: { $ref: '#/components/schemas/UnsnoozeAlertRequest' }
@@ -1423,16 +1423,13 @@ components:
 
     AckAlertRequest:
       type: object
-      required: [by]
+      description: Alert actions name no actor. The actor is the caller's token subject, or `anonymous` when the server runs without authentication. A body with `by` answers 400.
       properties:
-        by: { type: string, maxLength: 256, example: "ops@buildr.com" }
         note: { type: string, maxLength: 1024, description: At most 1024 bytes. }
     ResolveAlertRequest:
       type: object
-      required: [by, note]
       properties:
-        by: { type: string, maxLength: 256 }
-        note: { type: string, minLength: 1, maxLength: 1024, description: Required. At most 1024 bytes. }
+        note: { type: string, maxLength: 1024, description: Optional. At most 1024 bytes. }
         transactionRefs:
           type: array
           maxItems: 10
@@ -1446,9 +1443,8 @@ components:
               reference: { type: string, maxLength: 128 }
     AcceptAlertRequest:
       type: object
-      required: [by, note]
+      required: [note]
       properties:
-        by: { type: string, maxLength: 256 }
         note: { type: string, minLength: 1, maxLength: 1024, description: At most 1024 bytes. }
         expiresAt:
           type: string
@@ -1470,13 +1466,11 @@ components:
           description: Ceiling of an `up_to` acceptance as the gap accepted plus this margin in basis points (1000 = 10 %), rounded towards the gap. Implies `up_to`.
     SnoozeAlertRequest:
       type: object
-      required: [by, until]
+      required: [until]
       properties:
-        by: { type: string, maxLength: 256, example: "ops@buildr.com" }
         until: { type: string, format: date-time }
         note: { type: string, maxLength: 1024, description: At most 1024 bytes. }
     UnsnoozeAlertRequest:
       type: object
-      required: [by]
-      properties:
-        by: { type: string, maxLength: 256, example: "ops@buildr.com" }
+      description: Takes no field. The body may be absent.
+      additionalProperties: false

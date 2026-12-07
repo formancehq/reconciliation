@@ -14,7 +14,7 @@ const (
 	// MaxNoteBytes bounds the note of an acknowledgement, a resolution, an
 	// acceptance or a snooze.
 	MaxNoteBytes = 1024
-	// MaxActorBytes bounds who acts: the declared `by`, and the token subject.
+	// MaxActorBytes bounds who acts: the token subject.
 	MaxActorBytes = 256
 	// MaxLabels and MaxLabelsBytes bound a rule's labels, which every alert
 	// of the rule carries; MaxLabelsBytes is their JSON encoding.
