@@ -31,10 +31,12 @@ func transientType(name, pattern string) *commonpb.AccountType {
 // Generic is a layout for any key, used by the contract suite: the address
 // is <ns>:<kind>:<id segments>, each ":"-separated segment of the ID kept
 // readable, and one gauge serves the whole namespace. Project lists, per
-// kind, the fields projected and indexed for List.
+// kind, the fields projected and indexed for List; ProjectRecords, per record
+// kind, those projected and indexed for Records.
 type Generic struct {
-	NS      string
-	Project map[string][]string
+	NS             string
+	Project        map[string][]string
+	ProjectRecords map[string][]string
 }
 
 func (g Generic) Address(k controlstate.Key) (string, error) {
@@ -77,7 +79,19 @@ func (g Generic) AccountIndexes() []string {
 	slices.Sort(out)
 	return out
 }
-func (Generic) TxIndexes() []string { return nil }
+func (g Generic) RecordProjected(kind string) []string { return g.ProjectRecords[kind] }
+func (g Generic) TxIndexes() []string {
+	var out []string
+	for _, fields := range g.ProjectRecords {
+		for _, f := range fields {
+			if !slices.Contains(out, f) {
+				out = append(out, f)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
 
 // alertID builds the key ID of an alert: rule, period, fingerprint hash.
 func alertID(ruleID, period, fpHash string) string { return ruleID + ":" + period + ":" + fpHash }

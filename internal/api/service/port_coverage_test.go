@@ -247,9 +247,7 @@ func TestPortPeriodicRuleOpensACasePerPeriod(t *testing.T) {
 
 func (f *portFixture) onlyAlertIn(ruleID uuid.UUID, period string) models.Alert {
 	f.t.Helper()
-	page, err := f.svc.ListAlerts(f.t.Context(), store.NewGetAlertsQuery(store.NewPaginatedQueryOptions(store.AlertsFilters{})))
-	require.NoError(f.t, err)
-	for _, a := range page.Data {
+	for _, a := range f.everyAlert() {
 		if a.RuleID == ruleID && a.PeriodID == period {
 			return a
 		}

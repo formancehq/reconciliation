@@ -342,7 +342,7 @@ func TestOccurrenceRecordsItsEvent(t *testing.T) {
 	f.eval(fail("a", "-1"))
 	f.eval(fail("a", "-2"))
 	a := f.alert("a")
-	page, _, err := f.s.Records(t.Context(), a.Key, "activity", "", 10)
+	page, _, err := f.s.Records(t.Context(), a.Key, "activity", nil, "", 10)
 	require.NoError(t, err)
 	require.Len(t, page, 2, "opened, then occurred")
 	got := page[0].Fields
@@ -399,7 +399,7 @@ func TestEvaluationFailedMetaAlert(t *testing.T) {
 	assert.Equal(t, int64(1), f.alert("a").Balances["OCC"])
 
 	_, seq := rulelife.Keys(f.rule)
-	rs, _, err := f.s.Records(t.Context(), seq, "", "", 1)
+	rs, _, err := f.s.Records(t.Context(), seq, "", nil, "", 1)
 	require.NoError(t, err)
 	last := rs[0]
 	assert.Equal(t, "capture", last.Kind)
@@ -510,7 +510,7 @@ func (f *fixture) checkedResolve(outcomes []alertlife.Outcome, evalErr error) (a
 func captures(t *testing.T, f *fixture) []map[string]string {
 	t.Helper()
 	_, seq := rulelife.Keys(f.rule)
-	rs, _, err := f.s.Records(t.Context(), seq, "capture", "", 1000)
+	rs, _, err := f.s.Records(t.Context(), seq, "capture", nil, "", 1000)
 	require.NoError(t, err)
 	var out []map[string]string
 	for _, r := range slices.Backward(rs) {

@@ -87,7 +87,7 @@ func TestIntegration_LeastPrivilegeScopes(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, alerts, 1)
 	_, seq := rulelife.Keys(rid)
-	recs, _, err := store.Records(ctx, seq, "capture", "", 10)
+	recs, _, err := store.Records(ctx, seq, "capture", nil, "", 10)
 	require.NoError(t, err)
 	require.Len(t, recs, 1)
 

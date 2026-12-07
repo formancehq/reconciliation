@@ -63,7 +63,7 @@ Found by the audit of 2026-12-03, each reproduced or read in the code, and fixed
 | A precondition without a write uses two TRANSIENT accounts | `ledgerstate.go:589-593`; Ledger `write_set.go:1177` `ValidateTransientVolumes` at `e5484eac3` | proven, but no production path uses it today |
 | Option B: a rule change claims the rule's sequence in the same transaction | `rulelife.go:259-266`; contracts `RuleChangeInvalidatesEvaluation`, `RuleChangeRetriesPastEvaluation` | proven |
 | Only three Ledger reasons count as a conflict | `ledgerstate.go:654-681` | fixed 2026-12-03: a refusal without a reason is a rejection (the protocol gate sends none); the three reasons, plus a Numscript missing-funds error, are the only conflicts. `TestMapErrorClassifiesEveryKind` |
-| Every list is an exact match on an indexed field | `ledgerstate.go:252-266`; Ledger `internal/query/compile.go:433-466` | partly: a list with no filter is a prefix scan paged in memory |
+| Every list is an exact match on an indexed field | `ledgerstate.go:252-266`; Ledger `internal/query/compile.go:433-466` | partly: the rules list is a prefix scan paged in memory; captures, alerts, timelines and alert events page on the ledger since 2026-12-07 (B3), alerts defaulting to the active view |
 | An index needs its field declared first | `ledgerstate.go:100-136`; Ledger `processor_index.go:89` | proven |
 | Performance: +31 to 35 % commits/s, 23 accounts per rule instead of 204 | Spike doc "Benchmark" (2026-11-27 run, benchmark since removed) | proven at the time; not reproducible from the current tree |
 

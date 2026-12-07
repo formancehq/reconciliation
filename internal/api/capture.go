@@ -61,7 +61,7 @@ func renderCapture(c *models.Capture) *captureResponse {
 // backed today (no event sink required).
 func listRuleCapturesHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if err := validateQueryParams(r.URL.RawQuery, QueryKeyCursor, QueryKeyPageSize, QueryKeyPeriod); err != nil {
+		if err := validateQueryParams(r.URL.RawQuery, QueryKeyCursor, QueryKeyPageSize, QueryKeyPeriod, QueryKeyVerdict); err != nil {
 			api.BadRequest(w, ErrValidation, err)
 			return
 		}

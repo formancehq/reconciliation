@@ -321,9 +321,9 @@ On 2026-12-01 the service and the console moved to the port. `internal/api/servi
 - Delete: `404` on the rule, the timeline and captures stay readable and end with `rule.deleted`, the accepted alert stays accepted.
 
 Known limits of `PortService`:
-- Lists read every match, then sort and page in memory (offset cursors, as the prototype).
+- The rules list reads every match, then sorts and pages in memory (offset cursors, as the prototype). The captures, alerts, rule timeline and alert events lists page on the ledger since 2026-12-07 (see Pagination).
 - A capture's `at` is the instant planned, so the console shows a duration of 0 ms. Since 2026-12-02 that instant is the service's clock when the run starts.
-- The rules list filters `id`, `name` and `lastVerdict` in memory; alerts filter `severity` in memory.
+- The rules list filters `id`, `name` and `lastVerdict` in memory.
 - Alerts written before 2026-12-01 have no `id` and are left out.
 
 ## Recovery, pagination and the occurrence guard
@@ -334,7 +334,15 @@ Known limits of `PortService`:
 
 A rule whose gauge counts neither is skipped without listing its alerts. It runs in the background, so a large estate does not hold up the start. A rule whose sweep fails is counted and logged, and the walk goes on with the next rule. The next start or a second `DELETE` finishes a deletion sweep; the next tick or start, an expiry sweep. Tests: `TestPortRecoverFinishesCutSweeps`, `TestPortRecoverGoesOnPastAFailingRule`.
 
-**Pagination.** `controlstate.Lister` gained `ListPage(kind, match, cursor, limit)`, one `ListAccounts` page on Ledger v3. `rulelife.Sweep` walks a list page by page (100 entries), and `CloseAlerts`, `ExpireAcceptances` and `Recover` use it, so a sweep holds one page in memory. `controlstate.RecordReader.Records(subject, kind, cursor, limit)` reads records newest first, one `ListTransactions` page on `cs_subject` and `cs_record_kind`, which the adapter now always indexes.
+**Pagination.** `controlstate.Lister` gained `ListPage(kind, match, cursor, limit)`, one `ListAccounts` page on Ledger v3. `rulelife.Sweep` walks a list page by page (100 entries), and `CloseAlerts`, `ExpireAcceptances` and `Recover` use it, so a sweep holds one page in memory. `controlstate.RecordReader.Records(subject, kind, match, cursor, limit)` reads records newest first, one `ListTransactions` page on `cs_subject` and `cs_record_kind`, which the adapter now always indexes.
+
+**List pages on the ledger (2026-12-07, review B3).** The API lists used to read the whole history, then page in memory: one page of a one-minute rule's captures cost about 430 sequential ledger reads after 30 days. Now each request reads one ledger page per list:
+- **Captures, rule timeline, alert events** pass the API cursor through to `Records`: the API's `next` carries the ledger's cursor (`PaginatedQueryOptions.Continue`), and there is no `previous`, since the ledger pages forward only. The timeline's `pageSize` counts records; a capture brings its transitions along.
+- **Capture filters.** The layout projects a capture's `period` and `verdict` as indexed transaction metadata (`Layout.RecordProjected`), so `Records` takes a `match` on them and the ledger filters: every page is full. A match on a field the layout does not project fails with `ErrInvalid`.
+- **Alerts** default to the active view, as the v3.0.0 contract says: `ListPage` on status `open`, then on `ack` (`RESOLVED` reads `resolved`, then `accepted`). The cursor carries the status reached (`Phase`) and the ledger's cursor within it; a page may cross from one status to the next, at most one ledger page per status. The order is the ledger's address order, rule, period, fingerprint. `severity` is now projected and indexed on the alert account, so it filters on the ledger too.
+- A cursor the ledger refuses reads as `ErrInvalid`, `400 VALIDATION` (`mapCursorError`).
+
+Tests: `RecordsFilterOnAField` in the contract suite (memory and live Ledger), `TestPortCapturesPageOnTheStore` (25 captures in pages of 10 cost three store reads), `TestPortCapturesFilterOnTheStore`, `TestPortAlertsPageThroughTheActiveView`, `TestPortTimelinesPageOnTheStore`, `TestCapturesPageThroughTheAPI`, `TestAlertsListDefaultsToTheActiveView`. The spike console reads the active view and the resolved one.
 
 **Event IDs on occurrences.** An occurrence writes a UUIDv7 to `live.lastEvent` with its bump, and the capture lists it as an `alert.occurred` transition. A restore keeps it, since it is written.
 

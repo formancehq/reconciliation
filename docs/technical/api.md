@@ -265,9 +265,12 @@ The server returns `400 VALIDATION` for an unknown key. Each endpoint lists its 
 keys are matched on the control ledger (an indexed metadata field); the others are applied in
 memory to that result. Either way the match is exact.
 
-Lists read every match, then sort and page in memory. The `next` and `previous` cursors carry the
-filter, so later pages stay filtered. When you pass `cursor`, the server ignores `query`,
-`pageSize`, and the body. `pageSize` is at most 100.
+`GET /rules` reads every match, then sorts and pages in memory. The captures, alerts, rule
+timeline and alert events lists page on the control ledger instead: a request reads one ledger
+page, never the whole history, and `next` carries the ledger's own cursor. These lists page
+forward only, so their `previous` is always empty. The `next` cursor carries the filter, so later
+pages stay filtered. When you pass `cursor`, the server ignores `query`, `pageSize`, and the body;
+a cursor the ledger cannot read returns `400 VALIDATION`. `pageSize` is at most 100.
 
 ### Rules
 
@@ -454,8 +457,10 @@ A rule that is turned off returns `409 INVALID_TRANSITION`. A deleted rule retur
 
 The immutable capture each evaluation writes (ADR-003): a record on the rule's sequence, with the
 verdict, the trigger (`scheduled`, `manual`, or `resolve` for the check of a resolution), the rule
-revision, the PIT and each outcome's evidence, passes included. Newest first, cursor-paginated.
-Optional `?period=` keeps one reconciliation period. A deleted rule's captures stay readable.
+revision, the PIT and each outcome's evidence, passes included. Newest first, cursor-paginated on
+the control ledger. Optional `?period=` keeps one reconciliation period and `?verdict=` (`pass`,
+`fail` or `error`) one verdict; both are filtered by the ledger, so every page is full. A deleted
+rule's captures stay readable.
 
 ```json
 {
@@ -495,9 +500,10 @@ fields.
 
 #### `GET /rules/{id}/timeline` — rule history
 
-Every record on the rule's sequence, newest first, cursor-paginated: rule changes
-(`rule.created`, `rule.updated`, `rule.deleted`), and each capture as `evaluation.completed`
-followed by the alert transitions it lists (at most 50 per capture). See
+Every record on the rule's sequence, newest first, cursor-paginated on the control ledger: rule
+changes (`rule.created`, `rule.updated`, `rule.deleted`), and each capture as
+`evaluation.completed` followed by the alert transitions it lists (at most 50 per capture).
+`pageSize` counts records, so a page with captures holds more items than that. See
 [Rule timeline](#rule-timeline). A deleted rule's timeline stays readable and ends with
 `rule.deleted`. Actions people take on an alert are on the alert's
 [events](#get-alertsidevents--append-only-timeline), not here.
@@ -513,17 +519,21 @@ successful run resolves them. They are listed with the data alerts.
 
 #### `GET /alerts` — list
 
-Sorted by `lastSeenAt`, newest first. Filter the list with the `query` parameter (see
+Without a `status` key, the list is the active view: the open alerts, then the acknowledged
+ones. Within a status, the order is the control ledger's: by rule, then period, then
+fingerprint, not by time; sort by `lastSeenAt` on the client (a server-side sort waits for the
+ledger to order lists by a field, EN-1351). A page may run from the open alerts into the
+acknowledged ones. Filter the list with the `query` parameter (see
 [Filtering lists](#filtering-lists)). The alert keys are:
 
 | Key | Matched | Value |
 |---|---|---|
 | `id` | on the ledger | An alert id. |
 | `ruleID` | on the ledger | A rule id. The key is `ruleID`, as in the response. The server rejects `ruleId` with `400 VALIDATION`. |
-| `status` | on the ledger | `OPEN`, `ACKNOWLEDGED`, or `RESOLVED`. Values are case-sensitive. `RESOLVED` returns resolved and accepted alerts. |
+| `status` | on the ledger | `OPEN`, `ACKNOWLEDGED`, or `RESOLVED`. Values are case-sensitive. `RESOLVED` returns resolved, then accepted alerts. Absent, the open then acknowledged alerts. |
 | `fingerprint` | on the ledger | A fingerprint, for example `asset:USD/2`. |
 | `periodID` | on the ledger | A period, for example `2026-03`, `continuous` or `meta`. |
-| `severity` | in memory | `info`, `low`, `medium`, `high`, or `critical`. Another value returns `400 VALIDATION`. |
+| `severity` | on the ledger | `info`, `low`, `medium`, `high`, or `critical`. Another value returns `400 VALIDATION`. |
 
 There is no datetime key. This filter returns the open alerts of March 2026:
 
@@ -534,8 +544,8 @@ There is no datetime key. This filter returns the open alerts of March 2026:
 ]}
 ```
 
-March 2026 is green when this filter and the same one with `ACKNOWLEDGED` both return nothing.
-`$or` is not supported, so that takes two calls.
+March 2026 is green when the same filter without `status` returns nothing: that is the active
+view, open and acknowledged.
 
 #### `GET /alerts/{id}` — fetch
 
@@ -575,7 +585,7 @@ March 2026 is green when this filter and the same one with `ACKNOWLEDGED` both r
 
 #### `GET /alerts/{id}/events` — append-only timeline
 
-The alert's history, newest first and cursor-paginated (`pageSize`, `cursor`): the activity
+The alert's history, newest first and cursor-paginated on the control ledger (`pageSize`, `cursor`): the activity
 records written on the alert's account, each in the same unit of work as the change it describes.
 
 Each event has an `id` (the event's UUIDv7, the same ID as the published message), a `type`, a

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/formancehq/go-libs/bun/bunpaginate"
 	"math/big"
 	"strconv"
 	"sync"
@@ -92,12 +93,31 @@ func (f *portFixture) evaluate(id uuid.UUID) *models.Capture {
 	return ev
 }
 
+// everyAlert lists the alerts of every status, page by page: the list
+// defaults to the active view.
+func (f *portFixture) everyAlert() []models.Alert {
+	f.t.Helper()
+	var out []models.Alert
+	for _, st := range []string{"OPEN", "ACKNOWLEDGED", "RESOLVED"} {
+		q := store.NewGetAlertsQuery(withQuery(f.t, `{"$match":{"status":"`+st+`"}}`))
+		for {
+			page, err := f.svc.ListAlerts(f.t.Context(), q)
+			require.NoError(f.t, err)
+			out = append(out, page.Data...)
+			if page.Next == "" {
+				break
+			}
+			q = store.GetAlertsQuery{}
+			require.NoError(f.t, bunpaginate.UnmarshalCursor(page.Next, &q))
+		}
+	}
+	return out
+}
+
 func (f *portFixture) onlyAlert(ruleID uuid.UUID) models.Alert {
 	f.t.Helper()
-	page, err := f.svc.ListAlerts(f.t.Context(), store.NewGetAlertsQuery(store.NewPaginatedQueryOptions(store.AlertsFilters{})))
-	require.NoError(f.t, err)
 	var out []models.Alert
-	for _, a := range page.Data {
+	for _, a := range f.everyAlert() {
 		if a.RuleID == ruleID {
 			out = append(out, a)
 		}

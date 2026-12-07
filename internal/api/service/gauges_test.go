@@ -111,7 +111,11 @@ func TestPortListAlertsFilters(t *testing.T) {
 
 	list := func(q string) []uuid.UUID {
 		t.Helper()
-		page, err := f.svc.ListAlerts(ctx, store.NewGetAlertsQuery(withQuery(t, q)))
+		opts := store.NewPaginatedQueryOptions(store.AlertsFilters{})
+		if q != "" {
+			opts = withQuery(t, q)
+		}
+		page, err := f.svc.ListAlerts(ctx, store.NewGetAlertsQuery(opts))
 		require.NoError(t, err)
 		var rules []uuid.UUID
 		for _, al := range page.Data {
@@ -123,8 +127,12 @@ func TestPortListAlertsFilters(t *testing.T) {
 	assert.ElementsMatch(t, []uuid.UUID{b.ID}, list(`{"$match":{"status":"ACKNOWLEDGED"}}`))
 	assert.ElementsMatch(t, []uuid.UUID{c.ID}, list(`{"$match":{"status":"RESOLVED"}}`), "an accepted alert is listed as resolved")
 	assert.ElementsMatch(t, []uuid.UUID{b.ID}, list(`{"$match":{"ruleID":"`+b.ID.String()+`"}}`))
-	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID, c.ID}, list(`{"$match":{"periodID":"continuous"}}`))
-	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID, c.ID}, list(`{"$match":{"fingerprint":"asset:USD/2"}}`))
+	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(""), "the active view by default: open, then acknowledged")
+	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(`{"$match":{"periodID":"continuous"}}`))
+	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(`{"$match":{"fingerprint":"asset:USD/2"}}`))
+	assert.ElementsMatch(t, []uuid.UUID{c.ID}, list(`{"$and":[{"$match":{"status":"RESOLVED"}},{"$match":{"periodID":"continuous"}}]}`))
+	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(`{"$match":{"severity":"high"}}`), "severity is filtered by the list")
+	assert.Empty(t, list(`{"$match":{"severity":"low"}}`))
 	assert.Empty(t, list(`{"$match":{"fingerprint":"asset:EUR/2"}}`))
 
 	_, err = f.svc.ListAlerts(ctx, store.NewGetAlertsQuery(withQuery(t, `{"$match":{"status":"SNOOZED"}}`)))

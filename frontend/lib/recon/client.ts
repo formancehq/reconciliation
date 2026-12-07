@@ -280,15 +280,23 @@ export const reconClient = {
       return response.cursor
     })
   },
+  // GET /alerts defaults to the active view (open, then acknowledged); the
+  // console also shows resolved alerts, so it reads that view too.
   async listAlerts(signal?: AbortSignal) {
-    return collectReconPages(async (cursor) => {
-      const response = await reconRequest<AlertsResponse>(
-        "GET",
-        "/alerts",
-        { query: { pageSize: 1000, cursor }, signal }
-      )
-      return response.cursor
-    })
+    const view = (query?: string) =>
+      collectReconPages(async (cursor) => {
+        const response = await reconRequest<AlertsResponse>(
+          "GET",
+          "/alerts",
+          { query: { pageSize: 100, cursor, query }, signal }
+        )
+        return response.cursor
+      })
+    const [active, resolved] = await Promise.all([
+      view(),
+      view(JSON.stringify({ $match: { status: "RESOLVED" } })),
+    ])
+    return [...active, ...resolved]
   },
   async getAlert(id: string, signal?: AbortSignal) {
     const response = await reconRequest<AlertResponse>(

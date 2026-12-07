@@ -50,7 +50,7 @@ func (r *refusingStore) CommitReceipt(ctx context.Context, uow controlstate.Unit
 func capturesOf(t *testing.T, s *memstate.Store, rule string) []controlstate.Recorded {
 	t.Helper()
 	_, seq := rulelife.Keys(rule)
-	recs, _, err := s.Records(t.Context(), seq, "capture", "", 0)
+	recs, _, err := s.Records(t.Context(), seq, "capture", nil, "", 0)
 	require.NoError(t, err)
 	return recs
 }

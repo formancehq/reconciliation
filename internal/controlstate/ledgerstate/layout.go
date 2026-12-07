@@ -26,6 +26,10 @@ type Layout interface {
 	// Projected lists the fields of a kind also written as metadata keys of
 	// their own, so that list filters reach them.
 	Projected(kind string) []string
+	// RecordProjected lists the fields of a record kind also written as
+	// transaction metadata of their own, indexed, so that Records filters
+	// reach them.
+	RecordProjected(kind string) []string
 	// TxMetadata is the extra transaction metadata of every write about k.
 	TxMetadata(k controlstate.Key) map[string]string
 	AccountTypes() map[string]*commonpb.AccountType
@@ -148,7 +152,16 @@ func (Recon) Projected(kind string) []string {
 	case KindRule:
 		return []string{"template", "enabled", "state"}
 	case KindAlert:
-		return []string{"id", "status", "rule", "period", "fingerprint"}
+		return []string{"id", "status", "rule", "period", "fingerprint", "severity"}
+	}
+	return nil
+}
+
+// RecordProjected projects a capture's period and verdict, the filters of a
+// rule's capture list.
+func (Recon) RecordProjected(kind string) []string {
+	if kind == "capture" {
+		return []string{"period", "verdict"}
 	}
 	return nil
 }
@@ -184,8 +197,8 @@ func (Recon) AccountTypes() map[string]*commonpb.AccountType {
 }
 
 func (Recon) AccountIndexes() []string {
-	return []string{"template", "enabled", "state", "id", "status", "rule", "period", "fingerprint"}
+	return []string{"template", "enabled", "state", "id", "status", "rule", "period", "fingerprint", "severity"}
 }
 func (Recon) TxIndexes() []string {
-	return []string{ledgerschema.RecordMetaRule, ledgerschema.RecordMetaKind}
+	return []string{ledgerschema.RecordMetaRule, ledgerschema.RecordMetaKind, "period", "verdict"}
 }

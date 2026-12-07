@@ -339,23 +339,6 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) models.Capture {
 	return c
 }
 
-// records reads every record of one kind about subject, newest first.
-func (s *PortService) records(ctx context.Context, subject controlstate.Key, kind string) ([]controlstate.Recorded, error) {
-	var out []controlstate.Recorded
-	cursor := ""
-	for {
-		page, next, err := s.cs.Records(ctx, subject, kind, cursor, 0)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, page...)
-		if next == "" {
-			return out, nil
-		}
-		cursor = next
-	}
-}
-
 // ruleHistoryVisible checks that a rule's history can be read: the rule
 // exists and belongs to the request's contract. A deleted rule keeps its
 // history, captures and timeline, so its alerts can still show their
@@ -373,45 +356,51 @@ func (s *PortService) ruleHistoryVisible(ctx context.Context, ruleID uuid.UUID) 
 	return err
 }
 
-// ListCaptures returns the rule's captures, newest first: the capture
-// records on its sequence.
+// ListCaptures returns one page of the rule's captures, newest first: the
+// capture records on its sequence, filtered by period and verdict on the
+// Ledger (the layout projects both).
 func (s *PortService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q store.GetCapturesQuery) (*bunpaginate.Cursor[models.Capture], error) {
 	if err := s.ruleHistoryVisible(ctx, ruleID); err != nil {
 		return nil, err
 	}
 	_, seqKey := rulelife.Keys(ruleID.String())
-	recs, err := s.records(ctx, seqKey, "capture")
+	match := map[string]string{}
+	if p := q.Options.Options.Period; p != "" {
+		match["period"] = p
+	}
+	if v := q.Options.Options.Verdict; v != "" {
+		match["verdict"] = v
+	}
+	recs, next, err := s.cs.Records(ctx, seqKey, "capture", match, q.Options.Continue, pageLimit(q.PageSize))
 	if err != nil {
-		return nil, err
+		return nil, portErr(err)
 	}
 	captures := make([]models.Capture, 0, len(recs))
 	for _, r := range recs {
-		c := captureOf(ruleID, r)
-		if p := q.Options.Options.Period; p != "" && c.PeriodID != p {
-			continue
-		}
-		captures = append(captures, c)
+		captures = append(captures, captureOf(ruleID, r))
 	}
-	return pageOf(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.CapturesFilters]](q), captures), nil
+	return ledgerPage(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.CapturesFilters]](q), captures, next, 0, next == ""), nil
 }
 
-// ListRuleActivities returns the rule's timeline, newest first: every record
-// on its sequence. A capture reads as evaluation.completed, followed by the
-// alert transitions it lists, under the evaluation's correlation ID.
+// ListRuleActivities returns one page of the rule's timeline, newest first:
+// a page of the records on its sequence. A capture reads as
+// evaluation.completed, followed by the alert transitions it lists, under
+// the evaluation's correlation ID, so the page size counts records and a
+// page may hold more activities.
 func (s *PortService) ListRuleActivities(ctx context.Context, ruleID uuid.UUID, q store.GetRuleActivitiesQuery) (*bunpaginate.Cursor[models.RuleActivity], error) {
 	if err := s.ruleHistoryVisible(ctx, ruleID); err != nil {
 		return nil, err
 	}
 	_, seqKey := rulelife.Keys(ruleID.String())
-	recs, err := s.records(ctx, seqKey, "")
+	recs, next, err := s.cs.Records(ctx, seqKey, "", nil, q.Options.Continue, pageLimit(q.PageSize))
 	if err != nil {
-		return nil, err
+		return nil, portErr(err)
 	}
 	var items []models.RuleActivity
 	for _, r := range recs {
 		items = append(items, activitiesOf(ruleID, r)...)
 	}
-	return pageOf(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.RuleActivitiesFilters]](q), items), nil
+	return ledgerPage(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.RuleActivitiesFilters]](q), items, next, 0, next == ""), nil
 }
 
 func activitiesOf(ruleID uuid.UUID, r controlstate.Recorded) []models.RuleActivity {

@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
+	"maps"
 	"strconv"
 	"time"
 
@@ -164,17 +164,21 @@ func (s *PortService) GetAlert(ctx context.Context, id uuid.UUID) (*models.Alert
 	return a, err
 }
 
-// ListAlerts lists alerts with exact matches on the projected fields: id,
-// ruleID, periodID, fingerprint and status. RESOLVED reads the resolved and
-// the accepted alerts. severity is applied to that set. The page is a window
-// of it, most recently seen first.
+// ListAlerts returns one page of alerts, with exact matches on the projected
+// fields: id, ruleID, periodID, fingerprint, severity and status. Without a
+// status it reads the active view, open then acknowledged; RESOLVED reads the
+// resolved then the accepted alerts. Within a status, the order is the
+// Ledger's address order: rule, period, fingerprint.
 func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*bunpaginate.Cursor[models.Alert], error) {
 	conds, err := matchConditions(q.Options.QueryBuilder)
 	if err != nil {
 		return nil, err
 	}
 	match := map[string]string{}
-	statuses := []string{""}
+	// The active view by default, as the contract says: open, then
+	// acknowledged. Each status is one read in address order (rule,
+	// period, fingerprint), so a page never needs the whole list.
+	statuses := []string{alertlife.StatusOpen, alertlife.StatusAck}
 	for k, v := range conds {
 		switch k {
 		case "id":
@@ -200,20 +204,21 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 			if !validSeverity(models.Severity(v)) {
 				return nil, fmt.Errorf("%w: unknown severity %q", store.ErrInvalidQuery, v)
 			}
+			match[alertSeverity] = v
 		default:
 			return nil, fmt.Errorf("%w: unknown alert filter key %q", store.ErrInvalidQuery, k)
 		}
 	}
-	var alerts []models.Alert
-	for _, st := range statuses {
-		m := match
-		if st != "" {
-			m = map[string]string{alertlife.FieldStatus: st}
-			for k, v := range match {
-				m[k] = v
-			}
-		}
-		entries, err := s.cs.List(ctx, rulelife.KindAlert, m)
+	limit := pageLimit(q.PageSize)
+	phase, cursor := q.Options.Phase, q.Options.Continue
+	if phase < 0 || phase >= len(statuses) {
+		return nil, fmt.Errorf("%w: cursor phase %d", store.ErrInvalidQuery, phase)
+	}
+	alerts := []models.Alert{}
+	for phase < len(statuses) && len(alerts) < limit {
+		m := maps.Clone(match)
+		m[alertlife.FieldStatus] = statuses[phase]
+		entries, next, err := s.cs.ListPage(ctx, rulelife.KindAlert, m, cursor, limit-len(alerts))
 		if err != nil {
 			return nil, portErr(err)
 		}
@@ -222,42 +227,34 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 			if err != nil {
 				continue // written before alerts carried an API id
 			}
-			if v, ok := conds["severity"]; ok && string(a.Severity) != v {
-				continue
-			}
 			alerts = append(alerts, *a)
 		}
+		if next != "" {
+			cursor = next
+			break
+		}
+		phase, cursor = phase+1, ""
 	}
-	slices.SortFunc(alerts, func(a, b models.Alert) int {
-		return cmp.Or(b.LastSeenAt.Compare(a.LastSeenAt), cmp.Compare(a.ID.String(), b.ID.String()))
-	})
-	return pageOf(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.AlertsFilters]](q), alerts), nil
+	return ledgerPage(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.AlertsFilters]](q), alerts, cursor, phase, phase >= len(statuses)), nil
 }
 
-// ListAlertEvents returns the alert's activity records, newest first. An
-// occurrence records an alert.occurred activity on its bump, so it reads as a
-// fail event.
+// ListAlertEvents returns one page of the alert's activity records, newest
+// first. An occurrence records an alert.occurred activity on its bump, so it
+// reads as a fail event.
 func (s *PortService) ListAlertEvents(ctx context.Context, alertID uuid.UUID, q store.GetAlertEventsQuery) (*bunpaginate.Cursor[models.AlertEvent], error) {
 	e, _, err := s.loadAlert(ctx, alertID)
 	if err != nil {
 		return nil, err
 	}
-	var events []models.AlertEvent
-	cursor := ""
-	for {
-		page, next, err := s.cs.Records(ctx, e.Key, "activity", cursor, 0)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range page {
-			events = append(events, alertEventOf(alertID, r))
-		}
-		if next == "" {
-			break
-		}
-		cursor = next
+	recs, next, err := s.cs.Records(ctx, e.Key, "activity", nil, q.Options.Continue, pageLimit(q.PageSize))
+	if err != nil {
+		return nil, portErr(err)
 	}
-	return pageOf(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.AlertEventsFilters]](q), events), nil
+	events := make([]models.AlertEvent, 0, len(recs))
+	for _, r := range recs {
+		events = append(events, alertEventOf(alertID, r))
+	}
+	return ledgerPage(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.AlertEventsFilters]](q), events, next, 0, next == ""), nil
 }
 
 func apiStatus(s string) models.AlertStatus {

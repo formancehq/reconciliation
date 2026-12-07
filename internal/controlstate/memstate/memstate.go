@@ -234,9 +234,12 @@ const DefaultPageSize = 100
 
 // Records implements controlstate.RecordReader: newest first, the cursor is
 // the Seq of the last record returned.
-func (s *Store) Records(ctx context.Context, subject controlstate.Key, kind, cursor string, limit int) ([]controlstate.Recorded, string, error) {
+func (s *Store) Records(ctx context.Context, subject controlstate.Key, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Recorded, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
+	}
+	if len(match) > 0 && kind == "" {
+		return nil, "", fmt.Errorf("%w: a record filter needs a kind", controlstate.ErrInvalid)
 	}
 	after := uint64(0)
 	if cursor != "" {
@@ -253,7 +256,7 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, kind, cur
 	var out []controlstate.Recorded
 	for i := len(all) - 1; i >= 0; i-- {
 		r := all[i]
-		if (after != 0 && r.Seq >= after) || (kind != "" && r.Kind != kind) {
+		if (after != 0 && r.Seq >= after) || (kind != "" && r.Kind != kind) || !matches(r.Fields, match) {
 			continue
 		}
 		if len(out) == limit {
@@ -263,6 +266,16 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, kind, cur
 		out = append(out, r)
 	}
 	return out, "", nil
+}
+
+// matches tells whether fields hold every value of match.
+func matches(fields, match map[string]string) bool {
+	for k, v := range match {
+		if fields[k] != v {
+			return false
+		}
+	}
+	return true
 }
 
 // Feed implements controlstate.Feeder.

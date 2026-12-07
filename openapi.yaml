@@ -177,8 +177,13 @@ paths:
         - name: period
           in: query
           required: false
-          description: Scope the history to a single reconciliation period (for example, "2026-03" or "continuous").
+          description: Scope the history to a single reconciliation period (for example, "2026-03" or "continuous"). Filtered on the control ledger.
           schema: { type: string }
+        - name: verdict
+          in: query
+          required: false
+          description: Keep one verdict. Filtered on the control ledger.
+          schema: { type: string, enum: [pass, fail, error] }
       responses:
         '200': { $ref: '#/components/responses/Captures' }
         default: { $ref: '#/components/responses/ErrorResponse' }
@@ -201,6 +206,11 @@ paths:
   /alerts:
     get:
       summary: List alerts
+      description: |
+        Without a `status` key, the active view: the open alerts, then the
+        acknowledged ones. Within a status, ordered by rule, period and
+        fingerprint, as the control ledger lists them, not by time. Each page
+        is one read on the control ledger; there is no `previous` cursor.
       operationId: listAlerts
       tags: [reconciliation]
       parameters:
@@ -216,8 +226,8 @@ paths:
             `?status=OPEN`.
 
             Alert keys: `id`, `ruleID` (not `ruleId`), `status` (`OPEN`,
-            `ACKNOWLEDGED`, or `RESOLVED`), `severity`, `fingerprint`,
-            `periodID`, and the datetimes `firstSeenAt` and `lastSeenAt`.
+            `ACKNOWLEDGED`, or `RESOLVED`; absent, the active view), `severity`,
+            `fingerprint` and `periodID`, all exact matches on the control ledger.
           schema: { type: string }
           example: '{"$and":[{"$match":{"periodID":"2026-03"}},{"$match":{"status":"OPEN"}}]}'
       requestBody: { $ref: '#/components/requestBodies/ListFilter' }
@@ -374,7 +384,9 @@ components:
       description: |
         Parameter used in pagination requests.
         Set to the value of next for the next page of results.
-        Set to the value of previous for the previous page of results.
+        Set to the value of previous for the previous page of results; the
+        lists read on the control ledger (captures, alerts, timelines, alert
+        events) page forward only and return no previous.
         The cursor carries the page size and the filter of the first request,
         so the server ignores the endpoint's other parameters when this
         parameter is set. A parameter that the endpoint does not read still

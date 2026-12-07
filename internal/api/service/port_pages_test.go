@@ -1,0 +1,189 @@
+package service
+
+import (
+	"context"
+	"math/big"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/formancehq/go-libs/bun/bunpaginate"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/models"
+	"github.com/formancehq/reconciliation/internal/store"
+)
+
+// countingReads counts the page reads a list makes on the store.
+type countingReads struct {
+	controlstate.Store
+	records, pages atomic.Int32
+}
+
+func (c *countingReads) Records(ctx context.Context, subject controlstate.Key, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Recorded, string, error) {
+	c.records.Add(1)
+	return c.Store.Records(ctx, subject, kind, match, cursor, limit)
+}
+
+func (c *countingReads) ListPage(ctx context.Context, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Entry, string, error) {
+	c.pages.Add(1)
+	return c.Store.ListPage(ctx, kind, match, cursor, limit)
+}
+
+// follow decodes a next cursor into the query of the following page.
+func follow[Q any](t *testing.T, next string) Q {
+	t.Helper()
+	var q Q
+	require.NoError(t, bunpaginate.UnmarshalCursor(next, &q))
+	return q
+}
+
+// A page of captures costs one read on the store, whatever the history: the
+// list pages on the store's cursor instead of reading every capture.
+func TestPortCapturesPageOnTheStore(t *testing.T) {
+	f := newPortFixture(t)
+	rule := f.rule(true)
+	for range 25 {
+		f.evaluate(rule.ID)
+	}
+	c := &countingReads{Store: f.cs}
+	f.svc.cs = c
+
+	q := store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{}).WithPageSize(10))
+	seen := map[uuid.UUID]bool{}
+	var sizes []int
+	var last uint64
+	for {
+		page, err := f.svc.ListCaptures(t.Context(), rule.ID, q)
+		require.NoError(t, err)
+		sizes = append(sizes, len(page.Data))
+		assert.Empty(t, page.Previous, "the store pages forward only")
+		for _, cp := range page.Data {
+			assert.False(t, seen[cp.EvaluationID], "no capture twice")
+			seen[cp.EvaluationID] = true
+			if last != 0 {
+				assert.Less(t, cp.TransactionID, last, "newest first")
+			}
+			last = cp.TransactionID
+		}
+		if page.Next == "" {
+			assert.False(t, page.HasMore)
+			break
+		}
+		assert.True(t, page.HasMore)
+		q = follow[store.GetCapturesQuery](t, page.Next)
+	}
+	assert.Equal(t, []int{10, 10, 5}, sizes)
+	assert.Len(t, seen, 25)
+	assert.Equal(t, int32(3), c.records.Load(), "one store read per page")
+}
+
+func TestPortCapturesFilterOnTheStore(t *testing.T) {
+	f := newPortFixture(t)
+	rule := f.rule(true)
+	f.evaluate(rule.ID) // fail: the balances differ
+	f.l.balances["control"]["USD/2"] = big.NewInt(100)
+	f.evaluate(rule.ID) // pass
+	f.evaluate(rule.ID)
+
+	list := func(filters store.CapturesFilters) []models.Capture {
+		t.Helper()
+		page, err := f.svc.ListCaptures(t.Context(), rule.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(filters)))
+		require.NoError(t, err)
+		return page.Data
+	}
+	assert.Len(t, list(store.CapturesFilters{Verdict: "pass"}), 2)
+	assert.Len(t, list(store.CapturesFilters{Verdict: "fail"}), 1)
+	assert.Empty(t, list(store.CapturesFilters{Verdict: "error"}))
+	assert.Len(t, list(store.CapturesFilters{Period: "continuous"}), 3)
+	assert.Empty(t, list(store.CapturesFilters{Period: "2026-12"}))
+}
+
+// The default alert list reads the open alerts, then the acknowledged ones,
+// a store page at a time; a page may cross from one status to the next.
+func TestPortAlertsPageThroughTheActiveView(t *testing.T) {
+	f := newPortFixture(t)
+	var acked uuid.UUID
+	for i := range 4 {
+		r := f.rule(true)
+		f.evaluate(r.ID)
+		if i == 0 {
+			a := f.onlyAlert(r.ID)
+			_, err := f.svc.AckAlert(t.Context(), a.ID, &AckAlertRequest{By: "ops"})
+			require.NoError(t, err)
+			acked = a.ID
+		}
+	}
+	resolved := f.rule(true)
+	f.evaluate(resolved.ID)
+	until := f.clock.Add(24 * time.Hour)
+	_, err := f.svc.AcceptAlert(t.Context(), f.onlyAlert(resolved.ID).ID, &AcceptAlertRequest{By: "cfo", Note: "known", ExpiresAt: &until})
+	require.NoError(t, err)
+
+	c := &countingReads{Store: f.cs}
+	f.svc.cs = c
+	q := store.NewGetAlertsQuery(store.NewPaginatedQueryOptions(store.AlertsFilters{}).WithPageSize(2))
+	var statuses []models.AlertStatus
+	requests := 0
+	for {
+		page, err := f.svc.ListAlerts(t.Context(), q)
+		require.NoError(t, err)
+		requests++
+		require.LessOrEqual(t, len(page.Data), 2)
+		for _, a := range page.Data {
+			statuses = append(statuses, a.Status)
+			if a.Status == models.AlertAcknowledged {
+				assert.Equal(t, acked, a.ID)
+			}
+		}
+		if page.Next == "" {
+			break
+		}
+		q = follow[store.GetAlertsQuery](t, page.Next)
+	}
+	assert.Equal(t, []models.AlertStatus{models.AlertOpen, models.AlertOpen, models.AlertOpen, models.AlertAcknowledged}, statuses,
+		"open first, then acknowledged; the accepted alert is not in the active view")
+	assert.Equal(t, 2, requests)
+	assert.LessOrEqual(t, int(c.pages.Load()), 2*requests, "at most one store page per status a request crosses")
+
+	bad := store.NewGetAlertsQuery(store.NewPaginatedQueryOptions(store.AlertsFilters{}))
+	bad.Options.Phase = 7
+	_, err = f.svc.ListAlerts(t.Context(), bad)
+	require.ErrorIs(t, err, store.ErrInvalidQuery, "a cursor phase out of range")
+}
+
+func TestPortTimelinesPageOnTheStore(t *testing.T) {
+	f := newPortFixture(t)
+	rule := f.rule(true)
+	for range 3 {
+		f.evaluate(rule.ID)
+	}
+	alert := f.onlyAlert(rule.ID)
+	c := &countingReads{Store: f.cs}
+	f.svc.cs = c
+
+	events := store.NewGetAlertEventsQuery(store.NewPaginatedQueryOptions(store.AlertEventsFilters{}).WithPageSize(1))
+	n := 0
+	for {
+		page, err := f.svc.ListAlertEvents(t.Context(), alert.ID, events)
+		require.NoError(t, err)
+		n += len(page.Data)
+		if page.Next == "" {
+			break
+		}
+		events = follow[store.GetAlertEventsQuery](t, page.Next)
+	}
+	assert.Equal(t, 3, n, "opened, then two occurrences")
+
+	acts := store.NewGetRuleActivitiesQuery(store.NewPaginatedQueryOptions(store.RuleActivitiesFilters{}).WithPageSize(2))
+	page, err := f.svc.ListRuleActivities(t.Context(), rule.ID, acts)
+	require.NoError(t, err)
+	require.NotEmpty(t, page.Next, "four records: the creation and three captures")
+	assert.GreaterOrEqual(t, len(page.Data), 2, "a capture brings its transitions along")
+	page, err = f.svc.ListRuleActivities(t.Context(), rule.ID, follow[store.GetRuleActivitiesQuery](t, page.Next))
+	require.NoError(t, err)
+	assert.Empty(t, page.Next)
+}

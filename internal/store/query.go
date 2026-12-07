@@ -11,6 +11,12 @@ type PaginatedQueryOptions[T any] struct {
 	QueryBuilder query.Builder `json:"qb"`
 	PageSize     uint64        `json:"pageSize"`
 	Options      T             `json:"options"`
+	// Continue is where a list read on the Ledger resumes: the Ledger's own
+	// cursor, empty at the start of Phase. Phase numbers the successive
+	// reads one list is made of, such as one status after another. Both are
+	// set only in a next cursor.
+	Continue string `json:"continue,omitempty"`
+	Phase    int    `json:"phase,omitempty"`
 }
 
 // UnmarshalJSON decodes the query builder explicitly. QueryBuilder is an
@@ -22,6 +28,8 @@ func (opts *PaginatedQueryOptions[T]) UnmarshalJSON(data []byte) error {
 		PageSize uint64          `json:"pageSize"`
 		Options  T               `json:"options"`
 		RawQB    json.RawMessage `json:"qb"`
+		Continue string          `json:"continue"`
+		Phase    int             `json:"phase"`
 	}
 
 	var value base
@@ -31,6 +39,8 @@ func (opts *PaginatedQueryOptions[T]) UnmarshalJSON(data []byte) error {
 
 	opts.PageSize = value.PageSize
 	opts.Options = value.Options
+	opts.Continue = value.Continue
+	opts.Phase = value.Phase
 
 	if len(value.RawQB) == 0 || string(value.RawQB) == "null" {
 		opts.QueryBuilder = nil
@@ -104,7 +114,8 @@ func NewGetAlertEventsQuery(opts PaginatedQueryOptions[AlertEventsFilters]) GetA
 // CapturesFilters scopes a rule's capture history. Period is optional: empty
 // lists every period of the rule; set, it scopes to that (rule, period) bucket.
 type CapturesFilters struct {
-	Period string `json:"period"`
+	Period  string `json:"period"`
+	Verdict string `json:"verdict,omitempty"`
 }
 
 type GetCapturesQuery bunpaginate.OffsetPaginatedQuery[PaginatedQueryOptions[CapturesFilters]]

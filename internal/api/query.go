@@ -21,6 +21,7 @@ const (
 	QueryKeyPageSize = "pageSize"
 	QueryKeyQuery    = "query"
 	QueryKeyPeriod   = "period"
+	QueryKeyVerdict  = "verdict"
 	QueryKeyScope    = "scope"
 	QueryKeyLimit    = "limit"
 	QueryKeyPrefix   = "prefix"

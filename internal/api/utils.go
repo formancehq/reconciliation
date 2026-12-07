@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 
@@ -72,10 +73,16 @@ func getPaginatedQueryOptionsCaptures(r *http.Request) (*store.PaginatedQueryOpt
 	if err != nil {
 		return nil, err
 	}
-	// The rule id comes from the path; `period` is the one optional filter
-	// (scope to a single reconciliation period).
+	// The rule id comes from the path; `period` and `verdict` are the
+	// optional filters, both applied by the Ledger.
+	verdict := r.URL.Query().Get(QueryKeyVerdict)
+	switch verdict {
+	case "", "pass", "fail", "error":
+	default:
+		return nil, fmt.Errorf("invalid '%s' query param: pass, fail or error", QueryKeyVerdict)
+	}
 	return pointer.For(store.NewPaginatedQueryOptions(store.CapturesFilters{
-		Period: r.URL.Query().Get(QueryKeyPeriod),
+		Period: r.URL.Query().Get(QueryKeyPeriod), Verdict: verdict,
 	}).WithPageSize(pageSize)), nil
 }
 

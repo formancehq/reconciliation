@@ -235,7 +235,7 @@ func (s *Store) ListPage(ctx context.Context, kind string, match map[string]stri
 	}
 	accounts, next, err := s.client.ListAccountsPage(ctx, s.ledger, filter, cursor, limit)
 	if err != nil {
-		return nil, "", mapReadError(fmt.Errorf("list %s: %w", kind, err))
+		return nil, "", mapCursorError(cursor, mapReadError(fmt.Errorf("list %s: %w", kind, err)))
 	}
 	out := make([]controlstate.Entry, 0, len(accounts))
 	for _, acct := range accounts {
@@ -453,7 +453,7 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 			acctMeta[f] = w.Fields[f]
 		}
 		if i, ok := merged[p.Key]; ok {
-			if err := addRecord(txMeta, uow.Records[i]); err != nil {
+			if err := s.addRecord(txMeta, uow.Records[i]); err != nil {
 				return nil, nil, err
 			}
 			recIdx[i] = len(out)
@@ -499,7 +499,7 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 		txMeta := s.txMeta(b.Key)
 		if _, written := writes[b.Key]; !written {
 			if i, ok := merged[b.Key]; ok {
-				if err := addRecord(txMeta, uow.Records[i]); err != nil {
+				if err := s.addRecord(txMeta, uow.Records[i]); err != nil {
 					return nil, nil, err
 				}
 				recIdx[i] = len(out)
@@ -526,7 +526,7 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 			return nil, nil, err
 		}
 		txMeta := s.txMeta(r.Subject)
-		if err := addRecord(txMeta, r); err != nil {
+		if err := s.addRecord(txMeta, r); err != nil {
 			return nil, nil, err
 		}
 		recIdx[i] = len(out)
@@ -547,13 +547,20 @@ func (s *Store) txMeta(k controlstate.Key) map[string]string {
 	return m
 }
 
-func addRecord(txMeta map[string]string, r controlstate.Record) error {
+// addRecord puts a record on its transaction: its kind, its fields, and the
+// fields the layout projects for its kind, each under a key of its own.
+func (s *Store) addRecord(txMeta map[string]string, r controlstate.Record) error {
 	encoded, err := encode(r.Fields)
 	if err != nil {
 		return fmt.Errorf("record on %s: %w", r.Subject, err)
 	}
 	txMeta[metaRecordKind] = r.Kind
 	txMeta[metaRecordFields] = encoded
+	for _, f := range s.layout.RecordProjected(r.Kind) {
+		if v, ok := r.Fields[f]; ok {
+			txMeta[f] = v
+		}
+	}
 	return nil
 }
 
@@ -717,23 +724,43 @@ func mapReadError(err error) error {
 	return err
 }
 
+// mapCursorError reads a refused page read with a cursor as a bad cursor
+// (ErrInvalid): the filters are the adapter's own, the cursor is the caller's.
+func mapCursorError(cursor string, err error) error {
+	if st, ok := status.FromError(err); ok && cursor != "" && st.Code() == codes.InvalidArgument {
+		return fmt.Errorf("%w: cursor: %w", controlstate.ErrInvalid, err)
+	}
+	return err
+}
+
 // Records implements controlstate.RecordReader with one ListTransactions
 // call on the indexed transaction metadata cs_subject (and cs_record_kind),
 // newest first. Seq is the transaction ID. Like List, it relies on the
 // ledger's linearizable, index-aligned reads.
-func (s *Store) Records(ctx context.Context, subject controlstate.Key, kind, cursor string, limit int) ([]controlstate.Recorded, string, error) {
+func (s *Store) Records(ctx context.Context, subject controlstate.Key, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Recorded, string, error) {
 	if limit <= 0 {
 		limit = DefaultPageSize
 	}
 	filter := ledgerschema.FilterMetadataString(metaSubject, subject.String())
+	if len(match) > 0 && kind == "" {
+		return nil, "", fmt.Errorf("%w: a record filter needs a kind", controlstate.ErrInvalid)
+	}
 	if kind != "" {
-		filter = ledgerschema.FilterAll(filter, ledgerschema.FilterMetadataString(metaRecordKind, kind))
+		filters := []*commonpb.QueryFilter{filter, ledgerschema.FilterMetadataString(metaRecordKind, kind)}
+		projected := s.layout.RecordProjected(kind)
+		for _, f := range slices.Sorted(maps.Keys(match)) {
+			if !slices.Contains(projected, f) {
+				return nil, "", fmt.Errorf("%w: %s.%s is not projected, records cannot filter on it", controlstate.ErrInvalid, kind, f)
+			}
+			filters = append(filters, ledgerschema.FilterMetadataString(f, match[f]))
+		}
+		filter = ledgerschema.FilterAll(filters...)
 	} else {
 		filter = ledgerschema.FilterAll(filter, ledgerschema.FilterMetadataExists(metaRecordKind, false))
 	}
 	txs, next, err := s.client.ListTransactionsPage(ctx, s.ledger, filter, cursor, limit)
 	if err != nil {
-		return nil, "", mapReadError(err)
+		return nil, "", mapCursorError(cursor, mapReadError(err))
 	}
 	out := make([]controlstate.Recorded, 0, len(txs))
 	for _, tx := range txs {

@@ -373,9 +373,12 @@ type Recorded struct {
 
 // RecordReader reads back the records committed about an entity, newest
 // first, one page at a time. kind keeps one kind of record; empty keeps all.
-// cursor and next work as in Lister.ListPage.
+// match keeps the records whose fields equal its values; it needs a kind, and
+// an adapter may refuse with ErrInvalid a field it does not index for that
+// kind (a ledger filters only the fields its layout projects). cursor and
+// next work as in Lister.ListPage.
 type RecordReader interface {
-	Records(ctx context.Context, subject Key, kind, cursor string, limit int) (records []Recorded, next string, err error)
+	Records(ctx context.Context, subject Key, kind string, match map[string]string, cursor string, limit int) (records []Recorded, next string, err error)
 }
 
 // Feeder reads every record committed after a sequence, of every subject,

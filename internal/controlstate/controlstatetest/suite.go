@@ -77,6 +77,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"SetEnabledRequiresTheVersionRead", testSetEnabledRequiresTheVersionRead},
 		{"ListPageWalksEveryMatchOnce", testListPageWalksEveryMatchOnce},
 		{"RecordsPageNewestFirst", testRecordsPageNewestFirst},
+		{"RecordsFilterOnAField", testRecordsFilterOnAField},
 		{"BumpHoldGuardsTheStatus", testBumpHoldGuardsTheStatus},
 		{"ReceiptNamesTheRecords", testReceiptNamesTheRecords},
 		{"FeedReadsRecordsInCommitOrder", testFeedReadsRecordsInCommitOrder},
@@ -118,7 +119,7 @@ func records(t *testing.T, s Store, subject controlstate.Key) []controlstate.Rec
 	var out []controlstate.Record
 	cursor := ""
 	for {
-		page, next, err := s.Records(t.Context(), subject, "", cursor, 0)
+		page, next, err := s.Records(t.Context(), subject, "", nil, cursor, 0)
 		require.NoError(t, err)
 		for _, r := range page {
 			out = append(out, r.Record)
@@ -1036,21 +1037,52 @@ func testRecordsPageNewestFirst(t *testing.T, s Store) {
 		require.NoError(t, commitErr(ctx, s, u))
 		e = load(t, s, rule)
 	}
-	page, next, err := s.Records(ctx, rule, "capture", "", 2)
+	page, next, err := s.Records(ctx, rule, "capture", nil, "", 2)
 	require.NoError(t, err)
 	require.Len(t, page, 2)
 	assert.Equal(t, "3", page[0].Fields["n"])
 	assert.Equal(t, "2", page[1].Fields["n"])
 	assert.Greater(t, page[0].Seq, page[1].Seq)
 	require.NotEmpty(t, next)
-	page, next, err = s.Records(ctx, rule, "capture", next, 2)
+	page, next, err = s.Records(ctx, rule, "capture", nil, next, 2)
 	require.NoError(t, err)
 	require.Len(t, page, 1)
 	assert.Equal(t, "1", page[0].Fields["n"])
 	assert.Empty(t, next)
-	all, _, err := s.Records(ctx, rule, "", "", 10)
+	all, _, err := s.Records(ctx, rule, "", nil, "", 10)
 	require.NoError(t, err)
 	assert.Len(t, all, 6)
+}
+
+// testRecordsFilterOnAField: a filter on a record field keeps the matching
+// records only, pages like an unfiltered read, and needs a kind. The suite's
+// layouts project a capture's "period".
+func testRecordsFilterOnAField(t *testing.T, s Store) {
+	ctx := t.Context()
+	rule := newKey("rule")
+	e := create(t, s, rule, map[string]string{"n": "0"})
+	for i := 1; i <= 5; i++ {
+		u := replace(e, map[string]string{"n": strconv.Itoa(i)})
+		u.Records = []controlstate.Record{{Kind: "capture", Subject: rule, Fields: map[string]string{"n": strconv.Itoa(i), "period": "p" + strconv.Itoa(i%2)}}}
+		require.NoError(t, commitErr(ctx, s, u))
+		e = load(t, s, rule)
+	}
+	odd := map[string]string{"period": "p1"}
+	page, next, err := s.Records(ctx, rule, "capture", odd, "", 2)
+	require.NoError(t, err)
+	require.Len(t, page, 2)
+	assert.Equal(t, []string{"5", "3"}, []string{page[0].Fields["n"], page[1].Fields["n"]})
+	require.NotEmpty(t, next)
+	page, next, err = s.Records(ctx, rule, "capture", odd, next, 2)
+	require.NoError(t, err)
+	require.Len(t, page, 1)
+	assert.Equal(t, "1", page[0].Fields["n"])
+	assert.Empty(t, next)
+	none, _, err := s.Records(ctx, rule, "capture", map[string]string{"period": "p9"}, "", 10)
+	require.NoError(t, err)
+	assert.Empty(t, none)
+	_, _, err = s.Records(ctx, rule, "", odd, "", 10)
+	require.ErrorIs(t, err, controlstate.ErrInvalid, "a filter needs a kind")
 }
 
 // testBumpHoldGuardsTheStatus: an occurrence that holds the alert's status
@@ -1113,7 +1145,7 @@ func testReceiptNamesTheRecords(t *testing.T, s Store) {
 	assert.Equal(t, controlstate.Versions{rule: 1}, r.Versions)
 	require.Len(t, r.Records, 2)
 	for i, subject := range []controlstate.Key{rule, other} {
-		page, _, err := s.Records(ctx, subject, "", "", 10)
+		page, _, err := s.Records(ctx, subject, "", nil, "", 10)
 		require.NoError(t, err)
 		require.Len(t, page, 1)
 		assert.Equal(t, page[0].Seq, r.Records[i], "record %d", i)

@@ -176,10 +176,10 @@ a reopen committed before it.
 The projected fields (`Recon.Projected`) are the fields lists filter on:
 
 - rule: `template`, `enabled`, `state`;
-- alert: `id`, `status`, `rule`, `period`, `fingerprint`.
+- alert: `id`, `status`, `rule`, `period`, `fingerprint`, `severity`.
 
-The account metadata indexes are `template`, `enabled`, `state`, `id`, `status`, `rule`, `period`
-and `fingerprint`. A list that filters on a field that is not projected fails with `ErrInvalid`.
+The account metadata indexes are `template`, `enabled`, `state`, `id`, `status`, `rule`, `period`,
+`fingerprint` and `severity`. A list that filters on a field that is not projected fails with `ErrInvalid`.
 
 ### Transaction metadata
 
@@ -189,6 +189,7 @@ and `fingerprint`. A list that filters on a field that is not projected fails wi
 | `rule` | yes | The rule ID. Every transaction about a rule, its sequence or its alerts carries it; relay transactions do not |
 | `cs_record_kind` | yes | The record kind: `capture` or `activity` |
 | `cs_record_fields` | no | The record's fields, as one JSON value |
+| `period`, `verdict` | yes | A capture's period and verdict, also in `cs_record_fields`, projected so the captures list filters on the ledger (`Recon.RecordProjected`) |
 
 A capture is a record of kind `capture` on `eval:rule:{rule}`. A failed evaluation's capture
 carries `error`, cut to 1 KiB (`alertlife.ErrorBytes`), and `failedStage` (`read` or `evaluate`);
@@ -212,8 +213,8 @@ and a capture stays within 12 KiB (see [templates.md](./templates.md#evidence-si
 |---|---|
 | `Load(keys...)` | One `ListAccounts` on an `or` of exact addresses. A missing entity has version 0 |
 | `List(kind, match)` | `ListAccounts` on the kind's prefix and an exact match per projected field, every page |
-| `ListPage(kind, match, cursor, limit)` | One `ListAccounts` page, in address order (100 by default) |
-| `Records(subject, kind, cursor, limit)` | One `ListTransactions` page on `cs_subject` and `cs_record_kind`, newest first |
+| `ListPage(kind, match, cursor, limit)` | One `ListAccounts` page, in address order (100 by default). The API's alert list reads one per status it crosses |
+| `Records(subject, kind, match, cursor, limit)` | One `ListTransactions` page on `cs_subject`, `cs_record_kind` and an exact match per projected record field, newest first. The API's captures, timelines and alert events read one such page per request |
 | `Feed(after, limit)` | `ListTransactions` on transactions above an ID that carry `cs_record_kind`, oldest first. The event relay reads it |
 | `Gauges(keys...)` | One `ListAccounts` on an `or` of exact gauge addresses. Returns each negative balance, negated |
 
