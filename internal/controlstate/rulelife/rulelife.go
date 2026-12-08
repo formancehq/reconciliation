@@ -316,6 +316,13 @@ func CloseAlerts(ctx context.Context, s Store, ruleID, at string, maxAttempts in
 	if !Deleted(snap.Get(ruleKey)) {
 		return 0, fmt.Errorf("%w: rule %s is not deleted", controlstate.ErrInvalid, ruleID)
 	}
+	return CloseDeletedAlerts(ctx, s, ruleID, at, maxAttempts)
+}
+
+// CloseDeletedAlerts is CloseAlerts for a caller that knows the rule is
+// deleted, because it just committed the deletion: it skips the read of the
+// rule.
+func CloseDeletedAlerts(ctx context.Context, s Store, ruleID, at string, maxAttempts int) (int, error) {
 	closed := 0
 	for range maxAttempts {
 		conflict := false

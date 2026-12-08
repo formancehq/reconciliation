@@ -142,19 +142,19 @@ func TestPortRuleLifecycle(t *testing.T) {
 	assert.Nil(t, got.LastEvaluatedAt, "never evaluated")
 
 	name := "renamed"
-	err = f.svc.PatchRule(ifMatchCtx(ctx, 7), r.ID, store.RulePatch{Name: &name})
+	_, err = f.svc.PatchRule(ifMatchCtx(ctx, 7), r.ID, store.RulePatch{Name: &name})
 	require.ErrorIs(t, err, ErrConflict, "a stale If-Match is refused in the write")
-	require.NoError(t, f.svc.PatchRule(ifMatchCtx(ctx, 1), r.ID, store.RulePatch{Name: &name}))
+	require.NoError(t, patchErr(f.svc.PatchRule(ifMatchCtx(ctx, 1), r.ID, store.RulePatch{Name: &name})))
 	got, err = f.svc.GetRule(ctx, r.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "renamed", got.Name)
 	assert.Equal(t, uint64(2), got.StateVersion)
-	require.NoError(t, f.svc.PatchRule(ctx, r.ID, store.RulePatch{Name: &name}), "an edit that changes nothing")
+	require.NoError(t, patchErr(f.svc.PatchRule(ctx, r.ID, store.RulePatch{Name: &name})), "an edit that changes nothing")
 	got, _ = f.svc.GetRule(ctx, r.ID)
 	assert.Equal(t, uint64(2), got.StateVersion, "writes nothing")
 
 	off := false
-	require.NoError(t, f.svc.PatchRule(ctx, r.ID, store.RulePatch{Enabled: &off}))
+	require.NoError(t, patchErr(f.svc.PatchRule(ctx, r.ID, store.RulePatch{Enabled: &off})))
 	_, err = f.svc.EvaluateRule(ctx, r.ID, EvaluateRuleRequest{})
 	require.ErrorIs(t, err, ErrRuleDisabled)
 
@@ -462,14 +462,14 @@ func TestPortPatchWithoutIfMatchDoesNotLoseAConcurrentChange(t *testing.T) {
 	r := f.rule(true)
 	rc := &racingCS{Store: f.cs, before: func() {
 		name := "renamed meanwhile"
-		require.NoError(t, f.svc.PatchRule(ctx, r.ID, store.RulePatch{Name: &name}))
+		require.NoError(t, patchErr(f.svc.PatchRule(ctx, r.ID, store.RulePatch{Name: &name})))
 	}}
 	res := engine.Resolvers{Ledger: f.l}
 	eng, err := engine.New(res, engine.DefaultLimits)
 	require.NoError(t, err)
 	racing := NewPortService(rc, eng, templates.DefaultRegistry(), res, WithPortClock(f.now))
 	sev := models.SeverityLow
-	err = racing.PatchRule(ctx, r.ID, store.RulePatch{Severity: &sev})
+	_, err = racing.PatchRule(ctx, r.ID, store.RulePatch{Severity: &sev})
 	require.ErrorIs(t, err, ErrConflict)
 	got, err := f.svc.GetRule(ctx, r.ID)
 	require.NoError(t, err)
@@ -497,7 +497,7 @@ func TestPortResolveNeedsNoNote(t *testing.T) {
 	g.evaluate(off.ID)
 	alert := g.onlyAlert(off.ID)
 	disabled := false
-	require.NoError(t, g.svc.PatchRule(t.Context(), off.ID, store.RulePatch{Enabled: &disabled}))
+	require.NoError(t, patchErr(g.svc.PatchRule(t.Context(), off.ID, store.RulePatch{Enabled: &disabled})))
 	resolved, err = g.svc.ResolveAlert(t.Context(), alert.ID, &ResolveAlertRequest{})
 	require.NoError(t, err, "manual resolution")
 	assert.Equal(t, models.AlertResolved, resolved.Status)

@@ -211,3 +211,71 @@ func TestCaptureSaysWhetherTheRunIsNotable(t *testing.T) {
 	require.False(t, page.Data[0].Notable)
 	require.True(t, page.Data[1].Notable)
 }
+
+// loadCounter counts the Loads and Commits of a store, with the gauges of
+// gaugeStore.
+type loadCounter struct {
+	gaugeStore
+	loads, commits atomic.Int32
+}
+
+func (s *loadCounter) Load(ctx context.Context, keys ...controlstate.Key) (controlstate.Snapshot, error) {
+	s.loads.Add(1)
+	return s.Store.Load(ctx, keys...)
+}
+
+func (s *loadCounter) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+	s.commits.Add(1)
+	return s.Store.Commit(ctx, uow)
+}
+
+// TestRuleWritesReadTheRuleOnce: a PATCH reads the rule once and commits once,
+// and answers the rule a GET then reads; a DELETE reads it once, commits, and
+// reads the gauge.
+func TestRuleWritesReadTheRuleOnce(t *testing.T) {
+	f := newPortFixture(t)
+	cs := &loadCounter{gaugeStore: gaugeStore{Store: f.cs}}
+	res := engine.Resolvers{Ledger: f.l}
+	eng, err := engine.New(res, engine.DefaultLimits)
+	require.NoError(t, err)
+	svc := NewPortService(cs, eng, templates.DefaultRegistry(), res, WithPortClock(f.now))
+	r := f.rule(true)
+	f.evaluate(r.ID)
+
+	name := "renamed"
+	got, err := svc.PatchRule(t.Context(), r.ID, store.RulePatch{Name: &name})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, cs.loads.Load(), "one read of the rule")
+	require.EqualValues(t, 1, cs.commits.Load())
+	read, err := f.svc.GetRule(t.Context(), r.ID)
+	require.NoError(t, err)
+	require.Equal(t, read, got, "the PATCH answers the rule as a GET reads it")
+	require.Greater(t, got.StateVersion, r.StateVersion)
+
+	cs.loads.Store(0)
+	cs.commits.Store(0)
+	require.NoError(t, svc.DeleteRule(t.Context(), r.ID))
+	require.EqualValues(t, 1, cs.loads.Load(), "one read of the rule; the sweep does not read it again")
+	require.EqualValues(t, 2, cs.commits.Load(), "the deletion, then the sweep of its open alert")
+}
+
+// TestPatchRetriesWhenAnEvaluationMovesTheSequence: an evaluation that commits
+// between the read and the write moves the sequence only; the PATCH reads
+// again and lands, at the rule's next version.
+func TestPatchRetriesWhenAnEvaluationMovesTheSequence(t *testing.T) {
+	f := newPortFixture(t)
+	r := f.rule(true)
+	rc := &racingCS{Store: f.cs, before: func() { f.evaluate(r.ID) }}
+	res := engine.Resolvers{Ledger: f.l}
+	eng, err := engine.New(res, engine.DefaultLimits)
+	require.NoError(t, err)
+	racing := NewPortService(rc, eng, templates.DefaultRegistry(), res, WithPortClock(f.now))
+
+	name := "renamed"
+	got, err := racing.PatchRule(t.Context(), r.ID, store.RulePatch{Name: &name})
+	require.NoError(t, err)
+	read, err := f.svc.GetRule(t.Context(), r.ID)
+	require.NoError(t, err)
+	require.Equal(t, "renamed", read.Name)
+	require.Equal(t, read.StateVersion, got.StateVersion, "the response carries the version written")
+}

@@ -81,20 +81,53 @@ func ruleOf(id uuid.UUID, e, seq controlstate.Entry) (*models.Rule, error) {
 // loadRule returns the rule, or store.ErrNotFound when it does not exist, is
 // deleted, or belongs to another contract than the request's.
 func (s *PortService) loadRule(ctx context.Context, id uuid.UUID) (*models.Rule, controlstate.Entry, error) {
+	r, snap, err := s.readRule(ctx, id)
+	ruleKey, _ := rulelife.Keys(id.String())
+	return r, snap.Get(ruleKey), err
+}
+
+// readRule is loadRule with the read itself: the rule and its sequence, which
+// a rule change can start from (primed).
+func (s *PortService) readRule(ctx context.Context, id uuid.UUID) (*models.Rule, controlstate.Snapshot, error) {
 	ruleKey, seqKey := rulelife.Keys(id.String())
 	snap, err := s.cs.Load(ctx, ruleKey, seqKey)
 	if err != nil {
-		return nil, controlstate.Entry{}, err
+		return nil, nil, err
 	}
 	e := snap.Get(ruleKey)
 	if !e.Exists() || rulelife.Deleted(e) {
-		return nil, e, fmt.Errorf("rule %s: %w", id, store.ErrNotFound)
+		return nil, snap, fmt.Errorf("rule %s: %w", id, store.ErrNotFound)
 	}
 	r, err := ruleOf(id, e, snap.Get(seqKey))
 	if err != nil {
-		return nil, e, err
+		return nil, snap, err
 	}
-	return r, e, nil
+	return r, snap, nil
+}
+
+// primed is a store whose first Load of keys its read holds answers from that
+// read: a rule change starts from the read the service just made, and reads
+// again only after a conflict.
+type primed struct {
+	controlstate.ControlState
+	read controlstate.Snapshot
+	used bool
+}
+
+func (p *primed) Load(ctx context.Context, keys ...controlstate.Key) (controlstate.Snapshot, error) {
+	if !p.used && len(keys) > 0 && !slices.ContainsFunc(keys, func(k controlstate.Key) bool { _, ok := p.read[k]; return !ok }) {
+		p.used = true
+		out := make(controlstate.Snapshot, len(keys))
+		for _, k := range keys {
+			e := p.read[k]
+			e.Fields = maps.Clone(e.Fields)
+			e.Balances = maps.Clone(e.Balances)
+			e.Live = maps.Clone(e.Live)
+			out[k] = e
+		}
+		return out, nil
+	}
+	return p.ControlState.Load(ctx, keys...)
 }
 
 func ruleSnapshot(r *models.Rule) string {
@@ -217,11 +250,13 @@ func (s *PortService) ListRules(ctx context.Context, q store.GetRulesQuery) (*bu
 
 // PatchRule edits a rule in one rule change (option B), with the request's
 // If-Match checked in the write. An edit that changes nothing writes nothing.
-func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.RulePatch) error {
-	current, read, err := s.loadRule(ctx, id)
+func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.RulePatch) (*models.Rule, error) {
+	current, snap, err := s.readRule(ctx, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	ruleKey, seqKey := rulelife.Keys(id.String())
+	read := snap.Get(ruleKey)
 	// The patch is applied to the rule as read here, so the write expects that
 	// version even without If-Match: a concurrent change answers 409 instead
 	// of being overwritten (RFC 0022, Optimistic concurrency).
@@ -252,18 +287,18 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 		next.Labels = *patch.Labels
 	}
 	if err := validatePatch(&next); err != nil {
-		return fmt.Errorf("%w: %v", templates.ErrInvalidSpec, err)
+		return nil, fmt.Errorf("%w: %v", templates.ErrInvalidSpec, err)
 	}
 	if patch.TemplateKind != nil || patch.TemplateSpec != nil {
 		ev, err := s.templates.Get(next.TemplateKind)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := ev.Validate(next.TemplateSpec); err != nil {
-			return err
+			return nil, err
 		}
 		if err := s.base.validateQueries(ctx, ev, next.TemplateSpec); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	next.Revision = ruleRevision(&next)
@@ -271,9 +306,9 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 		// Nothing to write, but a stale If-Match still answers 409: the
 		// client's view of the rule is out of date either way.
 		if expected != read.Version {
-			return fmt.Errorf("%w: rule %s is at v%d, the request read v%d", ErrConflict, id, read.Version, expected)
+			return nil, fmt.Errorf("%w: rule %s is at v%d, the request read v%d", ErrConflict, id, read.Version, expected)
 		}
-		return nil
+		return current, nil
 	}
 	now := s.now()
 	next.UpdatedAt = now
@@ -286,8 +321,18 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 	}) {
 		activity["toggle"] = strconv.FormatBool(next.Enabled)
 	}
-	_, err = rulelife.Update(ctx, s.cs, id.String(), ruleFields(&next), expected, stamp(now), s.attempts, activity)
-	return portErr(err)
+	fields := ruleFields(&next)
+	versions, err := rulelife.Update(ctx, &primed{ControlState: s.cs, read: snap}, id.String(), fields, expected, stamp(now), s.attempts, activity)
+	if err != nil {
+		return nil, portErr(err)
+	}
+	if versions == nil { // the rule already holds this definition
+		return current, nil
+	}
+	// The rule as written, at its new version. Its last evaluation is the one
+	// read before the write: an evaluation that committed in between shows on
+	// the next read, the version (the ETag) is exact.
+	return ruleOf(id, controlstate.Entry{Key: ruleKey, Version: versions[ruleKey], Fields: fields}, snap.Get(seqKey))
 }
 
 // DeleteRule deletes the rule (a rule change), then resolves its open and
@@ -295,20 +340,27 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 // only runs the sweep again and succeeds, so a client that retries after a
 // sweep cut short finishes it; the startup recovery finishes it too.
 func (s *PortService) DeleteRule(ctx context.Context, id uuid.UUID) error {
-	if _, _, err := s.loadRule(ctx, id); err != nil {
+	deletedNow := false
+	if _, snap, err := s.readRule(ctx, id); err != nil {
 		if !errors.Is(err, store.ErrNotFound) || s.ruleHistoryVisible(ctx, id) != nil {
 			return err
 		}
 		// Deleted already: finish its sweep.
-	} else if _, err := rulelife.Delete(ctx, s.cs, id.String(), ifMatch(ctx), stamp(s.now()), s.attempts); err != nil {
+	} else if _, err := rulelife.Delete(ctx, &primed{ControlState: s.cs, read: snap}, id.String(), ifMatch(ctx), stamp(s.now()), s.attempts); err != nil {
 		return portErr(err)
+	} else {
+		deletedNow = true
 	}
 	pending, err := s.sweepPending(ctx, id)
 	if err != nil {
 		return fmt.Errorf("%w: %w: rule %s: %w", ErrUnavailable, ErrSweepPending, id, err)
 	}
 	if pending {
-		if _, err := rulelife.CloseAlerts(ctx, s.cs, id.String(), stamp(s.now()), s.attempts); err != nil {
+		closeAlerts := rulelife.CloseAlerts
+		if deletedNow {
+			closeAlerts = rulelife.CloseDeletedAlerts // this request deleted it: no need to read the rule again
+		}
+		if _, err := closeAlerts(ctx, s.cs, id.String(), stamp(s.now()), s.attempts); err != nil {
 			return fmt.Errorf("%w: %w: rule %s: %w", ErrUnavailable, ErrSweepPending, id, err)
 		}
 	}

@@ -240,11 +240,12 @@ func (mr *MockServiceMockRecorder) ListRules(ctx, q any) *gomock.Call {
 }
 
 // PatchRule mocks base method.
-func (m *MockService) PatchRule(ctx context.Context, id uuid.UUID, patch store.RulePatch) error {
+func (m *MockService) PatchRule(ctx context.Context, id uuid.UUID, patch store.RulePatch) (*models.Rule, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "PatchRule", ctx, id, patch)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(*models.Rule)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // PatchRule indicates an expected call of PatchRule.

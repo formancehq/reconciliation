@@ -142,8 +142,8 @@ func TestPortNoOpPatchChecksIfMatch(t *testing.T) {
 	f := newPortFixture(t)
 	r := f.rule(true)
 	same := store.RulePatch{Name: &r.Name}
-	require.NoError(t, f.svc.PatchRule(ifMatchCtx(t.Context(), r.StateVersion), r.ID, same))
-	require.NoError(t, f.svc.PatchRule(t.Context(), r.ID, same), "no If-Match")
-	err := f.svc.PatchRule(ifMatchCtx(t.Context(), r.StateVersion+1), r.ID, same)
+	require.NoError(t, patchErr(f.svc.PatchRule(ifMatchCtx(t.Context(), r.StateVersion), r.ID, same)))
+	require.NoError(t, patchErr(f.svc.PatchRule(t.Context(), r.ID, same)), "no If-Match")
+	_, err := f.svc.PatchRule(ifMatchCtx(t.Context(), r.StateVersion+1), r.ID, same)
 	require.ErrorIs(t, err, ErrConflict)
 }

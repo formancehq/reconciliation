@@ -131,3 +131,6 @@ func TestCreateRuleRequest_Validate_CronSchedule(t *testing.T) {
 		})
 	}
 }
+
+// patchErr keeps the error of PatchRule, for a test that checks only that.
+func patchErr(_ *models.Rule, err error) error { return err }

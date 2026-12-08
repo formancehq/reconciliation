@@ -401,7 +401,10 @@ return `400 VALIDATION`. Turning a rule on or off is an edit like the others.
 The edit is a rule change (`rulelife.Update`, option B): it writes the rule and claims the next
 version of its sequence, with a `rule.updated` record that carries the new revision, the previous
 one and a snapshot. An edit that changes nothing writes nothing. A stale `If-Match` returns
-`409 CONFLICT`. Returns `200` and the rule as it now stands.
+`409 CONFLICT`. Returns `200` and the rule as written, with the `ETag` of its new version: the
+service reads the rule once, writes from that read, and reads again only when an evaluation moved
+the rule's sequence in between (then the write is retried). The response's last evaluation is the
+one read before the write; one that committed meanwhile shows on the next `GET`.
 
 A rule that is off is not evaluated, on a schedule or on demand. Its open alerts stay open and keep
 counting.
@@ -419,7 +422,8 @@ they are. A sweep cut short answers `503`, with a message that says the rule is 
 deleted returns `204` and finishes a sweep left pending. The sweep lists only the rule's open and
 acknowledged alerts (a `status` filter on the Ledger), so the rule's resolved and accepted alerts
 are never read. Before it, the rule's gauge (`pool:rule:{id}`) tells in one read whether any alert
-is still active: a `DELETE` repeated after a finished sweep lists no alert. After the deletion,
+is still active: a `DELETE` repeated after a finished sweep lists no alert. A `DELETE` that deletes
+the rule reads it once: the deletion starts from that read and the sweep does not read it again. After the deletion,
 `GET /rules/{id}` returns `404` and the list leaves the rule out, but its captures, its timeline and
 its alerts stay readable.
 

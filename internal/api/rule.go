@@ -182,14 +182,11 @@ func patchRuleHandler(b backend.Backend) http.HandlerFunc {
 		}
 		// If-Match is checked by the service inside the write (reference
 		// v{n+1}); a lost race answers 409 with the rule's current ETag.
-		if err := b.GetService().PatchRule(r.Context(), id, patch); err != nil {
-			ruleWriteError(w, r, b, id, err)
-			return
-		}
-		// Re-fetch so the caller gets the full post-patch document.
-		rule, err := b.GetService().GetRule(r.Context(), id)
+		// The service returns the rule as written, at its new version: no read
+		// after the write.
+		rule, err := b.GetService().PatchRule(r.Context(), id, patch)
 		if err != nil {
-			handleServiceErrors(w, r, err)
+			ruleWriteError(w, r, b, id, err)
 			return
 		}
 		setRuleETag(w, rule)

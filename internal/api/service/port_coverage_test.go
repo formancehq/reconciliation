@@ -270,7 +270,7 @@ func TestPortListFiltersAndPages(t *testing.T) {
 		ids = append(ids, f.rule(true).ID)
 	}
 	off := false
-	require.NoError(t, f.svc.PatchRule(ctx, ids[0], store.RulePatch{Enabled: &off}))
+	require.NoError(t, patchErr(f.svc.PatchRule(ctx, ids[0], store.RulePatch{Enabled: &off})))
 	f.evaluate(ids[1])
 
 	rulesWhere := func(qb query.Builder, size uint64) store.GetRulesQuery {
@@ -335,7 +335,7 @@ func TestPortClosingAnAlertClearsItsSnooze(t *testing.T) {
 		},
 		"a resolution without a check (rule off)": func(t *testing.T, f *portFixture, a models.Alert) {
 			off := false
-			require.NoError(t, f.svc.PatchRule(t.Context(), a.RuleID, store.RulePatch{Enabled: &off}))
+			require.NoError(t, patchErr(f.svc.PatchRule(t.Context(), a.RuleID, store.RulePatch{Enabled: &off})))
 			_, err := f.svc.ResolveAlert(t.Context(), a.ID, &ResolveAlertRequest{Note: "closed"})
 			require.NoError(t, err)
 		},

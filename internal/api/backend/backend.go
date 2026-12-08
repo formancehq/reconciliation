@@ -20,7 +20,7 @@ type Service interface {
 	// AlertCountsByRule returns each rule's live alert tally, read as one
 	// aggregate over the control ledger rather than one query per rule.
 	AlertCountsByRule(ctx context.Context, ruleIDs []uuid.UUID) (map[uuid.UUID]models.AlertCounts, error)
-	PatchRule(ctx context.Context, id uuid.UUID, patch store.RulePatch) error
+	PatchRule(ctx context.Context, id uuid.UUID, patch store.RulePatch) (*models.Rule, error)
 	DeleteRule(ctx context.Context, id uuid.UUID) error
 	EvaluateRule(ctx context.Context, id uuid.UUID, req service.EvaluateRuleRequest) (*models.Capture, error)
 	// PreviewRule evaluates a rule configuration on the current balances

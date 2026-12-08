@@ -614,10 +614,9 @@ func TestPatchRule_Nominal(t *testing.T) {
 	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
 
 	id := uuid.New()
-	// PATCH handler does PatchRule + GetRule (re-fetch after patch). Both must
-	// be mocked, in order.
-	mockSvc.EXPECT().PatchRule(gomock.Any(), id, gomock.Any()).Return(nil)
-	mockSvc.EXPECT().GetRule(gomock.Any(), id).Return(&models.Rule{
+	// The service returns the rule as written: the handler reads nothing after
+	// the write (no GetRule is expected).
+	mockSvc.EXPECT().PatchRule(gomock.Any(), id, gomock.Any()).Return(&models.Rule{
 		ID: id, Name: "patched", TemplateKind: models.TemplateBalanceEquation, Enabled: false,
 	}, nil)
 
@@ -655,7 +654,7 @@ func TestPatchRule_IfMatchStale(t *testing.T) {
 
 	id := uuid.New()
 	gomock.InOrder(
-		mockSvc.EXPECT().PatchRule(gomock.Any(), id, gomock.Any()).Return(fmt.Errorf("%w: rule changed", service.ErrConflict)),
+		mockSvc.EXPECT().PatchRule(gomock.Any(), id, gomock.Any()).Return(nil, fmt.Errorf("%w: rule changed", service.ErrConflict)),
 		mockSvc.EXPECT().GetRule(gomock.Any(), id).Return(&models.Rule{ID: id, Name: "r", Revision: "rev-2", StateVersion: 2}, nil),
 	)
 
@@ -675,10 +674,8 @@ func TestPatchRule_IfMatchCurrent(t *testing.T) {
 	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
 
 	id := uuid.New()
-	gomock.InOrder(
-		mockSvc.EXPECT().PatchRule(gomock.Any(), id, gomock.Any()).Return(nil),
-		mockSvc.EXPECT().GetRule(gomock.Any(), id).Return(&models.Rule{ID: id, Name: "mine", Revision: "rev-2", StateVersion: 2}, nil),
-	)
+	mockSvc.EXPECT().PatchRule(gomock.Any(), id, gomock.Any()).
+		Return(&models.Rule{ID: id, Name: "mine", Revision: "rev-2", StateVersion: 2}, nil)
 
 	r := httptest.NewRequest(http.MethodPatch, "/rules/"+id.String(), bytes.NewReader([]byte(`{"name":"mine"}`)))
 	r.Header.Set("If-Match", `"1"`)
