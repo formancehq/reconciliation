@@ -311,7 +311,7 @@ paths:
         A page of the events recorded for this alert (evaluations + manual
         transitions),
         most-recent-first and cursor-paginated. Each event carries the
-        `transactionId` of its control-ledger write for audit-chain resolution.
+        `transactionID` of its control-ledger write for audit-chain resolution.
         `view=changes` keeps the transitions and hides the occurrences (a
         repeat failure of an alert already open), on the control ledger.
       tags: [reconciliation]
@@ -636,8 +636,9 @@ components:
         at: { type: string, format: date-time }
         isReopen: { type: boolean }
         notify: { type: boolean, description: "Whether this transition was published to the message bus. false = recorded for audit but suppressed." }
-        transactionId:
-          type: string
+        transactionID:
+          type: integer
+          format: int64
           description: >-
             The control-ledger transaction id of the write that recorded this
             event — the identifier of the exact ledger write behind the
@@ -660,10 +661,10 @@ components:
 
     RuleActivity:
       type: object
-      required: [id, sequence, kind, category, ruleID, occurredAt, recordedAt]
+      required: [id, transactionID, kind, category, ruleID, occurredAt, recordedAt]
       properties:
         id: { type: string, example: "8941:0" }
-        sequence: { type: string, description: Ledger-local ordering key represented as a string for JavaScript safety. }
+        transactionID: { type: integer, format: int64, description: The control-ledger transaction that recorded it. }
         kind:
           type: string
           enum: [rule.created, rule.updated, rule.deleted, evaluation.completed, alert.opened, alert.occurred, alert.reopened, alert.acknowledged, alert.resolved, alert.accepted, alert.auto_resolved, alert.snoozed, alert.unsnoozed]

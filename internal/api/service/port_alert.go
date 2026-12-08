@@ -348,7 +348,7 @@ func alertEventOf(alertID uuid.UUID, r controlstate.Recorded) models.AlertEvent 
 	}
 	ev := models.AlertEvent{
 		AlertID: alertID, Type: typ, NewStatus: apiStatus(f["toStatus"]), At: parseStamp(f["at"]),
-		Notify: true, TransactionID: strconv.FormatUint(r.Seq, 10),
+		Notify: true, TransactionID: new(r.Seq),
 	}
 	ev.CreatedAt = ev.At
 	ev.ID, _ = uuid.Parse(f["event"])

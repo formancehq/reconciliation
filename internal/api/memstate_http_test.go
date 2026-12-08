@@ -20,6 +20,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/templates"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -104,6 +105,29 @@ func TestHTTPOnMemstate(t *testing.T) {
 	sharedapi.Decode(t, list.Body, &alerts)
 	require.Len(t, alerts.Cursor.Data, 1)
 	alert := alerts.Cursor.Data[0]
+
+	t.Run("every transaction ID is transactionID, an integer", func(t *testing.T) {
+		for _, path := range []string{
+			"/rules/" + rule.Data.ID + "/captures",
+			"/rules/" + rule.Data.ID + "/timeline",
+			"/alerts/" + alert.ID + "/events",
+		} {
+			rec := do(t, h, http.MethodGet, path, "")
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var page struct {
+				Cursor struct {
+					Data []map[string]any `json:"data"`
+				} `json:"cursor"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &page))
+			require.NotEmpty(t, page.Cursor.Data, path)
+			for _, item := range page.Cursor.Data {
+				assert.IsType(t, float64(0), item["transactionID"], path)
+				assert.NotContains(t, item, "transactionId", path)
+				assert.NotContains(t, item, "sequence", path)
+			}
+		}
+	})
 
 	t.Run("a dated evaluation is refused", func(t *testing.T) {
 		rec := do(t, h, http.MethodPost, "/rules/"+rule.Data.ID+"/evaluate", `{"at":"2026-01-01T00:00:00Z"}`)

@@ -144,7 +144,7 @@ Either way the counter value must be stamped into the **ledger** entry's signed 
 
 Phase 1 lets an auditor verify the *stream*; this closes the loop from a single
 business action to its cryptographic proof. Each alert timeline event carries the
-control-ledger `transactionId` of the write behind it (open / occurred / ack /
+control-ledger `transactionID` of the write behind it (open / occurred / ack /
 resolve / accept / snooze). `GET /audit/entries/by-transaction/{transactionId}`
 returns the signed audit entry for that write, and the UI verifies its Ed25519
 signature in-browser (`EventAuditProof`) — a per-action "verify this write".

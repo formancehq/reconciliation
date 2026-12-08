@@ -637,7 +637,8 @@ fields as `payload` (for example `reason` on a reopen, `resolution` on a resolve
 | `resolve` | a person resolved it |
 | `ack`, `accept`, `snooze`, `unsnooze` | the action of that name |
 
-Each event also carries the `transactionId` of the control-ledger write behind it. `notify` is always
+Each event also carries the `transactionID` of the control-ledger write behind it, an integer like
+every transaction ID the API returns. `notify` is always
 `true`.
 
 `view=changes` keeps the transitions and hides the occurrences (`payload.action = "alert.occurred"`),
@@ -762,7 +763,7 @@ Every item uses a common envelope:
 ```json
 {
   "id": "8941:0",
-  "sequence": "8941",
+  "transactionID": 8941,
   "kind": "evaluation.completed",
   "category": "evaluation",
   "ruleID": "…",
@@ -780,8 +781,8 @@ Every item uses a common envelope:
 | `evaluation` | `evaluation.completed` | the capture |
 | `alert` | `alert.opened`, `alert.occurred`, `alert.reopened`, `alert.auto_resolved`, `alert.resolved` | `alertID`, `prevStatus`, `newStatus`, `fingerprint`, `periodID`, `resolution` on a resolution |
 
-`sequence` is the control-ledger transaction of the record. The alert items of one evaluation
-share its `correlationID` and `sequence`. A resolution that lands with a capture is
+`transactionID` is the control-ledger transaction of the record. The alert items of one evaluation
+share its `correlationID` and `transactionID`. A resolution that lands with a capture is
 `alert.resolved` when it is a person's checked resolution (`resolution: "manual"`), and
 `alert.auto_resolved` otherwise. A capture lists at most 50 transitions, and `transitionCount` in
 its payload counts them all; the alert's own events list them all. `revision` on the current rule and `ruleRevision` on an evaluation identify
@@ -837,7 +838,7 @@ without `isReopen`). `payload` holds the raw record, whose statuses are the stor
     "at": "2026-06-22T10:00:00Z",
     "createdAt": "2026-06-22T10:00:00Z",
     "notify": true,
-    "transactionId": "4219"
+    "transactionID": 4219
   }
 }
 ```

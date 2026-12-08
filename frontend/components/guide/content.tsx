@@ -282,7 +282,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					duration, and the rule revision it used. A failing evaluation receipt carries the{' '}
 					<strong>evidence</strong>{' '}behind the verdict, in major units: for an equation, each source&apos;s
 					balance and contribution, how far off it is, and the tolerance; for bounds, the balance and the
-					limit it crossed. Start and end times, the instant the balances were read, and the sequence number
+					limit it crossed. Start and end times, the instant the balances were read, and the control-ledger transaction ID
 					are folded under <strong>Technical details</strong>.
 				</P>
 				<P>

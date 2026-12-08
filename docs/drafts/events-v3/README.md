@@ -100,7 +100,7 @@ Example `RESOLVED_ALERT` payload, after a corrective booking:
     "notify": true,
     "at": "2026-12-01T14:05:12Z",
     "createdAt": "2026-12-01T14:05:12Z",
-    "transactionId": "4182"
+    "transactionID": 4182
   }
 }
 ```

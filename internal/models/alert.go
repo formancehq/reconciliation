@@ -232,7 +232,7 @@ type AlertEvent struct {
 	// and verify it; note this is the transaction id, NOT the bucket-wide audit
 	// sequence that indexes the Ledger audit API. Projection-only: set by the
 	// ledger-backed reader, never persisted.
-	TransactionID string `json:"transactionId,omitempty"`
+	TransactionID *uint64 `json:"transactionID,omitempty"`
 }
 
 // IsReopen returns true when this fail event lands on a previously-resolved

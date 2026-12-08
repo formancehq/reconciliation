@@ -434,7 +434,7 @@ func activitiesOf(ruleID uuid.UUID, r controlstate.Recorded) []models.RuleActivi
 	seq := strconv.FormatUint(r.Seq, 10)
 	at := parseStamp(f["at"])
 	base := models.RuleActivity{
-		Sequence: seq, RuleID: ruleID, OccurredAt: at, RecordedAt: at,
+		TransactionID: r.Seq, RuleID: ruleID, OccurredAt: at, RecordedAt: at,
 	}
 	if r.Kind != "capture" {
 		a := base

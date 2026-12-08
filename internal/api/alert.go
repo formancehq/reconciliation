@@ -108,7 +108,7 @@ type alertEventResponse struct {
 	// TransactionID identifies the control-ledger write behind this event. That
 	// write is covered by the signed audit chain; it is the transaction id, not
 	// the bucket-wide audit sequence that indexes the Ledger audit API.
-	TransactionID string `json:"transactionId,omitempty"`
+	TransactionID *uint64 `json:"transactionID,omitempty"`
 }
 
 func renderAlertEvent(e *models.AlertEvent) *alertEventResponse {

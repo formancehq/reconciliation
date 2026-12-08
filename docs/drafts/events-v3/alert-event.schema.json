@@ -82,9 +82,9 @@
         "notify": { "type": "boolean", "description": "Always true for a published event." },
         "at": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
-        "transactionId": {
-          "type": "string",
-          "description": "The control ledger transaction that recorded the transition, as a decimal string. A restore can reuse it: use id for identity."
+        "transactionID": {
+          "type": "integer",
+          "description": "The control ledger transaction that recorded the transition. A restore can reuse it: use id for identity."
         }
       }
     },

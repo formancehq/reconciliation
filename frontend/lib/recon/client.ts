@@ -316,7 +316,7 @@ export const reconClient = {
   /**
    * One page of an alert's append-only event log, newest-first. Backed by a
    * projection of the control-ledger activity stream; each event carries the
-   * `transactionId` of its ledger write. Page with the cursor, which carries
+   * `transactionID` of its ledger write. Page with the cursor, which carries
    * the view. `changes` keeps the transitions and hides the occurrences.
    */
   async listAlertEvents(

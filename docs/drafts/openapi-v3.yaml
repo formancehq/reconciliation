@@ -1662,7 +1662,7 @@ components:
       type: object
       required:
       - id
-      - sequence
+      - transactionID
       - kind
       - category
       - ruleID
@@ -1672,9 +1672,10 @@ components:
         id:
           type: string
           example: '8941:0'
-        sequence:
-          type: string
-          description: The control-ledger transaction that recorded it, as a string for JavaScript.
+        transactionID:
+          type: integer
+          format: int64
+          description: The control-ledger transaction that recorded it.
         kind:
           type: string
           enum:
@@ -1794,8 +1795,9 @@ components:
           type: boolean
         notify:
           type: boolean
-        transactionId:
-          type: string
+        transactionID:
+          type: integer
+          format: int64
           description: The control-ledger transaction that recorded the event.
     AlertEventsCursorResponse:
       type: object

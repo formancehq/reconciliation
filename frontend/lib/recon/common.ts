@@ -68,7 +68,7 @@ export type EvaluationResult = "PASS" | "FAIL" | "ERROR";
  * of the control ledger's activity stream (the alert's records): every
  * alert transition is a committed ledger write, and the reader filters that
  * stream to one alert, newest-first, cursor-paginated. Each event carries the
- * `transactionId` of its ledger write (covered by the signed audit chain).
+ * `transactionID` of its ledger write (covered by the signed audit chain).
  */
 export type AlertEventType =
   | "fail"
@@ -241,8 +241,8 @@ interface RuleActivityBase<
 > {
   /** Ledger-local activity id; it must remain a string. */
   id: string;
-  /** Ledger sequence; it must remain a string. */
-  sequence: string;
+  /** The control-ledger transaction that recorded it. */
+  transactionID: number;
   kind: K;
   category: C;
   ruleID: string;
@@ -296,7 +296,7 @@ export interface AlertEvent {
   /**
    * Control-ledger transaction id of the write behind this event.
    */
-  transactionId?: string;
+  transactionID?: number;
 }
 
 // --- Alert action request bodies -------------------------------------------

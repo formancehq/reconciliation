@@ -424,7 +424,7 @@ function EvaluationActivityBody({
                 Balances read at <ActivityTime value={details.pit} relative={false} />
               </span>
             )}
-            <span className="font-mono">sequence {activity.sequence}</span>
+            <span className="font-mono">transaction {activity.transactionID}</span>
           </div>
         </details>
       )}
@@ -504,7 +504,7 @@ function StandaloneActivityCard({
           <div>
             <div className="text-sm font-medium">{activityLabel(activity.kind)}</div>
             <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
-              sequence {activity.sequence}
+              transaction {activity.transactionID}
             </div>
           </div>
           <ActivityTime className="ml-auto" value={activity.occurredAt} />
@@ -605,7 +605,7 @@ function AlertActivityBody({
         {details.prevStatus && details.newStatus && (
           <span>{details.prevStatus} → {details.newStatus}</span>
         )}
-        <span className="font-mono text-[10px]">sequence {activity.sequence}</span>
+        <span className="font-mono text-[10px]">transaction {activity.transactionID}</span>
         {details.alertID && onOpenAlert && (
           <Button
             className="ml-auto h-7"

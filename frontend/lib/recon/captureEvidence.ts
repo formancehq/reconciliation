@@ -174,15 +174,16 @@ export interface AlertLife {
  * a run.
  */
 export function alertLives(
-  events: Pick<AlertEvent, "transactionId" | "evaluationID" | "newStatus">[],
+  events: Pick<AlertEvent, "transactionID" | "evaluationID" | "newStatus">[],
   alert: Pick<Alert, "status" | "resolution">
 ): AlertLife[] | undefined {
   if (events.length === 0) return undefined
   const transitions: (AlertTransition & { resolved: boolean })[] = []
   for (const event of events) {
-    if (!event.transactionId || !/^\d+$/.test(event.transactionId)) return undefined
+    const id = event.transactionID
+    if (id === undefined || !Number.isSafeInteger(id) || id < 0) return undefined
     transitions.push({
-      transactionID: BigInt(event.transactionId),
+      transactionID: BigInt(id),
       evaluationID: event.evaluationID ?? undefined,
       resolved: event.newStatus === "RESOLVED",
     })
