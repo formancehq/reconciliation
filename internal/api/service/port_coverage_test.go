@@ -122,7 +122,7 @@ func TestPortEvaluationErrors(t *testing.T) {
 		r := f.rule(true)
 		f.l.failErr = errors.New("ledger unavailable")
 		ev := f.evaluate(r.ID)
-		assert.Equal(t, "error", ev.Verdict)
+		assert.Equal(t, "error", string(ev.Verdict))
 		assert.Contains(t, ev.Error, "ledger unavailable")
 		var evidence map[string]string
 		require.NoError(t, json.Unmarshal(ev.Evidence, &evidence))
@@ -136,7 +136,7 @@ func TestPortEvaluationErrors(t *testing.T) {
 		r := f.rule(true)
 		f.svc.templates = templates.NewRegistry() // a build without the catalogue
 		ev := f.evaluate(r.ID)
-		assert.Equal(t, "error", ev.Verdict)
+		assert.Equal(t, "error", string(ev.Verdict))
 		assert.Contains(t, ev.Error, "is not available in this build")
 		assert.Equal(t, "evaluate", ev.FailedStage)
 		requireOneCaptureAndAMetaAlert(t, f, r.ID, ev)
@@ -203,7 +203,7 @@ func TestPortCapturesKeepTheirRunsEvidence(t *testing.T) {
 		residual string
 	}{{"fail", false, "30"}, {"pass", true, "0"}, {"fail", false, "50"}} {
 		c := caps.Data[i]
-		assert.Equal(t, want.verdict, c.Verdict, "capture %d", i)
+		assert.Equal(t, want.verdict, string(c.Verdict), "capture %d", i)
 		outs := decodeRetainedOutcomes(t, c.Evidence)
 		require.Len(t, outs, 1, "capture %d", i)
 		assert.Equal(t, "asset:USD/2", outs[0].Fingerprint)

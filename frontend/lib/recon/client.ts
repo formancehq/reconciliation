@@ -61,7 +61,10 @@ export interface AlertPageOptions {
   signal?: AbortSignal
 }
 
-/** 100 pages of 100: the active alerts the console reads at most. */
+/** The alerts on one page of GET /alerts the console asks for. */
+export const ALERT_PAGE_SIZE = 100
+
+/** ACTIVE_ALERT_PAGES pages of ALERT_PAGE_SIZE: the active alerts the console reads at most. */
 export const ACTIVE_ALERT_PAGES = 100
 
 const BASE = "/api/recon"
@@ -372,7 +375,7 @@ export const reconClient = {
   },
   /**
    * The active alerts: the default view of GET /alerts, open then
-   * acknowledged. At most ACTIVE_ALERT_PAGES pages of 100; complete is false
+   * acknowledged. At most ACTIVE_ALERT_PAGES pages; complete is false
    * past that. Resolved alerts only accumulate, so the console never reads
    * them whole: see listAlertsPage.
    */
@@ -403,23 +406,24 @@ export const reconClient = {
       {
         query: opts.cursor
           ? { cursor: opts.cursor }
-          : { pageSize: opts.pageSize ?? 100, query },
+          : { pageSize: opts.pageSize ?? ALERT_PAGE_SIZE, query },
         signal: opts.signal,
       }
     )
     return response.cursor
   },
   /**
-   * One page of the alerts in one status. The spike serves alerts most
-   * recently seen first; the v3.0.0 contract orders them by id.
+   * The first pages of GET /alerts with these filters, as many as were read
+   * before: a refresh keeps the "Load more" pages. next is the cursor of the
+   * page after them.
    */
-  async listAlertsInStatus(status: AlertStatus, pageSize: number, signal?: AbortSignal) {
-    const response = await reconRequest<AlertsResponse>(
-      "GET",
-      "/alerts",
-      { query: { pageSize, query: JSON.stringify({ $match: { status } }) }, signal }
+  async listAlertPages(opts: AlertPageOptions & { pages: number }) {
+    const { items, complete, next } = await collectReconPagesUpTo(
+      (cursor) =>
+        reconClient.listAlertsPage(cursor ? { cursor, signal: opts.signal } : opts),
+      opts.pages
     )
-    return cursorItems(response.cursor)
+    return { alerts: items, next: complete ? undefined : next }
   },
   async getAlert(id: string, signal?: AbortSignal) {
     const response = await reconRequest<AlertResponse>(

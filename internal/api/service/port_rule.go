@@ -72,8 +72,14 @@ func ruleOf(id uuid.UUID, e, seq controlstate.Entry) (*models.Rule, error) {
 	if at := seq.Fields["lastCaptureAt"]; at != "" {
 		t := parseStamp(at)
 		r.LastEvaluatedAt = &t
-		r.LastVerdict = seq.Fields["lastVerdict"]
-		r.LastEvaluationID = seq.Fields["lastEvaluationID"]
+		r.LastVerdict = models.Verdict(seq.Fields["lastVerdict"])
+		if raw := seq.Fields["lastEvaluationID"]; raw != "" {
+			evaluation, err := uuid.Parse(raw)
+			if err != nil {
+				return nil, fmt.Errorf("rule %s: lastEvaluationID: %w", id, err)
+			}
+			r.LastEvaluationID = evaluation
+		}
 	}
 	return r, nil
 }
@@ -87,7 +93,7 @@ func (s *PortService) loadRule(ctx context.Context, id uuid.UUID) (*models.Rule,
 }
 
 // readRule is loadRule with the read itself: the rule and its sequence, which
-// a rule change can start from (primed).
+// a rule change starts from (rulelife.Update, rulelife.Delete).
 func (s *PortService) readRule(ctx context.Context, id uuid.UUID) (*models.Rule, controlstate.Snapshot, error) {
 	ruleKey, seqKey := rulelife.Keys(id.String())
 	snap, err := s.cs.Load(ctx, ruleKey, seqKey)
@@ -103,31 +109,6 @@ func (s *PortService) readRule(ctx context.Context, id uuid.UUID) (*models.Rule,
 		return nil, snap, err
 	}
 	return r, snap, nil
-}
-
-// primed is a store whose first Load of keys its read holds answers from that
-// read: a rule change starts from the read the service just made, and reads
-// again only after a conflict.
-type primed struct {
-	controlstate.ControlState
-	read controlstate.Snapshot
-	used bool
-}
-
-func (p *primed) Load(ctx context.Context, keys ...controlstate.Key) (controlstate.Snapshot, error) {
-	if !p.used && len(keys) > 0 && !slices.ContainsFunc(keys, func(k controlstate.Key) bool { _, ok := p.read[k]; return !ok }) {
-		p.used = true
-		out := make(controlstate.Snapshot, len(keys))
-		for _, k := range keys {
-			e := p.read[k]
-			e.Fields = maps.Clone(e.Fields)
-			e.Balances = maps.Clone(e.Balances)
-			e.Live = maps.Clone(e.Live)
-			out[k] = e
-		}
-		return out, nil
-	}
-	return p.ControlState.Load(ctx, keys...)
 }
 
 func ruleSnapshot(r *models.Rule) string {
@@ -237,7 +218,7 @@ func (s *PortService) ListRules(ctx context.Context, q store.GetRulesQuery) (*bu
 		if v, ok := conds["name"]; ok && v != r.Name {
 			continue
 		}
-		if v, ok := conds["lastVerdict"]; ok && v != r.LastVerdict {
+		if v, ok := conds["lastVerdict"]; ok && v != string(r.LastVerdict) {
 			continue
 		}
 		rules = append(rules, *r)
@@ -322,7 +303,7 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 		activity["toggle"] = strconv.FormatBool(next.Enabled)
 	}
 	fields := ruleFields(&next)
-	versions, err := rulelife.Update(ctx, &primed{ControlState: s.cs, read: snap}, id.String(), fields, expected, stamp(now), s.attempts, activity)
+	versions, err := rulelife.Update(ctx, s.cs, snap, id.String(), fields, expected, stamp(now), s.attempts, activity)
 	if err != nil {
 		return nil, portErr(err)
 	}
@@ -340,32 +321,47 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 // only runs the sweep again and succeeds, so a client that retries after a
 // sweep cut short finishes it; the startup recovery finishes it too.
 func (s *PortService) DeleteRule(ctx context.Context, id uuid.UUID) error {
-	deletedNow := false
-	if _, snap, err := s.readRule(ctx, id); err != nil {
-		if !errors.Is(err, store.ErrNotFound) || s.ruleHistoryVisible(ctx, id) != nil {
-			return err
-		}
-		// Deleted already: finish its sweep.
-	} else if _, err := rulelife.Delete(ctx, &primed{ControlState: s.cs, read: snap}, id.String(), ifMatch(ctx), stamp(s.now()), s.attempts); err != nil {
-		return portErr(err)
-	} else {
-		deletedNow = true
-	}
-	pending, err := s.sweepPending(ctx, id)
+	deletedNow, err := s.deleteRule(ctx, id)
 	if err != nil {
-		return fmt.Errorf("%w: %w: rule %s: %w", ErrUnavailable, ErrSweepPending, id, err)
+		return err
 	}
-	if pending {
-		closeAlerts := rulelife.CloseAlerts
-		if deletedNow {
-			closeAlerts = rulelife.CloseDeletedAlerts // this request deleted it: no need to read the rule again
-		}
-		if _, err := closeAlerts(ctx, s.cs, id.String(), stamp(s.now()), s.attempts); err != nil {
-			return fmt.Errorf("%w: %w: rule %s: %w", ErrUnavailable, ErrSweepPending, id, err)
-		}
+	if err := s.sweepDeleted(ctx, id, deletedNow); err != nil {
+		return fmt.Errorf("%w: %w: rule %s: %w", ErrUnavailable, ErrSweepPending, id, err)
 	}
 	s.committed()
 	return nil
+}
+
+// deleteRule commits the deletion from the rule as read. It reports false,
+// with no error, when the rule was deleted already.
+func (s *PortService) deleteRule(ctx context.Context, id uuid.UUID) (bool, error) {
+	_, snap, err := s.readRule(ctx, id)
+	switch {
+	case errors.Is(err, store.ErrNotFound) && s.ruleHistoryVisible(ctx, id) == nil:
+		return false, nil // deleted already: its sweep may remain
+	case err != nil:
+		return false, err
+	}
+	if _, err := rulelife.Delete(ctx, s.cs, snap, id.String(), ifMatch(ctx), stamp(s.now()), s.attempts); err != nil {
+		return false, portErr(err)
+	}
+	return true, nil
+}
+
+// sweepDeleted resolves the deleted rule's active alerts, when its gauge
+// counts any. deletedNow says this request deleted it, so the sweep need not
+// read the rule again.
+func (s *PortService) sweepDeleted(ctx context.Context, id uuid.UUID, deletedNow bool) error {
+	pending, err := s.sweepPending(ctx, id)
+	if err != nil || !pending {
+		return err
+	}
+	closeAlerts := rulelife.CloseAlerts
+	if deletedNow {
+		closeAlerts = rulelife.CloseDeletedAlerts
+	}
+	_, err = closeAlerts(ctx, s.cs, id.String(), stamp(s.now()), s.attempts)
+	return err
 }
 
 // sweepPending reports whether the deleted rule may still hold open or
@@ -378,11 +374,17 @@ func (s *PortService) sweepPending(ctx context.Context, id uuid.UUID) (bool, err
 		return true, nil
 	}
 	k, _ := rulelife.Keys(id.String())
-	counts, err := g.Gauges(ctx, k)
+	gauges, err := g.Gauges(ctx, k)
 	if err != nil {
 		return false, err
 	}
-	return counts[k][alertlife.AssetOpen] != 0 || counts[k][alertlife.AssetAck] != 0, nil
+	counts, written := gauges[k]
+	if !written {
+		// The gauge is a NORMAL account, written by the rule's first alert
+		// and never purged: a rule without one never opened an alert.
+		return false, nil
+	}
+	return counts[alertlife.AssetOpen] != 0 || counts[alertlife.AssetAck] != 0, nil
 }
 
 // gaugeReader is the optional capability of reading the rules' gauges

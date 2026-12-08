@@ -57,5 +57,5 @@ func TestTickOnTheService(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, caps.Data, 1, "the schedule persisted and the tick committed once")
 	require.Equal(t, service.TriggerScheduled, caps.Data[0].Trigger)
-	require.Equal(t, "fail", caps.Data[0].Verdict)
+	require.Equal(t, "fail", string(caps.Data[0].Verdict))
 }

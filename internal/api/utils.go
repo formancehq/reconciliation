@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"github.com/formancehq/reconciliation/internal/models"
 	"io"
 	"net/http"
 	"strconv"
@@ -118,9 +119,7 @@ func getPaginatedQueryOptionsCaptures(r *http.Request) (*store.PaginatedQueryOpt
 // validateCapturesFilters checks the captures filters, from the query or
 // from a cursor: a cursor is the caller's, so it is checked too.
 func validateCapturesFilters(f store.CapturesFilters) error {
-	switch f.Verdict {
-	case "", "pass", "fail", "error":
-	default:
+	if f.Verdict != "" && !models.Verdict(f.Verdict).Valid() {
 		return fmt.Errorf("invalid '%s' query param: pass, fail or error", QueryKeyVerdict)
 	}
 	if f.BeforeTransactionID != 0 && f.BeforeTransactionID <= f.AfterTransactionID+1 {
@@ -179,9 +178,7 @@ func validateRuleActivitiesFilters(f store.RuleActivitiesFilters, now time.Time)
 	default:
 		return fmt.Errorf("invalid '%s' query param: rule or evaluation", QueryKeyCategory)
 	}
-	switch f.Verdict {
-	case "", "pass", "fail", "error":
-	default:
+	if f.Verdict != "" && !models.Verdict(f.Verdict).Valid() {
 		return fmt.Errorf("invalid '%s' query param: pass, fail or error", QueryKeyVerdict)
 	}
 	if (f.Verdict != "" || f.Period != "") && f.Category == "rule" {

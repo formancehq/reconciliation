@@ -115,7 +115,7 @@ func TestExpiryNeverReopensAnAlertOfADeletedRule(t *testing.T) {
 	stamp := at.UTC().Format(time.RFC3339Nano)
 	rs := &racingStore{Store: f.s}
 	rs.before = func() {
-		_, err := rulelife.Delete(t.Context(), f.s, f.rule, controlstate.Absent, stamp, 3)
+		_, err := rulelife.Delete(t.Context(), f.s, nil, f.rule, controlstate.Absent, stamp, 3)
 		require.NoError(t, err)
 		_, err = rulelife.CloseAlerts(t.Context(), f.s, f.rule, stamp, 3)
 		require.NoError(t, err)

@@ -26,13 +26,14 @@ export async function collectReconPages<T>(
 
 /**
  * Read at most maxPages pages. complete is false when more remain: the caller
- * shows what it read and says it is partial, rather than failing the view.
+ * shows what it read and says it is partial, rather than failing the view,
+ * and next is the cursor of the first page not read.
  * A malformed or looping continuation still throws.
  */
 export async function collectReconPagesUpTo<T>(
   fetchPage: (cursor?: string) => Promise<Cursor<T>>,
   maxPages: number,
-): Promise<{ items: T[]; complete: boolean }> {
+): Promise<{ items: T[]; complete: boolean; next?: string }> {
   const items: T[] = [];
   const seenCursors = new Set<string>();
   let cursor: string | undefined;
@@ -54,5 +55,5 @@ export async function collectReconPagesUpTo<T>(
     seenCursors.add(page.next);
     cursor = page.next;
   }
-  return { items, complete: false };
+  return { items, complete: false, next: cursor };
 }

@@ -56,7 +56,7 @@ func TestPortARefusedEvaluationIsRecorded(t *testing.T) {
 
 	c, err := f.svc.EvaluateRule(t.Context(), r.ID, EvaluateRuleRequest{})
 	require.NoError(t, err)
-	assert.Equal(t, "error", c.Verdict)
+	assert.Equal(t, "error", string(c.Verdict))
 	assert.Equal(t, alertlife.StageCommit, c.FailedStage)
 	assert.Contains(t, c.Error, "metadata value too large")
 	assert.NotZero(t, c.TransactionID, "the capture is committed")
@@ -90,7 +90,7 @@ func TestPortRecoverGoesOnPastAFailingRule(t *testing.T) {
 	before, broken, after := f.rule(true), f.rule(true), f.rule(true)
 	for _, r := range []uuid.UUID{before.ID, broken.ID, after.ID} {
 		f.evaluate(r)
-		_, err := rulelife.Delete(ctx, f.cs, r.String(), 0, stamp(f.now()), 3)
+		_, err := rulelife.Delete(ctx, f.cs, nil, r.String(), 0, stamp(f.now()), 3)
 		require.NoError(t, err)
 	}
 	f.svc.cs = failRuleCS{Store: f.cs, rule: broken.ID.String()}

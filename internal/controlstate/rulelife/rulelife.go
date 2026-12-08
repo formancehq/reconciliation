@@ -149,14 +149,16 @@ func CreateWith(ctx context.Context, cs controlstate.ControlState, ruleID string
 	})
 }
 
-// Delete deletes a rule. ifMatch is the rule version the caller read (the
-// API's If-Match); Absent skips the check. at is the deletion time, RFC 3339.
+// Delete deletes a rule. read is the rule and its sequence as the caller just
+// loaded them, the first attempt's state; nil loads them. ifMatch is the rule
+// version the caller read (the API's If-Match); Absent skips the check. at is
+// the deletion time, RFC 3339.
 //
 // A rule that moved since ifMatch fails with ErrConflict: the caller answers
 // 409. A sequence that moved alone, because an evaluation committed in
 // between, is re-read and the deletion retried, up to maxAttempts.
-func Delete(ctx context.Context, cs controlstate.ControlState, ruleID string, ifMatch controlstate.Version, at string, maxAttempts int) (controlstate.Versions, error) {
-	return change(ctx, cs, ruleID, ifMatch, at, maxAttempts, "rule.deleted", func(rule, seq map[string]string) bool {
+func Delete(ctx context.Context, cs controlstate.ControlState, read controlstate.Snapshot, ruleID string, ifMatch controlstate.Version, at string, maxAttempts int) (controlstate.Versions, error) {
+	return changeWith(ctx, cs, read, ruleID, ifMatch, at, maxAttempts, "rule.deleted", nil, func(rule, seq map[string]string) bool {
 		rule[FieldState] = StateDeleted
 		rule[FieldEnabled] = "false"
 		rule[FieldDeletedAt] = at
@@ -177,7 +179,7 @@ func SetEnabled(ctx context.Context, cs controlstate.ControlState, ruleID string
 	if enabled {
 		flag, action = "true", "rule.enabled"
 	}
-	return change(ctx, cs, ruleID, ifMatch, at, maxAttempts, action, func(rule, seq map[string]string) bool {
+	return changeWith(ctx, cs, nil, ruleID, ifMatch, at, maxAttempts, action, nil, func(rule, seq map[string]string) bool {
 		if rule[FieldEnabled] == flag && seq[FieldEnabled] == flag {
 			return false
 		}
@@ -188,13 +190,13 @@ func SetEnabled(ctx context.Context, cs controlstate.ControlState, ruleID string
 }
 
 // Update replaces a rule's definition with fields, with the same If-Match and
-// retry rules as Delete. The state and deletedAt fields are this package's and
+// retry rules as Delete, and the same read. The state and deletedAt fields are this package's and
 // stay as they are; enabled is taken from fields when set, so one write can
 // edit a rule and turn it on or off. activity is added to the activity record,
 // for example the new revision. A definition equal to the current one writes
 // nothing and returns no versions.
-func Update(ctx context.Context, cs controlstate.ControlState, ruleID string, fields map[string]string, ifMatch controlstate.Version, at string, maxAttempts int, activity map[string]string) (controlstate.Versions, error) {
-	return changeWith(ctx, cs, ruleID, ifMatch, at, maxAttempts, "rule.updated", activity, func(rule, seq map[string]string) bool {
+func Update(ctx context.Context, cs controlstate.ControlState, read controlstate.Snapshot, ruleID string, fields map[string]string, ifMatch controlstate.Version, at string, maxAttempts int, activity map[string]string) (controlstate.Versions, error) {
+	return changeWith(ctx, cs, read, ruleID, ifMatch, at, maxAttempts, "rule.updated", activity, func(rule, seq map[string]string) bool {
 		next := maps.Clone(fields)
 		if next == nil {
 			next = map[string]string{}
@@ -216,22 +218,25 @@ func Update(ctx context.Context, cs controlstate.ControlState, ruleID string, fi
 	})
 }
 
-// change commits a rule change (RFC 0022, option B): it writes the rule and
-// takes the next version of its sequence, which records the action. mutate
-// edits copies of both fields and returns false when nothing changes.
-func change(ctx context.Context, cs controlstate.ControlState, ruleID string, ifMatch controlstate.Version, at string, maxAttempts int, action string, mutate func(rule, seq map[string]string) bool) (controlstate.Versions, error) {
-	return changeWith(ctx, cs, ruleID, ifMatch, at, maxAttempts, action, nil, mutate)
-}
-
-func changeWith(ctx context.Context, cs controlstate.ControlState, ruleID string, ifMatch controlstate.Version, at string, maxAttempts int, action string, activity map[string]string, mutate func(rule, seq map[string]string) bool) (controlstate.Versions, error) {
+// changeWith commits a rule change (RFC 0022, option B): it writes the rule
+// and takes the next version of its sequence, which records the action.
+// mutate edits copies of both fields and returns false when nothing changes.
+// The first attempt starts from read when it holds both keys; a retry, after
+// a conflict, loads them again.
+func changeWith(ctx context.Context, cs controlstate.ControlState, read controlstate.Snapshot, ruleID string, ifMatch controlstate.Version, at string, maxAttempts int, action string, activity map[string]string, mutate func(rule, seq map[string]string) bool) (controlstate.Versions, error) {
 	if ruleID == "" || at == "" {
 		return nil, fmt.Errorf("%w: rule id and time are required", controlstate.ErrInvalid)
 	}
 	ruleKey, seqKey := Keys(ruleID)
-	for range maxAttempts {
-		snap, err := cs.Load(ctx, ruleKey, seqKey)
-		if err != nil {
-			return nil, err
+	_, hasRule := read[ruleKey]
+	_, hasSeq := read[seqKey]
+	snap := read
+	for attempt := range maxAttempts {
+		if attempt > 0 || !hasRule || !hasSeq {
+			var err error
+			if snap, err = cs.Load(ctx, ruleKey, seqKey); err != nil {
+				return nil, err
+			}
 		}
 		rule, seq := snap.Get(ruleKey), snap.Get(seqKey)
 		if !rule.Exists() || Deleted(rule) {

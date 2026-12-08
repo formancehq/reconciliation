@@ -203,9 +203,16 @@ type State struct {
 	Meta   map[string]controlstate.Entry
 }
 
+// The verdicts an evaluation records, as models.Verdict reads them back.
+const (
+	VerdictPass  = "pass"
+	VerdictFail  = "fail"
+	VerdictError = "error"
+)
+
 // Summary counts what a plan does.
 type Summary struct {
-	Verdict string // pass, fail or error
+	Verdict string // VerdictPass, VerdictFail or VerdictError
 	// Kept counts the failures on an accepted alert that stays accepted.
 	Opened, Occurred, Reopened, Resolved, Kept int
 	Capped                                     bool
@@ -317,10 +324,10 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 		return controlstate.Entry{Key: k}
 	}
 
-	sum := Summary{Verdict: "pass"}
+	sum := Summary{Verdict: VerdictPass}
 	failing := 0
 	if evalErr != nil {
-		sum.Verdict, sum.Failure = "error", evalErr
+		sum.Verdict, sum.Failure = VerdictError, evalErr
 		msg, stage := errorFacts(evalErr)
 		// The summary counts data alerts only: a meta-alert is not a finding.
 		p.fail(meta(MetaEvaluationFailed), MetaPeriod, Outcome{Fingerprint: MetaEvaluationFailed, Extra: metaExtra(run, map[string]string{"error": msg, FieldFailedStage: stage})}, &Summary{})
@@ -353,7 +360,7 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 			return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: the evaluation still finds %s failing", ErrStillFailing, run.Resolve.Key.ID)
 		}
 		if failing > 0 {
-			sum.Verdict = "fail"
+			sum.Verdict = VerdictFail
 		}
 		// Occurrences do not count towards the cap: a period with more open
 		// alerts than the cap would otherwise stay capped for good, so nothing

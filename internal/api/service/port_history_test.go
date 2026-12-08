@@ -2,20 +2,20 @@ package service
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
-	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledger"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
-	"github.com/formancehq/reconciliation/internal/templates"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
@@ -67,10 +67,7 @@ func TestHistoryPagesReadTheRuleAndTheRecordsAtOnce(t *testing.T) {
 	for name, page := range pages {
 		t.Run(name, func(t *testing.T) {
 			cs := &overlapStore{Store: f.cs, started: make(chan struct{})}
-			res := engine.Resolvers{Ledger: f.l}
-			eng, err := engine.New(res, engine.DefaultLimits)
-			require.NoError(t, err)
-			svc := NewPortService(cs, eng, templates.DefaultRegistry(), res, WithPortClock(f.now))
+			svc := f.serviceOn(cs)
 			cs.armed.Store(true)
 
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
@@ -111,10 +108,7 @@ func TestReplayedEvaluationReadsOneRecord(t *testing.T) {
 	}
 
 	cs := &countingStore{Store: f.cs}
-	res := engine.Resolvers{Ledger: f.l}
-	eng, err := engine.New(res, engine.DefaultLimits)
-	require.NoError(t, err)
-	svc := NewPortService(cs, eng, templates.DefaultRegistry(), res, WithPortClock(f.now))
+	svc := f.serviceOn(cs)
 	want := first.EvaluationID
 
 	got, err := svc.GetCapture(t.Context(), r.ID, want, marker)
@@ -150,6 +144,9 @@ func (s *gaugeStore) Gauges(ctx context.Context, keys ...controlstate.Key) (map[
 		if err != nil {
 			return nil, err
 		}
+		if len(alerts) == 0 {
+			continue // a ledger has no gauge account before the rule's first alert
+		}
 		c := map[string]int64{}
 		for _, a := range alerts {
 			for asset, n := range a.Balances {
@@ -174,10 +171,7 @@ func (s *gaugeStore) ListPage(ctx context.Context, kind string, match map[string
 func TestRepeatedDeleteReadsNoAlert(t *testing.T) {
 	f := newPortFixture(t)
 	cs := &gaugeStore{Store: f.cs}
-	res := engine.Resolvers{Ledger: f.l}
-	eng, err := engine.New(res, engine.DefaultLimits)
-	require.NoError(t, err)
-	svc := NewPortService(cs, eng, templates.DefaultRegistry(), res, WithPortClock(f.now))
+	svc := f.serviceOn(cs)
 
 	r := f.rule(true)
 	f.evaluate(r.ID)
@@ -200,7 +194,7 @@ func TestCaptureSaysWhetherTheRunIsNotable(t *testing.T) {
 	r := f.rule(true)
 
 	first := f.evaluate(r.ID)
-	require.Equal(t, "fail", first.Verdict)
+	require.Equal(t, "fail", string(first.Verdict))
 	require.True(t, first.Notable, "the first failure opens an alert")
 	repeat := f.evaluate(r.ID)
 	require.False(t, repeat.Notable, "a repeat failure only records an occurrence")
@@ -236,10 +230,7 @@ func (s *loadCounter) Commit(ctx context.Context, uow controlstate.UnitOfWork) (
 func TestRuleWritesReadTheRuleOnce(t *testing.T) {
 	f := newPortFixture(t)
 	cs := &loadCounter{gaugeStore: gaugeStore{Store: f.cs}}
-	res := engine.Resolvers{Ledger: f.l}
-	eng, err := engine.New(res, engine.DefaultLimits)
-	require.NoError(t, err)
-	svc := NewPortService(cs, eng, templates.DefaultRegistry(), res, WithPortClock(f.now))
+	svc := f.serviceOn(cs)
 	r := f.rule(true)
 	f.evaluate(r.ID)
 
@@ -267,10 +258,7 @@ func TestPatchRetriesWhenAnEvaluationMovesTheSequence(t *testing.T) {
 	f := newPortFixture(t)
 	r := f.rule(true)
 	rc := &racingCS{Store: f.cs, before: func() { f.evaluate(r.ID) }}
-	res := engine.Resolvers{Ledger: f.l}
-	eng, err := engine.New(res, engine.DefaultLimits)
-	require.NoError(t, err)
-	racing := NewPortService(rc, eng, templates.DefaultRegistry(), res, WithPortClock(f.now))
+	racing := f.serviceOn(rc)
 
 	name := "renamed"
 	got, err := racing.PatchRule(t.Context(), r.ID, store.RulePatch{Name: &name})
@@ -313,28 +301,91 @@ func (b *barrierRefs) Transaction(ctx context.Context, ref TransactionRef) (Chec
 
 // TestTransactionRefsAreReadAtOnce: a resolution's references are read in
 // parallel, and the error is the first failing reference in the request's
-// order, whichever answers first.
+// order, whichever answers first. The bubble's clock makes the slow answer
+// last without waiting.
 func TestTransactionRefsAreReadAtOnce(t *testing.T) {
-	f := newPortFixture(t)
-	opened := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	refs := &barrierRefs{want: 3, all: make(chan struct{}), slow: "control#2", txs: map[string]CheckedTransaction{
-		"control#1": {ID: 1, InsertedAt: opened.Add(time.Hour)},
-		"control#2": {ID: 2, InsertedAt: opened.Add(time.Hour), Reverted: true},
-	}}
-	res := engine.Resolvers{Ledger: f.l}
-	eng, err := engine.New(res, engine.DefaultLimits)
-	require.NoError(t, err)
-	svc := NewPortService(f.cs, eng, templates.DefaultRegistry(), res, WithPortClock(f.now), WithTransactionChecker(refs))
-	id := func(n uint64) *uint64 { return &n }
+	synctest.Test(t, func(t *testing.T) {
+		f := newPortFixture(t)
+		opened := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+		refs := &barrierRefs{want: 3, all: make(chan struct{}), slow: "control#2", txs: map[string]CheckedTransaction{
+			"control#1": {ID: 1, InsertedAt: opened.Add(time.Hour)},
+			"control#2": {ID: 2, InsertedAt: opened.Add(time.Hour), Reverted: true},
+		}}
+		svc := f.serviceOn(f.cs, WithTransactionChecker(refs))
 
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	err = svc.checkTransactionRefs(ctx, TransactionRefs{
-		{Ledger: "control", TransactionID: id(1)},
-		{Ledger: "control", TransactionID: id(2)}, // reverted, answers last
-		{Ledger: "control", TransactionID: id(3)}, // missing, answers first
-	}, opened, nil)
-	require.ErrorIs(t, err, ErrTransactionRefMismatch)
-	require.ErrorContains(t, err, "transactionRefs[1]", "the first failing reference in the request's order")
-	require.ErrorContains(t, err, "reverted")
+		err := svc.checkTransactionRefs(t.Context(), TransactionRefs{
+			{Ledger: "control", TransactionID: new(uint64(1))},
+			{Ledger: "control", TransactionID: new(uint64(2))}, // reverted, answers last
+			{Ledger: "control", TransactionID: new(uint64(3))}, // missing, answers first
+		}, opened, nil)
+		require.ErrorIs(t, err, ErrTransactionRefMismatch)
+		require.ErrorContains(t, err, "transactionRefs[1]", "the first failing reference in the request's order")
+		require.ErrorContains(t, err, "reverted")
+	})
+}
+
+// racingGauges is gaugeStore with racingCS's hook: before its first commit,
+// a competing write lands.
+type racingGauges struct {
+	gaugeStore
+	once   sync.Once
+	before func()
+}
+
+func (r *racingGauges) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+	r.once.Do(r.before)
+	return r.Store.Commit(ctx, uow)
+}
+
+// TestDeleteRetriesWhenAnEvaluationMovesTheSequence: an evaluation that
+// commits between the DELETE's read and its write moves the sequence and
+// opens an alert; the deletion reads again and lands, and the sweep, which
+// reads the gauge after it, resolves that alert.
+func TestDeleteRetriesWhenAnEvaluationMovesTheSequence(t *testing.T) {
+	f := newPortFixture(t)
+	r := f.rule(true)
+	rc := &racingGauges{gaugeStore: gaugeStore{Store: f.cs}, before: func() { f.evaluate(r.ID) }}
+	racing := f.serviceOn(rc)
+
+	require.NoError(t, racing.DeleteRule(t.Context(), r.ID))
+	_, err := f.svc.GetRule(t.Context(), r.ID)
+	require.ErrorIs(t, err, store.ErrNotFound, "the deletion landed")
+	require.Equal(t, models.AlertResolved, f.onlyAlert(r.ID).Status, "the alert the racing evaluation opened is swept")
+}
+
+// TestDeleteOfARuleThatNeverAlertedReadsNoAlert: a rule whose gauge was never
+// written opened no alert, so the DELETE sweeps nothing.
+func TestDeleteOfARuleThatNeverAlertedReadsNoAlert(t *testing.T) {
+	f := newPortFixture(t)
+	cs := &gaugeStore{Store: f.cs}
+	svc := f.serviceOn(cs)
+	r := f.rule(true)
+
+	require.NoError(t, svc.DeleteRule(t.Context(), r.ID))
+	require.Zero(t, cs.alertPages.Load(), "no gauge: no alert listed")
+}
+
+// failingGauges is a store whose gauges cannot be read.
+type failingGauges struct{ *memstate.Store }
+
+func (failingGauges) Gauges(context.Context, ...controlstate.Key) (map[controlstate.Key]map[string]int64, error) {
+	return nil, errors.New("ledger unreachable")
+}
+
+// TestDeleteFailsWhenTheGaugeCannotBeRead: a gauge that cannot be read is
+// never taken for zero: the DELETE answers 503 with the sweep pending, and a
+// retry finishes it.
+func TestDeleteFailsWhenTheGaugeCannotBeRead(t *testing.T) {
+	f := newPortFixture(t)
+	svc := f.serviceOn(failingGauges{f.cs})
+	r := f.rule(true)
+	f.evaluate(r.ID)
+
+	err := svc.DeleteRule(t.Context(), r.ID)
+	require.ErrorIs(t, err, ErrUnavailable)
+	require.ErrorIs(t, err, ErrSweepPending)
+	require.Equal(t, models.AlertOpen, f.onlyAlert(r.ID).Status)
+
+	require.NoError(t, f.svc.DeleteRule(t.Context(), r.ID), "a retry finishes the sweep")
+	require.Equal(t, models.AlertResolved, f.onlyAlert(r.ID).Status)
 }

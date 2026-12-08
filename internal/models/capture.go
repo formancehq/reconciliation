@@ -7,6 +7,21 @@ import (
 	"github.com/google/uuid"
 )
 
+// Verdict is what an evaluation found: its rule passed, failed, or could
+// not be evaluated.
+type Verdict string
+
+const (
+	VerdictPass  Verdict = "pass"
+	VerdictFail  Verdict = "fail"
+	VerdictError Verdict = "error"
+)
+
+// Valid reports whether v is one of the three verdicts.
+func (v Verdict) Valid() bool {
+	return v == VerdictPass || v == VerdictFail || v == VerdictError
+}
+
 // Capture is one immutable evaluation record read back from the control ledger
 // (ADR-003). Every rule evaluation mints a capture transaction in the
 // `capture:rule:{ruleID}:per:{period}` bucket carrying this self-describing
@@ -25,13 +40,13 @@ type Capture struct {
 	PeriodID      string          `json:"periodID"`
 	EvaluationID  uuid.UUID       `json:"evaluationID"`
 	TemplateKind  string          `json:"templateKind"`
-	Verdict       string          `json:"verdict"` // "pass" | "fail"
+	Verdict       Verdict         `json:"verdict"`
 	Trigger       string          `json:"trigger"` // "scheduled" | "manual"
 	CapturedAt    time.Time       `json:"capturedAt"`
 	Evidence      json.RawMessage `json:"evidence,omitempty"`
 	RuleRevision  string          `json:"ruleRevision,omitempty"`
-	PIT           time.Time       `json:"pit,omitempty"`
-	StartedAt     time.Time       `json:"startedAt,omitempty"`
+	PIT           time.Time       `json:"pit,omitzero"`
+	StartedAt     time.Time       `json:"startedAt,omitzero"`
 	Error         string          `json:"error,omitempty"`
 	// FailedStage is where a failed evaluation stopped: read or evaluate.
 	FailedStage string `json:"failedStage,omitempty"`

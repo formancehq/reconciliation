@@ -49,20 +49,22 @@ type ruleResponse struct {
 
 func renderRule(r *models.Rule) *ruleResponse {
 	response := &ruleResponse{
-		ID:               r.ID.String(),
-		Name:             r.Name,
-		TemplateKind:     string(r.TemplateKind),
-		TemplateSpec:     r.TemplateSpec,
-		Enabled:          r.Enabled,
-		Severity:         string(r.Severity),
-		PeriodType:       string(r.PeriodType),
-		Schedule:         r.Schedule,
-		Labels:           r.Labels,
-		CreatedAt:        r.CreatedAt,
-		UpdatedAt:        r.UpdatedAt,
-		LastEvaluatedAt:  r.LastEvaluatedAt,
-		LastVerdict:      r.LastVerdict,
-		LastEvaluationID: r.LastEvaluationID,
+		ID:              r.ID.String(),
+		Name:            r.Name,
+		TemplateKind:    string(r.TemplateKind),
+		TemplateSpec:    r.TemplateSpec,
+		Enabled:         r.Enabled,
+		Severity:        string(r.Severity),
+		PeriodType:      string(r.PeriodType),
+		Schedule:        r.Schedule,
+		Labels:          r.Labels,
+		CreatedAt:       r.CreatedAt,
+		UpdatedAt:       r.UpdatedAt,
+		LastEvaluatedAt: r.LastEvaluatedAt,
+		LastVerdict:     string(r.LastVerdict),
+	}
+	if r.LastEvaluationID != uuid.Nil {
+		response.LastEvaluationID = r.LastEvaluationID.String()
 	}
 	response.Revision = r.Revision
 	if r.StateVersion > 0 {

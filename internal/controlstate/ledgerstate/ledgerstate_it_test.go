@@ -241,7 +241,7 @@ func TestIntegration_ReconRuleDeletion(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = rulelife.Delete(ctx, store, rid, controlstate.Absent, "2026-11-30T10:00:00Z", 3)
+	_, err = rulelife.Delete(ctx, store, nil, rid, controlstate.Absent, "2026-11-30T10:00:00Z", 3)
 	require.NoError(t, err)
 	n, err := rulelife.CloseAlerts(ctx, store, rid, "2026-11-30T10:00:00Z", 3)
 	require.NoError(t, err)

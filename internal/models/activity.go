@@ -9,7 +9,7 @@ import (
 
 // RuleActivity is one immutable, ordered fact in a rule's combined history.
 type RuleActivity struct {
-	ID            string          `json:"id"`
+	ID string `json:"id"`
 	// TransactionID is the control-ledger transaction that recorded it.
 	TransactionID uint64          `json:"transactionID"`
 	Kind          string          `json:"kind"`

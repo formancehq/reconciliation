@@ -164,7 +164,7 @@ func (r *readTracker) ListAccounts(ctx context.Context, ledger string, query jso
 func captureOfRun(rule *models.Rule, run alertlife.Run, sum alertlife.Summary, last evalResult) (*models.Capture, error) {
 	c := &models.Capture{
 		TransactionID: sum.CaptureSeq, RuleID: rule.ID,
-		PeriodID: run.Period, TemplateKind: string(rule.TemplateKind), Verdict: sum.Verdict, Trigger: run.Trigger,
+		PeriodID: run.Period, TemplateKind: string(rule.TemplateKind), Verdict: models.Verdict(sum.Verdict), Trigger: run.Trigger,
 		CapturedAt: last.ended, RuleRevision: rule.Revision, PIT: run.At, StartedAt: last.started,
 		TransitionCount: sum.Transitions, Notable: sum.Notable,
 	}
@@ -309,7 +309,7 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) models.Capture {
 	f := r.Fields
 	c := models.Capture{
 		TransactionID: r.Seq, RuleID: ruleID, PeriodID: f["period"], TemplateKind: f["templateKind"],
-		Verdict: f["verdict"], Trigger: f["trigger"], CapturedAt: parseStamp(cmp.Or(f[captureReadEndedAt], f["at"])), RuleRevision: f["ruleRevision"],
+		Verdict: models.Verdict(f["verdict"]), Trigger: f["trigger"], CapturedAt: parseStamp(cmp.Or(f[captureReadEndedAt], f["at"])), RuleRevision: f["ruleRevision"],
 		PIT: parseStamp(f["pit"]), StartedAt: parseStamp(cmp.Or(f[captureReadStartedAt], f["at"])), Error: f["error"], FailedStage: f[alertlife.FieldFailedStage],
 	}
 	c.TransitionCount, _ = strconv.Atoi(f["transitionCount"])

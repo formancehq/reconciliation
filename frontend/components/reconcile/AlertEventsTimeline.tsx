@@ -306,7 +306,7 @@ function AlertEventRow({
       )}
 
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-muted-foreground">
-        {event.transactionID && (
+        {event.transactionID != null && (
           <span title="Control-ledger transaction id of this write (in the signed audit chain)">
             audit record #{event.transactionID}
           </span>

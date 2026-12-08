@@ -54,6 +54,15 @@ func newPortFixture(t *testing.T) *portFixture {
 	return f
 }
 
+// serviceOn is a service of the fixture's ledger and clock on another store.
+func (f *portFixture) serviceOn(cs controlstate.Store, opts ...PortOption) *PortService {
+	f.t.Helper()
+	res := engine.Resolvers{Ledger: f.l}
+	eng, err := engine.New(res, engine.DefaultLimits)
+	require.NoError(f.t, err)
+	return NewPortService(cs, eng, templates.DefaultRegistry(), res, append([]PortOption{WithPortClock(f.now)}, opts...)...)
+}
+
 func (f *portFixture) now() time.Time {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -183,7 +192,7 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	r := f.rule(true)
 
 	ev := f.evaluate(r.ID)
-	assert.Equal(t, "fail", ev.Verdict)
+	assert.Equal(t, "fail", string(ev.Verdict))
 	a := f.onlyAlert(r.ID)
 	assert.Equal(t, models.AlertOpen, a.Status)
 	assert.Equal(t, "asset:USD/2", a.Fingerprint)
@@ -208,8 +217,8 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	rules, err := f.svc.ListRules(ctx, store.NewGetRulesQuery(store.NewPaginatedQueryOptions(store.RulesFilters{})))
 	require.NoError(t, err)
 	require.Len(t, rules.Data, 1)
-	assert.Equal(t, "fail", rules.Data[0].LastVerdict)
-	assert.Equal(t, a.LastEvaluationID.String(), rules.Data[0].LastEvaluationID, "the rule and its alert name the same run")
+	assert.Equal(t, "fail", string(rules.Data[0].LastVerdict))
+	assert.Equal(t, a.LastEvaluationID, rules.Data[0].LastEvaluationID, "the rule and its alert name the same run")
 
 	_, err = f.svc.AckAlert(ifMatchCtx(ctx, version+1), a.ID, &AckAlertRequest{})
 	require.ErrorIs(t, err, ErrConflict)
@@ -235,7 +244,7 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, caps.Data, 3, "the checked resolution lands with its capture")
 	assert.Equal(t, "resolve", caps.Data[0].Trigger)
-	assert.Equal(t, "pass", caps.Data[0].Verdict)
+	assert.Equal(t, "pass", string(caps.Data[0].Verdict))
 	assert.Equal(t, ev.EvaluationID, caps.Data[2].EvaluationID)
 	assert.Equal(t, ev.TransactionID, caps.Data[2].TransactionID, "the evaluation names its capture without a read")
 	assert.Equal(t, r.Revision, caps.Data[2].RuleRevision)
@@ -412,7 +421,7 @@ func TestPortRecoverFinishesCutSweeps(t *testing.T) {
 
 	// A crash between the deletion and its sweep: the rule is deleted, its
 	// alert is still open.
-	_, err = rulelife.Delete(ctx, f.cs, deleted.ID.String(), 0, stamp(f.now()), 3)
+	_, err = rulelife.Delete(ctx, f.cs, nil, deleted.ID.String(), 0, stamp(f.now()), 3)
 	require.NoError(t, err)
 	assert.Equal(t, models.AlertOpen, f.onlyAlert(deleted.ID).Status)
 	f.advance(2 * time.Hour)
@@ -464,12 +473,9 @@ func TestPortPatchWithoutIfMatchDoesNotLoseAConcurrentChange(t *testing.T) {
 		name := "renamed meanwhile"
 		require.NoError(t, patchErr(f.svc.PatchRule(ctx, r.ID, store.RulePatch{Name: &name})))
 	}}
-	res := engine.Resolvers{Ledger: f.l}
-	eng, err := engine.New(res, engine.DefaultLimits)
-	require.NoError(t, err)
-	racing := NewPortService(rc, eng, templates.DefaultRegistry(), res, WithPortClock(f.now))
+	racing := f.serviceOn(rc)
 	sev := models.SeverityLow
-	_, err = racing.PatchRule(ctx, r.ID, store.RulePatch{Severity: &sev})
+	_, err := racing.PatchRule(ctx, r.ID, store.RulePatch{Severity: &sev})
 	require.ErrorIs(t, err, ErrConflict)
 	got, err := f.svc.GetRule(ctx, r.ID)
 	require.NoError(t, err)
@@ -536,7 +542,7 @@ func TestPortRuleTimelineFilters(t *testing.T) {
 			if a.Kind == "evaluation.completed" {
 				var c models.Capture
 				require.NoError(t, json.Unmarshal(a.Payload, &c))
-				out = append(out, c.Verdict)
+				out = append(out, string(c.Verdict))
 			}
 		}
 		return out

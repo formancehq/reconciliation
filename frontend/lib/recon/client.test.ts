@@ -186,3 +186,31 @@ test("listActiveAlerts reads the active view only, and says when it stops short"
   assert.equal(alerts.length, ACTIVE_ALERT_PAGES)
   assert.equal(new URL(calls[0].url, "http://x").searchParams.get("query"), null, "the default view: open, then acknowledged")
 })
+
+test("listAlertPages re-reads the pages already loaded and returns the cursor after them", async () => {
+  let page = 0
+  calls = []
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    calls.push({ url: String(input), method: "GET", headers: {}, body: undefined })
+    page++
+    return new Response(
+      JSON.stringify({ cursor: { pageSize: 100, hasMore: true, next: `c${page}`, data: [{ id: `a${page}` }] } }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    )
+  }) as typeof fetch
+  const { alerts, next } = await reconClient.listAlertPages({ status: "RESOLVED", ruleID: "r1", pages: 3 })
+  assert.deepEqual(alerts.map((a) => a.id), ["a1", "a2", "a3"])
+  assert.equal(next, "c3", "the next Load more starts after the third page")
+  const first = new URL(calls[0].url, "http://x").searchParams
+  assert.ok(first.get("query"), "the filters go on the first page")
+  const second = new URL(calls[1].url, "http://x").searchParams
+  assert.equal(second.get("cursor"), "c1")
+  assert.equal(second.get("query"), null, "a later page sends the cursor alone")
+})
+
+test("listAlertPages has no cursor once the last page is read", async () => {
+  stubFetch(200, { cursor: { pageSize: 100, hasMore: false, data: [{ id: "a1" }] } })
+  const { alerts, next } = await reconClient.listAlertPages({ status: "RESOLVED", pages: 2 })
+  assert.equal(alerts.length, 1)
+  assert.equal(next, undefined)
+})

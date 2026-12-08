@@ -9,7 +9,7 @@
  * append-only event log, paged from GET /alerts/{id}/events (a projection of the
  * control-ledger activity stream) — see AlertEventsTimeline.
  */
-import { Fragment, useCallback, useEffect, useState } from "react"
+import { Fragment, useCallback, useEffect, useRef, useState } from "react"
 import {
   Bell,
   ArrowLeft,
@@ -51,10 +51,12 @@ import {
   selectAlertCaptureEvidence,
   ReconError,
   ACTIVE_ALERT_PAGES,
+  ALERT_PAGE_SIZE,
   SEVERITY_META,
   SEVERITY_ORDER,
   listActiveAlerts,
   listAlertsPage,
+  listAlertPages,
   listAllRules,
   showsResolved,
   statusCountLabels,
@@ -242,19 +244,25 @@ function AlertsInbox() {
 
   // Resolved alerts only accumulate, so they are read on demand: when the
   // status filter shows them, one page at a time, the rule and severity
-  // filters applied on the server.
+  // filters applied on the server. A refresh re-reads the pages already
+  // loaded, so "Load more" survives an action and the auto-refresh; new
+  // filters start again from one page.
   const wantsResolved = showsResolved(filter)
   const resolvedRule = ruleFilter === "all" ? undefined : ruleFilter
   const resolvedSeverity = severityFilter === "all" ? undefined : severityFilter
+  const resolvedPages = useRef({ query: "", pages: 1 })
   const resolved = useReconResource<ResolvedAlerts | null>(async (signal) => {
     if (!wantsResolved) return null
-    const page = await listAlertsPage({
+    const query = `${resolvedRule ?? ""}|${resolvedSeverity ?? ""}`
+    if (resolvedPages.current.query !== query)
+      resolvedPages.current = { query, pages: 1 }
+    return listAlertPages({
       status: "RESOLVED",
       ruleID: resolvedRule,
       severity: resolvedSeverity,
+      pages: resolvedPages.current.pages,
       signal,
     })
-    return { alerts: page.data ?? [], next: page.hasMore ? page.next : undefined }
   }, [dataVersion, wantsResolved, resolvedRule, resolvedSeverity])
   const [loadingMore, setLoadingMore] = useState(false)
   const loadMoreResolved = async () => {
@@ -263,6 +271,7 @@ function AlertsInbox() {
     setLoadingMore(true)
     try {
       const page = await listAlertsPage({ cursor: next })
+      resolvedPages.current.pages++
       resolved.setData((prev) =>
         prev
           ? {
@@ -562,7 +571,7 @@ function AlertsInbox() {
         {res.data && !res.data.activeComplete && (
           <p className="shrink-0 text-xs text-muted-foreground">
             More active alerts exist than the inbox reads: it shows the first{" "}
-            {(ACTIVE_ALERT_PAGES * 100).toLocaleString()}.
+            {(ACTIVE_ALERT_PAGES * ALERT_PAGE_SIZE).toLocaleString()}.
           </p>
         )}
         <div className="min-h-0 flex-1">
@@ -661,7 +670,7 @@ function AlertsInbox() {
         {resolvedPage?.next && (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
             <span>
-              Resolved alerts load 100 at a time; search and sort apply to
+              Resolved alerts load {ALERT_PAGE_SIZE} at a time; search and sort apply to
               those loaded.
             </span>
             <Button

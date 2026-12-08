@@ -442,7 +442,7 @@ func TestARuleThatIsOffOrDeletedIsNotEvaluated(t *testing.T) {
 	}, 3)
 	require.ErrorIs(t, err, rulelife.ErrDisabled)
 
-	_, err = rulelife.Delete(t.Context(), f.s, f.rule, controlstate.Absent, f.clock.Format(time.RFC3339), 3)
+	_, err = rulelife.Delete(t.Context(), f.s, nil, f.rule, controlstate.Absent, f.clock.Format(time.RFC3339), 3)
 	require.NoError(t, err)
 	_, err = alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context) ([]alertlife.Outcome, error) { return nil, nil }, 3)
 	require.ErrorIs(t, err, rulelife.ErrNotFound)

@@ -760,7 +760,7 @@ func ids(es []controlstate.Entry) []string {
 // scheduler, which lists enabled rules, no longer sees it.
 func testDeletedRuleLeavesTheActiveList(t *testing.T, s Store) {
 	kept, gone := newRule(t, s), newRule(t, s)
-	_, err := rulelife.Delete(t.Context(), s, gone, controlstate.Absent, deletedAt, 3)
+	_, err := rulelife.Delete(t.Context(), s, nil, gone, controlstate.Absent, deletedAt, 3)
 	require.NoError(t, err)
 
 	active, err := s.List(t.Context(), rulelife.KindRule, map[string]string{rulelife.FieldState: rulelife.StateActive})
@@ -792,15 +792,15 @@ func testDeleteRequiresTheVersionRead(t *testing.T, s Store) {
 	read := load(t, s, rule)
 	require.NoError(t, commitErr(t.Context(), s, replace(read, map[string]string{"template": "balance_bounds", "enabled": "false", rulelife.FieldState: rulelife.StateActive})))
 
-	_, err := rulelife.Delete(t.Context(), s, id, read.Version, deletedAt, 3)
+	_, err := rulelife.Delete(t.Context(), s, nil, id, read.Version, deletedAt, 3)
 	require.ErrorIs(t, err, controlstate.ErrConflict, "the rule changed since it was read")
 	assert.False(t, rulelife.Deleted(load(t, s, rule)))
 
-	_, err = rulelife.Delete(t.Context(), s, id, load(t, s, rule).Version, deletedAt, 3)
+	_, err = rulelife.Delete(t.Context(), s, nil, id, load(t, s, rule).Version, deletedAt, 3)
 	require.NoError(t, err)
-	_, err = rulelife.Delete(t.Context(), s, id, controlstate.Absent, deletedAt, 3)
+	_, err = rulelife.Delete(t.Context(), s, nil, id, controlstate.Absent, deletedAt, 3)
 	require.ErrorIs(t, err, rulelife.ErrNotFound)
-	_, err = rulelife.Delete(t.Context(), s, uuid.NewString(), controlstate.Absent, deletedAt, 3)
+	_, err = rulelife.Delete(t.Context(), s, nil, uuid.NewString(), controlstate.Absent, deletedAt, 3)
 	require.ErrorIs(t, err, rulelife.ErrNotFound)
 }
 
@@ -813,7 +813,7 @@ func testDeleteStopsEvaluations(t *testing.T, s Store) {
 	_, seq := rulelife.Keys(id)
 	planned := load(t, s, seq)
 
-	_, err := rulelife.Delete(t.Context(), s, id, controlstate.Absent, deletedAt, 3)
+	_, err := rulelife.Delete(t.Context(), s, nil, id, controlstate.Absent, deletedAt, 3)
 	require.NoError(t, err)
 	require.ErrorIs(t, commitErr(t.Context(), s, evaluation(planned, "fail")), controlstate.ErrConflict, "a capture planned on the live rule cannot commit")
 
@@ -863,7 +863,7 @@ func testDeleteClosesTheRuleAlerts(t *testing.T, s Store) {
 	_, err := rulelife.CloseAlerts(t.Context(), s, id, deletedAt, 3)
 	require.ErrorIs(t, err, controlstate.ErrInvalid, "a live rule's alerts are not swept")
 
-	_, err = rulelife.Delete(t.Context(), s, id, controlstate.Absent, deletedAt, 3)
+	_, err = rulelife.Delete(t.Context(), s, nil, id, controlstate.Absent, deletedAt, 3)
 	require.NoError(t, err)
 	n, err := rulelife.CloseAlerts(t.Context(), s, id, deletedAt, 3)
 	require.NoError(t, err)
@@ -980,7 +980,7 @@ func testSetEnabledRequiresTheVersionRead(t *testing.T, s Store) {
 	require.ErrorIs(t, err, controlstate.ErrConflict, "the rule changed since it was read")
 	assert.True(t, rulelife.Disabled(load(t, s, rule)))
 
-	_, err = rulelife.Delete(t.Context(), s, id, controlstate.Absent, deletedAt, 3)
+	_, err = rulelife.Delete(t.Context(), s, nil, id, controlstate.Absent, deletedAt, 3)
 	require.NoError(t, err)
 	_, err = rulelife.SetEnabled(t.Context(), s, id, true, controlstate.Absent, deletedAt, 3)
 	require.ErrorIs(t, err, rulelife.ErrNotFound, "a deleted rule cannot be turned on")

@@ -41,7 +41,7 @@ func renderCapture(c *models.Capture) *captureResponse {
 		PeriodID:      c.PeriodID,
 		EvaluationID:  c.EvaluationID.String(),
 		TemplateKind:  c.TemplateKind,
-		Verdict:       c.Verdict,
+		Verdict:       string(c.Verdict),
 		Trigger:       c.Trigger,
 		CapturedAt:    c.CapturedAt,
 		Evidence:      c.Evidence,

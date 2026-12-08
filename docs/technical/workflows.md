@@ -91,7 +91,7 @@ sequenceDiagram
         L-->>AL: ErrConflict → load, read the sources and plan again
     end
     L-->>AL: receipt (capture transaction ID)
-    Svc-->>Trig: the capture { transactionID, verdict, result, evidence, failedStage }
+    Svc-->>Trig: the capture { transactionID, verdict, transitionCount, notable, evidence, failedStage }
 ```
 
 **Notes**
@@ -224,9 +224,14 @@ flowchart LR
   the fields of its episode: severity, labels, evidence and evaluation, the
   latest occurrence's when it wrote them. Startup recovery runs it too.
 - **A rule deletion** is a rule change, then a sweep (`rulelife.CloseAlerts`) that resolves the
-  rule's open and acknowledged alerts in batches of 100. Accepted alerts stay accepted. A sweep cut
-  short answers `503`; a second `DELETE` finishes it, and so does the next startup
-  (`PortService.Recover`), which finds the rule through its gauge.
+  rule's open and acknowledged alerts in batches of 100. The sweep lists the rule's `open` alerts,
+  then its `ack` alerts, through the `status` and `rule` indexes, so it never reads a resolved or
+  accepted alert. Accepted alerts stay accepted. Before the sweep, the `DELETE` reads the rule's
+  gauge `pool:rule:{id}`: when it counts no open and no acknowledged alert, there is nothing to sweep,
+  so a repeated `DELETE` reads no alert. A gauge the store cannot read fails the `DELETE`; a rule
+  whose gauge was never written has no active alert. A sweep cut short answers `503`; a second
+  `DELETE` finishes it, and so does the next startup (`PortService.Recover`), which finds the rule
+  through its gauge.
 
 The *current* closure is on the alert's account; every earlier closure across reopens is in the
 alert's activity records.

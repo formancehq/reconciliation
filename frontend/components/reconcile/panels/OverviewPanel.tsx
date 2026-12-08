@@ -19,7 +19,7 @@ import { cn } from "@workspace/ui/lib/utils"
 import {
   useReconResource,
   listAllRules,
-  reconClient,
+  listAlertsPage,
   resourceKey,
   overviewFigures,
   recentActiveAlerts,
@@ -45,11 +45,12 @@ export function OverviewPanel() {
 
   const res = useReconResource<Data>(async (signal) => {
     const [open, acknowledged, rules] = await Promise.all([
-      reconClient.listAlertsInStatus("OPEN", RECENT, signal),
-      reconClient.listAlertsInStatus("ACKNOWLEDGED", RECENT, signal),
+      listAlertsPage({ status: "OPEN", pageSize: RECENT, signal }),
+      listAlertsPage({ status: "ACKNOWLEDGED", pageSize: RECENT, signal }),
       listAllRules(signal),
     ])
-    return { recent: recentActiveAlerts([...open, ...acknowledged], RECENT), rules }
+    const alerts = [...(open.data ?? []), ...(acknowledged.data ?? [])]
+    return { recent: recentActiveAlerts(alerts, RECENT), rules }
   }, [dataVersion])
 
   if (res.loading) return <Loading label="Loading overview…" />

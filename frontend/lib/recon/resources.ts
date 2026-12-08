@@ -47,6 +47,13 @@ export async function listAlertsPage(opts: AlertPageOptions): Promise<Cursor<Ale
   return reconClient.listAlertsPage(opts)
 }
 
+/** The first pages of GET /alerts, as many as pages; next follows them. */
+export async function listAlertPages(
+  opts: AlertPageOptions & { pages: number }
+): Promise<{ alerts: Alert[]; next?: string }> {
+  return reconClient.listAlertPages(opts)
+}
+
 export async function getRule(
   id: string,
   signal?: AbortSignal
