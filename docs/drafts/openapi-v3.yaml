@@ -896,7 +896,9 @@ components:
         format: date-time
       description: |
         Keeps what was recorded at or after this time (RFC 3339). Without `endTime`, the window
-        runs to now. A window spans 31 days at most: a wider one answers 400 `VALIDATION`.
+        runs to the first page's time, which the cursor keeps, so every page reads the same window.
+        A window spans 31 days at most: a wider one answers 400 `VALIDATION`, and so does a cursor
+        whose filters fail the same checks.
     EndTime:
       name: endTime
       in: query

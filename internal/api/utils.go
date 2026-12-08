@@ -147,20 +147,7 @@ func getPaginatedQueryOptionsRuleActivities(r *http.Request) (*store.PaginatedQu
 		return nil, fmt.Errorf("invalid '%s' query param: all or changes", QueryKeyView)
 	}
 	f.Category = qs.Get(QueryKeyCategory)
-	switch f.Category {
-	case "", "rule", "evaluation":
-	default:
-		return nil, fmt.Errorf("invalid '%s' query param: rule or evaluation", QueryKeyCategory)
-	}
 	f.Verdict, f.Period = qs.Get(QueryKeyVerdict), qs.Get(QueryKeyPeriod)
-	switch f.Verdict {
-	case "", "pass", "fail", "error":
-	default:
-		return nil, fmt.Errorf("invalid '%s' query param: pass, fail or error", QueryKeyVerdict)
-	}
-	if (f.Verdict != "" || f.Period != "") && f.Category == "rule" {
-		return nil, fmt.Errorf("'%s' and '%s' filter evaluations, not rule changes", QueryKeyVerdict, QueryKeyPeriod)
-	}
 	for _, b := range []struct {
 		key string
 		dst *time.Time
@@ -171,13 +158,39 @@ func getPaginatedQueryOptionsRuleActivities(r *http.Request) (*store.PaginatedQu
 			}
 		}
 	}
-	if !f.StartTime.IsZero() && !f.EndTime.IsZero() && !f.EndTime.After(f.StartTime) {
-		return nil, fmt.Errorf("'%s' must be after '%s'", QueryKeyEndTime, QueryKeyStartTime)
-	}
-	if err := checkTimelineWindow(f.StartTime, f.EndTime, time.Now()); err != nil {
+	now := time.Now()
+	if err := validateRuleActivitiesFilters(f, now); err != nil {
 		return nil, err
 	}
+	// Freeze an open end at the first page: the cursor then carries one
+	// window, and its later pages pass the same check.
+	if !f.StartTime.IsZero() && f.EndTime.IsZero() {
+		f.EndTime = now
+	}
 	return pointer.For(store.NewPaginatedQueryOptions(f).WithPageSize(pageSize)), nil
+}
+
+// validateRuleActivitiesFilters checks a timeline's filters, on the first
+// page and on a cursor alike: a cursor is client input, and it must not widen
+// the window past MaxTimelineWindow.
+func validateRuleActivitiesFilters(f store.RuleActivitiesFilters, now time.Time) error {
+	switch f.Category {
+	case "", "rule", "evaluation":
+	default:
+		return fmt.Errorf("invalid '%s' query param: rule or evaluation", QueryKeyCategory)
+	}
+	switch f.Verdict {
+	case "", "pass", "fail", "error":
+	default:
+		return fmt.Errorf("invalid '%s' query param: pass, fail or error", QueryKeyVerdict)
+	}
+	if (f.Verdict != "" || f.Period != "") && f.Category == "rule" {
+		return fmt.Errorf("'%s' and '%s' filter evaluations, not rule changes", QueryKeyVerdict, QueryKeyPeriod)
+	}
+	if !f.StartTime.IsZero() && !f.EndTime.IsZero() && !f.EndTime.After(f.StartTime) {
+		return fmt.Errorf("'%s' must be after '%s'", QueryKeyEndTime, QueryKeyStartTime)
+	}
+	return checkTimelineWindow(f.StartTime, f.EndTime, now)
 }
 
 // MaxTimelineWindow caps a timeline's time window at one month (owner,

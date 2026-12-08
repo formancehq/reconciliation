@@ -57,6 +57,7 @@ func TestRuleTimelineFilters(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			b, svc := newTestingBackend(t)
+			sent := time.Now()
 			var got store.GetRuleActivitiesQuery
 			svc.EXPECT().ListRuleActivities(gomock.Any(), id, gomock.Any()).DoAndReturn(
 				func(_ any, _ uuid.UUID, q store.GetRuleActivitiesQuery) (*bunpaginate.Cursor[models.RuleActivity], error) {
@@ -67,7 +68,14 @@ func TestRuleTimelineFilters(t *testing.T) {
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rules/"+id.String()+"/timeline?"+tc.query, nil))
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-			assert.Equal(t, tc.want, got.Options.Options)
+			gotFilters := got.Options.Options
+			if !tc.want.StartTime.IsZero() && tc.want.EndTime.IsZero() {
+				// An open end is frozen at the first page, so every page
+				// reads the same window.
+				assert.WithinRange(t, gotFilters.EndTime, sent, time.Now())
+				gotFilters.EndTime = time.Time{}
+			}
+			assert.Equal(t, tc.want, gotFilters)
 
 			// The next page's cursor carries the filters.
 			var back store.GetRuleActivitiesQuery
@@ -106,6 +114,54 @@ func TestRuleTimelineRejectsBadFilters(t *testing.T) {
 			assert.Contains(t, rec.Body.String(), ErrValidation)
 		})
 	}
+}
+
+// TestRuleTimelineCursorIsChecked: a cursor is the caller's input, so its
+// filters pass the first page's checks, the one-month window included.
+func TestRuleTimelineCursorIsChecked(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	end := time.Now().UTC().Truncate(time.Second)
+	cursor := func(f store.RuleActivitiesFilters) string {
+		return bunpaginate.EncodeCursor(store.NewGetRuleActivitiesQuery(store.NewPaginatedQueryOptions(f).WithPageSize(10)))
+	}
+	for name, f := range map[string]store.RuleActivitiesFilters{
+		"a window over a month":     {StartTime: end.Add(-MaxTimelineWindow - time.Second), EndTime: end},
+		"an open end too far":       {StartTime: end.Add(-MaxTimelineWindow - time.Hour)},
+		"an end without a start":    {EndTime: end},
+		"an end before the start":   {StartTime: end, EndTime: end.Add(-time.Hour)},
+		"an unknown category":       {Category: "alert"},
+		"an unknown verdict":        {Verdict: "maybe"},
+		"a verdict on rule changes": {Category: "rule", Verdict: "fail"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b, _ := newTestingBackend(t)
+			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rules/"+id.String()+"/timeline?cursor="+url.QueryEscape(cursor(f)), nil))
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), ErrValidation)
+		})
+	}
+
+	t.Run("a month to a frozen end", func(t *testing.T) {
+		t.Parallel()
+		b, svc := newTestingBackend(t)
+		want := store.RuleActivitiesFilters{StartTime: end.Add(-MaxTimelineWindow), EndTime: end, Changes: true}
+		var got store.GetRuleActivitiesQuery
+		svc.EXPECT().ListRuleActivities(gomock.Any(), id, gomock.Any()).DoAndReturn(
+			func(_ any, _ uuid.UUID, q store.GetRuleActivitiesQuery) (*bunpaginate.Cursor[models.RuleActivity], error) {
+				got = q
+				return &bunpaginate.Cursor[models.RuleActivity]{}, nil
+			})
+		router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rules/"+id.String()+"/timeline?cursor="+url.QueryEscape(cursor(want)), nil))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.True(t, want.StartTime.Equal(got.Options.Options.StartTime))
+		assert.True(t, want.EndTime.Equal(got.Options.Options.EndTime))
+	})
 }
 
 // TestAlertEventsView: view=changes reaches the service, and a cursor carries

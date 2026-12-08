@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/formancehq/go-libs/api"
 	"github.com/formancehq/go-libs/bun/bunpaginate"
@@ -32,6 +33,10 @@ func listRuleActivitiesHandler(b backend.Backend) http.HandlerFunc {
 				return
 			}
 			if err := validateCursorPageSize(q.PageSize); err != nil {
+				api.BadRequest(w, ErrValidation, fmt.Errorf("invalid '%s' query param: %w", QueryKeyCursor, err))
+				return
+			}
+			if err := validateRuleActivitiesFilters(q.Options.Options, time.Now()); err != nil {
 				api.BadRequest(w, ErrValidation, fmt.Errorf("invalid '%s' query param: %w", QueryKeyCursor, err))
 				return
 			}

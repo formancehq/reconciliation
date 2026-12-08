@@ -243,7 +243,7 @@ paths:
         - name: startTime
           in: query
           required: false
-          description: Keep what was recorded at or after this time (RFC 3339). Without `endTime`, the window runs to now. A window spans 31 days at most.
+          description: Keep what was recorded at or after this time (RFC 3339). Without `endTime`, the window runs to the first page's time, which the cursor keeps. A window spans 31 days at most, a cursor's included.
           schema: { type: string, format: date-time }
         - name: endTime
           in: query
