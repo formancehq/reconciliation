@@ -48,7 +48,7 @@ key `{kind, id}` maps to an address:
 |---|---|---|---|---|
 | `gauge` | `pool:rule:{rule}` | NORMAL | none | The overdraft source of every posting of the rule |
 | `rule` | `rule:{rule}` | NORMAL | `{rule, <ruleId>}` | The rule: version and configuration |
-| `eval` | `eval:rule:{rule}` | NORMAL | `{eval, <ruleId>}` | The rule's sequence: last evaluation, `lastTick`; captures and rule activity are recorded on it |
+| `eval` | `eval:rule:{rule}` | NORMAL | `{eval, <ruleId>}` | The rule's sequence: last evaluation (`lastVerdict`, `lastCaptureAt`, `lastEvaluationID`), `lastTick`; captures and rule activity are recorded on it |
 | `alert` | `alert:rule:{rule}:per:{period}:fp:{fp}` | NORMAL | `{alert, <ruleId>:<period>:<fpHash>}` | One alert: version, status unit, occurrences, fields |
 | `relay` | `relay:{name}` | NORMAL | `{relay, <name>}` | A cursor of the event relay (`relay:events`) |
 | `relay-gauge` | `pool:relay` | NORMAL | none | The overdraft source of the relay cursors |

@@ -65,7 +65,7 @@ import {
   listAlertEvents,
   resourceKey,
   ruleResourceKey,
-  outcomeGap,
+  alertEvidenceGap,
   acknowledgeAlert,
   IdempotencyKeys,
   resolveAlert,
@@ -751,8 +751,8 @@ export function AlertListItem({
               >
                 <span className="truncate text-sm font-medium transition-colors group-hover/alert:text-primary">
                   {ruleName}
-                  {alertGap(a) && (
-                    <span className="font-normal text-destructive-foreground"> — {alertGap(a)}</span>
+                  {alertEvidenceGap(a) && (
+                    <span className="font-normal text-destructive-foreground"> — {alertEvidenceGap(a)}</span>
                   )}
                 </span>
                 <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-hover/alert:translate-x-0.5 group-hover/alert:text-primary" />
@@ -1149,8 +1149,8 @@ function AlertDetail({ alertId }: { alertId: string }) {
           </Button>
           <span className="min-w-0 text-sm font-medium break-words">
             {ruleName ?? goneRuleName(alert.ruleID)}
-            {alertGap(alert) && (
-              <span className="font-normal text-destructive-foreground"> — {alertGap(alert)}</span>
+            {alertEvidenceGap(alert) && (
+              <span className="font-normal text-destructive-foreground"> — {alertEvidenceGap(alert)}</span>
             )}
           </span>
           <SeverityBadge severity={alert.severity} />
@@ -2063,12 +2063,6 @@ function defaultSnoozeUntil(): string {
 }
 
 /** How far the alert's latest failing evidence is from what the rule allows. */
-function alertGap(alert: Alert): string | undefined {
-  const evidence = alert.evidence
-  return evidence && typeof evidence === "object" && !Array.isArray(evidence)
-    ? outcomeGap(evidence as unknown as Record<string, unknown>)
-    : undefined
-}
 
 /** Why a resolved alert is closed, from its resolution kind. */
 function closedBecause(alert: Alert): string | undefined {

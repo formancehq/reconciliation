@@ -38,6 +38,9 @@ type ruleResponse struct {
 	// the rule has never run — which a caller must read as "unknown", not "green".
 	LastEvaluatedAt *time.Time `json:"lastEvaluatedAt,omitempty"`
 	LastVerdict     string     `json:"lastVerdict,omitempty"`
+	// LastEvaluationID names the last evaluation: its capture, and the alerts
+	// it opened or moved, carry the same ID.
+	LastEvaluationID string `json:"lastEvaluationID,omitempty"`
 	// Alerts is the rule's live tally, served on the list endpoint. Absent on the
 	// single-rule reads, where it would cost a second round trip for a number the
 	// caller can get from /alerts; absent is "not asked for", never "zero".
@@ -46,19 +49,20 @@ type ruleResponse struct {
 
 func renderRule(r *models.Rule) *ruleResponse {
 	response := &ruleResponse{
-		ID:              r.ID.String(),
-		Name:            r.Name,
-		TemplateKind:    string(r.TemplateKind),
-		TemplateSpec:    r.TemplateSpec,
-		Enabled:         r.Enabled,
-		Severity:        string(r.Severity),
-		PeriodType:      string(r.PeriodType),
-		Schedule:        r.Schedule,
-		Labels:          r.Labels,
-		CreatedAt:       r.CreatedAt,
-		UpdatedAt:       r.UpdatedAt,
-		LastEvaluatedAt: r.LastEvaluatedAt,
-		LastVerdict:     r.LastVerdict,
+		ID:               r.ID.String(),
+		Name:             r.Name,
+		TemplateKind:     string(r.TemplateKind),
+		TemplateSpec:     r.TemplateSpec,
+		Enabled:          r.Enabled,
+		Severity:         string(r.Severity),
+		PeriodType:       string(r.PeriodType),
+		Schedule:         r.Schedule,
+		Labels:           r.Labels,
+		CreatedAt:        r.CreatedAt,
+		UpdatedAt:        r.UpdatedAt,
+		LastEvaluatedAt:  r.LastEvaluatedAt,
+		LastVerdict:      r.LastVerdict,
+		LastEvaluationID: r.LastEvaluationID,
 	}
 	response.Revision = r.Revision
 	if r.StateVersion > 0 {

@@ -73,6 +73,7 @@ func ruleOf(id uuid.UUID, e, seq controlstate.Entry) (*models.Rule, error) {
 		t := parseStamp(at)
 		r.LastEvaluatedAt = &t
 		r.LastVerdict = seq.Fields["lastVerdict"]
+		r.LastEvaluationID = seq.Fields["lastEvaluationID"]
 	}
 	return r, nil
 }

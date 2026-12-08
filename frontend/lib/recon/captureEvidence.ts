@@ -1,5 +1,5 @@
 import type { AlertEvent } from "./common"
-import type { Alert, Capture } from "./types"
+import type { Alert, Capture, Rule } from "./types"
 import { formatAmount } from "./display.ts"
 
 export interface CaptureEvidenceOutcome {
@@ -152,6 +152,31 @@ export function evidenceGap(evidence: unknown): string | undefined {
   const outcomes = captureEvidenceOutcomes(evidence)
   const outcome = outcomes.find((o) => !o.passed) ?? outcomes[0]
   return outcome ? outcomeGap(outcome.evidence) : undefined
+}
+
+/** The gap an alert's latest evidence shows, as its inbox row does. */
+export function alertEvidenceGap(alert: Pick<Alert, "evidence">): string | undefined {
+  const evidence = alert.evidence
+  return evidence && typeof evidence === "object" && !Array.isArray(evidence)
+    ? outcomeGap(evidence as unknown as Record<string, unknown>)
+    : undefined
+}
+
+/**
+ * The alert a rule's last evaluation left open or acknowledged: the rule names
+ * that evaluation (lastEvaluationID), and so does every alert it moved. Never
+ * matched by rule alone, which could open an alert of an older run. With
+ * several, the one seen last.
+ */
+export function lastRunAlert(
+  rule: Pick<Rule, "id" | "lastEvaluationID">,
+  alerts: Alert[]
+): Alert | undefined {
+  if (!rule.lastEvaluationID) return undefined
+  return alerts.reduce<Alert | undefined>((latest, alert) => {
+    if (alert.ruleID !== rule.id || alert.lastEvaluationID !== rule.lastEvaluationID) return latest
+    return !latest || alert.lastSeenAt > latest.lastSeenAt ? alert : latest
+  }, undefined)
 }
 
 /** A transition of an alert, by the control-ledger transaction that wrote it. */

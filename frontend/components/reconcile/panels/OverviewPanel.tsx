@@ -25,7 +25,7 @@ import {
   recentActiveAlerts,
   formatRelative,
   isOnDemand,
-  outcomeGap,
+  alertEvidenceGap,
   type Alert,
   type Rule,
 } from "@/lib/recon"
@@ -167,7 +167,7 @@ export function OverviewPanel() {
                         {ruleName(a)}
                       </div>
                       <div className="truncate text-xs text-muted-foreground">
-                        {alertGap(a) ?? a.fingerprint}
+                        {alertEvidenceGap(a) ?? a.fingerprint}
                       </div>
                     </div>
                     <StatusBadge status={a.status} />
@@ -260,9 +260,3 @@ function SectionHead({
   )
 }
 
-function alertGap(alert: Alert): string | undefined {
-  const evidence = alert.evidence
-  return evidence && typeof evidence === "object" && !Array.isArray(evidence)
-    ? outcomeGap(evidence as unknown as Record<string, unknown>)
-    : undefined
-}

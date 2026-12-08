@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import type { Capture } from "./types.ts"
-import { alertLives, captureRangeOfLife, type FindCapture, evidenceGap, outcomeGap, selectAlertCaptureEvidence } from "./captureEvidence.ts"
+import type { Alert, Capture } from "./types.ts"
+import { alertEvidenceGap, alertLives, captureRangeOfLife, type FindCapture, evidenceGap, lastRunAlert, outcomeGap, selectAlertCaptureEvidence } from "./captureEvidence.ts"
 
 test("balance_equation: off by the absolute residual, with the tolerance", () => {
   assert.equal(
@@ -188,4 +188,28 @@ test("captureRangeOfLife: a resolution without a run ends at the resolution", as
 test("captureRangeOfLife: a living alert keeps the open end", async () => {
   const life = { opening: { transactionID: 1n, evaluationID: "e1" } }
   assert.deepEqual(await captureRangeOfLife(life, finder(undefined, undefined)), {})
+})
+
+const runAlert = (ruleID: string, lastEvaluationID: string, lastSeenAt: string, id = lastSeenAt) =>
+  ({ id, ruleID, lastEvaluationID, lastSeenAt }) as Alert
+
+test("lastRunAlert: the alert the rule's last evaluation moved, never one of an older run", () => {
+  const alerts = [
+    runAlert("r1", "e1", "2026-12-08T10:00:00Z"),
+    runAlert("r1", "e2", "2026-12-08T11:00:00Z"),
+    runAlert("r1", "e2", "2026-12-08T11:00:05Z"),
+    runAlert("r2", "e2", "2026-12-08T12:00:00Z"),
+  ]
+  assert.equal(lastRunAlert({ id: "r1", lastEvaluationID: "e2" }, alerts)?.id, "2026-12-08T11:00:05Z")
+  assert.equal(lastRunAlert({ id: "r1", lastEvaluationID: "e3" }, alerts), undefined, "a run that left no alert open")
+  assert.equal(lastRunAlert({ id: "r1" }, alerts), undefined, "a rule that names no run is never linked by rule alone")
+})
+
+test("alertEvidenceGap: the gap of the alert's latest evidence", () => {
+  assert.equal(
+    alertEvidenceGap({ evidence: { operation: "balance_equation", asset: "USD/2", absoluteResidual: "1250", tolerance: "0" } } as unknown as Alert),
+    outcomeGap({ operation: "balance_equation", asset: "USD/2", absoluteResidual: "1250", tolerance: "0" })
+  )
+  assert.equal(alertEvidenceGap({ evidence: undefined } as unknown as Alert), undefined)
+  assert.equal(alertEvidenceGap({ evidence: [1] } as unknown as Alert), undefined)
 })

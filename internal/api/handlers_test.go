@@ -712,7 +712,8 @@ func TestRenderRule_Liveness(t *testing.T) {
 	t.Parallel()
 
 	at := time.Now().UTC().Truncate(time.Second)
-	rendered := renderRule(&models.Rule{ID: uuid.New(), LastEvaluatedAt: &at, LastVerdict: "error"})
+	rendered := renderRule(&models.Rule{ID: uuid.New(), LastEvaluatedAt: &at, LastVerdict: "error", LastEvaluationID: "01a25560-8468-7340-8f8d-804adf1d28b2"})
+	require.Equal(t, "01a25560-8468-7340-8f8d-804adf1d28b2", rendered.LastEvaluationID)
 	require.NotNil(t, rendered.LastEvaluatedAt)
 	require.True(t, at.Equal(*rendered.LastEvaluatedAt))
 	require.Equal(t, "error", rendered.LastVerdict)

@@ -136,6 +136,8 @@ interface RuleCommon {
   /** Liveness stamped by each evaluation; absent means the rule never ran. */
   lastEvaluatedAt?: string
   lastVerdict?: "pass" | "fail" | "error"
+  /** The last evaluation; its capture and the alerts it moved carry the same ID. */
+  lastEvaluationID?: string
   /** Live alert tally, served on the rules list only. Absent means "not asked for". */
   alerts?: AlertCounts
 }

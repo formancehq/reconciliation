@@ -61,18 +61,17 @@ import {
   templateLabel,
   listAllRules,
   listActiveAlerts,
-  listCaptures,
   patchRuleEnabled,
   evaluateRule,
   deleteRule,
   resourceKey,
-  captureGap,
+  alertEvidenceGap,
+  lastRunAlert,
   isOnDemand,
   nextRun,
   periodLabel,
   scheduleLabel,
   type Rule,
-  type Capture,
   type Alert,
 } from "@/lib/recon"
 import { useReconNav } from "../ReconContext"
@@ -91,7 +90,6 @@ import { FILTER_TOOLBAR } from "@/lib/uiClasses"
 import { ReconFilterMenu } from "../ReconFilterMenu"
 
 type SortKey = "attention" | "name" | "severity" | "template"
-type RuleRunSummary = { capture: Capture | null; alertID?: string }
 const PAGE_SIZE = 10
 
 const log = createLogger("Recon")
@@ -143,37 +141,16 @@ function RulesList({
   const [sort, setSort] = useState<SortKey>("attention")
   const [page, setPage] = useState(1)
 
-  // Latest capture (verdict) per rule plus the alert associated with that
-  // exact evaluation. Captures are fetched in parallel; alerts need one shared
-  // fetch and are never linked by rule alone because that could open stale data.
-  const idsKey = (rules.data ?? []).map(resourceKey).join(",")
-  const verdicts = useReconResource<
-    Record<string, RuleRunSummary>
-  >(async (signal) => {
-    const currentRules = rules.data ?? []
-    const [entries, alerts] = await Promise.all([
-      Promise.all(
-        currentRules.map(async (rule) => {
-          const caps = await listCaptures(rule.id, {
-            firstOnly: true,
-            signal,
-          }).catch(() => [] as Capture[])
-          return [resourceKey(rule), caps[0] ?? null] as const
-        })
-      ),
-      // The active alerts only: a rule's latest run links to the alert it
-      // left open or acknowledged.
+  // Each rule carries its last run (lastVerdict, lastEvaluatedAt,
+  // lastEvaluationID), so the list reads no capture. One read of the active
+  // alerts adds the link to the alert that run left open, and its gap.
+  const activeAlerts = useReconResource<Alert[]>(
+    (signal) =>
       listActiveAlerts(signal)
         .then(({ alerts }) => alerts)
         .catch(() => [] as Alert[]),
-    ])
-    return Object.fromEntries(
-      entries.map(([id, capture]) => {
-        const alert = findAlertForCapture(alerts, capture)
-        return [id, { capture, alertID: alert?.id }] as const
-      })
-    )
-  }, [idsKey, dataVersion])
+    [dataVersion]
+  )
 
   const setBusy = (
     setter: React.Dispatch<React.SetStateAction<Set<string>>>,
@@ -337,7 +314,7 @@ function RulesList({
           </p>
         </div>
         <div className="ml-auto flex items-center gap-2">
-          {(rules.refreshing || verdicts.loading) && (
+          {(rules.refreshing || activeAlerts.refreshing) && (
             <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
           )}
           <Button size="sm" onClick={() => setCreating(true)}>
@@ -433,14 +410,13 @@ function RulesList({
           <ItemGroup className="gap-3">
             {pageRules.map((rule) => {
               const key = resourceKey(rule)
-              const run = verdicts.data?.[key]
-              const alertID = run?.alertID
+              const runAlert = lastRunAlert(rule, activeAlerts.data ?? [])
+              const alertID = runAlert?.id
               return (
                 <RuleListItem
                   key={key}
                   rule={rule}
-                  capture={run?.capture}
-                  captureLoading={verdicts.loading && !verdicts.data}
+                  gap={runAlert ? alertEvidenceGap(runAlert) : undefined}
                   evaluating={evaluating.has(key)}
                   toggling={busyToggle.has(key)}
                   onOpen={() => onOpen(rule.id)}
@@ -560,8 +536,7 @@ export function RulesPagination({
 
 export function RuleListItem({
   rule,
-  capture,
-  captureLoading,
+  gap,
   evaluating,
   toggling,
   onOpen,
@@ -571,8 +546,8 @@ export function RuleListItem({
   onOpenAlert,
 }: {
   rule: Rule
-  capture: Capture | null | undefined
-  captureLoading: boolean
+  /** The gap of the alert the last run left open, when there is one. */
+  gap?: string
   evaluating: boolean
   toggling: boolean
   onOpen: () => void
@@ -623,14 +598,14 @@ export function RuleListItem({
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
             <ScheduleBadge schedule={rule.schedule} enabled={rule.enabled} />
-            {captureGap(capture) && (
+            {gap && (
               <>
                 <span aria-hidden="true" className="text-muted-foreground">·</span>
                 <span
                   data-testid="rule-gap"
-                  className={capture?.verdict === "pass" ? "text-muted-foreground" : "font-medium text-destructive-foreground"}
+                  className="font-medium text-destructive-foreground"
                 >
-                  {captureGap(capture)}
+                  {gap}
                 </span>
               </>
             )}
@@ -639,11 +614,7 @@ export function RuleListItem({
 
         <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 sm:w-auto sm:justify-end">
           <div className="flex h-8 w-36 shrink-0 items-center justify-end text-foreground">
-            <LastResult
-              capture={capture}
-              loading={captureLoading}
-              onOpenAlert={onOpenAlert}
-            />
+            <LastResult rule={rule} onOpenAlert={onOpenAlert} />
           </div>
           <label className="flex h-8 w-[4.75rem] shrink-0 cursor-pointer items-center gap-2 text-xs whitespace-nowrap">
             <Switch
@@ -725,31 +696,27 @@ export function RuleListItem({
   )
 }
 
-/** Latest-capture cell for the rules table. */
+/** The last run's cell for the rules table, read from the rule itself. */
 function LastResult({
-  capture,
-  loading,
+  rule,
   onOpenAlert,
 }: {
-  capture: Capture | null | undefined
-  loading: boolean
+  rule: Rule
   onOpenAlert?: () => void
 }) {
-  if (loading)
-    return (
-      <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin text-muted-foreground" />
-    )
-  if (!capture)
+  const verdict = rule.lastVerdict
+  const at = rule.lastEvaluatedAt
+  if (!verdict || !at)
     return <span className="px-2 text-xs text-muted-foreground">Never evaluated</span>
 
   const summary = (
     <>
-      <VerdictBadge verdict={capture.verdict} />
+      <VerdictBadge verdict={verdict} />
       <span
         className="border-l pl-2 text-xs text-muted-foreground"
-        title={capture.capturedAt}
+        title={at}
       >
-        {formatRelative(capture.capturedAt)}
+        {formatRelative(at)}
       </span>
       {onOpenAlert && (
         <ChevronRight className="h-3.5 w-3.5 text-muted-foreground transition-transform group-hover/result:translate-x-0.5 group-hover/result:text-foreground" />
@@ -772,7 +739,7 @@ function LastResult({
           variant="ghost"
           className="group/result h-8 w-full justify-end gap-2 px-2 font-normal"
           onClick={onOpenAlert}
-          aria-label={`Open alert details for last ${capture.verdict.toLowerCase()} run`}
+          aria-label={`Open alert details for last ${verdict} run`}
         >
           {summary}
         </Button>
@@ -782,21 +749,6 @@ function LastResult({
       </TooltipContent>
     </Tooltip>
   )
-}
-
-export function findAlertForCapture(
-  alerts: Alert[],
-  capture: Capture | null | undefined
-): Alert | undefined {
-  if (!capture) return undefined
-  return alerts.reduce<Alert | undefined>((latest, alert) => {
-    if (
-      alert.ruleID !== capture.ruleID ||
-      alert.lastEvaluationID !== capture.evaluationID
-    )
-      return latest
-    return !latest || alert.lastSeenAt > latest.lastSeenAt ? alert : latest
-  }, undefined)
 }
 
 function describeEvalError(error: string | undefined): string | undefined {

@@ -149,4 +149,8 @@ type Rule struct {
 	// and must not be rendered as, a passing rule.
 	LastEvaluatedAt *time.Time `json:"lastEvaluatedAt,omitempty"`
 	LastVerdict     string     `json:"lastVerdict,omitempty"` // "pass" | "fail" | "error"
+	// LastEvaluationID names that evaluation, as its capture and the alerts
+	// it moved do (lastEvaluationID on an alert). Empty for a rule last
+	// evaluated before it was recorded.
+	LastEvaluationID string `json:"lastEvaluationID,omitempty"`
 }

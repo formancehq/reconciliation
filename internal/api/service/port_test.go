@@ -203,6 +203,14 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	assert.Equal(t, version, a.StateVersion, "an occurrence keeps the version")
 	assert.Equal(t, ev2.EvaluationID, a.LastEvaluationID, "the live fields follow the latest run")
 
+	// The rules list names the last run, so a client links it to its alerts
+	// without reading a capture per rule.
+	rules, err := f.svc.ListRules(ctx, store.NewGetRulesQuery(store.NewPaginatedQueryOptions(store.RulesFilters{})))
+	require.NoError(t, err)
+	require.Len(t, rules.Data, 1)
+	assert.Equal(t, "fail", rules.Data[0].LastVerdict)
+	assert.Equal(t, a.LastEvaluationID.String(), rules.Data[0].LastEvaluationID, "the rule and its alert name the same run")
+
 	_, err = f.svc.AckAlert(ifMatchCtx(ctx, version+1), a.ID, &AckAlertRequest{})
 	require.ErrorIs(t, err, ErrConflict)
 	acked, err := f.svc.AckAlert(ifMatchCtx(ctx, version), a.ID, &AckAlertRequest{Note: "looking"})

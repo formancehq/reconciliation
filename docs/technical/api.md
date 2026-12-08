@@ -347,17 +347,18 @@ This filter returns the rules whose last evaluation ended in an error:
 {"$match": {"lastVerdict": "error"}}
 ```
 
-##### Liveness: `lastEvaluatedAt` / `lastVerdict`
+##### Liveness: `lastEvaluatedAt` / `lastVerdict` / `lastEvaluationID`
 
-Every rule — in the list and in `GET /rules/{id}` — carries two **read-only** fields describing its
+Every rule — in the list and in `GET /rules/{id}` — carries three **read-only** fields describing its
 most recent evaluation, read from the rule's sequence:
 
 | Field | Meaning |
 |---|---|
 | `lastEvaluatedAt` | When the rule last completed an evaluation (its last capture). |
 | `lastVerdict` | `pass` · `fail` · `error` — `error` means the sources could not be read or evaluated (resolver timeout, budget exceeded), not a data break. |
+| `lastEvaluationID` | That evaluation's ID. Its capture (`evaluationID`) and the alerts it opened or moved (`lastEvaluationID`) carry the same one, so a client links a rule's last run to its alerts without reading a capture. Absent on a rule last evaluated before the field was recorded, until its next run. |
 
-**Both are absent until the rule has run at least once.** A rule with no `lastEvaluatedAt` has never
+**All three are absent until the rule has run at least once.** A rule with no `lastEvaluatedAt` has never
 been evaluated, which is *not* the same as a rule that evaluated and passed — a consumer that renders
 the absence as green reports a dead scheduler as a clean book.
 

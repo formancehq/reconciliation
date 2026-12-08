@@ -377,6 +377,9 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	seqFields["last"] = "capture"
 	seqFields["lastVerdict"] = sum.Verdict
 	seqFields["lastCaptureAt"] = p.at
+	if run.EvaluationID != "" {
+		seqFields["lastEvaluationID"] = run.EvaluationID
+	}
 	if run.Tick != "" {
 		seqFields[tick.Field] = run.Tick
 	}

@@ -2419,6 +2419,13 @@ components:
           readOnly: true
           description: Outcome of the evaluation named by lastEvaluatedAt. `error` is an engine-side failure
             (resolver timeout, budget exceeded), not a data break. Absent until the rule has run.
+        lastEvaluationID:
+          type: string
+          format: uuid
+          readOnly: true
+          description: The last evaluation's ID. Its capture (`evaluationID`) and the alerts it opened or
+            moved (`lastEvaluationID`) carry the same one, so a client links the rule's last run to its
+            alerts without reading a capture. Absent until the rule has run.
         alerts:
           $ref: '#/components/schemas/AlertCounts'
     RulePatchRequest:
