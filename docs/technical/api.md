@@ -709,7 +709,8 @@ rule that is turned off, a deleted rule and the meta-alerts are resolved without
 | The ledgers cannot be read | `503 SERVICE_UNAVAILABLE` |
 
 The resolution lists them as `ledger#id` or `ledger@reference`. For a deleted rule's alert the
-ledger is not checked, only existence, revert and time.
+ledger is not checked, only existence, revert and time. The transactions are read in parallel, one read per
+reference; when several fail, the answer names the first in the request's order.
 
 #### `POST /alerts/{id}/accept` — business acceptance
 

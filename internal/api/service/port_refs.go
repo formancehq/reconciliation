@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/formancehq/reconciliation/internal/ledger"
@@ -176,20 +177,39 @@ func (s *PortService) checkTransactionRefs(ctx context.Context, refs Transaction
 		if rule != nil && !slices.Contains(ledgers, r.Ledger) {
 			return fmt.Errorf("%w: transactionRefs[%d]: ledger %q is not one of the rule's ledgers %v", ErrTransactionRefMismatch, i, r.Ledger, ledgers)
 		}
-		tx, err := s.refs.Transaction(ctx, r)
-		switch {
-		case errors.Is(err, ledger.ErrTransactionNotFound):
-			return fmt.Errorf("%w: transactionRefs[%d]: %s does not exist", ErrTransactionRefMismatch, i, r)
-		case errors.Is(err, ledger.ErrNoReferenceIndex):
-			return fmt.Errorf("%w: transactionRefs[%d]: ledger %q cannot find a transaction by reference (no reference index): cite its transactionID", ErrTransactionRefMismatch, i, r.Ledger)
-		case err != nil:
-			return fmt.Errorf("%w: transactionRefs[%d]: %v", ErrResolutionNotChecked, i, err)
-		case tx.Reverted:
-			return fmt.Errorf("%w: transactionRefs[%d]: %s is reverted", ErrTransactionRefMismatch, i, r)
-		case !openedAt.IsZero() && tx.InsertedAt.Before(openedAt):
-			return fmt.Errorf("%w: transactionRefs[%d]: %s was committed at %s, before the alert opened at %s",
-				ErrTransactionRefMismatch, i, r, tx.InsertedAt.Format(time.RFC3339), openedAt.Format(time.RFC3339))
+	}
+	// The reads are independent: run them at once, at most MaxTransactionRefs,
+	// and answer the first reference in the request's order that fails, as a
+	// walk one by one would.
+	errs := make([]error, len(refs))
+	var wg sync.WaitGroup
+	for i, r := range refs {
+		wg.Go(func() { errs[i] = s.checkTransactionRef(ctx, i, r, openedAt) })
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// checkTransactionRef reads one referenced transaction and checks it.
+func (s *PortService) checkTransactionRef(ctx context.Context, i int, r TransactionRef, openedAt time.Time) error {
+	tx, err := s.refs.Transaction(ctx, r)
+	switch {
+	case errors.Is(err, ledger.ErrTransactionNotFound):
+		return fmt.Errorf("%w: transactionRefs[%d]: %s does not exist", ErrTransactionRefMismatch, i, r)
+	case errors.Is(err, ledger.ErrNoReferenceIndex):
+		return fmt.Errorf("%w: transactionRefs[%d]: ledger %q cannot find a transaction by reference (no reference index): cite its transactionID", ErrTransactionRefMismatch, i, r.Ledger)
+	case err != nil:
+		return fmt.Errorf("%w: transactionRefs[%d]: %v", ErrResolutionNotChecked, i, err)
+	case tx.Reverted:
+		return fmt.Errorf("%w: transactionRefs[%d]: %s is reverted", ErrTransactionRefMismatch, i, r)
+	case !openedAt.IsZero() && tx.InsertedAt.Before(openedAt):
+		return fmt.Errorf("%w: transactionRefs[%d]: %s was committed at %s, before the alert opened at %s",
+			ErrTransactionRefMismatch, i, r, tx.InsertedAt.Format(time.RFC3339), openedAt.Format(time.RFC3339))
 	}
 	return nil
 }

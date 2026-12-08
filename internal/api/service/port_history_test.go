@@ -12,6 +12,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/engine"
+	"github.com/formancehq/reconciliation/internal/ledger"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/formancehq/reconciliation/internal/templates"
@@ -278,4 +279,62 @@ func TestPatchRetriesWhenAnEvaluationMovesTheSequence(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "renamed", read.Name)
 	require.Equal(t, read.StateVersion, got.StateVersion, "the response carries the version written")
+}
+
+// barrierRefs answers a transaction only once every expected read has
+// started; delay holds one reference's answer back.
+type barrierRefs struct {
+	want    int32
+	started atomic.Int32
+	all     chan struct{}
+	once    sync.Once
+	txs     map[string]CheckedTransaction
+	slow    string
+}
+
+func (b *barrierRefs) Transaction(ctx context.Context, ref TransactionRef) (CheckedTransaction, error) {
+	if b.started.Add(1) == b.want {
+		b.once.Do(func() { close(b.all) })
+	}
+	select {
+	case <-b.all:
+	case <-ctx.Done():
+		return CheckedTransaction{}, ctx.Err()
+	}
+	if ref.String() == b.slow {
+		time.Sleep(20 * time.Millisecond) // answers last
+	}
+	tx, ok := b.txs[ref.String()]
+	if !ok {
+		return CheckedTransaction{}, ledger.ErrTransactionNotFound
+	}
+	return tx, nil
+}
+
+// TestTransactionRefsAreReadAtOnce: a resolution's references are read in
+// parallel, and the error is the first failing reference in the request's
+// order, whichever answers first.
+func TestTransactionRefsAreReadAtOnce(t *testing.T) {
+	f := newPortFixture(t)
+	opened := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	refs := &barrierRefs{want: 3, all: make(chan struct{}), slow: "control#2", txs: map[string]CheckedTransaction{
+		"control#1": {ID: 1, InsertedAt: opened.Add(time.Hour)},
+		"control#2": {ID: 2, InsertedAt: opened.Add(time.Hour), Reverted: true},
+	}}
+	res := engine.Resolvers{Ledger: f.l}
+	eng, err := engine.New(res, engine.DefaultLimits)
+	require.NoError(t, err)
+	svc := NewPortService(f.cs, eng, templates.DefaultRegistry(), res, WithPortClock(f.now), WithTransactionChecker(refs))
+	id := func(n uint64) *uint64 { return &n }
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	err = svc.checkTransactionRefs(ctx, TransactionRefs{
+		{Ledger: "control", TransactionID: id(1)},
+		{Ledger: "control", TransactionID: id(2)}, // reverted, answers last
+		{Ledger: "control", TransactionID: id(3)}, // missing, answers first
+	}, opened, nil)
+	require.ErrorIs(t, err, ErrTransactionRefMismatch)
+	require.ErrorContains(t, err, "transactionRefs[1]", "the first failing reference in the request's order")
+	require.ErrorContains(t, err, "reverted")
 }
