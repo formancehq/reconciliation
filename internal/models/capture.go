@@ -20,20 +20,19 @@ import (
 type Capture struct {
 	// TransactionID is the ledger-local id of the capture transaction — a stable
 	// handle for the record within the control ledger.
-	TransactionID uint64           `json:"transactionID"`
-	RuleID        uuid.UUID        `json:"ruleID"`
-	PeriodID      string           `json:"periodID"`
-	EvaluationID  uuid.UUID        `json:"evaluationID"`
-	TemplateKind  string           `json:"templateKind"`
-	Verdict       string           `json:"verdict"` // "pass" | "fail"
-	Trigger       string           `json:"trigger"` // "scheduled" | "manual"
-	CapturedAt    time.Time        `json:"capturedAt"`
-	Evidence      json.RawMessage  `json:"evidence,omitempty"`
-	RuleRevision  string           `json:"ruleRevision,omitempty"`
-	PIT           time.Time        `json:"pit,omitempty"`
-	StartedAt     time.Time        `json:"startedAt,omitempty"`
-	Result        EvaluationResult `json:"result,omitempty"`
-	Error         string           `json:"error,omitempty"`
+	TransactionID uint64          `json:"transactionID"`
+	RuleID        uuid.UUID       `json:"ruleID"`
+	PeriodID      string          `json:"periodID"`
+	EvaluationID  uuid.UUID       `json:"evaluationID"`
+	TemplateKind  string          `json:"templateKind"`
+	Verdict       string          `json:"verdict"` // "pass" | "fail"
+	Trigger       string          `json:"trigger"` // "scheduled" | "manual"
+	CapturedAt    time.Time       `json:"capturedAt"`
+	Evidence      json.RawMessage `json:"evidence,omitempty"`
+	RuleRevision  string          `json:"ruleRevision,omitempty"`
+	PIT           time.Time       `json:"pit,omitempty"`
+	StartedAt     time.Time       `json:"startedAt,omitempty"`
+	Error         string          `json:"error,omitempty"`
 	// FailedStage is where a failed evaluation stopped: read or evaluate.
 	FailedStage string `json:"failedStage,omitempty"`
 	// TransitionCount is how many alert transitions the evaluation made. The

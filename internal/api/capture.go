@@ -16,21 +16,21 @@ import (
 )
 
 type captureResponse struct {
-	TransactionID uint64          `json:"transactionID"`
-	RuleID        string          `json:"ruleID"`
-	PeriodID      string          `json:"periodID"`
-	EvaluationID  string          `json:"evaluationID"`
-	TemplateKind  string          `json:"templateKind"`
-	Verdict       string          `json:"verdict"`
-	Trigger       string          `json:"trigger"`
-	CapturedAt    time.Time       `json:"capturedAt"`
-	Evidence      json.RawMessage `json:"evidence,omitempty"`
-	RuleRevision  string          `json:"ruleRevision,omitempty"`
-	PIT           *time.Time      `json:"pit,omitempty"`
-	StartedAt     *time.Time      `json:"startedAt,omitempty"`
-	Result        string          `json:"result,omitempty"`
-	Error         string          `json:"error,omitempty"`
-	FailedStage   string          `json:"failedStage,omitempty"`
+	TransactionID   uint64          `json:"transactionID"`
+	RuleID          string          `json:"ruleID"`
+	PeriodID        string          `json:"periodID"`
+	EvaluationID    string          `json:"evaluationID"`
+	TemplateKind    string          `json:"templateKind"`
+	Verdict         string          `json:"verdict"`
+	Trigger         string          `json:"trigger"`
+	CapturedAt      time.Time       `json:"capturedAt"`
+	Evidence        json.RawMessage `json:"evidence,omitempty"`
+	RuleRevision    string          `json:"ruleRevision,omitempty"`
+	PIT             *time.Time      `json:"pit,omitempty"`
+	StartedAt       *time.Time      `json:"startedAt,omitempty"`
+	TransitionCount int             `json:"transitionCount"`
+	Error           string          `json:"error,omitempty"`
+	FailedStage     string          `json:"failedStage,omitempty"`
 }
 
 func renderCapture(c *models.Capture) *captureResponse {
@@ -48,7 +48,7 @@ func renderCapture(c *models.Capture) *captureResponse {
 	response.RuleRevision = c.RuleRevision
 	response.PIT = &c.PIT
 	response.StartedAt = &c.StartedAt
-	response.Result = string(c.Result)
+	response.TransitionCount = c.TransitionCount
 	response.Error = c.Error
 	response.FailedStage = c.FailedStage
 	return response

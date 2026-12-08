@@ -50,6 +50,8 @@ import {
 import { toast } from "@/components/ui/toast"
 import {
   useReconResource,
+  verdictResult,
+  transitionsNote,
   describeAnyRule,
   formatRelative,
   PERIOD_TYPE_META,
@@ -205,11 +207,16 @@ function RulesList({
       try {
         const evaluation = await evaluateRule(
           rule.id)
-        const line = `“${rule.name}” → ${evaluation.result}`
-        if (evaluation.result === "PASS") toast.success(line)
-        else if (evaluation.result === "FAIL")
+        const result = verdictResult(evaluation.verdict)
+        const moved = transitionsNote(evaluation.transitionCount)
+        const line = `“${rule.name}” → ${result}`
+        if (result === "PASS")
+          toast.success(line, moved ? { description: `${moved}.` } : undefined)
+        else if (result === "FAIL")
           toast.warning(line, {
-            description: "A break was recorded — see Alerts.",
+            description: moved
+              ? `A break was recorded, ${moved} — see Alerts.`
+              : "A break was recorded — see Alerts.",
           })
         else
           toast.error(line, {

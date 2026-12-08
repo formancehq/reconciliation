@@ -356,8 +356,9 @@ export interface Capture {
   ruleRevision?: string
   pit?: string
   startedAt?: string
-  result?: EvaluationResult
   error?: string
+  /** How many alert transitions the evaluation made. */
+  transitionCount?: number
   /**
    * Where a failed evaluation stopped: reading the sources, evaluating them,
    * or committing a result the control ledger refused for good.

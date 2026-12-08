@@ -56,7 +56,7 @@ func TestPortARefusedEvaluationIsRecorded(t *testing.T) {
 
 	c, err := f.svc.EvaluateRule(t.Context(), r.ID, EvaluateRuleRequest{})
 	require.NoError(t, err)
-	assert.Equal(t, models.EvaluationError, c.Result)
+	assert.Equal(t, "error", c.Verdict)
 	assert.Equal(t, alertlife.StageCommit, c.FailedStage)
 	assert.Contains(t, c.Error, "metadata value too large")
 	assert.NotZero(t, c.TransactionID, "the capture is committed")

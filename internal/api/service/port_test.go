@@ -183,7 +183,7 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	r := f.rule(true)
 
 	ev := f.evaluate(r.ID)
-	assert.Equal(t, models.EvaluationFail, ev.Result)
+	assert.Equal(t, "fail", ev.Verdict)
 	a := f.onlyAlert(r.ID)
 	assert.Equal(t, models.AlertOpen, a.Status)
 	assert.Equal(t, "asset:USD/2", a.Fingerprint)

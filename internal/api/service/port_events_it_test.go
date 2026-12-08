@@ -57,7 +57,7 @@ func TestIntegration_EventRelayOnTheControlLedger(t *testing.T) {
 	}
 	evs, err := svc.EvaluateRule(ctx, r.ID, EvaluateRuleRequest{})
 	require.NoError(t, err)
-	require.Equal(t, models.EvaluationFail, evs.Result)
+	require.Equal(t, "fail", evs.Verdict)
 	alerts, err := svc.ListAlerts(ctx, store.NewGetAlertsQuery(store.NewPaginatedQueryOptions(store.AlertsFilters{})))
 	require.NoError(t, err)
 	require.Len(t, alerts.Data, 1)

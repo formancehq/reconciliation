@@ -63,6 +63,23 @@ export type Trigger = "scheduled" | "manual" | "resolve";
 
 export type EvaluationResult = "PASS" | "FAIL" | "ERROR";
 
+/** The badge of an evaluation's verdict; an unknown verdict reads as an error. */
+export function verdictResult(verdict: string | undefined): EvaluationResult {
+  if (verdict === "pass") return "PASS";
+  if (verdict === "fail") return "FAIL";
+  return "ERROR";
+}
+
+/**
+ * "2 alerts updated", or nothing when the evaluation touched no alert. The
+ * count is the capture's transitionCount: one per alert the evaluation
+ * opened, reopened, resolved or recorded a new occurrence on.
+ */
+export function transitionsNote(count: number | undefined): string | undefined {
+  if (!count || count <= 0) return undefined;
+  return `${count} alert${count === 1 ? "" : "s"} updated`;
+}
+
 /**
  * The trigger of an alert event. /alerts/{id}/events is backed by a projection
  * of the control ledger's activity stream (the alert's records): every
@@ -207,7 +224,6 @@ export interface EvaluationActivityPayload extends Record<string, unknown> {
   RuleRevision?: string;
   PIT?: string;
   StartedAt?: string;
-  Result?: EvaluationResult;
   Error?: string;
   templateKind?: string;
   periodID?: string;
@@ -219,8 +235,8 @@ export interface EvaluationActivityPayload extends Record<string, unknown> {
   ruleRevision?: string;
   pit?: string;
   startedAt?: string;
-  result?: EvaluationResult;
   error?: string;
+  transitionCount?: number;
 }
 
 export interface AlertActivityPayload extends Record<string, unknown> {

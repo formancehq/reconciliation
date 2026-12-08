@@ -166,16 +166,9 @@ func captureOfRun(rule *models.Rule, run alertlife.Run, sum alertlife.Summary, l
 		TransactionID: sum.CaptureSeq, RuleID: rule.ID,
 		PeriodID: run.Period, TemplateKind: string(rule.TemplateKind), Verdict: sum.Verdict, Trigger: run.Trigger,
 		CapturedAt: last.ended, RuleRevision: rule.Revision, PIT: run.At, StartedAt: last.started,
+		TransitionCount: sum.Transitions,
 	}
 	c.EvaluationID, _ = uuid.Parse(run.EvaluationID)
-	switch sum.Verdict {
-	case "fail":
-		c.Result = models.EvaluationFail
-	case "error":
-		c.Result = models.EvaluationError
-	default:
-		c.Result = models.EvaluationPass
-	}
 	// The planner's failure wins over the read's: it is what the capture
 	// records, also when the read succeeded and the plan was refused.
 	failure := cmp.Or(sum.Failure, last.err)
@@ -321,14 +314,6 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) models.Capture {
 	}
 	c.TransitionCount, _ = strconv.Atoi(f["transitionCount"])
 	c.EvaluationID, _ = uuid.Parse(f["evaluation"])
-	switch c.Verdict {
-	case "fail":
-		c.Result = models.EvaluationFail
-	case "error":
-		c.Result = models.EvaluationError
-	default:
-		c.Result = models.EvaluationPass
-	}
 	switch {
 	case f[alertlife.FieldEvidence] != "":
 		c.Evidence = json.RawMessage(f[alertlife.FieldEvidence])

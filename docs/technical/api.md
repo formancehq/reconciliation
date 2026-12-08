@@ -447,7 +447,7 @@ The evaluation commits its capture and every alert transition in one unit of wor
   "ruleRevision":    "sha256:…",
   "pit":             "…",
   "startedAt":       "…",
-  "result":          "PASS" | "FAIL" | "ERROR",
+  "transitionCount": 1,
   "evidence":        [ { "fingerprint": "asset:USD/2", "passed": false, "evidence": {…} }, … ]
 }
 ```
@@ -457,8 +457,10 @@ The evaluation commits its capture and every alert transition in one unit of wor
 when the read of the sources started and ended (`readStartedAt`, `readEndedAt` on the record), so
 their difference is the read's duration; `pit` is the run's time, which names the period. A capture
 written before 2026-12-02 has only its run time in both. A failure to read or evaluate the
-sources is not an HTTP error: the result is `ERROR`, the capture records `error` and
-`failedStage`, and the `evaluation.failed` meta-alert opens.
+sources is not an HTTP error: the verdict is `error`, the capture records `error` and
+`failedStage`, and the `evaluation.failed` meta-alert opens. `verdict` is the outcome; the
+capture has no separate `result`. `transitionCount` is how many alert transitions the evaluation
+made, `0` when it moved none.
 
 A rule that is turned off returns `409 INVALID_TRANSITION`. A deleted rule returns `404`.
 
@@ -507,7 +509,7 @@ readable.
         "ruleRevision":    "sha256:…",
         "pit":             "2026-03-01T00:00:00Z",
         "startedAt":       "2026-03-01T00:00:00Z",
-        "result":          "FAIL",
+        "transitionCount": 1,
         "evidence": [
           { "fingerprint": "asset:USD/2", "passed": false, "evidence": { "schemaVersion": 2, "…": "…" } }
         ]
@@ -889,7 +891,7 @@ that was recorded but whose result could not be read back says so: reload the al
 the action. A rule deleted whose alert sweep did not finish says so: send the `DELETE` again.
 
 A failure to read or evaluate a rule's sources is not an HTTP error: the evaluation answers `200`
-with `result: "ERROR"` and the `evaluation.failed` meta-alert opens.
+with `verdict: "error"` and the `evaluation.failed` meta-alert opens.
 
 Every list endpoint rejects a query parameter that it does not read. The server returns
 `400 VALIDATION`, and the message names the parameters that the endpoint reads, for example

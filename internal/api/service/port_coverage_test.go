@@ -122,7 +122,7 @@ func TestPortEvaluationErrors(t *testing.T) {
 		r := f.rule(true)
 		f.l.failErr = errors.New("ledger unavailable")
 		ev := f.evaluate(r.ID)
-		assert.Equal(t, models.EvaluationError, ev.Result)
+		assert.Equal(t, "error", ev.Verdict)
 		assert.Contains(t, ev.Error, "ledger unavailable")
 		var evidence map[string]string
 		require.NoError(t, json.Unmarshal(ev.Evidence, &evidence))
@@ -136,7 +136,7 @@ func TestPortEvaluationErrors(t *testing.T) {
 		r := f.rule(true)
 		f.svc.templates = templates.NewRegistry() // a build without the catalogue
 		ev := f.evaluate(r.ID)
-		assert.Equal(t, models.EvaluationError, ev.Result)
+		assert.Equal(t, "error", ev.Verdict)
 		assert.Contains(t, ev.Error, "is not available in this build")
 		assert.Equal(t, "evaluate", ev.FailedStage)
 		requireOneCaptureAndAMetaAlert(t, f, r.ID, ev)

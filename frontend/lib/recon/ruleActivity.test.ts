@@ -1,6 +1,8 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { activityDurationMs, activityLabel, describeAlertPayload } from "./ruleActivity.ts"
+import { activityDurationMs, activityLabel, describeAlertPayload, evaluationActivityDetails } from "./ruleActivity.ts"
+import { transitionsNote, verdictResult } from "./common.ts"
+import type { EvaluationCompletedActivity } from "./common.ts"
 
 test("an audit row reads the control ledger's flat activity record", () => {
   assert.equal(
@@ -24,4 +26,23 @@ test("the relay's cursor move has a label", () => {
 test("a capture without read times has an unknown duration, not 0 ms", () => {
   assert.equal(activityDurationMs("2026-12-02T16:52:01.907Z", "2026-12-02T16:52:01.927Z"), 20)
   assert.equal(activityDurationMs("2026-12-02T16:52:01.907Z", "2026-12-02T16:52:01.907Z"), undefined)
+})
+
+test("an evaluation's badge comes from the contract's verdict", () => {
+  assert.equal(verdictResult("pass"), "PASS")
+  assert.equal(verdictResult("fail"), "FAIL")
+  assert.equal(verdictResult("error"), "ERROR")
+  assert.equal(verdictResult(undefined), "ERROR", "an unreadable verdict is no pass")
+  const activity = {
+    id: "1", category: "evaluation", type: "evaluation.completed", occurredAt: "2026-12-08T10:00:00Z",
+    payload: { verdict: "fail", transitionCount: 2 },
+  } as unknown as EvaluationCompletedActivity
+  assert.equal(evaluationActivityDetails(activity).result, "FAIL")
+})
+
+test("the transitions note names only a moved alert", () => {
+  assert.equal(transitionsNote(undefined), undefined)
+  assert.equal(transitionsNote(0), undefined)
+  assert.equal(transitionsNote(1), "1 alert updated")
+  assert.equal(transitionsNote(3), "3 alerts updated")
 })

@@ -46,6 +46,8 @@ import {
   recoverDeletedRule,
   invalidDateRange,
   hiddenEvaluationNotice,
+  verdictResult,
+  transitionsNote,
   DEFAULT_RULE_TIMELINE_FILTERS,
   type RuleTimelineFilters,
   type Rule,
@@ -142,11 +144,18 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
             onClick: () => setFilters({ ...DEFAULT_RULE_TIMELINE_FILTERS, view: "all" }),
           }
         : undefined
-      if (evaluation.result === "PASS")
-        toast.success(`Evaluation → PASS`, { description: hidden, action })
-      else if (evaluation.result === "FAIL")
+      const result = verdictResult(evaluation.verdict)
+      const moved = transitionsNote(evaluation.transitionCount)
+      const sentences = (...parts: (string | undefined)[]) =>
+        parts.filter(Boolean).join(" ") || undefined
+      if (result === "PASS")
+        toast.success(`Evaluation → PASS`, {
+          description: sentences(moved && `${moved}.`, hidden),
+          action,
+        })
+      else if (result === "FAIL")
         toast.warning("Evaluation → FAIL", {
-          description: hidden ? `A break was recorded. ${hidden}` : "A break was recorded.",
+          description: sentences(moved ? `A break was recorded, ${moved}.` : "A break was recorded.", hidden),
           action,
         })
       else

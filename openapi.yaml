@@ -1461,7 +1461,6 @@ components:
         ruleRevision: { type: string }
         pit: { type: string, format: date-time }
         startedAt: { type: string, format: date-time }
-        result: { type: string, enum: [PASS, FAIL, ERROR] }
         error: { type: string }
         failedStage:
           type: string

@@ -139,7 +139,7 @@ func TestEvaluateRule_Nominal(t *testing.T) {
 	resp := &models.Capture{
 		TransactionID: 12, EvaluationID: uuid.New(), RuleID: id, PeriodID: "continuous",
 		TemplateKind: "balance_equation", Verdict: "pass", Trigger: "manual",
-		CapturedAt: time.Now().UTC(), StartedAt: time.Now().UTC(), Result: models.EvaluationPass,
+		CapturedAt: time.Now().UTC(), StartedAt: time.Now().UTC(),
 	}
 	mockSvc.EXPECT().EvaluateRule(gomock.Any(), id, gomock.Any()).Return(resp, nil)
 
@@ -150,7 +150,7 @@ func TestEvaluateRule_Nominal(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var got sharedapi.BaseResponse[captureResponse]
 	sharedapi.Decode(t, rec.Body, &got)
-	require.Equal(t, string(models.EvaluationPass), got.Data.Result, "evaluate returns the capture it committed")
+	require.Equal(t, "pass", got.Data.Verdict, "evaluate returns the capture it committed")
 	require.Equal(t, uint64(12), got.Data.TransactionID)
 	require.Equal(t, "continuous", got.Data.PeriodID)
 }

@@ -82,7 +82,7 @@ func pass(fp string) alertlife.Outcome { return alertlife.Outcome{Fingerprint: f
 func TestOpenOccurAndAutoResolve(t *testing.T) {
 	f := newFixture(t)
 	sum := f.eval(fail("usd", "-50"), pass("eur"))
-	assert.Equal(t, alertlife.Summary{Verdict: "fail", Opened: 1}, sum)
+	assert.Equal(t, alertlife.Summary{Verdict: "fail", Opened: 1, Transitions: 1}, sum)
 	a := f.alert("usd")
 	assert.Equal(t, alertlife.StatusOpen, a.Fields[alertlife.FieldStatus])
 	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 1}, a.Balances)
@@ -96,7 +96,7 @@ func TestOpenOccurAndAutoResolve(t *testing.T) {
 	assert.Equal(t, "-70", a.Live[alertlife.LiveLastAmount])
 
 	sum = f.eval(pass("usd"))
-	assert.Equal(t, alertlife.Summary{Verdict: "pass", Resolved: 1}, sum)
+	assert.Equal(t, alertlife.Summary{Verdict: "pass", Resolved: 1, Transitions: 1}, sum)
 	a = f.alert("usd")
 	assert.Equal(t, alertlife.StatusResolved, a.Fields[alertlife.FieldStatus])
 	assert.Equal(t, alertlife.ResolutionAuto, a.Fields[alertlife.FieldResolution])

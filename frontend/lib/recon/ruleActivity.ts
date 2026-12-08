@@ -9,6 +9,7 @@ import type {
   Trigger,
   Verdict,
 } from "./common"
+import { verdictResult } from "./common.ts"
 import type { Rule } from "./types"
 import { stringList } from "./timeline.ts"
 
@@ -111,10 +112,7 @@ export function evaluationActivityDetails(
   activity: EvaluationCompletedActivity
 ): EvaluationActivityDetails {
   const payload = activity.payload ?? {}
-  const result = read<EvaluationResult>(payload, "Result", "result")
-  const verdict =
-    read<Verdict>(payload, "Verdict", "verdict") ??
-    (result ? (result.toLowerCase() as Verdict) : "error")
+  const verdict = read<Verdict>(payload, "Verdict", "verdict") ?? "error"
   return {
     evaluationID:
       read<string>(payload, "EvaluationID", "evaluationID") ??
@@ -132,7 +130,7 @@ export function evaluationActivityDetails(
       activity.ruleRevision,
     pit: read<string>(payload, "PIT", "pit"),
     startedAt: read<string>(payload, "StartedAt", "startedAt"),
-    result: result ?? (verdict.toUpperCase() as EvaluationResult),
+    result: verdictResult(verdict),
     error: read<string>(payload, "Error", "error"),
   }
 }

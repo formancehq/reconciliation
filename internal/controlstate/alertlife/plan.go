@@ -212,6 +212,9 @@ type Summary struct {
 	// Skipped counts the occurrences past MaxOccurrences, not recorded by
 	// this evaluation; Occurred and Kept count them all.
 	Skipped int
+	// Transitions counts the alert transitions of the evaluation, as the
+	// capture's transitionCount records them.
+	Transitions int
 	// CaptureSeq is the position of the capture record (its transaction ID
 	// on a ledger), from the commit's receipt; 0 when the store gives none.
 	CaptureSeq uint64
@@ -421,6 +424,7 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 		capture["transitions"] = string(b)
 		capture["transitionCount"] = fmt.Sprint(len(p.transitions))
 	}
+	sum.Transitions = len(p.transitions)
 	boundCapture(capture)
 	p.uow.Expect = append([]controlstate.Precondition{controlstate.Expect(st.Seq)}, p.uow.Expect...)
 	p.uow.Put = append([]controlstate.Write{{Key: st.Seq.Key, Fields: seqFields}}, p.uow.Put...)
