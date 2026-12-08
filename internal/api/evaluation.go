@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/formancehq/go-libs/api"
+	"github.com/formancehq/go-libs/v5/pkg/transport/api"
 	"github.com/formancehq/reconciliation/internal/api/backend"
 	"github.com/formancehq/reconciliation/internal/api/service"
 )

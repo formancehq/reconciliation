@@ -13,7 +13,7 @@ import (
 	context "context"
 	reflect "reflect"
 
-	bunpaginate "github.com/formancehq/go-libs/bun/bunpaginate"
+	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
 	service "github.com/formancehq/reconciliation/internal/api/service"
 	models "github.com/formancehq/reconciliation/internal/models"
 	store "github.com/formancehq/reconciliation/internal/store"

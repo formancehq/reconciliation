@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/formancehq/go-libs/bun/bunpaginate"
-	"github.com/formancehq/go-libs/query"
+	"github.com/formancehq/go-libs/v5/pkg/query"
+	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/formancehq/reconciliation/internal/templates"

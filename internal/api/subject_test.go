@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/formancehq/go-libs/auth"
+	auth "github.com/formancehq/go-libs/v5/pkg/authn/jwt"
 	"github.com/formancehq/reconciliation/internal/api/service"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

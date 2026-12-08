@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/formancehq/go-libs/bun/bunpaginate"
+	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
 )
 
 const (

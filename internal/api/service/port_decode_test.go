@@ -3,7 +3,7 @@ package service
 import (
 	"testing"
 
-	"github.com/formancehq/go-libs/query"
+	"github.com/formancehq/go-libs/v5/pkg/query"
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"

@@ -3,8 +3,8 @@ package store
 import (
 	"encoding/json"
 
-	"github.com/formancehq/go-libs/bun/bunpaginate"
-	"github.com/formancehq/go-libs/query"
+	"github.com/formancehq/go-libs/v5/pkg/query"
+	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
 )
 
 type PaginatedQueryOptions[T any] struct {

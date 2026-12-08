@@ -3,16 +3,18 @@ package cmd
 import (
 	"os"
 
-	"github.com/formancehq/go-libs/licence"
-
-	sharedapi "github.com/formancehq/go-libs/api"
-	"github.com/formancehq/go-libs/auth"
-	"github.com/formancehq/go-libs/otlp/otlpmetrics"
-	"github.com/formancehq/go-libs/otlp/otlptraces"
-	"github.com/formancehq/go-libs/service"
 	"github.com/formancehq/go-libs/v5/pkg/audit"
+	"github.com/formancehq/go-libs/v5/pkg/authn/jwt"
+	"github.com/formancehq/go-libs/v5/pkg/authn/licence"
+	"github.com/formancehq/go-libs/v5/pkg/fx/authnfx"
 	"github.com/formancehq/go-libs/v5/pkg/fx/messagingfx"
+	"github.com/formancehq/go-libs/v5/pkg/fx/observefx"
 	"github.com/formancehq/go-libs/v5/pkg/messaging/publish"
+	"github.com/formancehq/go-libs/v5/pkg/observe"
+	"github.com/formancehq/go-libs/v5/pkg/observe/metrics"
+	"github.com/formancehq/go-libs/v5/pkg/observe/traces"
+	"github.com/formancehq/go-libs/v5/pkg/service"
+	sharedapi "github.com/formancehq/go-libs/v5/pkg/transport/api"
 	"github.com/formancehq/reconciliation/internal/api"
 	"github.com/formancehq/reconciliation/internal/scheduler"
 	"github.com/spf13/cobra"
@@ -31,9 +33,11 @@ func newServeCommand(version string) *cobra.Command {
 	// is configured, so it should not be on by default (main: #96).
 	cmd.Flags().Bool(audit.AuditEnabledFlag, false, "Enable HTTP audit")
 
-	otlpmetrics.AddFlags(cmd.Flags())
-	otlptraces.AddFlags(cmd.Flags())
-	auth.AddFlags(cmd.Flags())
+	// Telemetry is on when an exporter is named: --otel-traces-exporter and
+	// --otel-metrics-exporter (stdout or otlp); empty, the default, turns it off.
+	metrics.AddFlags(cmd.Flags())
+	traces.AddFlags(cmd.Flags())
+	jwt.AddFlags(cmd.Flags())
 	addLedgerFlags(cmd.Flags())
 	service.AddFlags(cmd.Flags())
 	licence.AddFlags(cmd.Flags())
@@ -57,18 +61,19 @@ func runServer(version string) func(cmd *cobra.Command, args []string) error {
 		options := make([]fx.Option, 0)
 		options = append(options,
 			ledgerClientModule(cmd),
-			otlptraces.FXModuleFromFlags(cmd),
-			otlpmetrics.FXModuleFromFlags(cmd),
-			auth.FXModuleFromFlags(cmd),
+			observefx.ResourceModuleFromFlags(cmd, observe.WithServiceVersion(version)),
+			observefx.TracesModuleFromFlags(cmd),
+			observefx.MetricsModuleFromFlags(cmd),
+			authnfx.JWTModuleFromFlags(cmd),
 		)
 
 		listen, _ := cmd.Flags().GetString(listenFlag)
 		uiURL, _ := cmd.Flags().GetString(uiURLFlag)
 		auditEnabled, _ := cmd.Flags().GetBool(audit.AuditEnabledFlag)
 		// Whether auth is enforced decides whether the API may trust the access
-		// token's subject as the actor on a lifecycle write; auth.FXModuleFromFlags
+		// token's subject as the actor on a lifecycle write; authnfx.JWTModuleFromFlags
 		// consumes the same flag but does not expose the answer to the graph.
-		authEnabled, _ := cmd.Flags().GetBool(auth.AuthEnabledFlag)
+		authEnabled, _ := cmd.Flags().GetBool(jwt.AuthEnabledFlag)
 		options = append(options,
 			fx.Supply(audit.Config{Enabled: auditEnabled}),
 			fx.Supply(api.AuthConfig{Enabled: authEnabled}),
@@ -84,7 +89,7 @@ func runServer(version string) func(cmd *cobra.Command, args []string) error {
 				UIURL:   uiURL,
 			}, listen),
 			messagingfx.PublishModuleFromFlags(cmd, service.IsDebug(cmd)),
-			licence.FXModuleFromFlags(cmd, ServiceName),
+			authnfx.LicenceModuleFromFlags(cmd, ServiceName),
 			scheduler.FXModuleFromFlags(cmd),
 		)
 

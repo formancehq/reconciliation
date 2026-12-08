@@ -221,7 +221,7 @@ Ledger events sink is not used is in
 |---|---|
 | `google.golang.org/grpc` + `internal/ledgerpb` | Ledger v3 gRPC transport (control ledger and data-ledger reads). |
 | `github.com/go-jose/go-jose/v4` | Ed25519 request signing for the secure Ledger transport. |
-| `github.com/formancehq/go-libs` | Lifecycle, auth, telemetry and the messaging publisher of the relay. |
+| `github.com/formancehq/go-libs/v5` | Lifecycle, auth, health, telemetry, HTTP errors and pagination, and the messaging publisher of the relay. |
 
 There is no Postgres, no migrations framework and no Formance SDK dependency.
 

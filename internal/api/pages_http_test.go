@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"testing"
 
-	sharedapi "github.com/formancehq/go-libs/api"
-	"github.com/formancehq/go-libs/bun/bunpaginate"
+	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
+	sharedapi "github.com/formancehq/go-libs/v5/pkg/transport/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 

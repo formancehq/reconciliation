@@ -8,14 +8,13 @@ import (
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/go-chi/chi/v5"
 
-	"github.com/formancehq/go-libs/service"
 	"github.com/formancehq/go-libs/v5/pkg/audit"
 	"github.com/formancehq/go-libs/v5/pkg/audit/httpaudit"
+	auth "github.com/formancehq/go-libs/v5/pkg/authn/jwt"
 	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
-
-	"github.com/formancehq/go-libs/api"
-	"github.com/formancehq/go-libs/auth"
-	"github.com/formancehq/go-libs/health"
+	"github.com/formancehq/go-libs/v5/pkg/service/health"
+	"github.com/formancehq/go-libs/v5/pkg/transport/api"
+	"github.com/formancehq/go-libs/v5/pkg/transport/httpserver"
 	"github.com/formancehq/reconciliation/internal/api/backend"
 )
 
@@ -65,7 +64,7 @@ func newRouter(
 		})
 	})
 	// Propagate a request-scoped logger so handlers can log via
-	// log.FromContext — service.OTLPMiddleware only adds tracing, not a context
+	// log.FromContext — httpserver.OTLPMiddleware only adds tracing, not a context
 	// logger. Honors --debug.
 	reqLogger := v5log.NewDefaultLogger(os.Stdout, serviceInfo.Debug, false, false)
 	r.Use(func(handler http.Handler) http.Handler {
@@ -97,7 +96,7 @@ func newRouter(
 		// (EN-1930, P1.2). Must follow auth.Middleware, and binds only when auth
 		// is actually enforced — see subjectMiddleware.
 		r.Use(subjectMiddleware(authConfig.Enabled))
-		r.Use(service.OTLPMiddleware("reconciliation", serviceInfo.Debug))
+		r.Use(httpserver.OTLPMiddleware("reconciliation", serviceInfo.Debug))
 
 		// The rule/alert surface, unversioned: one contract, no prefix (RFC 0022
 		// M2, decided 2026-12-03).

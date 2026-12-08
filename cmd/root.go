@@ -1,7 +1,7 @@
 package cmd
 
 import (
-	"github.com/formancehq/go-libs/service"
+	"github.com/formancehq/go-libs/v5/pkg/service"
 	"github.com/spf13/cobra"
 )
 

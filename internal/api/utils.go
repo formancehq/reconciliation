@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/formancehq/go-libs/pointer"
-	"github.com/formancehq/go-libs/query"
+	"github.com/formancehq/go-libs/v5/pkg/query"
+	"github.com/formancehq/go-libs/v5/pkg/types/pointer"
 	"github.com/formancehq/reconciliation/internal/store"
 )
 
