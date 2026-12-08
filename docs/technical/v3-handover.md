@@ -8,7 +8,7 @@ Audit of 2026-12-03. This document is the source of truth for what the v3 code c
 | UI handover | [Reconciliation UI Handover](https://claude.ai/artifact/TtcHe7Kbzygx11Qwh92pa3), for the platform front team: screens, API calls, actions, error states, dashboard vs Console widgets |
 | Last integration run | 2026-12-07 at `30745f3f` (code of `832e413f`) on a native build of Ledger `main` `30a8654e9`, plain and auth-enabled: 183 `TestIntegration_` tests, 180 passed, 3 benchmarks skipped (they need `RECON_BENCH=1`); unit tests green under `-race`. Before that: `3fd775f7` on `e5484eac3`, 182 tests, 179 passed |
 | Ledger | `main` at `e5484eac3` (2026-12-02, protocol 40); re-read at `30a8654e9` (2026-12-07): still protocol 40, nothing the spike calls changed (section 7), and the whole suite passes on it, auth included. The CI pin stays `nightly-e5484eac3` |
-| RFC | 0022, internal-rfcs#37 at `926f034` (OPEN, CHANGES_REQUESTED) |
+| RFC | 0022, internal-rfcs#37 at `51a7239` (OPEN, CHANGES_REQUESTED) |
 | EN-1480 POC | `poc/en-1480-batch-aggregate` at `8c146a688`, not on main. Results: [EN-1480 BatchAggregateVolumes](https://claude.ai/artifact/1AEVWdvSyELx8sLohKy7q8) |
 
 How to read this document. Each claim has evidence (code `file:line`, a test, or a Ledger fact with its SHA) and a status:
@@ -150,7 +150,7 @@ Where Recon is aligned: error envelope and RFC-0016 cursors, strict decoding, cl
 
 | Question | Answer and evidence | Status | Left to Engineering |
 |---|---|---|---|
-| UQ1 gRPC for the public API | HTTP only in v3.0.0, gRPC in phase 4 (`ledger-grpc-audit.md:57-73`) | answered, not proven | Decision Meeting (RFC-0012 exception) |
+| UQ1 gRPC for the public API | HTTP only in v3.0.0. gRPC is not planned in phase 4: it waits for a first consumer, or for RFC-0012 to settle the artifact registry and the conformance suite (owner, 2026-12-08; RFC `51a7239`; Jira EN-3628, not scheduled; `ledger-grpc-audit.md:57-73`) | answered, not proven | Decision Meeting (RFC-0012 exception) |
 | UQ2 Per-ledger authorization (EN-2771) | Not a blocker: ownership marker, no management scope at runtime | mitigation proven (`TestIntegration_LeastPrivilegeScopes`) | Adopt EN-2771 when it ships |
 | UQ3 Published protos (EN-2813) | Vendored, pinned, checked in CI (`TestIntegration_ProtocolVersionMatchesServer`) | proven | Pin policy: tag or main nightly |
 | UQ4 Recon's own rights | `reconciliation:read` / `:write`; granular rights wait for RFC 0019 | answered, not proven | Accept the two labels; RFC 0019 has had no review since 2026-11-02 |
