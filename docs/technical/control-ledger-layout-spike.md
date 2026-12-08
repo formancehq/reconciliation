@@ -293,7 +293,7 @@ On 2026-12-01 the service and the console moved to the port. `internal/api/servi
 | `GET /rules` | One list on `state=active`, then the page's sequences in one `Load` (last evaluation); counts from the gauges in one read (`ledgerstate.Store.Gauges`). |
 | `POST /rules/{id}/evaluate` | `alertlife.Evaluate`: the capture and every alert transition in one unit of work. Since 2026-12-02 it returns that capture, and takes no `at`. |
 | `GET /rules/{id}/captures` | The capture records on the rule's sequence, newest first. |
-| `GET /rules/{id}/timeline` | Every record on the sequence: rule changes, and each capture followed by the alert transitions it lists, under the evaluation's correlation ID. |
+| `GET /rules/{id}/timeline` | Every record on the sequence: rule changes, and each capture followed by the alert transitions it lists, under the evaluation's correlation ID. Filters `view`, `category`, `periodID`, `verdict`, `startTime` and `endTime`, all on the ledger (see [Timeline filters](#timeline-filters)). |
 | `GET /alerts`, `GET /alerts/{id}` | Lists on the projected fields; an alert is found by its API ID, a name-based UUID of its key, projected as `id`. |
 | `GET /alerts/{id}/events` | The activity records on the alert (`ListAlertEvents`). Occurrences were first a bump only; since [Alert events](#alert-events) each writes an `alert.occurred` activity and shows here. |
 | `POST /alerts/{id}/ack`, `/resolve`, `/accept`, `/snooze`, `/unsnooze` | The `alertlife` actions, with `If-Match` checked in the write. |
@@ -343,6 +343,33 @@ A rule whose gauge counts neither is skipped without listing its alerts. It runs
 - A cursor the ledger refuses reads as `ErrInvalid`, `400 VALIDATION` (`mapCursorError`).
 
 Tests: `RecordsFilterOnAField` in the contract suite (memory and live Ledger), `TestPortCapturesPageOnTheStore` (25 captures in pages of 10 cost three store reads), `TestPortCapturesFilterOnTheStore`, `TestPortAlertsPageThroughTheActiveView`, `TestPortTimelinesPageOnTheStore`, `TestCapturesPageThroughTheAPI`, `TestAlertsListDefaultsToTheActiveView`. The spike console reads the active view and the resolved one.
+
+<a id="timeline-filters"></a>
+
+**Timeline filters (2026-12-08).** The rule timeline and the alert events move into v3.0.0 (owner, 2026-12-08). The timeline gains filters, each one run by the ledger:
+- **`view=changes`** hides the routine evaluations. The planner writes `notable=true` on a capture whose verdict differs from the sequence's `lastVerdict` (the first capture included) or that lists a transition other than `alert.occurred` (`alertlife.planner.notable`); `rulelife` writes it on every rule change. The layout projects `notable` for every record kind and indexes it.
+- **`category`, `periodID`, `verdict`** pick the record kind (`activity` for rule changes, `capture` for evaluations) and match the projected capture fields.
+- **`startTime`, `endTime`** bound the transaction timestamp, `[startTime, endTime)`, through the `TX_BUILTIN_INDEX_TIMESTAMP` index that `Provision` now creates. The ledger stores timestamps in microseconds (Ledger `main` `30a8654e9`, `internal/adapter/http/handlers_list_transactions.go:80-97`) and materializes the whole window of the control ledger before it intersects the rule (`internal/query/compile.go:1262-1302`), so the cost grows with every transaction in the window, not with the rule's records. Measured on 2026-12-08 (`TestIntegration_BenchTimelineWindow`, native Ledger `main` `e5484eac3`, 200,000 captures over 64 rules, first page of 15, p50): 10.4 ms without a bound, 10.5 ms for the last tenth of the window, 14.2 ms up to its middle, 30.7 ms over all of it, about 0.1 µs per transaction in the window. A month of 50 one-minute rules (about 2.2 million captures) would cost about 0.25 s per page, and the ledger holds the window's transaction IDs in memory meanwhile. The Ledger materializes an open bound too (`compileTimestampRangeCondition` calls `materializeIterator` whatever the bounds, `internal/query/compile.go:1251-1291` at `e5484eac3`). **Capped at one month** (owner, 2026-12-08): `api.MaxTimelineWindow`, 31 days. A window needs a `startTime`; without `endTime` it runs to now; a wider window answers `400 VALIDATION`. The console keeps a day range within 31 days: a last day alone gets its first day a month before, an older first day gets a last day, and the request's end never passes the start plus 31 days, even over a clock change (`boundDayRange`, `ruleTimelineQuery`).
+- **Sparse changes cost nothing more.** A steady rule has few changes, so the first page of the `changes` view may go through every capture of the rule. Measured on 2026-12-08 (`TestIntegration_BenchTimelineWindow` with `RECON_BENCH_NOTABLE_EVERY`, native Ledger `main` `e5484eac3`, 200,000 captures, first page of 15, p50, 20 reads):
+
+  | Rules × captures each | One change in | `changes`, no bound | `changes`, whole window | Plain timeline, no bound |
+  |---|---|---|---|---|
+  | 64 × 3,125 | 10 | 10.2 ms | 31.3 ms | 10.1 ms |
+  | 64 × 3,125 | 100 | 10.1 ms | 29.7 ms | 10.1 ms |
+  | 64 × 3,125 | 1,000 (4 on the page) | 10.1 ms | 29.4 ms | 11.2 ms |
+  | 8 × 25,000 | 1,000 | 10.3 ms | 29.6 ms | 10.3 ms |
+  | 8 × 25,000 | 10,000 (3 on the page) | 10.4 ms | 30.7 ms | 10.5 ms |
+
+  The match on `notable` costs as little as the rule's own index, even when the page cannot fill. Only the time window costs more, as above.
+- **The port.** `RecordReader.Records` takes a `RecordQuery{Kind, Match, From, To}`. A match without a kind is accepted on the fields the layout projects for every kind (`RecordProjected("")`). `Recorded.At` is the commit time: the transaction timestamp on the ledger, the commit instant in `memstate`.
+- **`transitionCount`.** A capture lists at most 50 transitions; the API now returns their total on the capture, and the console shows "+N more" with a link to the rule's alerts.
+- **The console** opens a rule's timeline on the `changes` view, with filters for the view, the category, the verdict, the period and a range of days (the last day kept whole). The latest evaluation shown above the timeline is read apart, whatever the filters hide. The alert list opens on one rule's alerts (`#reconcile?view=alerts&rule=…`). After **Run now**, when the filters hide the new evaluation (a routine pass on the `changes` view), the toast says so and offers every evaluation.
+- **Alert events, `view=changes`.** Every alert transition record carries `notable=true`, whichever writer recorded it (the planner, an action, the acceptance sweep, a rule deletion); an occurrence carries none. The events' `changes` view matches it on the ledger and hides the occurrences, which a long-open alert takes once per failing evaluation. The console's alert detail opens on it, with "With occurrences" as the other view.
+- **`periodID`.** The captures and the timeline read the period as `periodID`, as the v3.0.0 contract names it (it was `period`).
+
+Records written before 2026-12-08 carry no `notable`: on a ledger that holds them, the `changes` view hides them. No released ledger holds any.
+
+Tests: `RecordsFilterOnAField` (a match without a kind) and `RecordsBetweenTimes` in the contract suite (memory and live Ledger), `TestNotableCaptures`, `TestAlertTransitionsAreNotable`, `TestCloseAlertsResolvesOpenAndAcknowledgedOnly` (the closing is a change), `TestPortRuleTimelineFilters`, `TestPortEvaluationAndAlertLifecycle` (the events' changes view), `TestRuleTimelineFilters`, `TestRuleTimelineRejectsBadFilters`, `TestCheckTimelineWindow`, `TestAlertEventsView`, `frontend/lib/recon/timelineFilters.test.ts`.
 
 **Event IDs on occurrences.** An occurrence writes a UUIDv7 to `live.lastEvent` with its bump, and the capture lists it as an `alert.occurred` transition. A restore keeps it, since it is written.
 

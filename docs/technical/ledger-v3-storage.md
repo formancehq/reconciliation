@@ -190,6 +190,7 @@ The account metadata indexes are `template`, `enabled`, `state`, `id`, `status`,
 | `cs_record_kind` | yes | The record kind: `capture` or `activity` |
 | `cs_record_fields` | no | The record's fields, as one JSON value |
 | `period`, `verdict` | yes | A capture's period and verdict, also in `cs_record_fields`, projected so the captures list filters on the ledger (`Recon.RecordProjected`) |
+| `notable` | yes | `true` on the records a rule's timeline keeps in its `changes` view, also in `cs_record_fields`: every rule change, and a capture whose verdict differs from the previous one or that moved an alert other than by an occurrence. On an alert's account, every transition record, which the alert's events keep in their `changes` view; an occurrence carries none. Absent otherwise. Projected for every record kind, so `Records` filters on it without a kind |
 
 A capture is a record of kind `capture` on `eval:rule:{rule}`. A failed evaluation's capture
 carries `error`, cut to 1 KiB (`alertlife.ErrorBytes`), and `failedStage` (`read` or `evaluate`);
@@ -214,7 +215,7 @@ and a capture stays within 12 KiB (see [templates.md](./templates.md#evidence-si
 | `Load(keys...)` | One `ListAccounts` on an `or` of exact addresses. A missing entity has version 0 |
 | `List(kind, match)` | `ListAccounts` on the kind's prefix and an exact match per projected field, every page |
 | `ListPage(kind, match, cursor, limit)` | One `ListAccounts` page, in address order (100 by default). The API's alert list reads one per status it crosses |
-| `Records(subject, kind, match, cursor, limit)` | One `ListTransactions` page on `cs_subject`, `cs_record_kind` and an exact match per projected record field, newest first. The API's captures, timelines and alert events read one such page per request |
+| `Records(subject, query, cursor, limit)` | One `ListTransactions` page on `cs_subject`, `cs_record_kind` when the query names a kind, an exact match per projected record field, and a range on the transaction timestamp when the query has a time bound, newest first. The API's captures, timelines and alert events read one such page per request |
 | `Feed(after, limit)` | `ListTransactions` on transactions above an ID that carry `cs_record_kind`, oldest first. The event relay reads it |
 | `Gauges(keys...)` | One `ListAccounts` on an `or` of exact gauge addresses. Returns each negative balance, negated |
 
@@ -253,7 +254,11 @@ every asset of every account, resolved history included.
    another value names another layout version and needs a migration.
 4. **`Provision`**: adds the account types the ledger lacks, declares the indexed metadata fields
    as strings, creates the missing indexes, and in `stored` mode saves the programs. Each step reads
-   first, so a restart writes nothing new. It is idempotent.
+   first, so a restart writes nothing new. It is idempotent. Besides the metadata indexes, it
+   creates two builtin transaction indexes: `TX_BUILTIN_INDEX_REFERENCE`, for the
+   `Idempotency-Key` lookup, and `TX_BUILTIN_INDEX_TIMESTAMP`, for a timeline between two dates.
+   An index created on an existing ledger backfills; until it is ready, a read through it answers
+   `INDEX_BUILDING`, which the adapter returns as `ErrUnavailable` (503).
 
 Adding an account type, a field or an index is additive. Removing or retyping one, or changing an
 account type that already holds accounts, needs a migration plan.

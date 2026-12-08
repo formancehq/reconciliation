@@ -371,10 +371,14 @@ describe:
 
 - **On the rule's sequence** (`eval:rule:{id}`): rule changes (`rule.created`, `rule.updated`,
   `rule.deleted`) and captures. `GET /rules/{id}/timeline` reads them, newest first, and shows each
-  capture followed by the alert transitions it lists. A resolution in a capture reads as
+  capture followed by the alert transitions it lists. Every rule change, and every capture whose
+  verdict differs from the previous capture's or that opened, reopened or resolved an alert,
+  carries `notable=true`; the timeline's `changes` view keeps only those. A resolution in a capture reads as
   `alert.resolved` when it is a person's checked resolution, `alert.auto_resolved` otherwise.
 - **On each alert**: one `activity` record per transition, occurrences and actions included.
-  `GET /alerts/{id}/events` reads them.
+  `GET /alerts/{id}/events` reads them. Every transition carries `notable=true`, whoever wrote it (an
+  evaluation, an action, the acceptance sweep, a rule deletion); an occurrence does not, so the
+  events' `changes` view hides the occurrences.
 
 Records are found through the indexed transaction metadata `cs_subject` and `cs_record_kind`, so a
 read never scans the ledger's global log.

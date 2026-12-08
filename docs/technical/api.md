@@ -466,7 +466,7 @@ A rule that is turned off returns `409 INVALID_TRANSITION`. A deleted rule retur
 The immutable capture each evaluation writes (ADR-003): a record on the rule's sequence, with the
 verdict, the trigger (`scheduled`, `manual`, or `resolve` for the check of a resolution), the rule
 revision, the PIT and each outcome's evidence, passes included. Newest first, cursor-paginated on
-the control ledger. Optional `?period=` keeps one reconciliation period and `?verdict=` (`pass`,
+the control ledger. Optional `?periodID=` keeps one reconciliation period and `?verdict=` (`pass`,
 `fail` or `error`) one verdict; both are filtered by the ledger, so every page is full. A deleted
 rule's captures stay readable.
 
@@ -513,7 +513,18 @@ changes (`rule.created`, `rule.updated`, `rule.deleted`), and each capture as
 `evaluation.completed` followed by the alert transitions it lists (at most 50 per capture).
 `pageSize` counts records, so a page with captures holds more items than that. See
 [Rule timeline](#rule-timeline). A deleted rule's timeline stays readable and ends with
-`rule.deleted`. Actions people take on an alert are on the alert's
+`rule.deleted`.
+
+Filters, all applied on the control ledger and carried by the cursor:
+
+| Parameter | Keeps |
+|---|---|
+| `view` | `all` (default) or `changes`: every rule change, and the evaluations whose verdict differs from the previous evaluation's (the first one included) or that opened, reopened or resolved an alert. A repeated pass, or a repeated failure that only adds occurrences, is hidden |
+| `category` | `rule` (the rule changes) or `evaluation` (the evaluations and their alert transitions) |
+| `periodID`, `verdict` | The evaluations of one period, with one verdict (`pass`, `fail`, `error`). Either one implies `category=evaluation`; with `category=rule` it answers `400` |
+| `startTime`, `endTime` | What was recorded in [`startTime`, `endTime`), RFC 3339, on the control ledger's commit time. `endTime` must follow `startTime`, and needs it. A window spans 31 days at most (`api.MaxTimelineWindow`); without `endTime` it runs to now, so `startTime` is at most 31 days old. A wider window answers `400`: the Ledger reads the whole window of the control ledger, every rule's records included |
+
+An unknown value answers `400 VALIDATION`. Actions people take on an alert are on the alert's
 [events](#get-alertsidevents--append-only-timeline), not here.
 
 ### Alerts
@@ -609,6 +620,12 @@ fields as `payload` (for example `reason` on a reopen, `resolution` on a resolve
 
 Each event also carries the `transactionId` of the control-ledger write behind it. `notify` is always
 `true`.
+
+`view=changes` keeps the transitions and hides the occurrences (`payload.action = "alert.occurred"`),
+on the control ledger: every transition record carries `notable=true`, an occurrence does not. A
+long-open alert takes one occurrence per failing evaluation, so its changes stay on the first page;
+the alert's `occurrenceCount` still counts them. The cursor carries the view. Any other `view`
+answers `400`.
 
 #### `POST /alerts/{id}/ack`
 
@@ -747,8 +764,8 @@ Every item uses a common envelope:
 `sequence` is the control-ledger transaction of the record. The alert items of one evaluation
 share its `correlationID` and `sequence`. A resolution that lands with a capture is
 `alert.resolved` when it is a person's checked resolution (`resolution: "manual"`), and
-`alert.auto_resolved` otherwise. A capture lists at most 50 transitions; the alert's own
-events list them all. `revision` on the current rule and `ruleRevision` on an evaluation identify
+`alert.auto_resolved` otherwise. A capture lists at most 50 transitions, and `transitionCount` in
+its payload counts them all; the alert's own events list them all. `revision` on the current rule and `ruleRevision` on an evaluation identify
 the configuration it ran.
 
 ### Alert events on the broker
