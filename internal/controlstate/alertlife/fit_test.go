@@ -5,9 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 )
 
 func encodedLen(t *testing.T, f map[string]string) int {

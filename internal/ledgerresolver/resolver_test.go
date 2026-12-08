@@ -4,8 +4,9 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/ledger"
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/reconciliation/internal/ledger"
 )
 
 func TestToEngineAccounts(t *testing.T) {

@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 )
 
 // evalWith runs an evaluation with small bounds.

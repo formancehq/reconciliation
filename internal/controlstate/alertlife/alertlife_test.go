@@ -13,14 +13,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/controlstate/tick"
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 const period = "2026-11"

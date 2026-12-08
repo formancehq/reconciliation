@@ -9,15 +9,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // limitCS refuses every unit of work that opens a data alert, as the Ledger

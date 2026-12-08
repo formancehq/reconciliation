@@ -7,17 +7,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+
 	"github.com/formancehq/go-libs/v5/pkg/audit"
 	auth "github.com/formancehq/go-libs/v5/pkg/authn/jwt"
 	"github.com/formancehq/go-libs/v5/pkg/messaging/publish"
 	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
 	sharedapi "github.com/formancehq/go-libs/v5/pkg/transport/api"
+
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-	"go.uber.org/mock/gomock"
 )
 
 // TestRuleTimelineFilters: the timeline's query parameters reach the service

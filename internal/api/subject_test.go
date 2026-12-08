@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	auth "github.com/formancehq/go-libs/v5/pkg/authn/jwt"
-	"github.com/formancehq/reconciliation/internal/api/service"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	auth "github.com/formancehq/go-libs/v5/pkg/authn/jwt"
+
+	"github.com/formancehq/reconciliation/internal/api/service"
 )
 
 // makeJWT builds an unsigned-looking three-segment token carrying the given sub.

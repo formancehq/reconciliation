@@ -7,9 +7,10 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/templates"
-	"github.com/stretchr/testify/require"
 )
 
 func TestPreviewRule_FailsOnTheCurrentBalancesAndStoresNothing(t *testing.T) {

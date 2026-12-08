@@ -4,10 +4,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/controlstate"
-	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 )
 
 // A unit of work that breaks a metadata limit fails before the ledger sees

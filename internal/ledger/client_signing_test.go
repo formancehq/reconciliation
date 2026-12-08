@@ -5,13 +5,14 @@ import (
 	"crypto/ed25519"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
-	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
-	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
+	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
+	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 )
 
 // signingServer records every ApplyRequest it serves and serves a configurable

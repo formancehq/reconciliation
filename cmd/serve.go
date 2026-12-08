@@ -3,6 +3,9 @@ package cmd
 import (
 	"os"
 
+	"github.com/spf13/cobra"
+	"go.uber.org/fx"
+
 	"github.com/formancehq/go-libs/v5/pkg/audit"
 	"github.com/formancehq/go-libs/v5/pkg/authn/jwt"
 	"github.com/formancehq/go-libs/v5/pkg/authn/licence"
@@ -15,10 +18,9 @@ import (
 	"github.com/formancehq/go-libs/v5/pkg/observe/traces"
 	"github.com/formancehq/go-libs/v5/pkg/service"
 	sharedapi "github.com/formancehq/go-libs/v5/pkg/transport/api"
+
 	"github.com/formancehq/reconciliation/internal/api"
 	"github.com/formancehq/reconciliation/internal/scheduler"
-	"github.com/spf13/cobra"
-	"go.uber.org/fx"
 )
 
 func newServeCommand(version string) *cobra.Command {

@@ -6,8 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/reconciliation/internal/models"
 )
 
 // withField returns spec with one more top-level field.

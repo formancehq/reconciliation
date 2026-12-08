@@ -9,10 +9,11 @@ import (
 	"math/big"
 	"strings"
 
-	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
-	schema "github.com/formancehq/reconciliation/internal/ledgerschema"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
+	schema "github.com/formancehq/reconciliation/internal/ledgerschema"
 )
 
 // Reader reads data-ledger account universes live for the engine's

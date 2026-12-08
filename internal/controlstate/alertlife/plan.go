@@ -43,10 +43,11 @@ import (
 	"slices"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/controlstate/tick"
-	"github.com/google/uuid"
 )
 
 // Alert statuses, as the projected field status holds them.

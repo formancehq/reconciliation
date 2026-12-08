@@ -4,12 +4,13 @@ import (
 	"context"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
-	"github.com/formancehq/reconciliation/internal/ledgerpb/grpcprotocol"
-	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
+
+	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
+	"github.com/formancehq/reconciliation/internal/ledgerpb/grpcprotocol"
+	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 )
 
 // protocolCapturingServer records the metadata of the last RPC it served, so a

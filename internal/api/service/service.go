@@ -1,9 +1,10 @@
 package service
 
 import (
+	"time"
+
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/templates"
-	"time"
 )
 
 // Service holds what rule validation and the preview need: the engine, the

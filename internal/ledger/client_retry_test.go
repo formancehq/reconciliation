@@ -7,11 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
-	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
+	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 )
 
 // unavailableServer answers every GetAccount with UNAVAILABLE, the code a

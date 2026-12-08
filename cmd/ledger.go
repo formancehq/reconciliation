@@ -4,14 +4,19 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"os"
 	"strings"
 
 	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+	"go.uber.org/fx"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/formancehq/go-libs/v5/pkg/messaging/publish"
 	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
+
 	"github.com/formancehq/reconciliation/internal/api/backend"
 	"github.com/formancehq/reconciliation/internal/api/service"
 	"github.com/formancehq/reconciliation/internal/controlstate"
@@ -21,9 +26,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/ledgerauth"
 	"github.com/formancehq/reconciliation/internal/scheduler"
 	"github.com/formancehq/reconciliation/internal/templates"
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
-	"go.uber.org/fx"
 )
 
 // addLedgerFlags registers the control-ledger transport + naming flags.

@@ -10,7 +10,10 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
+
 	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
+
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
@@ -19,7 +22,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/formancehq/reconciliation/internal/templates"
-	"github.com/google/uuid"
 )
 
 // evalResult is what the last read of an evaluation found, for the response.

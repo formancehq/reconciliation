@@ -3,12 +3,13 @@ package ledger
 import (
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
-	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
+	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 )
 
 // listAccountsError answers every ListAccounts with one gRPC status.

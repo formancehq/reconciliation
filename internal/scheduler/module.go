@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"time"
 
-	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
-	"github.com/formancehq/reconciliation/internal/api/backend"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"go.uber.org/fx"
+
+	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
+
+	"github.com/formancehq/reconciliation/internal/api/backend"
 )
 
 const (

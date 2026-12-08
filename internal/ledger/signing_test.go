@@ -6,9 +6,10 @@ import (
 	"encoding/hex"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 )
 
 func TestSigningKeyRoundTrip(t *testing.T) {

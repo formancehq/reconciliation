@@ -4,9 +4,10 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 )
 
 func gaugeAccount(balances map[string]string) *commonpb.Account {

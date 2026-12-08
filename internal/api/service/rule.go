@@ -6,10 +6,11 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/robfig/cron/v3"
+
 	"github.com/formancehq/reconciliation/internal/ledger"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/templates"
-	"github.com/robfig/cron/v3"
 )
 
 // queryValidator is the optional capability the production ledger resolver

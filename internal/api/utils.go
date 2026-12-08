@@ -2,7 +2,6 @@ package api
 
 import (
 	"fmt"
-	"github.com/formancehq/reconciliation/internal/models"
 	"io"
 	"net/http"
 	"strconv"
@@ -10,6 +9,8 @@ import (
 
 	"github.com/formancehq/go-libs/v5/pkg/query"
 	"github.com/formancehq/go-libs/v5/pkg/types/pointer"
+
+	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 )
 

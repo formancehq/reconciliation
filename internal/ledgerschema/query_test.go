@@ -4,9 +4,10 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	schema "github.com/formancehq/reconciliation/internal/ledgerschema"
-	"github.com/stretchr/testify/require"
 )
 
 // echoLeaf maps a leaf to a metadata-string filter keyed by the predicate key,

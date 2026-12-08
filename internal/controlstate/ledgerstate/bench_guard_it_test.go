@@ -8,11 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/ledgerstate"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/require"
 )
 
 // TestIntegration_BenchOccurrenceGuard measures what guarding an occurrence

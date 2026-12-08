@@ -13,10 +13,6 @@ import (
 	"io"
 	"math/big"
 
-	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
-	"github.com/formancehq/reconciliation/internal/ledgerpb/grpcprotocol"
-	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
-	"github.com/formancehq/reconciliation/internal/ledgerpb/signaturepb"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -24,6 +20,11 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+
+	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
+	"github.com/formancehq/reconciliation/internal/ledgerpb/grpcprotocol"
+	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
+	"github.com/formancehq/reconciliation/internal/ledgerpb/signaturepb"
 )
 
 // nextCursorTrailerKey is the gRPC trailer the ledger sets with the opaque

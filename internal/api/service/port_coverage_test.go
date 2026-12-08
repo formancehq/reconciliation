@@ -7,14 +7,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/formancehq/go-libs/v5/pkg/query"
-	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
-	"github.com/formancehq/reconciliation/internal/models"
-	"github.com/formancehq/reconciliation/internal/store"
-	"github.com/formancehq/reconciliation/internal/templates"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/go-libs/v5/pkg/query"
+	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
+
+	"github.com/formancehq/reconciliation/internal/models"
+	"github.com/formancehq/reconciliation/internal/store"
+	"github.com/formancehq/reconciliation/internal/templates"
 )
 
 // These tests restore, on PortService, what the prototype's service tests

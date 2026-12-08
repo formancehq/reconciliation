@@ -17,10 +17,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/engine"
-	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/reconciliation/internal/engine"
+	"github.com/formancehq/reconciliation/internal/models"
 )
 
 type goldenFile struct {

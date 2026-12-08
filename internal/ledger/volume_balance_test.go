@@ -5,10 +5,11 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
-	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+
+	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
+	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 )
 
 func bigUint(t *testing.T, decimal string) *commonpb.BigUint {

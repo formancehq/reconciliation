@@ -3,9 +3,10 @@ package store
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/formancehq/go-libs/v5/pkg/query"
 	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
-	"github.com/stretchr/testify/require"
 )
 
 // Regression guard for TS-496 (main: #88): a cursor that carries a query filter

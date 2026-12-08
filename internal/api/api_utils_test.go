@@ -4,10 +4,11 @@ import (
 	"io"
 	"testing"
 
+	gomock "go.uber.org/mock/gomock"
+
 	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/reconciliation/internal/api/backend"
-	gomock "go.uber.org/mock/gomock"
 )
 
 func newTestingBackend(t *testing.T) (*backend.MockBackend, *backend.MockService) {

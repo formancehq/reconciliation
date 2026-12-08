@@ -4,10 +4,11 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/controlstate"
-	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 )
 
 // evaluationUOW is a typical evaluation: the capture on the sequence, one

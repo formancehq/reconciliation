@@ -7,9 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/formancehq/reconciliation/internal/ledgerpb/grpcprotocol"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
-	"github.com/stretchr/testify/require"
 )
 
 // TestIntegration_ProtocolVersionMatchesServer pins our vendored protocol

@@ -5,11 +5,12 @@ import (
 	"net"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
+
+	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 )
 
 // dialBufconn serves impl over an in-process listener and returns a Client

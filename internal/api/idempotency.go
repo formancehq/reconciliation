@@ -15,10 +15,11 @@ import (
 	"slices"
 	"strconv"
 
-	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
-	"github.com/formancehq/go-libs/v5/pkg/transport/api"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
+	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
+	"github.com/formancehq/go-libs/v5/pkg/transport/api"
 
 	"github.com/formancehq/reconciliation/internal/api/backend"
 	"github.com/formancehq/reconciliation/internal/api/service"

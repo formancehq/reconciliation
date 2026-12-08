@@ -4,12 +4,14 @@ import (
 	"io"
 	"testing"
 
-	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
-	"github.com/formancehq/reconciliation/internal/api/backend"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 	"go.uber.org/mock/gomock"
+
+	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
+
+	"github.com/formancehq/reconciliation/internal/api/backend"
 )
 
 func schedulerCommand(t *testing.T, args ...string) *cobra.Command {

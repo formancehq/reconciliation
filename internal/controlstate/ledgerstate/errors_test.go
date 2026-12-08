@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/formancehq/reconciliation/internal/controlstate"
 )
 
 func ledgerErr(t *testing.T, code codes.Code, reason, msg string) error {

@@ -4,8 +4,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/reconciliation/internal/models"
 )
 
 // Queries() is the create-time guard's only input: Service.validateQueries

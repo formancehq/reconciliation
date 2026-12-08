@@ -8,11 +8,12 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/templates"
-	"github.com/stretchr/testify/require"
 )
 
 // orchestrationLedger serves per-ledger aggregate balances, keyed by ledger

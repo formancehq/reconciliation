@@ -1,7 +1,6 @@
 package api
 
 import (
-	reconservice "github.com/formancehq/reconciliation/internal/api/service"
 	"net/http"
 
 	"github.com/ThreeDotsLabs/watermill/message"
@@ -14,7 +13,9 @@ import (
 	"github.com/formancehq/go-libs/v5/pkg/service/health"
 	"github.com/formancehq/go-libs/v5/pkg/transport/api"
 	"github.com/formancehq/go-libs/v5/pkg/transport/httpserver"
+
 	"github.com/formancehq/reconciliation/internal/api/backend"
+	reconservice "github.com/formancehq/reconciliation/internal/api/service"
 )
 
 // mountRuleAndAlertRoutes mounts the rule and alert surface. Every POST and

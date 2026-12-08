@@ -4,10 +4,11 @@ import (
 	"context"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 )
 
 // TestAddAccountTypeIsAdditive: adding a type the ledger already has is a

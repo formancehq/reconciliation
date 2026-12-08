@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://golangci-lint.run/jsonschema/golangci.jsonschema.json
+#
+# Formatters as the Ledger runs them (ledger main .golangci.yaml), with the
+# same import order. The linters stay golangci-lint's standard set; the
+# Ledger's full list is measured in docs/technical/v3-handover.md, section 6.
+version: "2"
+
+formatters:
+  enable:
+    - gci
+    - gofmt
+    - goimports
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(github.com/formancehq/)
+        - localmodule
+      custom-order: true
+
+linters:
+  default: standard

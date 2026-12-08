@@ -3,12 +3,13 @@ package backend
 import (
 	"context"
 
+	"github.com/google/uuid"
+
 	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
 
 	"github.com/formancehq/reconciliation/internal/api/service"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
-	"github.com/google/uuid"
 )
 
 //go:generate mockgen -source backend.go -destination backend_generated.go -package backend . Service

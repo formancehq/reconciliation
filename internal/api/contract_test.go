@@ -9,16 +9,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/formancehq/go-libs/v5/pkg/audit"
-	auth "github.com/formancehq/go-libs/v5/pkg/authn/jwt"
-	"github.com/formancehq/go-libs/v5/pkg/messaging/publish"
-	"github.com/formancehq/go-libs/v5/pkg/service/health"
-	sharedapi "github.com/formancehq/go-libs/v5/pkg/transport/api"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
+
+	"github.com/formancehq/go-libs/v5/pkg/audit"
+	auth "github.com/formancehq/go-libs/v5/pkg/authn/jwt"
+	"github.com/formancehq/go-libs/v5/pkg/messaging/publish"
+	"github.com/formancehq/go-libs/v5/pkg/service/health"
+	sharedapi "github.com/formancehq/go-libs/v5/pkg/transport/api"
 )
 
 // contractPath is the v3 contract, the API the module ships.

@@ -6,12 +6,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/formancehq/reconciliation/internal/controlstate"
-	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
-	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 )
 
 const at = "2026-12-03T10:00:00Z"

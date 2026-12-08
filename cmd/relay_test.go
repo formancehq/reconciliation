@@ -3,9 +3,10 @@ package cmd
 import (
 	"testing"
 
-	"github.com/formancehq/go-libs/v5/pkg/messaging/publish"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
+
+	"github.com/formancehq/go-libs/v5/pkg/messaging/publish"
 
 	"github.com/formancehq/reconciliation/internal/scheduler"
 )

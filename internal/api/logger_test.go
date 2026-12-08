@@ -8,15 +8,16 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	gomock "go.uber.org/mock/gomock"
+
 	"github.com/formancehq/go-libs/v5/pkg/audit"
 	auth "github.com/formancehq/go-libs/v5/pkg/authn/jwt"
 	"github.com/formancehq/go-libs/v5/pkg/messaging/publish"
 	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	sharedapi "github.com/formancehq/go-libs/v5/pkg/transport/api"
-	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	gomock "go.uber.org/mock/gomock"
 )
 
 // failListRules answers GET /rules with a 500, logged through the logger the

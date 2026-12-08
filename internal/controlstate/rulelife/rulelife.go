@@ -33,8 +33,9 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/google/uuid"
+
+	"github.com/formancehq/reconciliation/internal/controlstate"
 )
 
 // Kinds of the reconciliation entities, as the ledger layout names them.
