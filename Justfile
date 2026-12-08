@@ -123,7 +123,9 @@ tests-integration-ephemeral:
         sleep 1
     done
     echo "ledger {{ ledger_it_image }} on $addr"
-    RECON_LEDGER_ADDR="$addr" go test -count=1 -race -tags it -p 1 -run '^TestIntegration_' ./...
+    RECON_LEDGER_ADDR="$addr" go test -count=1 -race -tags it -p 1 -run '^TestIntegration_' \
+        -covermode atomic -coverprofile=coverage-it.out \
+        -coverpkg=$(go list ./... | grep -vE '/internal/ledgerpb/[a-z]+pb$|/tools/' | paste -sd, -) ./...
     status=0
 
 # Build the binary locally

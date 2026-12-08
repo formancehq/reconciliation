@@ -26,3 +26,9 @@ jobs:
     with:
       runner-profile: namespace-profile-linux-amd64-4vcpu
       test-target: tests-integration-ephemeral
+      # The adapters that talk to the Ledger are mostly covered here: Codecov
+      # merges this profile with the unit run's on the same commit.
+      enable-codecov: true
+      coverage-files: ./coverage-it.out
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

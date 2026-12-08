@@ -28,6 +28,10 @@ jobs:
     uses: formancehq/ci/.github/workflows/go-test.yml@v1
     with:
       runner-profile: namespace-profile-linux-amd64-4vcpu
+      enable-codecov: true
+      coverage-files: ./coverage.out
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   GoReleaser:
     needs: [Dirty]
