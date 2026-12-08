@@ -5,6 +5,7 @@
  * because the panels are written against it.
  */
 import { reconClient } from "./client.ts"
+import type { AlertEventsView, RuleTimelineFilters } from "./timelineFilters.ts"
 import type {
   AcceptAlertRequest,
   AckAlertRequest,
@@ -57,21 +58,20 @@ export async function listCaptures(
 export function listRuleTimeline(
   ruleId: string,
   cursor?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  filters?: RuleTimelineFilters,
+  pageSize?: number
 ): Promise<Cursor<RuleActivity>> {
-  return signal
-    ? reconClient.listRuleTimeline(ruleId, cursor, signal)
-    : reconClient.listRuleTimeline(ruleId, cursor)
+  return reconClient.listRuleTimeline(ruleId, cursor, signal, filters, pageSize)
 }
 
 export function listAlertEvents(
   alertId: string,
   cursor?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  view?: AlertEventsView
 ): Promise<Cursor<AlertEvent>> {
-  return signal
-    ? reconClient.listAlertEvents(alertId, cursor, signal)
-    : reconClient.listAlertEvents(alertId, cursor)
+  return reconClient.listAlertEvents(alertId, cursor, signal, view)
 }
 
 export async function listAlerts(

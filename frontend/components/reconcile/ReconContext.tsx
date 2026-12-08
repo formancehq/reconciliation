@@ -46,7 +46,7 @@ interface ReconContextValue {
   goOverview: () => void
   goRules: () => void
   openRule: (id: string) => void
-  goAlerts: (filter?: ReconAlertFilter) => void
+  goAlerts: (filter?: ReconAlertFilter, ruleId?: string) => void
   openAlert: (id: string) => void
   health: HealthStatus
   recheckHealth: () => void
@@ -160,7 +160,8 @@ export function ReconProvider({ children }: { children: ReactNode }) {
       goOverview: () => navigate({ tab: "overview" }),
       goRules: () => navigate({ tab: "rules" }),
       openRule: (id) => navigate({ tab: "rules", ruleId: id }),
-      goAlerts: (alertFilter) => navigate({ tab: "alerts", alertFilter }),
+      goAlerts: (alertFilter, alertRule) =>
+        navigate({ tab: "alerts", alertFilter, alertRule }),
       openAlert: (id) => navigate({ tab: "alerts", alertId: id }),
       health,
       recheckHealth,

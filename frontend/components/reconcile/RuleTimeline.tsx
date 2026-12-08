@@ -46,14 +46,18 @@ import {
   groupRuleActivities,
   legacyTimelineStart,
   previousLoadedRuleSnapshot,
+  narrowsTimeline,
   templateLabel,
+  unlistedTransitions,
   type AlertLifecycleActivity,
+  type RuleTimelineFilters,
   type EvaluationCompletedActivity,
   type RuleActivity,
 } from "@/lib/recon"
 import { ResultBadge } from "./ui"
 import { EvidenceView, isEvidence } from "./EvidenceView"
 import { RevisionSnapshot } from "./RevisionSnapshot"
+import { RuleTimelineFilterBar } from "./RuleTimelineFilterBar"
 
 export function RuleTimeline({
   activities,
@@ -67,6 +71,9 @@ export function RuleTimeline({
   onOpenAlert,
   heading = "Combined history",
   dense = false,
+  filters,
+  onFiltersChange,
+  onOpenRuleAlerts,
 }: {
   activities: RuleActivity[]
   currentRevision?: string
@@ -81,9 +88,16 @@ export function RuleTimeline({
   /** Collapse each entry's detail (facts, evidence, snapshots) behind a compact,
    *  expandable summary — for space-constrained surfaces like the alert detail. */
   dense?: boolean
+  /** The timeline's filters; with onFiltersChange, the filter bar shows. */
+  filters?: RuleTimelineFilters
+  onFiltersChange?: (filters: RuleTimelineFilters) => void
+  /** Opens the rule's alerts, which hold the transitions a run does not list. */
+  onOpenRuleAlerts?: () => void
 }) {
   const items = groupRuleActivities(activities)
-  const legacyStart = legacyTimelineStart(activities, hasMore)
+  const filtered = !!filters && (filters.view === "changes" || narrowsTimeline(filters))
+  // A filtered timeline need not end on the rule's creation.
+  const legacyStart = filters && narrowsTimeline(filters) ? undefined : legacyTimelineStart(activities, hasMore)
 
   return (
     <section aria-labelledby="rule-activity-heading" className="min-w-0">
@@ -94,8 +108,13 @@ export function RuleTimeline({
         </h3>
         <span className="text-xs text-muted-foreground">
           {activities.length} activit{activities.length === 1 ? "y" : "ies"}
+          {hasMore ? " loaded" : ""}
         </span>
       </div>
+
+      {filters && onFiltersChange && (
+        <RuleTimelineFilterBar filters={filters} onChange={onFiltersChange} />
+      )}
 
       {loading && activities.length === 0 ? (
         <div className="flex min-h-32 items-center justify-center gap-2 rounded-md border border-dashed text-sm text-muted-foreground">
@@ -119,9 +138,13 @@ export function RuleTimeline({
       ) : activities.length === 0 ? (
         <div className="rounded-md border border-dashed px-4 py-8 text-center">
           <FileClock className="mx-auto h-6 w-6 text-muted-foreground" />
-          <p className="mt-2 text-sm font-medium">No activity recorded yet</p>
+          <p className="mt-2 text-sm font-medium">
+            {filtered ? "No activity matches these filters" : "No activity recorded yet"}
+          </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            New rule, evaluation, and alert lifecycle facts will appear here.
+            {filtered
+              ? "Widen the filters, or show all evaluations."
+              : "New rule, evaluation, and alert lifecycle facts will appear here."}
           </p>
         </div>
       ) : (
@@ -138,6 +161,7 @@ export function RuleTimeline({
                   activities={item.activities}
                   currentRevision={currentRevision}
                   onOpenAlert={onOpenAlert}
+                  onOpenRuleAlerts={onOpenRuleAlerts}
                   dense={dense}
                 />
               ) : (
@@ -187,12 +211,14 @@ function RunGroupCard({
   activities,
   currentRevision,
   onOpenAlert,
+  onOpenRuleAlerts,
   dense = false,
 }: {
   correlationID: string
   activities: RuleActivity[]
   currentRevision?: string
   onOpenAlert?: (alertID: string) => void
+  onOpenRuleAlerts?: () => void
   dense?: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -201,6 +227,7 @@ function RunGroupCard({
       activity.kind === "evaluation.completed"
   )
   const details = evaluation ? evaluationActivityDetails(evaluation) : undefined
+  const unlisted = evaluation ? unlistedTransitions(evaluation, activities) : 0
   const duration = details
     ? activityDurationMs(details.startedAt, details.capturedAt)
     : undefined
@@ -258,6 +285,25 @@ function RunGroupCard({
           )}
         </li>
       ))}
+      {unlisted > 0 && (
+        <li className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-xs text-muted-foreground">
+          <span>
+            +{unlisted} more alert transition{unlisted === 1 ? "" : "s"} not
+            listed here.
+          </span>
+          {onOpenRuleAlerts && (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="h-auto p-0 text-xs"
+              onClick={onOpenRuleAlerts}
+            >
+              Open the rule&apos;s alerts
+            </Button>
+          )}
+        </li>
+      )}
     </ol>
   )
 

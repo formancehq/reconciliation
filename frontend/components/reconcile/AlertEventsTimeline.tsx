@@ -18,7 +18,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { cn } from "@workspace/ui/lib/utils"
-import { formatDateTime, formatRelative, type AlertEvent } from "@/lib/recon"
+import { formatDateTime, formatRelative, type AlertEvent, type AlertEventsView } from "@/lib/recon"
 import {
   eventNarrative,
   eventResolution,
@@ -40,6 +40,8 @@ export function AlertEventsTimeline({
   onRetry,
   onLoadMore,
   heading = "Timeline",
+  view,
+  onViewChange,
   hasEvidence,
   renderEvidence,
 }: {
@@ -51,6 +53,9 @@ export function AlertEventsTimeline({
   onRetry?: () => void
   onLoadMore: () => void
   heading?: string
+  /** The events shown: every one, or the transitions without the occurrences. */
+  view?: AlertEventsView
+  onViewChange?: (view: AlertEventsView) => void
   /** True when the event's evaluation has retained evidence to expand. */
   hasEvidence?: (evaluationID?: string) => boolean
   /** The evaluation's evidence for this alert, rendered lazily on expand. */
@@ -67,7 +72,41 @@ export function AlertEventsTimeline({
           {events.length} event{events.length === 1 ? "" : "s"}
           {hasMore ? "+" : ""}
         </span>
+        {view && onViewChange && (
+          <div
+            role="group"
+            aria-label="Alert events view"
+            className="ml-auto inline-flex h-8 overflow-hidden rounded-md border"
+          >
+            {(
+              [
+                ["changes", "Changes"],
+                ["all", "With occurrences"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={view === value}
+                onClick={() => onViewChange(value)}
+                className={cn(
+                  "px-3 text-xs transition-colors",
+                  view === value
+                    ? "bg-muted font-medium"
+                    : "text-muted-foreground hover:bg-muted/50"
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
+      {view === "changes" && (
+        <p className="-mt-1 mb-3 text-xs text-muted-foreground">
+          Repeat failures are hidden: the alert shows how many occurrences it counts.
+        </p>
+      )}
 
       {loading && events.length === 0 ? (
         <div className="flex min-h-32 items-center justify-center gap-2 rounded-md border border-dashed text-sm text-muted-foreground">

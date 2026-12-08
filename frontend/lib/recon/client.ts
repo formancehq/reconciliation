@@ -14,6 +14,7 @@
 import { getReconEndpoint } from "./endpoint.ts"
 import { collectReconPages } from "./pagination.ts"
 import { newIdempotencyKey } from "./idempotency.ts"
+import { ruleTimelineQuery, type AlertEventsView, type RuleTimelineFilters } from "./timelineFilters.ts"
 import type {
   AcceptAlertRequest,
   AckAlertRequest,
@@ -276,15 +277,24 @@ export const reconClient = {
     )
     return response.data
   },
+  /**
+   * One page of a rule's timeline, newest first. The filters apply to the
+   * first page; the cursor of a later page carries them.
+   */
   async listRuleTimeline(
     ruleId: string,
     cursor?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    filters?: RuleTimelineFilters,
+    pageSize = 15
   ) {
+    const query = cursor
+      ? { cursor }
+      : { pageSize, ...(filters ? ruleTimelineQuery(filters) : {}) }
     const response = await reconRequest<RuleActivitiesResponse>(
       "GET",
       `/rules/${encodeURIComponent(ruleId)}/timeline`,
-      { query: { pageSize: 15, cursor }, signal }
+      { query, signal }
     )
     return {
       ...response.cursor,
@@ -294,13 +304,22 @@ export const reconClient = {
   /**
    * One page of an alert's append-only event log, newest-first. Backed by a
    * projection of the control-ledger activity stream; each event carries the
-   * `transactionId` of its ledger write. Page with the cursor.
+   * `transactionId` of its ledger write. Page with the cursor, which carries
+   * the view. `changes` keeps the transitions and hides the occurrences.
    */
-  async listAlertEvents(alertId: string, cursor?: string, signal?: AbortSignal) {
+  async listAlertEvents(
+    alertId: string,
+    cursor?: string,
+    signal?: AbortSignal,
+    view: AlertEventsView = "all"
+  ) {
+    const query = cursor
+      ? { cursor }
+      : { pageSize: 50, view: view === "changes" ? view : undefined }
     const response = await reconRequest<AlertEventsResponse>(
       "GET",
       `/alerts/${encodeURIComponent(alertId)}/events`,
-      { query: { pageSize: 50, cursor }, signal }
+      { query, signal }
     )
     return { ...response.cursor, data: cursorItems(response.cursor) }
   },
@@ -313,7 +332,7 @@ export const reconClient = {
         "GET",
         `/rules/${encodeURIComponent(ruleId)}/captures`,
         {
-          query: { pageSize: 1000, cursor, period: opts?.period },
+          query: { pageSize: 1000, cursor, periodID: opts?.period },
           signal: opts?.signal,
         }
       )

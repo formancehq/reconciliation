@@ -1,7 +1,7 @@
 "use client"
 
 /** Rule detail is the canonical control record: applied config, then journal. */
-import { useCallback, useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 import {
   ArrowLeft,
   Play,
@@ -45,6 +45,10 @@ import {
   evaluationActivityDetails,
   latestEvaluationActivity,
   recoverDeletedRule,
+  invalidDateRange,
+  hiddenEvaluationNotice,
+  DEFAULT_RULE_TIMELINE_FILTERS,
+  type RuleTimelineFilters,
   type Rule,
   type RuleActivity,
   type Cursor,
@@ -64,13 +68,22 @@ import createLogger from "@/lib/logger"
 const log = createLogger("Recon")
 
 export function RuleDetail({ ruleId }: { ruleId: string }) {
-  const { goRules, openRule, openAlert, dataVersion, invalidate } =
+  const { goRules, openRule, openAlert, goAlerts, dataVersion, invalidate } =
     useReconNav()
+  const [filters, setFilters] = useState<RuleTimelineFilters>(
+    DEFAULT_RULE_TIMELINE_FILTERS
+  )
+  // The API refuses a last day before the first: drop it, the bar says so.
+  const appliedFilters = useMemo(
+    () => (invalidDateRange(filters) ? { ...filters, endDate: undefined } : filters),
+    [filters]
+  )
+  const filtersKey = JSON.stringify(appliedFilters)
   const [evaluating, setEvaluating] = useState(false)
   const [toggling, setToggling] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const paginationKey = `${ruleId}:${dataVersion}`
+  const paginationKey = `${ruleId}:${dataVersion}:${filtersKey}`
   const [pagination, setPagination] = useState<{
     key: string
     older: RuleActivity[]
@@ -96,8 +109,14 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
   }, [ruleId, dataVersion])
 
   const timelineRes = useReconResource<Cursor<RuleActivity>>(
+    (signal) => listRuleTimeline(ruleId, undefined, signal, appliedFilters),
+    // filtersKey stands for appliedFilters.
+    [ruleId, dataVersion, filtersKey]
+  )
+  // The latest evaluation, whatever the timeline's filters hide.
+  const latestRes = useReconResource<Cursor<RuleActivity>>(
     (signal) =>
-      listRuleTimeline(ruleId, undefined, signal),
+      listRuleTimeline(ruleId, undefined, signal, { view: "all", category: "evaluation" }, 1),
     [ruleId, dataVersion]
   )
 
@@ -110,26 +129,41 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
     setEvaluating(true)
     try {
       const evaluation = await evaluateRule(ruleId)
-      if (evaluation.result === "PASS") toast.success(`Evaluation → PASS`)
-      else if (evaluation.result === "FAIL")
-        toast.warning("Evaluation → FAIL", {
-          description: "A break was recorded.",
-        })
-      else
-        toast.error("Evaluation → ERROR", {
-          description: evaluation.error?.slice(-160),
-        })
-      await poll(
+      const isThisRun = (activity: RuleActivity) =>
+        activity.correlationID === evaluation.evaluationID
+      const latest = await poll(
         () => listRuleTimeline(ruleId),
         {
           tries: 3,
           intervalMs: 350,
-          until: (page) =>
-            (page.data ?? []).some(
-              (activity) => activity.correlationID === evaluation.evaluationID
-            ),
+          until: (page) => (page.data ?? []).some(isThisRun),
         }
       )
+      // A routine evaluation does not show on the changes view: say so, and
+      // offer every evaluation, rather than leave the timeline unchanged.
+      let hidden: string | undefined
+      if ((latest.data ?? []).some(isThisRun)) {
+        const shown = await listRuleTimeline(ruleId, undefined, undefined, appliedFilters)
+        hidden = hiddenEvaluationNotice(appliedFilters, (shown.data ?? []).some(isThisRun))
+      }
+      const action = hidden
+        ? {
+            label: "Show all evaluations",
+            onClick: () => setFilters({ ...DEFAULT_RULE_TIMELINE_FILTERS, view: "all" }),
+          }
+        : undefined
+      if (evaluation.result === "PASS")
+        toast.success(`Evaluation → PASS`, { description: hidden, action })
+      else if (evaluation.result === "FAIL")
+        toast.warning("Evaluation → FAIL", {
+          description: hidden ? `A break was recorded. ${hidden}` : "A break was recorded.",
+          action,
+        })
+      else
+        toast.error("Evaluation → ERROR", {
+          description: hidden ?? evaluation.error?.slice(-160),
+          action,
+        })
       invalidate()
     } catch (err) {
       log.error("evaluateRule failed", {
@@ -145,7 +179,7 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
     } finally {
       setEvaluating(false)
     }
-  }, [ruleId, invalidate])
+  }, [ruleId, invalidate, appliedFilters])
 
   if (ruleRes.loading && timelineRes.loading)
     return <Loading label="Loading control record…" />
@@ -153,7 +187,9 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
   const deletedRule = recoverDeletedRule(activities)
   const rule = ruleRes.data ?? deletedRule
   const deleted = ruleRes.data === null
-  const latestEvaluation = latestEvaluationActivity(activities)
+  const latestEvaluation =
+    latestEvaluationActivity(latestRes.data?.data ?? []) ??
+    latestEvaluationActivity(activities)
 
   if (!rule && ruleRes.error && activities.length === 0)
     return <ErrorState error={ruleRes.error} onRetry={ruleRes.refetch} />
@@ -309,6 +345,9 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
             onRetry={timelineRes.refetch}
             onLoadEarlier={() => void onLoadEarlier()}
             onOpenAlert={(alertID) => openAlert(alertID)}
+            filters={filters}
+            onFiltersChange={setFilters}
+            onOpenRuleAlerts={() => goAlerts("ALL", ruleId)}
           />
         </div>
       </div>

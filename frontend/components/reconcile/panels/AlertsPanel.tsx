@@ -74,6 +74,7 @@ import {
   type Alert,
   type Capture,
   type AlertEvent,
+  type AlertEventsView,
   type Cursor,
 } from "@/lib/recon"
 import { useReconNav } from "../ReconContext"
@@ -216,7 +217,7 @@ function AlertsInbox() {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [auto, setAuto] = useState(false)
   const [query, setQuery] = useState("")
-  const [ruleFilter, setRuleFilter] = useState("all")
+  const [ruleFilter, setRuleFilter] = useState(nav.alertRule ?? "all")
   const [severityFilter, setSeverityFilter] = useState("all")
   const [sort, setSort] = useState<AlertSortKey>("latest")
   const [page, setPage] = useState(1)
@@ -967,11 +968,14 @@ function AlertDetail({ alertId }: { alertId: string }) {
 
   // The alert timeline is its own paginated event log (a ledger projection):
   // first page via useReconResource, then accumulate older pages via the cursor.
+  // It opens on the changes: the occurrences of a long-open alert would bury
+  // its transitions. The alert's header still counts them.
+  const [eventsView, setEventsView] = useState<AlertEventsView>("changes")
   const eventsRes = useReconResource<Cursor<AlertEvent>>(
-    (signal) => listAlertEvents(alertId, undefined, signal),
-    [alertId, dataVersion]
+    (signal) => listAlertEvents(alertId, undefined, signal, eventsView),
+    [alertId, dataVersion, eventsView]
   )
-  const eventsKey = `${alertId}:${dataVersion}`
+  const eventsKey = `${alertId}:${dataVersion}:${eventsView}`
   const [eventPages, setEventPages] = useState<{
     key: string
     older: AlertEvent[]
@@ -1199,6 +1203,8 @@ function AlertDetail({ alertId }: { alertId: string }) {
             error={events.length === 0 ? eventsRes.error : undefined}
             onRetry={eventsRes.refetch}
             onLoadMore={onLoadMoreEvents}
+            view={eventsView}
+            onViewChange={setEventsView}
             hasEvidence={hasEventEvidence}
             renderEvidence={renderEventEvidence}
           />
