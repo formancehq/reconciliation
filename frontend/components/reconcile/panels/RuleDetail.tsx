@@ -25,7 +25,6 @@ import {
 } from "@/components/ui/alert-dialog"
 import {
   useReconResource,
-  poll,
   templateLabel,
   PERIOD_TYPE_META,
   evidenceGap,
@@ -131,21 +130,12 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
       const evaluation = await evaluateRule(ruleId)
       const isThisRun = (activity: RuleActivity) =>
         activity.correlationID === evaluation.evaluationID
-      const latest = await poll(
-        () => listRuleTimeline(ruleId),
-        {
-          tries: 3,
-          intervalMs: 350,
-          until: (page) => (page.data ?? []).some(isThisRun),
-        }
-      )
       // A routine evaluation does not show on the changes view: say so, and
-      // offer every evaluation, rather than leave the timeline unchanged.
-      let hidden: string | undefined
-      if ((latest.data ?? []).some(isThisRun)) {
-        const shown = await listRuleTimeline(ruleId, undefined, undefined, appliedFilters)
-        hidden = hiddenEvaluationNotice(appliedFilters, (shown.data ?? []).some(isThisRun))
-      }
+      // offer every evaluation, rather than leave the timeline unchanged. The
+      // control ledger's reads are linearizable, so one read of the filtered
+      // timeline sees the evaluation that just returned, or its filters hide it.
+      const shown = await listRuleTimeline(ruleId, undefined, undefined, appliedFilters)
+      const hidden = hiddenEvaluationNotice(appliedFilters, (shown.data ?? []).some(isThisRun))
       const action = hidden
         ? {
             label: "Show all evaluations",

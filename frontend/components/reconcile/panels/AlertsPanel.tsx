@@ -42,9 +42,7 @@ import {
 } from "@/components/ui/dialog"
 import { toast } from "@/components/ui/toast"
 import {
-  reconClient,
   useReconResource,
-  poll,
   formatDateTime,
   formatRelative,
   evidenceEntries,
@@ -289,8 +287,7 @@ function AlertsInbox() {
     return () => clearInterval(t)
   }, [auto, invalidate])
 
-  const afterMutation = useCallback(async () => {
-    await poll(() => listActiveAlerts(), { tries: 3, intervalMs: 300 })
+  const afterMutation = useCallback(() => {
     setSelected(new Set())
     invalidate()
   }, [invalidate])
@@ -1316,10 +1313,6 @@ function AlertDetail({ alertId }: { alertId: string }) {
           onClose={() => setAction(null)}
           onDone={async () => {
             setAction(null)
-            await poll<Alert>(
-              async () => reconClient.getAlert(alertId),
-              { tries: 3, intervalMs: 300 }
-            )
             invalidate()
           }}
         />

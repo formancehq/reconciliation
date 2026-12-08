@@ -49,9 +49,7 @@ import {
 } from "@workspace/ui/components/item"
 import { toast } from "@/components/ui/toast"
 import {
-  reconClient,
   useReconResource,
-  poll,
   describeAnyRule,
   formatRelative,
   PERIOD_TYPE_META,
@@ -240,12 +238,8 @@ function RulesList({
           toast.error(line, {
             description: describeEvalError(evaluation.error),
           })
-        // Read-after-write is eventually consistent: let alerts/captures settle,
-        // then refresh other panels.
-        await poll(async () => reconClient.listActiveAlerts(), {
-          tries: 3,
-          intervalMs: 350,
-        })
+        // The control ledger's reads are linearizable: one refresh sees the
+        // evaluation and the alerts it moved.
         invalidate()
       } catch (err) {
         log.error("evaluateRule failed", {

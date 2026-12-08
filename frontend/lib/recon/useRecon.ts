@@ -1,11 +1,10 @@
 /**
  * Lightweight data hooks for the recon API (no React Query dependency).
  *
- * `useReconResource` is a minimal fetch-on-mount resource with manual refetch;
- * `poll` handles the read-after-write eventual consistency called out in
- * RECON-API.md § Gotchas — after `POST /evaluate` (or an alert action), the
- * follow-up `GET /alerts` / `GET /captures` may briefly not reflect the write,
- * so we retry a few times over ~1s rather than assume instant.
+ * `useReconResource` is a minimal fetch-on-mount resource with manual refetch.
+ * A write needs no retry before the refresh: the control ledger's reads are
+ * linearizable, so a read after a write returned sees it
+ * (internal/controlstate/ledgerstate, List).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -93,31 +92,4 @@ export function useReconResource<T>(
   }, []);
 
   return { data, error, loading, refreshing, refetch: run, setData };
-}
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-export interface PollOptions<T> {
-  /** Total attempts (including the first). Default 3. */
-  tries?: number;
-  /** Delay between attempts in ms. Default 400 (≈1s across 3 tries). */
-  intervalMs?: number;
-  /** Stop early when this returns true for a result. Default: never (use last). */
-  until?: (value: T) => boolean;
-}
-
-/**
- * Call `fn` up to `tries` times, `intervalMs` apart, resolving as soon as
- * `until` accepts a result (or with the final result). Use after a write to
- * absorb read-after-write lag.
- */
-export async function poll<T>(fn: () => Promise<T>, opts: PollOptions<T> = {}): Promise<T> {
-  const { tries = 3, intervalMs = 400, until } = opts;
-  let last = await fn();
-  for (let i = 1; i < tries; i++) {
-    if (until?.(last)) return last;
-    await sleep(intervalMs);
-    last = await fn();
-  }
-  return last;
 }
