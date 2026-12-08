@@ -11,9 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math/big"
-	"slices"
 
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/grpcprotocol"
@@ -504,71 +502,6 @@ func (c *Client) SaveNumscript(ctx context.Context, ledger, name, content, versi
 	return err
 }
 
-// CreateTransactionInput is the payload for CreateTransaction: a library
-// Numscript transaction plus atomic account-metadata reconciliation (set some
-// keys, delete others), all committed as one idempotent batch. Reconciliation
-// uses it for the alert-lifecycle transitions, where a marker move (the guarded
-// source-of-truth) and the descriptive/status metadata mirror must land
-// together or not at all.
-type CreateTransactionInput struct {
-	Ledger string
-	// The transaction runs a library numscript referenced by name+version (see
-	// SaveNumscript). ScriptVersion "" resolves the latest pointer.
-	ScriptName    string
-	ScriptVersion string
-	Vars          map[string]string // account addresses passed to the script
-	// TxMetadata is transaction-level metadata (COMMITTED_TRANSACTION payload).
-	TxMetadata map[string]*commonpb.MetadataValue
-	// AccountMetadata sets typed metadata per account, atomically with the tx
-	// (address → typed key/value map).
-	AccountMetadata map[string]*commonpb.MetadataMap
-	// DeleteMetadata removes metadata keys per account, atomically with the tx
-	// (address → keys). The ledger rejects deleting an absent key, so callers
-	// must only list keys they know are present.
-	DeleteMetadata map[string][]string
-	IdempotencyKey string
-}
-
-// CreateTransaction runs a library Numscript transaction, reconciling account
-// metadata in the same atomic, idempotent batch. Balance guards in the script (a
-// bare source that must hold the funds) act as compare-and-swap on the marker
-// accounts: an illegal transition fails the whole batch.
-func (c *Client) CreateTransaction(ctx context.Context, in CreateTransactionInput) error {
-	reqs := make([]*servicepb.Request, 0, 1+len(in.DeleteMetadata))
-	reqs = append(reqs, &servicepb.Request{
-		Type: &servicepb.Request_Apply{
-			Apply: &servicepb.LedgerApplyRequest{
-				Ledger: in.Ledger,
-				Action: &servicepb.LedgerAction{
-					Data: &servicepb.LedgerAction_CreateTransaction{
-						CreateTransaction: &servicepb.CreateTransactionPayload{
-							ScriptReference: &servicepb.ScriptReference{
-								Name:    in.ScriptName,
-								Version: in.ScriptVersion,
-								Vars:    in.Vars,
-							},
-							Metadata:        in.TxMetadata,
-							AccountMetadata: in.AccountMetadata,
-						},
-					},
-				},
-			},
-		},
-	})
-
-	// Sort addresses so the batch composition is deterministic (dedup keys off
-	// the explicit idempotency key, but a stable batch keeps replays byte-equal).
-	for _, addr := range slices.Sorted(maps.Keys(in.DeleteMetadata)) {
-		for _, k := range in.DeleteMetadata[addr] {
-			reqs = append(reqs, deleteMetadataRequest(in.Ledger, addr, k))
-		}
-	}
-
-	_, err := c.applyIdempotent(ctx, in.IdempotencyKey, reqs)
-
-	return err
-}
-
 // SaveAccountMetadataValues saves typed metadata on an account (no transaction).
 // Setting metadata on a fresh address creates the account.
 func (c *Client) SaveAccountMetadataValues(ctx context.Context, ledgerName, address string, metadata map[string]*commonpb.MetadataValue) error {
@@ -592,30 +525,6 @@ func addMetadataRequest(ledgerName, address string, metadata map[string]*commonp
 								},
 							},
 							Metadata: metadata,
-						},
-					},
-				},
-			},
-		},
-	}
-}
-
-// deleteMetadataRequest builds a single DeleteMetadata action for one account
-// key.
-func deleteMetadataRequest(ledgerName, address, key string) *servicepb.Request {
-	return &servicepb.Request{
-		Type: &servicepb.Request_Apply{
-			Apply: &servicepb.LedgerApplyRequest{
-				Ledger: ledgerName,
-				Action: &servicepb.LedgerAction{
-					Data: &servicepb.LedgerAction_DeleteMetadata{
-						DeleteMetadata: &commonpb.DeleteMetadataCommand{
-							Target: &commonpb.Target{
-								Target: &commonpb.Target_Account{
-									Account: &commonpb.TargetAccount{Addr: address},
-								},
-							},
-							Key: key,
 						},
 					},
 				},

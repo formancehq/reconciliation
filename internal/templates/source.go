@@ -54,14 +54,6 @@ func (s SourceSpec) kind() SourceKind {
 	return s.Kind
 }
 
-// Validate checks the source has its required fields present for its kind.
-// Returns ErrInvalidSpec-wrapped errors so the API surfaces them as 400
-// VALIDATION. `field` prefixes messages so a caller with multiple sources
-// (left/right) can point at the offending one.
-func (s SourceSpec) Validate(field string) error {
-	return s.validateAs(field, field)
-}
-
 // validateAs keeps the stable machine field path separate from the label shown
 // to an operator. V1 can therefore say Source A / Source B while still
 // returning paths such as left.asset, and V2 can use a caller-defined label.
@@ -76,14 +68,10 @@ func (s SourceSpec) validateAs(field, label string) error {
 	case SourceLedger:
 		// ledger + query suffice.
 	case SourceAccountMetadata:
+		// The asset is checked by the caller (V2NamedSource.validateAt),
+		// which knows whether the source fans out.
 		if s.MetadataKey == "" {
 			return fmt.Errorf("%w: Source %s is missing metadataKey for kind %q (field: %s.metadataKey)", ErrInvalidSpec, label, SourceAccountMetadata, field)
-		}
-		if s.Asset == "" {
-			return fmt.Errorf("%w: Source %s is missing an asset (field: %s.asset)", ErrInvalidSpec, label, field)
-		}
-		if !engine.ValidAssetCode(s.Asset) {
-			return fmt.Errorf("%w: Source %s asset %q is not a valid asset code (field: %s.asset)", ErrInvalidSpec, label, s.Asset, field)
 		}
 	default:
 		return fmt.Errorf("%w: Source %s kind %q must be one of %q, %q (field: %s.kind)", ErrInvalidSpec, label, s.Kind, SourceLedger, SourceAccountMetadata, field)
@@ -91,21 +79,9 @@ func (s SourceSpec) validateAs(field, label string) error {
 	return nil
 }
 
-// resolve reads the per-asset amount map for this source, live (ADR-003). A
-// ledger source aggregates postings (one internally-consistent snapshot); an
-// account_metadata source sums metadataKey across the matched accounts, keyed
-// by the declared asset. limit is the accounts budget for the metadata read.
-func (s SourceSpec) resolve(ctx context.Context, resolvers engine.Resolvers, limit int) (map[string]*big.Int, error) {
-	if s.kind() == SourceAccountMetadata {
-		accts, err := resolvers.Ledger.ListAccounts(ctx, s.Ledger, s.Query, limit)
-		if err != nil {
-			return nil, err
-		}
-		total, err := engine.SumAccountMetadataInt(accts, s.MetadataKey)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]*big.Int{s.Asset: total}, nil
-	}
+// aggregate reads a ledger source's per-asset aggregate, live (ADR-003): one
+// internally consistent snapshot. An account_metadata source is read by
+// resolveV2Source, and is never a wildcard.
+func (s SourceSpec) aggregate(ctx context.Context, resolvers engine.Resolvers) (map[string]*big.Int, error) {
 	return resolvers.Ledger.AggregateBalance(ctx, s.Ledger, s.Query)
 }

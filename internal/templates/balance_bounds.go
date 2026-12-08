@@ -226,7 +226,7 @@ func (spec *BalanceBoundsSpec) readBalances(
 	maxAccounts int,
 ) (map[string]*big.Int, map[string]bool, error) {
 	if spec.Source.wildcard() {
-		byID, err := resolveV2SourceBalances(ctx, []V2NamedSource{spec.Source}, resolvers, maxAccounts)
+		byID, err := resolveV2SourceBalances(ctx, []V2NamedSource{spec.Source}, resolvers)
 		if err != nil {
 			return nil, nil, err
 		}

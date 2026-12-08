@@ -187,7 +187,7 @@ func resolveV2Source(ctx context.Context, source V2NamedSource, resolvers engine
 		return resolvedV2Source{Spec: source, Balance: total, Present: len(accounts) > 0}, len(accounts), nil
 	}
 
-	balances, err := spec.resolve(ctx, resolvers, limit)
+	balances, err := spec.aggregate(ctx, resolvers)
 	if err != nil {
 		return resolvedV2Source{}, 0, fmt.Errorf("resolve Source %q: %w", source.displayLabel(), err)
 	}
@@ -229,7 +229,7 @@ func evaluatePerAsset(
 		return []Outcome{single}, nil
 	}
 
-	balances, err := resolveV2SourceBalances(ctx, sources, resolvers, maxAccounts)
+	balances, err := resolveV2SourceBalances(ctx, sources, resolvers)
 	if err != nil {
 		return nil, err
 	}
@@ -264,19 +264,17 @@ func evaluatePerAsset(
 	return outcomes, nil
 }
 
-// resolveV2SourceBalances reads every source's full per-asset balance map,
-// sharing one accounts budget across them.
+// resolveV2SourceBalances reads every source's full per-asset balance map.
+// The sources fan out across assets, so they are ledger sources: an
+// aggregate reads no account, and spends no accounts budget.
 func resolveV2SourceBalances(
 	ctx context.Context,
 	sources []V2NamedSource,
 	resolvers engine.Resolvers,
-	maxAccounts int,
 ) (map[string]map[string]*big.Int, error) {
 	out := make(map[string]map[string]*big.Int, len(sources))
-	remaining := maxAccounts
 	for _, source := range sources {
-		spec := source.sourceSpec()
-		balances, err := spec.resolve(ctx, resolvers, remaining)
+		balances, err := source.sourceSpec().aggregate(ctx, resolvers)
 		if err != nil {
 			return nil, fmt.Errorf("resolve Source %q: %w", source.displayLabel(), err)
 		}

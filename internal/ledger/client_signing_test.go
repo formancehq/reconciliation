@@ -46,6 +46,14 @@ func (s *signingServer) ListSigningKeys(_ *servicepb.ListSigningKeysRequest, str
 	return nil
 }
 
+// applyTestWrite sends one account-metadata write under the idempotency key
+// idem-1: any batch goes through the same signing path.
+func applyTestWrite(client *Client) error {
+	_, err := client.ApplyIdempotent(context.Background(), "idem-1", addMetadataRequest("recon", "acct:1",
+		map[string]*commonpb.MetadataValue{"k": {Type: &commonpb.MetadataValue_StringValue{StringValue: "v"}}}))
+	return err
+}
+
 func (s *signingServer) lastApply(t *testing.T) *servicepb.ApplyRequest {
 	t.Helper()
 	require.NotEmpty(t, s.applies, "no Apply reached the server")
@@ -75,12 +83,7 @@ func TestSignedWriteIsVerifiableFromThePublicKeyAlone(t *testing.T) {
 	srv := &signingServer{}
 	client, key := signedClient(t, srv)
 
-	require.NoError(t, client.CreateTransaction(context.Background(), CreateTransactionInput{
-		Ledger:         "recon",
-		ScriptName:     "activity",
-		ScriptVersion:  "2.0.0",
-		IdempotencyKey: "idem-1",
-	}))
+	require.NoError(t, applyTestWrite(client))
 
 	signed := srv.lastApply(t).GetSigned()
 	require.NotNil(t, signed, "a client with a signing key must send a SignedApplyBatch")
@@ -106,9 +109,7 @@ func TestSignedWriteDoesNotVerifyAfterTampering(t *testing.T) {
 	srv := &signingServer{}
 	client, key := signedClient(t, srv)
 
-	require.NoError(t, client.CreateTransaction(context.Background(), CreateTransactionInput{
-		Ledger: "recon", ScriptName: "activity", ScriptVersion: "2.0.0", IdempotencyKey: "idem-1",
-	}))
+	require.NoError(t, applyTestWrite(client))
 
 	signed := srv.lastApply(t).GetSigned()
 	tampered := append([]byte(nil), signed.GetPayload()...)
@@ -123,9 +124,7 @@ func TestUnsignedClientSendsUnsignedBatch(t *testing.T) {
 	srv := &signingServer{}
 	client := dialBufconn(t, srv)
 
-	require.NoError(t, client.CreateTransaction(context.Background(), CreateTransactionInput{
-		Ledger: "recon", ScriptName: "activity", ScriptVersion: "2.0.0", IdempotencyKey: "idem-1",
-	}))
+	require.NoError(t, applyTestWrite(client))
 
 	last := srv.lastApply(t)
 	require.Nil(t, last.GetSigned())

@@ -35,3 +35,26 @@ func TestGaugeCountsNeverReadsABrokenGaugeAsZero(t *testing.T) {
 		assert.Error(t, err, dec)
 	}
 }
+
+// TestBalanceOfReadsTheBalanceOrTheVolumes: the Ledger's balance when it
+// sends one, input minus output otherwise, and a malformed volume is an
+// error, never a zero.
+func TestBalanceOfReadsTheBalanceOrTheVolumes(t *testing.T) {
+	b, err := balanceOf(nil)
+	require.NoError(t, err)
+	assert.Zero(t, b.Sign(), "no volumes: nothing held")
+
+	b, err = balanceOf(&commonpb.VolumesWithBalance{Balance: commonpb.NewSignedBigInt(big.NewInt(-4))})
+	require.NoError(t, err)
+	assert.Equal(t, "-4", b.String())
+
+	b, err = balanceOf(&commonpb.VolumesWithBalance{Input: commonpb.NewBigUintFromUint64(10), Output: commonpb.NewBigUintFromUint64(13)})
+	require.NoError(t, err)
+	assert.Equal(t, "-3", b.String(), "input minus output")
+
+	bad := &commonpb.BigUint{Magnitude: []byte{0, 1}}
+	_, err = balanceOf(&commonpb.VolumesWithBalance{Input: bad, Output: commonpb.NewBigUintFromUint64(1)})
+	require.Error(t, err, "a malformed input")
+	_, err = balanceOf(&commonpb.VolumesWithBalance{Input: commonpb.NewBigUintFromUint64(1), Output: bad})
+	require.Error(t, err, "a malformed output")
+}

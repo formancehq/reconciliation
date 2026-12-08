@@ -81,7 +81,7 @@ Found by the audit of 2026-12-03, each reproduced or read in the code, and fixed
 | A deleted or disabled rule stops before any source read | `tick.go:82-87`, `rulelife.go:102-110`; `DisableStopsAScheduledTickInFlight` | proven |
 | Deletion resolves open alerts by a resumable sweep, in batches of 100 | `rulelife.go:299-357`; `DeleteClosesTheRuleAlerts` (3 alerts) | proven: `rulelife_test.go` (88.7 %), `TestSweepCrossesPages` (207 alerts over 3 pages) |
 | Startup recovery finishes a sweep that was cut short | `port_recover.go:27-64`; `TestPortRecoverFinishesCutSweeps` | proven since 2026-12-03: it runs in the background after start and goes on past a failing rule (`TestPortRecoverGoesOnPastAFailingRule`); it still runs on every replica |
-| Planner transition table, `not_reported`, `evaluation.failed` | `plan.go:286-347, 613-722`; alertlife tests (89 % coverage) | proven, for read, evaluate and commit failures since B2 was fixed |
+| Planner transition table, `not_reported`, `evaluation.failed` | `plan.go:286-347, 613-722`; alertlife tests (93 % coverage) | proven, for read, evaluate and commit failures since B2 was fixed |
 | Checked resolution on continuous rules | `actions.go:92-120`; `TestResolveChecked*` | proven. Periodic rules (even the open period), disabled rules and meta-alerts resolve without a check, by design. |
 | Acceptance: `exact` / `up_to`, limit, margin rounded towards the accepted amount, expiry at most 90 days, expiry sweep | `actions.go:148-253, 380-437`, `plan.go:670-694`; `TestAcceptCeiling`, `TestAcceptUpTo`, `TestExpireAcceptances` | proven, in `big.Int` |
 | Closing an alert clears its snooze | `TestPortClosingAnAlertClearsItsSnooze` | proven |
@@ -145,7 +145,7 @@ Sources: Ledger `main` `e5484eac3` (AGENTS.md, 245 lines), Connectivity `main` `
 | One go-libs major | `go.mod:7-8`: v1.7.2 and v5.6.1, with a logger bridge |
 | `/v3/` paths, or a recorded waiver | unversioned paths; out of v3.0.0 by decision (section 1), so the RFC records the waiver |
 
-Where Recon is aligned: error envelope and RFC-0016 cursors, strict decoding, classification by `ErrorInfo` reason, retries on `UNAVAILABLE` only with bounded backoff, `-race` with Codecov at 80 % on new code, shared `formancehq/ci` workflows, CI check of the protocol version. Neither Ledger nor Connectivity has ETag / If-Match on HTTP; Recon is ahead there. One open point: a stale `If-Match` answers `409`, where HTTP would use `412` (RFC-0016 allows `409`).
+Where Recon is aligned: error envelope and RFC-0016 cursors, strict decoding, classification by `ErrorInfo` reason, retries on `UNAVAILABLE` only with bounded backoff, `-race`, and Codecov at 80 % on new code, fed by the unit run and the integration run against a pinned Ledger (2026-12-08: 83 % of the code in Codecov's scope from the unit run, 91 % with the integration run), shared `formancehq/ci` workflows, CI check of the protocol version. Neither Ledger nor Connectivity has ETag / If-Match on HTTP; Recon is ahead there. One open point: a stale `If-Match` answers `409`, where HTTP would use `412` (RFC-0016 allows `409`).
 
 ## 7. RFC 0022
 
