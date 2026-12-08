@@ -20,12 +20,17 @@ const (
 	QueryKeyCursor   = "cursor"
 	QueryKeyPageSize = "pageSize"
 	QueryKeyQuery    = "query"
-	QueryKeyPeriod   = "period"
+	QueryKeyPeriod   = "periodID"
 	QueryKeyVerdict  = "verdict"
 	QueryKeyScope    = "scope"
 	QueryKeyLimit    = "limit"
 	QueryKeyPrefix   = "prefix"
 	QueryKeyFilter   = "filter"
+	// A rule's timeline.
+	QueryKeyView      = "view"
+	QueryKeyCategory  = "category"
+	QueryKeyStartTime = "startTime"
+	QueryKeyEndTime   = "endTime"
 )
 
 var (

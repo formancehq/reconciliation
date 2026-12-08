@@ -37,6 +37,7 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/ledger"
@@ -120,8 +121,13 @@ func (s *Store) Provision(ctx context.Context) error {
 		return fmt.Errorf("list indexes: %w", err)
 	}
 	// The reference index serves LookupClaim, the Idempotency-Key check
-	// before a request runs (RFC 0022). An index created later backfills.
-	want := []*commonpb.IndexID{commonpb.TxBuiltinIndexID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_REFERENCE)}
+	// before a request runs (RFC 0022); the timestamp index serves the time
+	// bounds of Records, a rule's timeline between two dates. An index
+	// created later backfills.
+	want := []*commonpb.IndexID{
+		commonpb.TxBuiltinIndexID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_REFERENCE),
+		commonpb.TxBuiltinIndexID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP),
+	}
 	for _, k := range s.txIndexes() {
 		want = append(want, commonpb.TxMetadataIndexID(k))
 	}
@@ -735,30 +741,31 @@ func mapCursorError(cursor string, err error) error {
 
 // Records implements controlstate.RecordReader with one ListTransactions
 // call on the indexed transaction metadata cs_subject (and cs_record_kind),
-// newest first. Seq is the transaction ID. Like List, it relies on the
-// ledger's linearizable, index-aligned reads.
-func (s *Store) Records(ctx context.Context, subject controlstate.Key, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Recorded, string, error) {
+// newest first. Seq is the transaction ID, At its timestamp. A time bound
+// reads the transaction timestamp index, which the ledger materializes for
+// the whole window before it intersects the subject. Like List, it relies on
+// the ledger's linearizable, index-aligned reads.
+func (s *Store) Records(ctx context.Context, subject controlstate.Key, q controlstate.RecordQuery, cursor string, limit int) ([]controlstate.Recorded, string, error) {
 	if limit <= 0 {
 		limit = DefaultPageSize
 	}
-	filter := ledgerschema.FilterMetadataString(metaSubject, subject.String())
-	if len(match) > 0 && kind == "" {
-		return nil, "", fmt.Errorf("%w: a record filter needs a kind", controlstate.ErrInvalid)
-	}
-	if kind != "" {
-		filters := []*commonpb.QueryFilter{filter, ledgerschema.FilterMetadataString(metaRecordKind, kind)}
-		projected := s.layout.RecordProjected(kind)
-		for _, f := range slices.Sorted(maps.Keys(match)) {
-			if !slices.Contains(projected, f) {
-				return nil, "", fmt.Errorf("%w: %s.%s is not projected, records cannot filter on it", controlstate.ErrInvalid, kind, f)
-			}
-			filters = append(filters, ledgerschema.FilterMetadataString(f, match[f]))
-		}
-		filter = ledgerschema.FilterAll(filters...)
+	filters := []*commonpb.QueryFilter{ledgerschema.FilterMetadataString(metaSubject, subject.String())}
+	if q.Kind != "" {
+		filters = append(filters, ledgerschema.FilterMetadataString(metaRecordKind, q.Kind))
 	} else {
-		filter = ledgerschema.FilterAll(filter, ledgerschema.FilterMetadataExists(metaRecordKind, false))
+		filters = append(filters, ledgerschema.FilterMetadataExists(metaRecordKind, false))
 	}
-	txs, next, err := s.client.ListTransactionsPage(ctx, s.ledger, filter, cursor, limit)
+	projected := s.layout.RecordProjected(q.Kind)
+	for _, f := range slices.Sorted(maps.Keys(q.Match)) {
+		if !slices.Contains(projected, f) {
+			return nil, "", fmt.Errorf("%w: %s.%s is not projected, records cannot filter on it", controlstate.ErrInvalid, cmp.Or(q.Kind, "any kind"), f)
+		}
+		filters = append(filters, ledgerschema.FilterMetadataString(f, q.Match[f]))
+	}
+	if !q.From.IsZero() || !q.To.IsZero() {
+		filters = append(filters, ledgerschema.FilterTransactionTimestamp(q.From, q.To))
+	}
+	txs, next, err := s.client.ListTransactionsPage(ctx, s.ledger, ledgerschema.FilterAll(filters...), cursor, limit)
 	if err != nil {
 		return nil, "", mapCursorError(cursor, mapReadError(err))
 	}
@@ -769,7 +776,7 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, kind stri
 		if !ok {
 			continue
 		}
-		r := controlstate.Recorded{Record: controlstate.Record{Kind: k, Subject: subject}, Seq: tx.GetId()}
+		r := controlstate.Recorded{Record: controlstate.Record{Kind: k, Subject: subject}, Seq: tx.GetId(), At: txTime(tx)}
 		if err := json.Unmarshal([]byte(md[metaRecordFields]), &r.Fields); err != nil {
 			return nil, "", fmt.Errorf("record fields: %w", err)
 		}
@@ -778,6 +785,14 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, kind stri
 	// The ledger lists newest first; sort anyway, the port promises it.
 	slices.SortFunc(out, func(a, b controlstate.Recorded) int { return cmp.Compare(b.Seq, a.Seq) })
 	return out, next, nil
+}
+
+// txTime reads a transaction's timestamp, microseconds since the epoch.
+func txTime(tx *commonpb.Transaction) time.Time {
+	if ts := tx.GetTimestamp(); ts != nil {
+		return time.UnixMicro(int64(ts.GetData())).UTC()
+	}
+	return time.Time{}
 }
 
 // Feed implements controlstate.Feeder: the transactions that carry a record,
@@ -806,7 +821,7 @@ func (s *Store) Feed(ctx context.Context, after uint64, limit int) ([]controlsta
 		if !ok {
 			return nil, fmt.Errorf("record in transaction %d: subject %q is not kind/id", tx.GetId(), md[metaSubject])
 		}
-		r := controlstate.Recorded{Record: controlstate.Record{Kind: k, Subject: controlstate.Key{Kind: kind, ID: id}}, Seq: tx.GetId()}
+		r := controlstate.Recorded{Record: controlstate.Record{Kind: k, Subject: controlstate.Key{Kind: kind, ID: id}}, Seq: tx.GetId(), At: txTime(tx)}
 		if err := json.Unmarshal([]byte(md[metaRecordFields]), &r.Fields); err != nil {
 			return nil, fmt.Errorf("record fields in transaction %d: %w", tx.GetId(), err)
 		}

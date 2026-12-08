@@ -23,9 +23,9 @@ type countingReads struct {
 	records, pages atomic.Int32
 }
 
-func (c *countingReads) Records(ctx context.Context, subject controlstate.Key, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Recorded, string, error) {
+func (c *countingReads) Records(ctx context.Context, subject controlstate.Key, q controlstate.RecordQuery, cursor string, limit int) ([]controlstate.Recorded, string, error) {
 	c.records.Add(1)
-	return c.Store.Records(ctx, subject, kind, match, cursor, limit)
+	return c.Store.Records(ctx, subject, q, cursor, limit)
 }
 
 func (c *countingReads) ListPage(ctx context.Context, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Entry, string, error) {

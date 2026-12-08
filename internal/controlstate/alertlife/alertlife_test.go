@@ -342,7 +342,7 @@ func TestOccurrenceRecordsItsEvent(t *testing.T) {
 	f.eval(fail("a", "-1"))
 	f.eval(fail("a", "-2"))
 	a := f.alert("a")
-	page, _, err := f.s.Records(t.Context(), a.Key, "activity", nil, "", 10)
+	page, _, err := f.s.Records(t.Context(), a.Key, controlstate.RecordQuery{Kind: "activity"}, "", 10)
 	require.NoError(t, err)
 	require.Len(t, page, 2, "opened, then occurred")
 	got := page[0].Fields
@@ -399,7 +399,7 @@ func TestEvaluationFailedMetaAlert(t *testing.T) {
 	assert.Equal(t, int64(1), f.alert("a").Balances["OCC"])
 
 	_, seq := rulelife.Keys(f.rule)
-	rs, _, err := f.s.Records(t.Context(), seq, "", nil, "", 1)
+	rs, _, err := f.s.Records(t.Context(), seq, controlstate.RecordQuery{}, "", 1)
 	require.NoError(t, err)
 	last := rs[0]
 	assert.Equal(t, "capture", last.Kind)
@@ -510,7 +510,7 @@ func (f *fixture) checkedResolve(outcomes []alertlife.Outcome, evalErr error) (a
 func captures(t *testing.T, f *fixture) []map[string]string {
 	t.Helper()
 	_, seq := rulelife.Keys(f.rule)
-	rs, _, err := f.s.Records(t.Context(), seq, "capture", nil, "", 1000)
+	rs, _, err := f.s.Records(t.Context(), seq, controlstate.RecordQuery{Kind: "capture"}, "", 1000)
 	require.NoError(t, err)
 	var out []map[string]string
 	for _, r := range slices.Backward(rs) {
@@ -833,4 +833,79 @@ func TestOversizedCaptureListsFewerTransitions(t *testing.T) {
 	assert.Less(t, listed, 45)
 	assert.Positive(t, listed)
 	assert.Equal(t, c["transitionsListed"], run()["transitionsListed"], "the same plan keeps the same number (event IDs differ by design)")
+}
+
+// TestNotableCaptures: a capture is notable when its verdict changes or it
+// moves an alert other than by a new occurrence; a rule change always is.
+// The rule's timeline hides the rest by default.
+func TestNotableCaptures(t *testing.T) {
+	f := newFixture(t)
+	_, seq := rulelife.Keys(f.rule)
+	lastNotable := func() string {
+		t.Helper()
+		rs, _, err := f.s.Records(t.Context(), seq, controlstate.RecordQuery{Kind: "capture"}, "", 1)
+		require.NoError(t, err)
+		require.Len(t, rs, 1)
+		return rs[0].Fields[rulelife.FieldNotable]
+	}
+	f.eval(pass("a"))
+	assert.Equal(t, "true", lastNotable(), "the first capture")
+	f.eval(pass("a"))
+	assert.Empty(t, lastNotable(), "a pass after a pass")
+	f.eval(fail("a", "-1"))
+	assert.Equal(t, "true", lastNotable(), "the verdict turns to fail")
+	f.eval(fail("a", "-1"))
+	assert.Empty(t, lastNotable(), "a new occurrence of an open alert")
+	f.eval(fail("a", "-1"), fail("b", "-1"))
+	assert.Equal(t, "true", lastNotable(), "same verdict, but an alert opens")
+
+	notable, _, err := f.s.Records(t.Context(), seq, controlstate.RecordQuery{Match: map[string]string{rulelife.FieldNotable: "true"}}, "", 10)
+	require.NoError(t, err)
+	kinds := make([]string, 0, len(notable))
+	for _, r := range notable {
+		kinds = append(kinds, r.Kind)
+	}
+	assert.Equal(t, []string{"capture", "capture", "capture", "activity"}, kinds, "three captures and the rule's creation")
+}
+
+// Every alert transition is a change; an occurrence is not. The alert's
+// changes view reads notable=true, so it keeps the transitions and hides the
+// occurrences, whichever writer recorded them: an evaluation, an action or
+// the acceptance sweep.
+func TestAlertTransitionsAreNotable(t *testing.T) {
+	f := newFixture(t)
+	f.eval(fail("a", "-1"))
+	f.eval(fail("a", "-2"))
+	_, err := alertlife.Ack(t.Context(), f.s, f.action("a"))
+	require.NoError(t, err)
+	f.eval(fail("a", "-3"))
+	soon := f.clock.Add(10 * time.Minute)
+	_, err = alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
+	require.NoError(t, err)
+	_, err = alertlife.ExpireAcceptances(t.Context(), f.s, f.rule, f.clock.Add(time.Hour), 3)
+	require.NoError(t, err)
+	f.eval(pass("a"))
+
+	a := f.alert("a")
+	all, _, err := f.s.Records(t.Context(), a.Key, controlstate.RecordQuery{Kind: "activity"}, "", 50)
+	require.NoError(t, err)
+	var actions, changes []string
+	for i := len(all) - 1; i >= 0; i-- {
+		action := all[i].Fields["action"]
+		actions = append(actions, action)
+		assert.Equal(t, action != "alert.occurred", all[i].Fields[rulelife.FieldNotable] == "true", action)
+		if action != "alert.occurred" {
+			changes = append(changes, action)
+		}
+	}
+	assert.Equal(t, []string{"alert.opened", "alert.occurred", "alert.acknowledged", "alert.occurred",
+		"alert.accepted", "alert.reopened", "alert.resolved"}, actions)
+
+	notable, _, err := f.s.Records(t.Context(), a.Key, controlstate.RecordQuery{Kind: "activity", Match: map[string]string{rulelife.FieldNotable: "true"}}, "", 50)
+	require.NoError(t, err)
+	got := make([]string, 0, len(notable))
+	for i := len(notable) - 1; i >= 0; i-- {
+		got = append(got, notable[i].Fields["action"])
+	}
+	assert.Equal(t, changes, got, "the changes view keeps the transitions only")
 }

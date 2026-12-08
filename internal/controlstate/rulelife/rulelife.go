@@ -272,12 +272,19 @@ func changeWith(ctx context.Context, cs controlstate.ControlState, ruleID string
 	return nil, ErrExhausted
 }
 
+// FieldNotable marks the records on a rule's sequence that its timeline
+// keeps when routine successes are hidden: every rule change, and the
+// captures the alert planner marks.
+const FieldNotable = "notable"
+
+// activityFields builds a rule change's record: always notable.
 func activityFields(extra, own map[string]string) map[string]string {
 	out := maps.Clone(extra)
 	if out == nil {
 		out = map[string]string{}
 	}
 	maps.Copy(out, own)
+	out[FieldNotable] = "true"
 	return out
 }
 
@@ -382,7 +389,7 @@ func resolveBatch(ruleID, at string, batch []controlstate.Entry) controlstate.Un
 		uow.Records = append(uow.Records, controlstate.Record{Kind: "activity", Subject: a.Key, Fields: map[string]string{
 			"action": "alert.resolved", "resolution": ResolutionRuleDeleted, "at": at,
 			"event": uuid.Must(uuid.NewV7()).String(), "fromVersion": fmt.Sprint(a.Version),
-			"fromStatus": a.Fields[FieldStatus], "toStatus": StatusResolved,
+			"fromStatus": a.Fields[FieldStatus], "toStatus": StatusResolved, FieldNotable: "true",
 		}})
 	}
 	uow.IdempotencyKey = "rule-delete-alerts:" + ruleID + ":" + hex.EncodeToString(h.Sum(nil)) + ":" + at

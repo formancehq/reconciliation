@@ -14,7 +14,8 @@ import (
 
 func listRuleActivitiesHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if err := validateQueryParams(r.URL.RawQuery, QueryKeyCursor, QueryKeyPageSize); err != nil {
+		if err := validateQueryParams(r.URL.RawQuery, QueryKeyCursor, QueryKeyPageSize, QueryKeyView, QueryKeyCategory,
+			QueryKeyPeriod, QueryKeyVerdict, QueryKeyStartTime, QueryKeyEndTime); err != nil {
 			api.BadRequest(w, ErrValidation, err)
 			return
 		}

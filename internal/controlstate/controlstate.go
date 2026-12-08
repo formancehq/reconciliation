@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // Errors returned by Commit. Adapters wrap them, so callers use errors.Is.
@@ -365,20 +366,31 @@ type Lister interface {
 
 // Recorded is a record as read back, with its position: Seq grows with every
 // record committed (the transaction ID on a ledger), so it orders records and
-// names the write that carried one.
+// names the write that carried one. At is when its unit of work committed
+// (the transaction timestamp on a ledger, to the microsecond).
 type Recorded struct {
 	Record
 	Seq uint64
+	At  time.Time
+}
+
+// RecordQuery narrows Records. Kind keeps one kind of record; empty keeps
+// all. Match keeps the records whose fields equal its values; an adapter may
+// refuse with ErrInvalid a field it does not index (a ledger filters only the
+// fields its layout projects, for Kind or, when Kind is empty, for any kind).
+// From and To keep the records committed in [From, To); a zero bound leaves
+// that side open.
+type RecordQuery struct {
+	Kind     string
+	Match    map[string]string
+	From, To time.Time
 }
 
 // RecordReader reads back the records committed about an entity, newest
-// first, one page at a time. kind keeps one kind of record; empty keeps all.
-// match keeps the records whose fields equal its values; it needs a kind, and
-// an adapter may refuse with ErrInvalid a field it does not index for that
-// kind (a ledger filters only the fields its layout projects). cursor and
-// next work as in Lister.ListPage.
+// first, one page at a time, narrowed by q. cursor and next work as in
+// Lister.ListPage.
 type RecordReader interface {
-	Records(ctx context.Context, subject Key, kind string, match map[string]string, cursor string, limit int) (records []Recorded, next string, err error)
+	Records(ctx context.Context, subject Key, q RecordQuery, cursor string, limit int) (records []Recorded, next string, err error)
 }
 
 // Feeder reads every record committed after a sequence, of every subject,

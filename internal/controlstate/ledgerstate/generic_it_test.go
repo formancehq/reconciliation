@@ -32,7 +32,7 @@ func transientType(name, pattern string) *commonpb.AccountType {
 // is <ns>:<kind>:<id segments>, each ":"-separated segment of the ID kept
 // readable, and one gauge serves the whole namespace. Project lists, per
 // kind, the fields projected and indexed for List; ProjectRecords, per record
-// kind, those projected and indexed for Records.
+// kind, those projected and indexed for Records, the "" entry for every kind.
 type Generic struct {
 	NS             string
 	Project        map[string][]string
@@ -79,7 +79,12 @@ func (g Generic) AccountIndexes() []string {
 	slices.Sort(out)
 	return out
 }
-func (g Generic) RecordProjected(kind string) []string { return g.ProjectRecords[kind] }
+func (g Generic) RecordProjected(kind string) []string {
+	if kind == "" {
+		return g.ProjectRecords[""]
+	}
+	return slices.Concat(g.ProjectRecords[""], g.ProjectRecords[kind])
+}
 func (g Generic) TxIndexes() []string {
 	var out []string
 	for _, fields := range g.ProjectRecords {

@@ -243,6 +243,14 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	assert.Equal(t, models.AlertEventFail, events.Data[3].Type)
 	assert.Nil(t, events.Data[3].PrevStatus)
 
+	changes, err := f.svc.ListAlertEvents(ctx, a.ID, store.NewGetAlertEventsQuery(store.NewPaginatedQueryOptions(store.AlertEventsFilters{Changes: true})))
+	require.NoError(t, err)
+	require.Len(t, changes.Data, 3, "the changes view hides the occurrence")
+	assert.Equal(t, models.AlertEventResolve, changes.Data[0].Type)
+	assert.Equal(t, models.AlertEventAck, changes.Data[1].Type)
+	assert.Equal(t, models.AlertEventFail, changes.Data[2].Type)
+	assert.Nil(t, changes.Data[2].PrevStatus, "the opening")
+
 	acts, err := f.svc.ListRuleActivities(ctx, r.ID, store.NewGetRuleActivitiesQuery(store.NewPaginatedQueryOptions(store.RuleActivitiesFilters{})))
 	require.NoError(t, err)
 	var opened bool
@@ -485,4 +493,67 @@ func TestPortResolveNeedsNoNote(t *testing.T) {
 	resolved, err = g.svc.ResolveAlert(t.Context(), alert.ID, &ResolveAlertRequest{})
 	require.NoError(t, err, "manual resolution")
 	assert.Equal(t, models.AlertResolved, resolved.Status)
+}
+
+// TestPortRuleTimelineFilters: the timeline hides routine evaluations in the
+// changes view, keeps one category, one verdict, or a time window, and an
+// evaluation counts its alert transitions.
+func TestPortRuleTimelineFilters(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	r := f.rule(true)
+	f.evaluate(r.ID) // fails, opens an alert: notable
+	f.evaluate(r.ID) // fails again, one more occurrence: routine
+	mid := time.Now()
+	f.l.balances["control"]["USD/2"] = big.NewInt(100)
+	f.evaluate(r.ID) // passes, resolves the alert: notable
+	f.evaluate(r.ID) // passes again: routine
+
+	list := func(filters store.RuleActivitiesFilters) []models.RuleActivity {
+		t.Helper()
+		acts, err := f.svc.ListRuleActivities(ctx, r.ID, store.NewGetRuleActivitiesQuery(store.NewPaginatedQueryOptions(filters)))
+		require.NoError(t, err)
+		return acts.Data
+	}
+	kinds := func(acts []models.RuleActivity) []string {
+		out := make([]string, 0, len(acts))
+		for _, a := range acts {
+			out = append(out, a.Kind)
+		}
+		return out
+	}
+	verdicts := func(acts []models.RuleActivity) []string {
+		var out []string
+		for _, a := range acts {
+			if a.Kind == "evaluation.completed" {
+				var c models.Capture
+				require.NoError(t, json.Unmarshal(a.Payload, &c))
+				out = append(out, c.Verdict)
+			}
+		}
+		return out
+	}
+
+	all := list(store.RuleActivitiesFilters{})
+	assert.Equal(t, []string{"pass", "pass", "fail", "fail"}, verdicts(all))
+
+	changes := list(store.RuleActivitiesFilters{Changes: true})
+	assert.Equal(t, []string{"pass", "fail"}, verdicts(changes), "the repeats are hidden")
+	assert.Equal(t, "rule.created", changes[len(changes)-1].Kind, "a rule change always shows")
+	assert.Contains(t, kinds(changes), "alert.opened")
+
+	assert.Equal(t, []string{"rule.created"}, kinds(list(store.RuleActivitiesFilters{Category: "rule"})))
+	assert.Equal(t, []string{"fail", "fail"}, verdicts(list(store.RuleActivitiesFilters{Verdict: "fail"})))
+	assert.NotContains(t, kinds(list(store.RuleActivitiesFilters{Category: "evaluation"})), "rule.created")
+
+	assert.Equal(t, []string{"pass", "pass"}, verdicts(list(store.RuleActivitiesFilters{StartTime: mid})))
+	before := list(store.RuleActivitiesFilters{EndTime: mid})
+	assert.Equal(t, []string{"fail", "fail"}, verdicts(before))
+	assert.Equal(t, "rule.created", before[len(before)-1].Kind)
+
+	opened := list(store.RuleActivitiesFilters{Verdict: "fail", Changes: true})
+	require.Equal(t, "evaluation.completed", opened[0].Kind)
+	var c models.Capture
+	require.NoError(t, json.Unmarshal(opened[0].Payload, &c))
+	assert.Equal(t, 1, c.TransitionCount, "the evaluation counts the alert it opened")
 }

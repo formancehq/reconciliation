@@ -56,7 +56,7 @@ func renderCapture(c *models.Capture) *captureResponse {
 
 // listRuleCapturesHandler returns a rule's evaluation history — the immutable
 // captures recorded per evaluation (ADR-003), most-recent-first and
-// cursor-paginated. Optional `?period=` scopes to one reconciliation period.
+// cursor-paginated. Optional `?periodID=` scopes to one reconciliation period.
 // Unlike the alert timeline, captures are live ledger transactions, so this is
 // backed today (no event sink required).
 func listRuleCapturesHandler(b backend.Backend) http.HandlerFunc {

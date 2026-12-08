@@ -90,9 +90,9 @@ func TestListEndpointsRejectUnknownQueryParameters(t *testing.T) {
 	}{
 		{path: "/rules", reads: "reads only cursor, pageSize, and query"},
 		{path: "/alerts", reads: "reads only cursor, pageSize, and query"},
-		{path: "/rules/" + id + "/captures", reads: "reads only cursor, pageSize, period, and verdict"},
-		{path: "/rules/" + id + "/timeline", reads: "reads only cursor and pageSize"},
-		{path: "/alerts/" + id + "/events", reads: "reads only cursor and pageSize"},
+		{path: "/rules/" + id + "/captures", reads: "reads only cursor, pageSize, periodID, and verdict"},
+		{path: "/rules/" + id + "/timeline", reads: "reads only category, cursor, endTime, pageSize, periodID, startTime, verdict, and view"},
+		{path: "/alerts/" + id + "/events", reads: "reads only cursor, pageSize, and view"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			t.Parallel()
@@ -188,7 +188,7 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 		},
 		{
 			name:   "captures",
-			target: "/rules/" + id.String() + "/captures?pageSize=10&period=2026-03",
+			target: "/rules/" + id.String() + "/captures?pageSize=10&periodID=2026-03",
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListCaptures(gomock.Any(), id, gomock.Any()).Return(&bunpaginate.Cursor[models.Capture]{}, nil)
 			},

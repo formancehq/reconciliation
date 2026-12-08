@@ -50,7 +50,7 @@ func (s *PortService) GetCapture(ctx context.Context, ruleID, evaluationID uuid.
 	_, seqKey := rulelife.Keys(ruleID.String())
 	want := evaluationID.String()
 	for cursor := ""; ; {
-		page, next, err := s.cs.Records(ctx, seqKey, "capture", nil, cursor, 0)
+		page, next, err := s.cs.Records(ctx, seqKey, controlstate.RecordQuery{Kind: "capture"}, cursor, 0)
 		if err != nil {
 			return nil, err
 		}

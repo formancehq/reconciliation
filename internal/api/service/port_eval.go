@@ -319,6 +319,7 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) models.Capture {
 		Verdict: f["verdict"], Trigger: f["trigger"], CapturedAt: parseStamp(cmp.Or(f[captureReadEndedAt], f["at"])), RuleRevision: f["ruleRevision"],
 		PIT: parseStamp(f["pit"]), StartedAt: parseStamp(cmp.Or(f[captureReadStartedAt], f["at"])), Error: f["error"], FailedStage: f[alertlife.FieldFailedStage],
 	}
+	c.TransitionCount, _ = strconv.Atoi(f["transitionCount"])
 	c.EvaluationID, _ = uuid.Parse(f["evaluation"])
 	switch c.Verdict {
 	case "fail":
@@ -371,7 +372,7 @@ func (s *PortService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q stor
 	if v := q.Options.Options.Verdict; v != "" {
 		match["verdict"] = v
 	}
-	recs, next, err := s.cs.Records(ctx, seqKey, "capture", match, q.Options.Continue, pageLimit(q.PageSize))
+	recs, next, err := s.cs.Records(ctx, seqKey, controlstate.RecordQuery{Kind: "capture", Match: match}, q.Options.Continue, pageLimit(q.PageSize))
 	if err != nil {
 		return nil, portErr(err)
 	}
@@ -386,13 +387,13 @@ func (s *PortService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q stor
 // a page of the records on its sequence. A capture reads as
 // evaluation.completed, followed by the alert transitions it lists, under
 // the evaluation's correlation ID, so the page size counts records and a
-// page may hold more activities.
+// page may hold more activities. Every filter runs on the Ledger.
 func (s *PortService) ListRuleActivities(ctx context.Context, ruleID uuid.UUID, q store.GetRuleActivitiesQuery) (*bunpaginate.Cursor[models.RuleActivity], error) {
 	if err := s.ruleHistoryVisible(ctx, ruleID); err != nil {
 		return nil, err
 	}
 	_, seqKey := rulelife.Keys(ruleID.String())
-	recs, next, err := s.cs.Records(ctx, seqKey, "", nil, q.Options.Continue, pageLimit(q.PageSize))
+	recs, next, err := s.cs.Records(ctx, seqKey, timelineQuery(q.Options.Options), q.Options.Continue, pageLimit(q.PageSize))
 	if err != nil {
 		return nil, portErr(err)
 	}
@@ -401,6 +402,28 @@ func (s *PortService) ListRuleActivities(ctx context.Context, ruleID uuid.UUID, 
 		items = append(items, activitiesOf(ruleID, r)...)
 	}
 	return ledgerPage(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.RuleActivitiesFilters]](q), items, next, 0, next == ""), nil
+}
+
+// timelineQuery reads the timeline filters as a records query: a rule change
+// is an activity record on the sequence, an evaluation a capture record.
+func timelineQuery(f store.RuleActivitiesFilters) controlstate.RecordQuery {
+	q := controlstate.RecordQuery{From: f.StartTime, To: f.EndTime, Match: map[string]string{}}
+	switch {
+	case f.Category == "rule":
+		q.Kind = "activity"
+	case f.Category == "evaluation", f.Period != "", f.Verdict != "":
+		q.Kind = "capture"
+	}
+	if f.Changes {
+		q.Match[rulelife.FieldNotable] = "true"
+	}
+	if f.Period != "" {
+		q.Match["period"] = f.Period
+	}
+	if f.Verdict != "" {
+		q.Match["verdict"] = f.Verdict
+	}
+	return q
 }
 
 func activitiesOf(ruleID uuid.UUID, r controlstate.Recorded) []models.RuleActivity {

@@ -289,7 +289,7 @@ func act(ctx context.Context, cs controlstate.ControlState, a Action, transition
 	maps.Copy(activity, map[string]string{
 		"action": transition, "at": a.At.UTC().Format(time.RFC3339Nano), "actor": a.Actor,
 		"event": event, "fromVersion": fmt.Sprint(e.Version),
-		"fromStatus": status(e), "toStatus": f[FieldStatus],
+		"fromStatus": status(e), "toStatus": f[FieldStatus], rulelife.FieldNotable: "true",
 	})
 	if a.Note != "" {
 		activity["note"] = a.Note
@@ -419,7 +419,7 @@ func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time
 				uow.Records = append(uow.Records, controlstate.Record{Kind: "activity", Subject: e.Key, Fields: map[string]string{
 					"action": "alert.reopened", "reason": ReasonAcceptanceExpiry, "at": stamp,
 					"event": uuid.Must(uuid.NewV7()).String(), "fromVersion": fmt.Sprint(e.Version),
-					"fromStatus": StatusAccepted, "toStatus": StatusOpen,
+					"fromStatus": StatusAccepted, "toStatus": StatusOpen, rulelife.FieldNotable: "true",
 				}})
 			}
 			uow.IdempotencyKey = "expire:" + ruleID + ":" + versionsHash(uow) + ":" + stamp

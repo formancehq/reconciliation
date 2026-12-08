@@ -406,6 +406,9 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	if ev, ok := capturedEvidence(outcomes); ok {
 		capture[FieldEvidence] = ev
 	}
+	if p.notable(st.Seq.Fields["lastVerdict"], sum.Verdict) {
+		capture[rulelife.FieldNotable] = "true"
+	}
 	if len(p.transitions) > 0 {
 		listed := p.transitions[:min(len(p.transitions), MaxCapturedTransitions)]
 		b, err := json.Marshal(listed)
@@ -421,6 +424,17 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	p.uow.Records = append([]controlstate.Record{{Kind: "capture", Subject: st.Seq.Key, Fields: capture}}, p.uow.Records...)
 	p.uow.IdempotencyKey = idempotencyKey(run, p.uow, p.observed)
 	return p.uow, sum, nil
+}
+
+// notable tells whether a capture changes something worth reading in the
+// rule's timeline: its verdict differs from the previous capture's (the
+// first capture always does), or it moved an alert other than by a new
+// occurrence of an open one.
+func (p *planner) notable(previous, verdict string) bool {
+	if verdict != previous {
+		return true
+	}
+	return slices.ContainsFunc(p.transitions, func(t CapturedTransition) bool { return t.Action != "alert.occurred" })
 }
 
 // checkOutcomes refuses what the planner cannot plan: a fingerprint
@@ -584,9 +598,11 @@ func (p *planner) write(e controlstate.Entry, fields map[string]string, move map
 	FitAlert(fields)
 	p.uow.Expect = append(p.uow.Expect, controlstate.Expect(e))
 	p.uow.Put = append(p.uow.Put, controlstate.Write{Key: e.Key, Fields: fields, Move: move})
+	// Every transition is a change of the alert; an occurrence (bump) is not,
+	// so the alert's changes view hides the occurrences.
 	activity := map[string]string{
 		"action": transition, "at": p.at, "event": event, "fromVersion": fmt.Sprint(e.Version),
-		"fromStatus": status(e), "toStatus": fields[FieldStatus],
+		"fromStatus": status(e), "toStatus": fields[FieldStatus], rulelife.FieldNotable: "true",
 	}
 	if p.run.EvaluationID != "" {
 		activity["evaluation"] = p.run.EvaluationID

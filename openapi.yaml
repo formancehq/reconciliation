@@ -174,7 +174,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/Cursor'
-        - name: period
+        - name: periodID
           in: query
           required: false
           description: Scope the history to a single reconciliation period (for example, "2026-03" or "continuous"). Filtered on the control ledger.
@@ -192,11 +192,49 @@ paths:
     parameters: [{ $ref: '#/components/parameters/RuleID' }]
     get:
       summary: List the combined lifecycle and observation history for a rule
+      description: |
+        Newest first: the rule's changes, its evaluations, and the alert
+        transitions each evaluation made (at most 50; `transitionCount` on the
+        evaluation counts them all). A page counts rule changes and
+        evaluations. Every filter runs on the control ledger; a cursor
+        carries them. `view=changes` keeps every rule change and the
+        evaluations whose verdict differs from the previous one or that
+        opened, reopened or resolved an alert.
       operationId: listRuleTimeline
       tags: [reconciliation]
       parameters:
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/Cursor'
+        - name: view
+          in: query
+          required: false
+          description: '`changes` hides the routine evaluations.'
+          schema: { type: string, enum: [all, changes], default: all }
+        - name: category
+          in: query
+          required: false
+          description: '`rule` keeps the rule changes, `evaluation` the evaluations and their alert transitions. `periodID` and `verdict` imply `evaluation`; with `rule` they answer 400.'
+          schema: { type: string, enum: [rule, evaluation] }
+        - name: periodID
+          in: query
+          required: false
+          description: Keep the evaluations of one period.
+          schema: { type: string }
+        - name: verdict
+          in: query
+          required: false
+          description: Keep the evaluations with one verdict.
+          schema: { type: string, enum: [pass, fail, error] }
+        - name: startTime
+          in: query
+          required: false
+          description: Keep what was recorded at or after this time (RFC 3339). Without `endTime`, the window runs to now. A window spans 31 days at most.
+          schema: { type: string, format: date-time }
+        - name: endTime
+          in: query
+          required: false
+          description: Keep what was recorded before this time (RFC 3339), after `startTime`, which it needs. A window spans 31 days at most.
+          schema: { type: string, format: date-time }
       responses:
         '200': { $ref: '#/components/responses/RuleActivities' }
         default: { $ref: '#/components/responses/ErrorResponse' }
@@ -259,10 +297,17 @@ paths:
         transitions),
         most-recent-first and cursor-paginated. Each event carries the
         `transactionId` of its control-ledger write for audit-chain resolution.
+        `view=changes` keeps the transitions and hides the occurrences (a
+        repeat failure of an alert already open), on the control ledger.
       tags: [reconciliation]
       parameters:
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/Cursor'
+        - name: view
+          in: query
+          required: false
+          description: '`changes` hides the occurrences; the cursor carries it.'
+          schema: { type: string, enum: [all, changes], default: all }
       responses:
         '200': { $ref: '#/components/responses/AlertEvents' }
         default: { $ref: '#/components/responses/ErrorResponse' }
@@ -1399,6 +1444,9 @@ components:
           type: string
           enum: [read, evaluate, commit]
           description: Where a failed evaluation stopped. `read` and `evaluate` are the sources and the template; `commit` is a result the control ledger refused for good (such as one past its metadata limits), recorded instead of the result.
+        transitionCount:
+          type: integer
+          description: How many alert transitions the evaluation made. The rule's timeline lists the first 50 at most; the rule's alerts hold them all.
         evidence:
           oneOf:
             - type: array

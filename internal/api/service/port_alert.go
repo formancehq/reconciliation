@@ -299,13 +299,18 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 
 // ListAlertEvents returns one page of the alert's activity records, newest
 // first. An occurrence records an alert.occurred activity on its bump, so it
-// reads as a fail event.
+// reads as a fail event. The changes view keeps the transitions, which carry
+// notable=true, and hides the occurrences on the ledger.
 func (s *PortService) ListAlertEvents(ctx context.Context, alertID uuid.UUID, q store.GetAlertEventsQuery) (*bunpaginate.Cursor[models.AlertEvent], error) {
 	e, _, err := s.loadAlert(ctx, alertID)
 	if err != nil {
 		return nil, err
 	}
-	recs, next, err := s.cs.Records(ctx, e.Key, "activity", nil, q.Options.Continue, pageLimit(q.PageSize))
+	rq := controlstate.RecordQuery{Kind: "activity"}
+	if q.Options.Options.Changes {
+		rq.Match = map[string]string{rulelife.FieldNotable: "true"}
+	}
+	recs, next, err := s.cs.Records(ctx, e.Key, rq, q.Options.Continue, pageLimit(q.PageSize))
 	if err != nil {
 		return nil, portErr(err)
 	}

@@ -1,6 +1,10 @@
 package ledgerschema
 
-import "github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
+import (
+	"time"
+
+	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
+)
 
 // QueryFilter builders. The ledger's list and aggregate RPCs take a
 // commonpb.QueryFilter proto (the ledger's filterexpr text parser is server-side
@@ -134,6 +138,28 @@ func FilterReference(reference string) *commonpb.QueryFilter {
 		Filter: &commonpb.QueryFilter_Reference{
 			Reference: &commonpb.ReferenceCondition{
 				Cond: &commonpb.StringCondition{Value: &commonpb.StringCondition_Hardcoded{Hardcoded: reference}},
+			},
+		},
+	}
+}
+
+// FilterTransactionTimestamp matches the transactions whose timestamp is in
+// [from, to); a zero bound leaves that side open. The ledger stores
+// timestamps in microseconds and needs the TX_BUILTIN_INDEX_TIMESTAMP index
+// for this filter.
+func FilterTransactionTimestamp(from, to time.Time) *commonpb.QueryFilter {
+	cond := &commonpb.UintCondition{}
+	if !from.IsZero() {
+		cond.Min = new(uint64(max(from.UnixMicro(), 0)))
+	}
+	if !to.IsZero() {
+		cond.Max, cond.MaxExclusive = new(uint64(max(to.UnixMicro(), 0))), true
+	}
+	return &commonpb.QueryFilter{
+		Filter: &commonpb.QueryFilter_BuiltinUint{
+			BuiltinUint: &commonpb.BuiltinUintCondition{
+				Field: commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP,
+				Cond:  cond,
 			},
 		},
 	}

@@ -28,7 +28,8 @@ type Layout interface {
 	Projected(kind string) []string
 	// RecordProjected lists the fields of a record kind also written as
 	// transaction metadata of their own, indexed, so that Records filters
-	// reach them.
+	// reach them. RecordProjected("") lists the fields projected for every
+	// kind, the only ones a filter without a kind reaches.
 	RecordProjected(kind string) []string
 	// TxMetadata is the extra transaction metadata of every write about k.
 	TxMetadata(k controlstate.Key) map[string]string
@@ -158,13 +159,18 @@ func (Recon) Projected(kind string) []string {
 }
 
 // RecordProjected projects a capture's period and verdict, the filters of a
-// rule's capture list.
+// rule's capture list, and notable on every record, the filter of a rule's
+// timeline.
 func (Recon) RecordProjected(kind string) []string {
 	if kind == "capture" {
-		return []string{"period", "verdict"}
+		return []string{recordNotable, "period", "verdict"}
 	}
-	return nil
+	return []string{recordNotable}
 }
+
+// recordNotable is rulelife.FieldNotable, the field that keeps a record in a
+// rule's timeline when its routine successes are hidden.
+const recordNotable = "notable"
 
 func (r Recon) TxMetadata(k controlstate.Key) map[string]string {
 	rule, err := r.rule(k)
@@ -200,5 +206,5 @@ func (Recon) AccountIndexes() []string {
 	return []string{"template", "enabled", "state", "id", "status", "rule", "period", "fingerprint", "severity"}
 }
 func (Recon) TxIndexes() []string {
-	return []string{ledgerschema.RecordMetaRule, ledgerschema.RecordMetaKind, "period", "verdict"}
+	return []string{ledgerschema.RecordMetaRule, ledgerschema.RecordMetaKind, "period", "verdict", recordNotable}
 }

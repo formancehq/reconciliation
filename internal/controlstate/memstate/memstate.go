@@ -15,6 +15,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 )
@@ -220,10 +221,11 @@ func (s *Store) apply(uow controlstate.UnitOfWork) error {
 	if uow.Claim != nil {
 		s.seq++ // the marker's position
 	}
+	now := time.Now()
 	for _, r := range uow.Records {
 		r.Fields = maps.Clone(r.Fields)
 		s.seq++
-		s.records[r.Subject] = append(s.records[r.Subject], controlstate.Recorded{Record: r, Seq: s.seq})
+		s.records[r.Subject] = append(s.records[r.Subject], controlstate.Recorded{Record: r, Seq: s.seq, At: now})
 	}
 	return nil
 }
@@ -233,13 +235,11 @@ func (s *Store) apply(uow controlstate.UnitOfWork) error {
 const DefaultPageSize = 100
 
 // Records implements controlstate.RecordReader: newest first, the cursor is
-// the Seq of the last record returned.
-func (s *Store) Records(ctx context.Context, subject controlstate.Key, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Recorded, string, error) {
+// the Seq of the last record returned. Every field can be matched, with or
+// without a kind.
+func (s *Store) Records(ctx context.Context, subject controlstate.Key, q controlstate.RecordQuery, cursor string, limit int) ([]controlstate.Recorded, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
-	}
-	if len(match) > 0 && kind == "" {
-		return nil, "", fmt.Errorf("%w: a record filter needs a kind", controlstate.ErrInvalid)
 	}
 	after := uint64(0)
 	if cursor != "" {
@@ -256,7 +256,8 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, kind stri
 	var out []controlstate.Recorded
 	for i := len(all) - 1; i >= 0; i-- {
 		r := all[i]
-		if (after != 0 && r.Seq >= after) || (kind != "" && r.Kind != kind) || !matches(r.Fields, match) {
+		if (after != 0 && r.Seq >= after) || (q.Kind != "" && r.Kind != q.Kind) || !matches(r.Fields, q.Match) ||
+			(!q.From.IsZero() && r.At.Before(q.From)) || (!q.To.IsZero() && !r.At.Before(q.To)) {
 			continue
 		}
 		if len(out) == limit {

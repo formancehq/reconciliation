@@ -173,6 +173,10 @@ func TestCloseAlertsResolvesOpenAndAcknowledgedOnly(t *testing.T) {
 		assert.Equal(t, rulelife.ResolutionRuleDeleted, e.Fields["resolution"])
 		assert.Empty(t, e.Fields["snoozedUntil"])
 		assert.Zero(t, e.Balances[rulelife.AssetOpen]+e.Balances[rulelife.AssetAck])
+		rs, _, err := s.Records(t.Context(), k, controlstate.RecordQuery{Kind: "activity", Match: map[string]string{rulelife.FieldNotable: "true"}}, "", 5)
+		require.NoError(t, err)
+		require.Len(t, rs, 1, "the closing is a change of the alert")
+		assert.Equal(t, "alert.resolved", rs[0].Fields["action"])
 	}
 	assert.Equal(t, "accepted", load(t, s, accepted).Fields[rulelife.FieldStatus])
 	assert.Equal(t, "open", load(t, s, foreign).Fields[rulelife.FieldStatus])

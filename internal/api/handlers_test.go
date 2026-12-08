@@ -503,7 +503,7 @@ func TestListRules_AlertCountFailureFailsTheList(t *testing.T) {
 }
 
 // TestListRuleCaptures_Nominal — the capture-history endpoint: DTO rendering plus
-// the optional ?period= filter threaded into the query.
+// the optional ?periodID= filter threaded into the query.
 func TestListRuleCaptures_Nominal(t *testing.T) {
 	t.Parallel()
 	b, mockSvc := newTestingBackend(t)
@@ -523,7 +523,7 @@ func TestListRuleCaptures_Nominal(t *testing.T) {
 			return cursor, nil
 		})
 
-	r := httptest.NewRequest(http.MethodGet, "/rules/"+ruleID.String()+"/captures?period=2026-03", nil)
+	r := httptest.NewRequest(http.MethodGet, "/rules/"+ruleID.String()+"/captures?periodID=2026-03", nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, r)
 

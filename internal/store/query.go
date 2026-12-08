@@ -99,7 +99,11 @@ func NewGetAlertsQuery(opts PaginatedQueryOptions[AlertsFilters]) GetAlertsQuery
 	}
 }
 
-type AlertEventsFilters struct{}
+// AlertEventsFilters narrow an alert's events. Changes hides the
+// occurrences: it keeps the transitions only. The cursor carries it.
+type AlertEventsFilters struct {
+	Changes bool `json:"changes,omitempty"`
+}
 
 type GetAlertEventsQuery bunpaginate.OffsetPaginatedQuery[PaginatedQueryOptions[AlertEventsFilters]]
 

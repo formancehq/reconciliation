@@ -36,4 +36,8 @@ type Capture struct {
 	Error         string           `json:"error,omitempty"`
 	// FailedStage is where a failed evaluation stopped: read or evaluate.
 	FailedStage string `json:"failedStage,omitempty"`
+	// TransitionCount is how many alert transitions the evaluation made. The
+	// rule's timeline lists the first 50 at most; the rule's alerts hold
+	// them all.
+	TransitionCount int `json:"transitionCount,omitempty"`
 }

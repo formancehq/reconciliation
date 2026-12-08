@@ -197,7 +197,7 @@ func listAlertsHandler(b backend.Backend) http.HandlerFunc {
 // could be enormous.
 func listAlertEventsHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if err := validateQueryParams(r.URL.RawQuery, QueryKeyCursor, QueryKeyPageSize); err != nil {
+		if err := validateQueryParams(r.URL.RawQuery, QueryKeyCursor, QueryKeyPageSize, QueryKeyView); err != nil {
 			api.BadRequest(w, ErrValidation, err)
 			return
 		}

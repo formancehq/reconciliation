@@ -53,14 +53,13 @@ info:
     `explanationCEL` (CEL is removed, ADR-006), and the `by` field of alert actions.
 
     In v3.0.0 (RFC 0022 `52a4c24`): the `exchange_rate_bounds` and `coverage_ratio_bounds`
-    templates. Snooze, unsnooze and the rule preview too, decided on 2026-12-04.
+    templates. Snooze, unsnooze and the rule preview too, decided on 2026-12-04. A rule's timeline
+    and an alert's event log too, decided on 2026-12-08: 17 operations.
 
     Phase 4 of RFC 0022 (`fb33699`), not v3.0.0: the `stale_holds` template. It is described
     here, marked "Phase 4", so the contract is ready when it ships.
 
-    Added in later v3 minors: `/alerts/{alertID}/events`, `/rules/{ruleID}/timeline`, the audit
-    API, and the gRPC contract. The spike already serves the first two; this contract does not
-    list them yet.
+    Added in later v3 minors: the audit API. The gRPC contract is not scheduled (EN-3628).
 security:
 - BearerAuth: []
 paths:
@@ -324,6 +323,50 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /rules/{ruleID}/timeline:
+    parameters:
+    - $ref: '#/components/parameters/RuleID'
+    get:
+      operationId: listRuleTimeline
+      tags: [reconciliation.v3]
+      summary: List a rule's timeline
+      description: |
+        The rule's history, newest first: its changes, its evaluations, and the alert transitions
+        each evaluation made, under the evaluation's `correlationID`. A page counts rule changes
+        and evaluations: an evaluation brings its transitions along, at most 50 (its
+        `transitionCount` counts them all; the rule's alerts hold the rest). Every filter runs on
+        the control ledger. A deleted rule keeps its timeline.
+
+        `view=changes` hides the routine evaluations: it keeps every rule change, and the
+        evaluations whose verdict differs from the previous evaluation's (the first one included)
+        or that opened, reopened or resolved an alert.
+
+        Requires `reconciliation:read`.
+      parameters:
+      - $ref: '#/components/parameters/XRequestID'
+      - $ref: '#/components/parameters/PageSize'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/TimelineView'
+      - $ref: '#/components/parameters/TimelineCategory'
+      - $ref: '#/components/parameters/PeriodID'
+      - $ref: '#/components/parameters/Verdict'
+      - $ref: '#/components/parameters/StartTime'
+      - $ref: '#/components/parameters/EndTime'
+      responses:
+        '200':
+          $ref: '#/components/responses/RuleActivities'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /alerts:
     get:
       operationId: listAlerts
@@ -374,6 +417,42 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/Alert'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /alerts/{alertID}/events:
+    parameters:
+    - $ref: '#/components/parameters/AlertID'
+    get:
+      operationId: listAlertEvents
+      tags: [reconciliation.v3]
+      summary: List an alert's events
+      description: |
+        The alert's append-only event log, newest first: every evaluation that moved it and every
+        action taken on it. Each event names the control-ledger transaction that recorded it.
+
+        `view=changes` keeps the transitions and hides the occurrences, the repeat failures of an
+        alert already open, on the control ledger: a long-open alert counts one per failing
+        evaluation.
+
+        Requires `reconciliation:read`.
+      parameters:
+      - $ref: '#/components/parameters/XRequestID'
+      - $ref: '#/components/parameters/PageSize'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/AlertEventsView'
+      responses:
+        '200':
+          $ref: '#/components/responses/AlertEvents'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -732,6 +811,61 @@ components:
         - pass
         - fail
         - error
+    TimelineView:
+      name: view
+      in: query
+      required: false
+      schema:
+        type: string
+        enum:
+        - all
+        - changes
+        default: all
+      description: '`changes` hides the routine evaluations; see the operation.'
+    AlertEventsView:
+      name: view
+      in: query
+      required: false
+      schema:
+        type: string
+        enum:
+        - all
+        - changes
+        default: all
+      description: '`changes` hides the occurrences; see the operation.'
+    TimelineCategory:
+      name: category
+      in: query
+      required: false
+      schema:
+        type: string
+        enum:
+        - rule
+        - evaluation
+      description: |
+        `rule` keeps the rule changes, `evaluation` the evaluations and their alert transitions.
+        `periodID` and `verdict` filter evaluations: with them, the category is `evaluation`, and
+        `rule` answers 400 `VALIDATION`.
+    StartTime:
+      name: startTime
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date-time
+      description: |
+        Keeps what was recorded at or after this time (RFC 3339). Without `endTime`, the window
+        runs to now. A window spans 31 days at most: a wider one answers 400 `VALIDATION`.
+    EndTime:
+      name: endTime
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date-time
+      description: |
+        Keeps what was recorded before this time (RFC 3339). It needs a `startTime`, which it must
+        follow, at most 31 days before.
   headers:
     XRequestID:
       description: 'The request identifier: the caller''s `X-Request-ID`, or one the server generated.'
@@ -819,6 +953,24 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/CapturesCursorResponse'
+    RuleActivities:
+      description: A page of the rule's timeline, newest first.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RuleActivitiesCursorResponse'
+    AlertEvents:
+      description: A page of the alert's events, newest first.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AlertEventsCursorResponse'
     ServerInfo:
       description: Server information.
       headers:
@@ -1426,6 +1578,11 @@ components:
           - evaluate
           - write
           description: The failing stage when `verdict` is `error`.
+        transitionCount:
+          type: integer
+          description: |
+            How many alert transitions the evaluation made. A rule's timeline lists the first 50 at
+            most; the rule's alerts hold them all.
     CaptureResponse:
       type: object
       required:
@@ -1458,6 +1615,168 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/Capture'
+    RuleActivity:
+      type: object
+      required:
+      - id
+      - sequence
+      - kind
+      - category
+      - ruleID
+      - occurredAt
+      - recordedAt
+      properties:
+        id:
+          type: string
+          example: '8941:0'
+        sequence:
+          type: string
+          description: The control-ledger transaction that recorded it, as a string for JavaScript.
+        kind:
+          type: string
+          enum:
+          - rule.created
+          - rule.updated
+          - rule.deleted
+          - evaluation.completed
+          - alert.opened
+          - alert.occurred
+          - alert.reopened
+          - alert.resolved
+          - alert.auto_resolved
+        category:
+          type: string
+          enum:
+          - rule
+          - evaluation
+          - alert
+        ruleID:
+          type: string
+          format: uuid
+        ruleRevision:
+          type: string
+        correlationID:
+          type: string
+          description: The evaluation ID, on an evaluation and on the alert transitions it made.
+        occurredAt:
+          type: string
+          format: date-time
+        recordedAt:
+          type: string
+          format: date-time
+        payload:
+          type: object
+          additionalProperties: true
+          description: |
+            A rule change: the rule's `snapshot` and its `previousRevision`. An evaluation: its
+            `Capture`. An alert transition: `alertID`, `prevStatus`, `newStatus` and `payload`
+            (`fingerprint`, `periodID`, `resolution`).
+    RuleActivitiesCursorResponse:
+      type: object
+      required:
+      - cursor
+      properties:
+        cursor:
+          type: object
+          required:
+          - pageSize
+          - hasMore
+          - data
+          properties:
+            pageSize:
+              type: integer
+              format: int64
+            hasMore:
+              type: boolean
+            next:
+              type: string
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/RuleActivity'
+    AlertEvent:
+      type: object
+      description: |
+        One event of an alert's log. `prevStatus` is absent on the event that opened the alert.
+        `isReopen` is true when a failure lands on a resolved or accepted alert. `notify` is false
+        for a transition recorded but not published.
+      required:
+      - id
+      - alertID
+      - type
+      - newStatus
+      - at
+      - isReopen
+      - notify
+      properties:
+        id:
+          type: string
+          format: uuid
+        alertID:
+          type: string
+          format: uuid
+        evaluationID:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum:
+          - fail
+          - pass
+          - ack
+          - resolve
+          - accept
+          - snooze
+          - unsnooze
+        prevStatus:
+          type: string
+          enum:
+          - OPEN
+          - ACKNOWLEDGED
+          - RESOLVED
+        newStatus:
+          type: string
+          enum:
+          - OPEN
+          - ACKNOWLEDGED
+          - RESOLVED
+        payload:
+          type: object
+          additionalProperties: true
+          description: Per type, the evidence of a failure, the resolution, the acknowledgement or the snooze.
+        at:
+          type: string
+          format: date-time
+        isReopen:
+          type: boolean
+        notify:
+          type: boolean
+        transactionId:
+          type: string
+          description: The control-ledger transaction that recorded the event.
+    AlertEventsCursorResponse:
+      type: object
+      required:
+      - cursor
+      properties:
+        cursor:
+          type: object
+          required:
+          - pageSize
+          - hasMore
+          - data
+          properties:
+            pageSize:
+              type: integer
+              format: int64
+            hasMore:
+              type: boolean
+            next:
+              type: string
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/AlertEvent'
     CoveragePortfolio:
       type: object
       required:
