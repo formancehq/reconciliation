@@ -6,6 +6,14 @@ The audit routes (`/audit`) and the ledger introspection routes (`/ledgers`) lef
 2026-12-04: the audit API comes back with signing (P1, P6), and a UI reads the data ledgers through
 the Ledger API with the user's own token.
 
+The scope follows the HTTP method: a `GET` needs `reconciliation:read` or `reconciliation:write`,
+any other method needs `reconciliation:write`, `POST /rules/preview` included although it writes
+nothing. go-libs checks it when `--auth-check-scopes` is set, which the Operator does by default in
+a Stack with Auth (`AUTH_CHECK_SCOPES=true`, `AUTH_SERVICE=reconciliation`); without it, any valid
+token reaches every route. `openapi.yaml` declares the scope of every operation, and
+`TestContractScopesMatchTheMethodRule` keeps it equal to the method rule. `/_healthcheck` and
+`/_info` need no token.
+
 The service behind these routes is `PortService`
 ([internal/api/service/port.go](../../internal/api/service/port.go)). It stores everything on the
 control ledger, one account per entity, and every write is one unit of work. The layout is in

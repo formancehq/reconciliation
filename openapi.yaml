@@ -202,7 +202,8 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Captures' }
         default: { $ref: '#/components/responses/ErrorResponse' }
-  # --- Ledger introspection (UI federation) ----------------------------------
+      security:
+        - Authorization: [reconciliation:read]
   /rules/{ruleID}/timeline:
     parameters: [{ $ref: '#/components/parameters/RuleID' }]
     get:
