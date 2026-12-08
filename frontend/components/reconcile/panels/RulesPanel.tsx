@@ -62,7 +62,7 @@ import {
   TEMPLATE_META,
   templateLabel,
   listAllRules,
-  listAllAlerts,
+  listActiveAlerts,
   listCaptures,
   patchRuleEnabled,
   evaluateRule,
@@ -163,7 +163,11 @@ function RulesList({
           return [resourceKey(rule), caps[0] ?? null] as const
         })
       ),
-      listAllAlerts(signal).catch(() => [] as Alert[]),
+      // The active alerts only: a rule's latest run links to the alert it
+      // left open or acknowledged.
+      listActiveAlerts(signal)
+        .then(({ alerts }) => alerts)
+        .catch(() => [] as Alert[]),
     ])
     return Object.fromEntries(
       entries.map(([id, capture]) => {
@@ -238,7 +242,7 @@ function RulesList({
           })
         // Read-after-write is eventually consistent: let alerts/captures settle,
         // then refresh other panels.
-        await poll<Alert[]>(async () => reconClient.listAlerts(), {
+        await poll(async () => reconClient.listActiveAlerts(), {
           tries: 3,
           intervalMs: 350,
         })

@@ -52,10 +52,15 @@ import {
   findCaptureEvidenceOutcome,
   selectAlertCaptureEvidence,
   ReconError,
+  ACTIVE_ALERT_PAGES,
   SEVERITY_META,
   SEVERITY_ORDER,
-  listAllAlerts,
+  listActiveAlerts,
+  listAlertsPage,
   listAllRules,
+  showsResolved,
+  statusCountLabels,
+  type ResolvedAlerts,
   getAlert,
   getRule,
   listAlertCaptures,
@@ -138,7 +143,10 @@ export const DEFAULT_ALERT_FILTER: StatusFilter = "ACTIVE"
 export type AlertSortKey = "latest" | "oldest" | "severity" | "occurrences"
 
 interface InboxData {
+  /** Every active alert, up to the client's page budget. */
   alerts: Alert[]
+  /** False when there were more active alerts than the inbox reads. */
+  activeComplete: boolean
   ruleNames: Record<string, string>
 }
 
@@ -223,16 +231,56 @@ function AlertsInbox() {
   const [page, setPage] = useState(1)
 
   const res = useReconResource<InboxData>(async (signal) => {
-    const [alerts, rules] = await Promise.all([
-      listAllAlerts(signal),
+    const [{ alerts, complete }, rules] = await Promise.all([
+      listActiveAlerts(signal),
       listAllRules(signal),
     ])
     const ruleNames: Record<string, string> = {}
     rules.forEach((rule) => {
       ruleNames[rule.id] = rule.name
     })
-    return { alerts, ruleNames }
+    return { alerts, activeComplete: complete, ruleNames }
   }, [dataVersion])
+
+  // Resolved alerts only accumulate, so they are read on demand: when the
+  // status filter shows them, one page at a time, the rule and severity
+  // filters applied on the server.
+  const wantsResolved = showsResolved(filter)
+  const resolvedRule = ruleFilter === "all" ? undefined : ruleFilter
+  const resolvedSeverity = severityFilter === "all" ? undefined : severityFilter
+  const resolved = useReconResource<ResolvedAlerts | null>(async (signal) => {
+    if (!wantsResolved) return null
+    const page = await listAlertsPage({
+      status: "RESOLVED",
+      ruleID: resolvedRule,
+      severity: resolvedSeverity,
+      signal,
+    })
+    return { alerts: page.data ?? [], next: page.hasMore ? page.next : undefined }
+  }, [dataVersion, wantsResolved, resolvedRule, resolvedSeverity])
+  const [loadingMore, setLoadingMore] = useState(false)
+  const loadMoreResolved = async () => {
+    const next = resolved.data?.next
+    if (!next) return
+    setLoadingMore(true)
+    try {
+      const page = await listAlertsPage({ cursor: next })
+      resolved.setData((prev) =>
+        prev
+          ? {
+              alerts: [...prev.alerts, ...(page.data ?? [])],
+              next: page.hasMore ? page.next : undefined,
+            }
+          : null
+      )
+    } catch (err) {
+      toast.error(
+        err instanceof ReconError ? err.message : "Could not load more resolved alerts"
+      )
+    } finally {
+      setLoadingMore(false)
+    }
+  }
 
   // Auto-refresh: poll the inbox on an interval (invalidate → refetch).
   useEffect(() => {
@@ -242,7 +290,7 @@ function AlertsInbox() {
   }, [auto, invalidate])
 
   const afterMutation = useCallback(async () => {
-    await poll(() => listAllAlerts(), { tries: 3, intervalMs: 300 })
+    await poll(() => listActiveAlerts(), { tries: 3, intervalMs: 300 })
     setSelected(new Set())
     invalidate()
   }, [invalidate])
@@ -250,15 +298,17 @@ function AlertsInbox() {
   if (res.loading) return <Loading label="Loading alerts…" />
   if (res.error) return <ErrorState error={res.error} onRetry={res.refetch} />
 
-  const all = res.data?.alerts ?? []
+  const active = res.data?.alerts ?? []
+  const resolvedPage = wantsResolved ? resolved.data : null
+  const all = [...active, ...(resolvedPage?.alerts ?? [])]
   const ruleNames = res.data?.ruleNames ?? {}
-  const counts = {
-    ALL: all.length,
-    ACTIVE: all.filter((a) => a.status !== "RESOLVED").length,
-    OPEN: all.filter((a) => a.status === "OPEN").length,
-    ACKNOWLEDGED: all.filter((a) => a.status === "ACKNOWLEDGED").length,
-    RESOLVED: all.filter((a) => a.status === "RESOLVED").length,
-  } as Record<StatusFilter, number>
+  const counts = statusCountLabels(
+    active,
+    res.data?.activeComplete ?? true,
+    resolvedPage
+  )
+  const resolvedPending =
+    wantsResolved && (resolved.loading || (!resolved.data && !resolved.error))
 
   const visible = filterAndSortAlerts(all, ruleNames, {
     query,
@@ -267,7 +317,11 @@ function AlertsInbox() {
     severity: severityFilter,
     sort,
   })
-  const ruleOptions: [string, string][] = [...new Set(all.map(ruleResourceKey))]
+  // Every rule with a name, and the deleted rules the loaded alerts name: the
+  // resolved alerts of a rule load only once it is picked.
+  const ruleOptions: [string, string][] = [
+    ...new Set([...Object.keys(ruleNames), ...all.map(ruleResourceKey)]),
+  ]
     .map((ruleKey): [string, string] => [
       ruleKey,
       ruleNames[ruleKey] ?? goneRuleName(ruleKey),
@@ -419,14 +473,14 @@ function AlertsInbox() {
                 resetList()
                 goAlerts(value as StatusFilter)
               }}
-              allLabel={`All statuses (${counts.ALL})`}
+              allLabel={counts.ALL}
               allValue="ALL"
               width="w-full sm:w-44"
               options={[
-                ["ACTIVE", `Active (${counts.ACTIVE})`],
-                ["OPEN", `Open (${counts.OPEN})`],
-                ["ACKNOWLEDGED", `Acknowledged (${counts.ACKNOWLEDGED})`],
-                ["RESOLVED", `Resolved (${counts.RESOLVED})`],
+                ["ACTIVE", counts.ACTIVE],
+                ["OPEN", counts.OPEN],
+                ["ACKNOWLEDGED", counts.ACKNOWLEDGED],
+                ["RESOLVED", counts.RESOLVED],
               ]}
             />
             <ReconFilterMenu
@@ -508,8 +562,18 @@ function AlertsInbox() {
           </div>
         </div>
 
+        {res.data && !res.data.activeComplete && (
+          <p className="shrink-0 text-xs text-muted-foreground">
+            More active alerts exist than the inbox reads: it shows the first{" "}
+            {(ACTIVE_ALERT_PAGES * 100).toLocaleString()}.
+          </p>
+        )}
         <div className="min-h-0 flex-1">
-          {visible.length === 0 ? (
+          {wantsResolved && resolved.error ? (
+            <ErrorState error={resolved.error} onRetry={resolved.refetch} />
+          ) : filter === "RESOLVED" && resolvedPending ? (
+            <Loading label="Loading resolved alerts…" />
+          ) : visible.length === 0 ? (
             <EmptyState
               icon={
                 query ? (
@@ -595,6 +659,22 @@ function AlertsInbox() {
               pageCount={pageCount}
               onPageChange={setPage}
             />
+          </div>
+        )}
+        {resolvedPage?.next && (
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+            <span>
+              Resolved alerts load 100 at a time; search and sort apply to
+              those loaded.
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={loadingMore}
+              onClick={loadMoreResolved}
+            >
+              {loadingMore ? "Loading…" : "Load more resolved alerts"}
+            </Button>
           </div>
         )}
       </div>

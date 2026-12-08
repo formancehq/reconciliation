@@ -1,6 +1,6 @@
 import { afterEach, test } from "node:test"
 import assert from "node:assert/strict"
-import { ReconError, reconClient } from "./client.ts"
+import { ACTIVE_ALERT_PAGES, ReconError, reconClient } from "./client.ts"
 
 interface Call {
   url: string
@@ -136,4 +136,53 @@ test("a body-less error still throws a ReconError with the status", async () => 
   const err = await rejection(reconClient.getRule("r1"))
   assert.equal(err.errorCode, "UNKNOWN")
   assert.equal(err.isUnreachable, true)
+})
+
+test("listAlertsPage sends the filters on the first page and the cursor alone after", async () => {
+  stubFetch(200, { cursor: { pageSize: 100, hasMore: true, next: "c2", data: [] } })
+  await reconClient.listAlertsPage({ status: "RESOLVED", ruleID: "r1", severity: "high" })
+  const first = new URL(calls[0].url, "http://x")
+  assert.equal(first.searchParams.get("pageSize"), "100")
+  assert.deepEqual(JSON.parse(first.searchParams.get("query") ?? ""), {
+    $and: [
+      { $match: { status: "RESOLVED" } },
+      { $match: { ruleID: "r1" } },
+      { $match: { severity: "high" } },
+    ],
+  })
+
+  stubFetch(200, { cursor: { pageSize: 100, hasMore: false, data: [] } })
+  await reconClient.listAlertsPage({ status: "RESOLVED", cursor: "c2" })
+  const next = new URL(calls[0].url, "http://x")
+  assert.deepEqual([...next.searchParams.keys()], ["cursor"])
+  assert.equal(next.searchParams.get("cursor"), "c2")
+})
+
+test("listAlertsPage with one filter sends a bare $match, with none no query", async () => {
+  stubFetch(200, { cursor: { pageSize: 100, hasMore: false, data: [] } })
+  await reconClient.listAlertsPage({ status: "RESOLVED" })
+  assert.deepEqual(
+    JSON.parse(new URL(calls[0].url, "http://x").searchParams.get("query") ?? ""),
+    { $match: { status: "RESOLVED" } }
+  )
+  stubFetch(200, { cursor: { pageSize: 100, hasMore: false, data: [] } })
+  await reconClient.listAlertsPage()
+  assert.equal(new URL(calls[0].url, "http://x").searchParams.get("query"), null)
+})
+
+test("listActiveAlerts reads the active view only, and says when it stops short", async () => {
+  let page = 0
+  calls = []
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    calls.push({ url: String(input), method: "GET", headers: {}, body: undefined })
+    page++
+    return new Response(
+      JSON.stringify({ cursor: { pageSize: 100, hasMore: true, next: `c${page}`, data: [{ id: `a${page}` }] } }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    )
+  }) as typeof fetch
+  const { alerts, complete } = await reconClient.listActiveAlerts()
+  assert.equal(complete, false, "more pages than the budget: partial, not an error")
+  assert.equal(alerts.length, ACTIVE_ALERT_PAGES)
+  assert.equal(new URL(calls[0].url, "http://x").searchParams.get("query"), null, "the default view: open, then acknowledged")
 })

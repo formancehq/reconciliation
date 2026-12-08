@@ -4,7 +4,7 @@
  * There is one contract, one client and one code path; the seam is kept
  * because the panels are written against it.
  */
-import { reconClient, type CaptureListOptions } from "./client.ts"
+import { reconClient, type AlertPageOptions, type CaptureListOptions } from "./client.ts"
 import { collectReconPages } from "./pagination.ts"
 import { alertLives, captureRangeOfLife, type FindCapture } from "./captureEvidence.ts"
 import type { AlertEventsView, RuleTimelineFilters } from "./timelineFilters.ts"
@@ -32,8 +32,19 @@ export async function listAllRules(signal?: AbortSignal): Promise<Rule[]> {
   return signal ? reconClient.listRules(signal) : reconClient.listRules()
 }
 
-export async function listAllAlerts(signal?: AbortSignal): Promise<Alert[]> {
-  return signal ? reconClient.listAlerts(signal) : reconClient.listAlerts()
+/**
+ * The active alerts (open, acknowledged); complete is false when there were
+ * more than the console reads. Resolved alerts come a page at a time, from
+ * listAlertsPage.
+ */
+export async function listActiveAlerts(
+  signal?: AbortSignal
+): Promise<{ alerts: Alert[]; complete: boolean }> {
+  return reconClient.listActiveAlerts(signal)
+}
+
+export async function listAlertsPage(opts: AlertPageOptions): Promise<Cursor<Alert>> {
+  return reconClient.listAlertsPage(opts)
 }
 
 export async function getRule(
@@ -109,12 +120,6 @@ export function listAlertEvents(
   view?: AlertEventsView
 ): Promise<Cursor<AlertEvent>> {
   return reconClient.listAlertEvents(alertId, cursor, signal, view)
-}
-
-export async function listAlerts(
-  signal?: AbortSignal
-): Promise<Alert[]> {
-  return signal ? reconClient.listAlerts(signal) : reconClient.listAlerts()
 }
 
 export async function evaluateRule(

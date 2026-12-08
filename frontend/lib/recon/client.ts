@@ -12,7 +12,7 @@
  *   - any non-2xx     → `{ errorCode, errorMessage, details }` → throws ReconError
  */
 import { getReconEndpoint } from "./endpoint.ts"
-import { collectReconPages } from "./pagination.ts"
+import { collectReconPages, collectReconPagesUpTo } from "./pagination.ts"
 
 import { newIdempotencyKey } from "./idempotency.ts"
 import { ruleTimelineQuery, type AlertEventsView, type RuleTimelineFilters } from "./timelineFilters.ts"
@@ -50,6 +50,19 @@ export interface CaptureListOptions {
   firstOnly?: boolean
   signal?: AbortSignal
 }
+
+export interface AlertPageOptions {
+  status?: AlertStatus
+  ruleID?: string
+  severity?: string
+  /** A later page: the cursor carries the filters and the page size. */
+  cursor?: string
+  pageSize?: number
+  signal?: AbortSignal
+}
+
+/** 100 pages of 100: the active alerts the console reads at most. */
+export const ACTIVE_ALERT_PAGES = 100
 
 const BASE = "/api/recon"
 
@@ -357,23 +370,44 @@ export const reconClient = {
     if (opts?.firstOnly) return (await page()).data ?? []
     return collectReconPages(page)
   },
-  // GET /alerts defaults to the active view (open, then acknowledged); the
-  // console also shows resolved alerts, so it reads that view too.
-  async listAlerts(signal?: AbortSignal) {
-    const view = (query?: string) =>
-      collectReconPages(async (cursor) => {
-        const response = await reconRequest<AlertsResponse>(
-          "GET",
-          "/alerts",
-          { query: { pageSize: 100, cursor, query }, signal }
-        )
-        return response.cursor
-      })
-    const [active, resolved] = await Promise.all([
-      view(),
-      view(JSON.stringify({ $match: { status: "RESOLVED" } })),
-    ])
-    return [...active, ...resolved]
+  /**
+   * The active alerts: the default view of GET /alerts, open then
+   * acknowledged. At most ACTIVE_ALERT_PAGES pages of 100; complete is false
+   * past that. Resolved alerts only accumulate, so the console never reads
+   * them whole: see listAlertsPage.
+   */
+  async listActiveAlerts(signal?: AbortSignal) {
+    const { items, complete } = await collectReconPagesUpTo(
+      (cursor) => reconClient.listAlertsPage({ cursor, signal }),
+      ACTIVE_ALERT_PAGES
+    )
+    return { alerts: items, complete }
+  },
+  /**
+   * One page of GET /alerts. The filters go on the first page; the cursor
+   * carries them, so a later page sends it alone. The server lists each
+   * status in address order (rule, period, fingerprint), not by time.
+   */
+  async listAlertsPage(opts: AlertPageOptions = {}) {
+    const match: { $match: Record<string, string> }[] = []
+    if (opts.status) match.push({ $match: { status: opts.status } })
+    if (opts.ruleID) match.push({ $match: { ruleID: opts.ruleID } })
+    if (opts.severity) match.push({ $match: { severity: opts.severity } })
+    const query =
+      match.length === 0
+        ? undefined
+        : JSON.stringify(match.length === 1 ? match[0] : { $and: match })
+    const response = await reconRequest<AlertsResponse>(
+      "GET",
+      "/alerts",
+      {
+        query: opts.cursor
+          ? { cursor: opts.cursor }
+          : { pageSize: opts.pageSize ?? 100, query },
+        signal: opts.signal,
+      }
+    )
+    return response.cursor
   },
   /**
    * One page of the alerts in one status. The spike serves alerts most
