@@ -157,8 +157,8 @@ func TestCloseAlertsNeedsADeletedRule(t *testing.T) {
 func TestCloseAlertsResolvesOpenAndAcknowledgedOnly(t *testing.T) {
 	s := memstate.New()
 	id, other := newRule(t, s), newRule(t, s)
-	open := putAlert(t, s, id, "a1", "open", rulelife.AssetOpen)
-	ack := putAlert(t, s, id, "a2", "acknowledged", rulelife.AssetAck)
+	open := putAlert(t, s, id, "a1", rulelife.StatusOpen, rulelife.AssetOpen)
+	ack := putAlert(t, s, id, "a2", rulelife.StatusAck, rulelife.AssetAck)
 	accepted := putAlert(t, s, id, "a3", "accepted", "ACCEPTED")
 	foreign := putAlert(t, s, other, "b1", "open", rulelife.AssetOpen)
 	_, err := rulelife.Delete(t.Context(), s, id, controlstate.Absent, at, 3)
@@ -220,4 +220,47 @@ func TestSweepCrossesPages(t *testing.T) {
 		return nil
 	}))
 	assert.Zero(t, left)
+}
+
+// listSpy records every alert a list returns.
+type listSpy struct {
+	*memstate.Store
+	seen []controlstate.Entry
+}
+
+func (s *listSpy) ListPage(ctx context.Context, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Entry, string, error) {
+	page, next, err := s.Store.ListPage(ctx, kind, match, cursor, limit)
+	s.seen = append(s.seen, page...)
+	return page, next, err
+}
+
+// TestCloseAlertsReadsOnlyActiveAlerts: the sweep filters on status in the
+// list, so a rule's resolved and accepted alerts, which only accumulate, are
+// never read.
+func TestCloseAlertsReadsOnlyActiveAlerts(t *testing.T) {
+	spy := &listSpy{Store: memstate.New()}
+	id := newRule(t, spy.Store)
+	for i := range 3 * rulelife.BatchSize {
+		putAlert(t, spy.Store, id, fmt.Sprintf("r%d", i), rulelife.StatusResolved, "RESOLVED")
+	}
+	putAlert(t, spy.Store, id, "x1", "accepted", "ACCEPTED")
+	open := putAlert(t, spy.Store, id, "o1", rulelife.StatusOpen, rulelife.AssetOpen)
+	ack := putAlert(t, spy.Store, id, "k1", rulelife.StatusAck, rulelife.AssetAck)
+	_, err := rulelife.Delete(t.Context(), spy.Store, id, controlstate.Absent, at, 3)
+	require.NoError(t, err)
+
+	n, err := rulelife.CloseAlerts(t.Context(), spy, id, at, 3)
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+	keys := make([]controlstate.Key, 0, len(spy.seen))
+	for _, e := range spy.seen {
+		keys = append(keys, e.Key)
+	}
+	assert.ElementsMatch(t, []controlstate.Key{open, ack}, keys, "only the active alerts are read")
+
+	spy.seen = nil
+	n, err = rulelife.CloseAlerts(t.Context(), spy, id, at, 3)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	assert.Empty(t, spy.seen, "a finished sweep reads no alert again")
 }

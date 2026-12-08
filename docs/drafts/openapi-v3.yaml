@@ -187,6 +187,8 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/Rule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -246,6 +248,8 @@ paths:
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -279,6 +283,8 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/Capture'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -427,6 +433,8 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/Alert'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -663,6 +671,8 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/Alert'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1029,7 +1039,7 @@ components:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
     BadRequest:
-      description: '`VALIDATION`: malformed input, an invalid spec or an invalid cursor.'
+      description: '`VALIDATION`: malformed input (a path ID that is not a UUID, an invalid `Idempotency-Key`), an invalid spec or an invalid cursor.'
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'

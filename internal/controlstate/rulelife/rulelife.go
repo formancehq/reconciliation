@@ -56,6 +56,10 @@ const (
 	StateDeleted = "deleted"
 
 	StatusResolved = "resolved"
+	// StatusOpen and StatusAck are the statuses of an active alert, the ones
+	// CloseAlerts resolves.
+	StatusOpen = "open"
+	StatusAck  = "ack"
 	// ResolutionRuleDeleted is the resolution of the alerts a deletion closes.
 	ResolutionRuleDeleted = "rule_deleted"
 )
@@ -315,7 +319,7 @@ func CloseAlerts(ctx context.Context, s Store, ruleID, at string, maxAttempts in
 	closed := 0
 	for range maxAttempts {
 		conflict := false
-		err := Sweep(ctx, s, KindAlert, map[string]string{FieldRule: ruleID}, func(page []controlstate.Entry) error {
+		err := sweepActive(ctx, s, ruleID, func(page []controlstate.Entry) error {
 			live := slices.DeleteFunc(page, func(e controlstate.Entry) bool { return e.Balances[AssetOpen] == 0 && e.Balances[AssetAck] == 0 })
 			if len(live) == 0 {
 				return nil
@@ -340,6 +344,18 @@ func CloseAlerts(ctx context.Context, s Store, ruleID, at string, maxAttempts in
 		}
 	}
 	return closed, ErrExhausted
+}
+
+// sweepActive walks the rule's open alerts, then its acknowledged ones: the
+// status filter runs on the ledger, so the rule's resolved and accepted
+// alerts, which only accumulate, are never read.
+func sweepActive(ctx context.Context, s controlstate.Lister, ruleID string, fn func(page []controlstate.Entry) error) error {
+	for _, status := range []string{StatusOpen, StatusAck} {
+		if err := Sweep(ctx, s, KindAlert, map[string]string{FieldRule: ruleID, FieldStatus: status}, fn); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Sweep walks a list one page of BatchSize entries at a time, so a sweep

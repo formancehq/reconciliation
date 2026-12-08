@@ -303,11 +303,34 @@ func (s *PortService) DeleteRule(ctx context.Context, id uuid.UUID) error {
 	} else if _, err := rulelife.Delete(ctx, s.cs, id.String(), ifMatch(ctx), stamp(s.now()), s.attempts); err != nil {
 		return portErr(err)
 	}
-	if _, err := rulelife.CloseAlerts(ctx, s.cs, id.String(), stamp(s.now()), s.attempts); err != nil {
+	pending, err := s.sweepPending(ctx, id)
+	if err != nil {
 		return fmt.Errorf("%w: %w: rule %s: %w", ErrUnavailable, ErrSweepPending, id, err)
+	}
+	if pending {
+		if _, err := rulelife.CloseAlerts(ctx, s.cs, id.String(), stamp(s.now()), s.attempts); err != nil {
+			return fmt.Errorf("%w: %w: rule %s: %w", ErrUnavailable, ErrSweepPending, id, err)
+		}
 	}
 	s.committed()
 	return nil
+}
+
+// sweepPending reports whether the deleted rule may still hold open or
+// acknowledged alerts. The rule's gauge counts them in one read, so a DELETE
+// repeated after a finished sweep reads no alert. A store without gauges
+// always sweeps.
+func (s *PortService) sweepPending(ctx context.Context, id uuid.UUID) (bool, error) {
+	g, ok := gaugesOf(s.cs)
+	if !ok {
+		return true, nil
+	}
+	k, _ := rulelife.Keys(id.String())
+	counts, err := g.Gauges(ctx, k)
+	if err != nil {
+		return false, err
+	}
+	return counts[k][alertlife.AssetOpen] != 0 || counts[k][alertlife.AssetAck] != 0, nil
 }
 
 // gaugeReader is the optional capability of reading the rules' gauges

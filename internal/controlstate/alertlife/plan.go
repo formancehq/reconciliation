@@ -51,8 +51,8 @@ import (
 
 // Alert statuses, as the projected field status holds them.
 const (
-	StatusOpen     = "open"
-	StatusAck      = "ack"
+	StatusOpen     = rulelife.StatusOpen
+	StatusAck      = rulelife.StatusAck
 	StatusResolved = rulelife.StatusResolved
 	StatusAccepted = "accepted"
 )

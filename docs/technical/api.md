@@ -416,7 +416,10 @@ they are. A sweep cut short answers `503`, with a message that says the rule is 
 `DELETE` again to finish the sweep. The next startup finishes it too (`PortService.Recover`).
 
 `DELETE` takes `If-Match`. Deleting an unknown rule returns `404`. Deleting a rule that is already
-deleted runs the sweep again and returns `204`. After the deletion,
+deleted returns `204` and finishes a sweep left pending. The sweep lists only the rule's open and
+acknowledged alerts (a `status` filter on the Ledger), so the rule's resolved and accepted alerts
+are never read. Before it, the rule's gauge (`pool:rule:{id}`) tells in one read whether any alert
+is still active: a `DELETE` repeated after a finished sweep lists no alert. After the deletion,
 `GET /rules/{id}` returns `404` and the list leaves the rule out, but its captures, its timeline and
 its alerts stay readable.
 

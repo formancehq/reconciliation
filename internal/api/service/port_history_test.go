@@ -8,8 +8,11 @@ import (
 	"time"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/engine"
+	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/formancehq/reconciliation/internal/templates"
 	"github.com/google/uuid"
@@ -130,4 +133,60 @@ func TestReplayedEvaluationReadsOneRecord(t *testing.T) {
 
 	_, err = svc.GetCapture(t.Context(), uuid.New(), want, marker)
 	require.ErrorIs(t, err, store.ErrNotFound)
+}
+
+// gaugeStore gives memstate the gauges a ledger keeps, summed from the
+// alerts, and counts the alert pages read.
+type gaugeStore struct {
+	*memstate.Store
+	alertPages atomic.Int32
+}
+
+func (s *gaugeStore) Gauges(ctx context.Context, keys ...controlstate.Key) (map[controlstate.Key]map[string]int64, error) {
+	out := map[controlstate.Key]map[string]int64{}
+	for _, k := range keys {
+		alerts, err := s.List(ctx, rulelife.KindAlert, map[string]string{alertlife.FieldRule: k.ID})
+		if err != nil {
+			return nil, err
+		}
+		c := map[string]int64{}
+		for _, a := range alerts {
+			for asset, n := range a.Balances {
+				c[asset] += n
+			}
+		}
+		out[k] = c
+	}
+	return out, nil
+}
+
+func (s *gaugeStore) ListPage(ctx context.Context, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Entry, string, error) {
+	if kind == rulelife.KindAlert {
+		s.alertPages.Add(1)
+	}
+	return s.Store.ListPage(ctx, kind, match, cursor, limit)
+}
+
+// TestRepeatedDeleteReadsNoAlert: a DELETE sweeps the rule's open alerts; a
+// DELETE repeated after the sweep reads the rule's gauge, finds no active
+// alert, and lists none.
+func TestRepeatedDeleteReadsNoAlert(t *testing.T) {
+	f := newPortFixture(t)
+	cs := &gaugeStore{Store: f.cs}
+	res := engine.Resolvers{Ledger: f.l}
+	eng, err := engine.New(res, engine.DefaultLimits)
+	require.NoError(t, err)
+	svc := NewPortService(cs, eng, templates.DefaultRegistry(), res, WithPortClock(f.now))
+
+	r := f.rule(true)
+	f.evaluate(r.ID)
+	require.Equal(t, models.AlertOpen, f.onlyAlert(r.ID).Status)
+
+	require.NoError(t, svc.DeleteRule(t.Context(), r.ID))
+	require.Equal(t, models.AlertResolved, f.onlyAlert(r.ID).Status, "the first DELETE sweeps")
+	require.Positive(t, cs.alertPages.Load())
+
+	cs.alertPages.Store(0)
+	require.NoError(t, svc.DeleteRule(t.Context(), r.ID), "a repeated DELETE still answers 204")
+	require.Zero(t, cs.alertPages.Load(), "the gauge shows no active alert: no alert is listed")
 }
