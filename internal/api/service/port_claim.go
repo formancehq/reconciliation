@@ -41,28 +41,48 @@ func (s *PortService) CommitClaim(ctx context.Context, in *controlstate.ClaimInt
 }
 
 // GetCapture returns the capture of one evaluation of the rule, or
-// store.ErrNotFound. It reads the rule's captures newest first, so a recent
-// evaluation is on the first page.
-func (s *PortService) GetCapture(ctx context.Context, ruleID, evaluationID uuid.UUID) (*models.Capture, error) {
-	if err := s.ruleHistoryVisible(ctx, ruleID); err != nil {
-		return nil, err
-	}
-	_, seqKey := rulelife.Keys(ruleID.String())
+// store.ErrNotFound. marker is the position of the claim marker committed with
+// the evaluation, zero when unknown: the marker is first in the evaluation's
+// batch and the batch claims the rule's sequence, so the capture is the
+// rule's first capture after it, one record read alongside the rule check.
+// Without a marker, or when that record is another evaluation, it reads the
+// rule's captures newest first.
+func (s *PortService) GetCapture(ctx context.Context, ruleID, evaluationID uuid.UUID, marker uint64) (*models.Capture, error) {
 	want := evaluationID.String()
-	for cursor := ""; ; {
-		page, next, err := s.cs.Records(ctx, seqKey, controlstate.RecordQuery{Kind: "capture"}, cursor, 0)
+	if marker > 0 {
+		page, _, err := s.visibleRecords(ctx, ruleID, controlstate.RecordQuery{Kind: "capture", After: marker, OldestFirst: true}, "", 1)
 		if err != nil {
 			return nil, err
 		}
-		for _, r := range page {
-			if r.Fields["evaluation"] == want { // the capture record's field, as captureOf reads it
-				c := captureOf(ruleID, r)
-				return &c, nil
-			}
+		if c, ok := captureNamed(ruleID, page, want); ok {
+			return c, nil
+		}
+	} else if err := s.ruleHistoryVisible(ctx, ruleID); err != nil {
+		return nil, err
+	}
+	_, seqKey := rulelife.Keys(ruleID.String())
+	for cursor := ""; ; {
+		page, next, err := s.cs.Records(ctx, seqKey, controlstate.RecordQuery{Kind: "capture"}, cursor, 0)
+		if err != nil {
+			return nil, portErr(err)
+		}
+		if c, ok := captureNamed(ruleID, page, want); ok {
+			return c, nil
 		}
 		if next == "" {
 			return nil, fmt.Errorf("evaluation %s of rule %s: %w", evaluationID, ruleID, store.ErrNotFound)
 		}
 		cursor = next
 	}
+}
+
+// captureNamed returns the capture record of evaluation want in page.
+func captureNamed(ruleID uuid.UUID, page []controlstate.Recorded, want string) (*models.Capture, bool) {
+	for _, r := range page {
+		if r.Fields["evaluation"] == want { // the capture record's field, as captureOf reads it
+			c := captureOf(ruleID, r)
+			return &c, true
+		}
+	}
+	return nil, false
 }

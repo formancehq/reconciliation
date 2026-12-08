@@ -318,7 +318,7 @@ func replayRule(w http.ResponseWriter, r *http.Request, b backend.Backend, _ con
 
 // captureService reads one evaluation back.
 type captureService interface {
-	GetCapture(ctx context.Context, ruleID, evaluationID uuid.UUID) (*models.Capture, error)
+	GetCapture(ctx context.Context, ruleID, evaluationID uuid.UUID, marker uint64) (*models.Capture, error)
 }
 
 func replayEvaluation(w http.ResponseWriter, r *http.Request, b backend.Backend, held controlstate.Claimed) {
@@ -337,7 +337,7 @@ func replayEvaluation(w http.ResponseWriter, r *http.Request, b backend.Backend,
 		markerUnreadable(w, r, held, errors.New("the service reads no capture by evaluation"))
 		return
 	}
-	c, err := cs.GetCapture(r.Context(), ruleID, evaluationID)
+	c, err := cs.GetCapture(r.Context(), ruleID, evaluationID, held.Seq)
 	if err != nil {
 		handleServiceErrors(w, r, err)
 		return

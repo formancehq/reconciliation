@@ -77,3 +77,57 @@ func TestHistoryPagesReadTheRuleAndTheRecordsAtOnce(t *testing.T) {
 		})
 	}
 }
+
+// countingStore counts the record pages read.
+type countingStore struct {
+	*memstate.Store
+	reads atomic.Int32
+}
+
+func (s *countingStore) Records(ctx context.Context, subject controlstate.Key, q controlstate.RecordQuery, cursor string, limit int) ([]controlstate.Recorded, string, error) {
+	s.reads.Add(1)
+	return s.Store.Records(ctx, subject, q, cursor, limit)
+}
+
+// TestReplayedEvaluationReadsOneRecord: the replay of an evaluation reads the
+// capture right after its claim marker, one record however long the rule's
+// history, and still finds it without the marker or past a wrong one.
+func TestReplayedEvaluationReadsOneRecord(t *testing.T) {
+	f := newPortFixture(t)
+	r := f.rule(true)
+	f.evaluate(r.ID)
+
+	in := controlstate.NewClaimIntent("eval-1", map[string]string{"operation": "evaluate"})
+	first, err := f.svc.EvaluateRule(controlstate.WithClaimIntent(t.Context(), in), r.ID, EvaluateRuleRequest{})
+	require.NoError(t, err)
+	marker := in.Committed()
+	require.NotZero(t, marker, "the evaluation committed its claim marker")
+	for range 150 { // more than one page of captures after it
+		f.evaluate(r.ID)
+	}
+
+	cs := &countingStore{Store: f.cs}
+	res := engine.Resolvers{Ledger: f.l}
+	eng, err := engine.New(res, engine.DefaultLimits)
+	require.NoError(t, err)
+	svc := NewPortService(cs, eng, templates.DefaultRegistry(), res, WithPortClock(f.now))
+	want := first.EvaluationID
+
+	got, err := svc.GetCapture(t.Context(), r.ID, want, marker)
+	require.NoError(t, err)
+	require.Equal(t, first.TransactionID, got.TransactionID)
+	require.EqualValues(t, 1, cs.reads.Load(), "one record read past the marker")
+
+	cs.reads.Store(0)
+	got, err = svc.GetCapture(t.Context(), r.ID, want, 0)
+	require.NoError(t, err)
+	require.Equal(t, first.TransactionID, got.TransactionID)
+	require.Greater(t, cs.reads.Load(), int32(1), "without the marker the replay walks the pages")
+
+	got, err = svc.GetCapture(t.Context(), r.ID, want, 1)
+	require.NoError(t, err, "a marker that names another capture falls back to the walk")
+	require.Equal(t, first.TransactionID, got.TransactionID)
+
+	_, err = svc.GetCapture(t.Context(), uuid.New(), want, marker)
+	require.ErrorIs(t, err, store.ErrNotFound)
+}
