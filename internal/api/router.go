@@ -3,7 +3,6 @@ package api
 import (
 	reconservice "github.com/formancehq/reconciliation/internal/api/service"
 	"net/http"
-	"os"
 
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/go-chi/chi/v5"
@@ -54,6 +53,7 @@ func newRouter(
 	healthController *health.HealthController,
 	publisher message.Publisher,
 	auditConfig audit.Config,
+	logger v5log.Logger,
 ) *chi.Mux {
 	r := chi.NewRouter()
 	r.Use(httpaudit.Middleware(publisher, "audit-events", "reconciliation", nil, httpaudit.WithConfig(auditConfig)))
@@ -63,15 +63,11 @@ func newRouter(
 			handler.ServeHTTP(w, r)
 		})
 	})
-	// Propagate a request-scoped logger so handlers can log via
-	// log.FromContext — httpserver.OTLPMiddleware only adds tracing, not a context
-	// logger. Honors --debug.
-	reqLogger := v5log.NewDefaultLogger(os.Stdout, serviceInfo.Debug, false, false)
-	r.Use(func(handler http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			handler.ServeHTTP(w, r.WithContext(v5log.ContextWithLogger(r.Context(), reqLogger)))
-		})
-	})
+	// The go-libs HTTP server sets no logger on the request context, so the
+	// router puts the application logger there: the one service.New builds from
+	// --debug, --json-formatting-logger and the traces exporter, as for the
+	// rest of the process.
+	r.Use(withLogger(logger))
 	// If-Match reaches the service, which checks it inside the write on the
 	// controlstate port (RFC 0022). The handlers also check it first, against
 	// the version they read.
@@ -97,6 +93,9 @@ func newRouter(
 		// is actually enforced — see subjectMiddleware.
 		r.Use(subjectMiddleware(authConfig.Enabled))
 		r.Use(httpserver.OTLPMiddleware("reconciliation", serviceInfo.Debug))
+		// Bound again under the request's span, so what the handlers log carries
+		// its trace_id and span_id when traces are on.
+		r.Use(withLogger(logger))
 
 		// The rule/alert surface, unversioned: one contract, no prefix (RFC 0022
 		// M2, decided 2026-12-03).
@@ -104,4 +103,14 @@ func newRouter(
 	})
 
 	return r
+}
+
+// withLogger binds logger to the request context, with that context, so the
+// trace hook of the logger reads the span the context holds at this point.
+func withLogger(logger v5log.Logger) func(http.Handler) http.Handler {
+	return func(handler http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handler.ServeHTTP(w, r.WithContext(v5log.ContextWithLogger(r.Context(), logger)))
+		})
+	}
 }

@@ -38,7 +38,7 @@ func TestContractDeclaresTheBadIDAnswer(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(raw, &contract))
 
 	b, _ := newTestingBackend(t)
-	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 	methods := []string{"get", "post", "patch", "put", "delete"}
 	checked := 0
 	for path, ops := range contract.Paths {
@@ -121,7 +121,7 @@ func TestContractScopesMatchTheMethodRule(t *testing.T) {
 	draft := load(contractPath)
 
 	b, _ := newTestingBackend(t)
-	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, denyAll{}, AuthConfig{}, health.NewHealthController(), publish.InMemory(), audit.Config{})
+	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, denyAll{}, AuthConfig{}, health.NewHealthController(), publish.InMemory(), audit.Config{}, discardLogger)
 
 	mounted := map[string]bool{}
 	require.NoError(t, chi.Walk(router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {

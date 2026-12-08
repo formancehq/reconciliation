@@ -1,7 +1,10 @@
 package api
 
 import (
+	"io"
 	"testing"
+
+	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/reconciliation/internal/api/backend"
 	gomock "go.uber.org/mock/gomock"
@@ -21,3 +24,7 @@ func newTestingBackend(t *testing.T) (*backend.MockBackend, *backend.MockService
 	})
 	return backend, mockService
 }
+
+// discardLogger is the application logger of the router in tests that do not
+// read the logs.
+var discardLogger = v5log.NewDefaultLogger(io.Discard, false, false, false)

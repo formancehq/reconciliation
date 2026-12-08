@@ -363,7 +363,7 @@ func routerWith(t *testing.T, wrap func(*service.PortService) backend.Service) h
 	require.NoError(t, err)
 	svc := service.NewPortService(memstate.New(), eng, templates.DefaultRegistry(), res)
 	return newRouter(backend.NewDefaultBackend(wrap(svc)), sharedapi.ServiceInfo{}, ModuleInfo{},
-		auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+		auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 }
 
 // A refusal that cannot be recorded still reaches the client; the key stays

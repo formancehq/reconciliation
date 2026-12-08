@@ -64,7 +64,7 @@ func TestRuleTimelineFilters(t *testing.T) {
 					got = q
 					return &bunpaginate.Cursor[models.RuleActivity]{}, nil
 				})
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rules/"+id.String()+"/timeline?"+tc.query, nil))
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -107,7 +107,7 @@ func TestRuleTimelineRejectsBadFilters(t *testing.T) {
 		t.Run(query, func(t *testing.T) {
 			t.Parallel()
 			b, _ := newTestingBackend(t)
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rules/"+id.String()+"/timeline?"+query, nil))
 			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
@@ -137,7 +137,7 @@ func TestRuleTimelineCursorIsChecked(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			b, _ := newTestingBackend(t)
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rules/"+id.String()+"/timeline?cursor="+url.QueryEscape(cursor(f)), nil))
 			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
@@ -155,7 +155,7 @@ func TestRuleTimelineCursorIsChecked(t *testing.T) {
 				got = q
 				return &bunpaginate.Cursor[models.RuleActivity]{}, nil
 			})
-		router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+		router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rules/"+id.String()+"/timeline?cursor="+url.QueryEscape(cursor(want)), nil))
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -183,7 +183,7 @@ func TestAlertEventsView(t *testing.T) {
 					got = q
 					return &bunpaginate.Cursor[models.AlertEvent]{}, nil
 				})
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/alerts/"+id.String()+"/events?"+query, nil))
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -194,7 +194,7 @@ func TestAlertEventsView(t *testing.T) {
 		})
 	}
 	b, _ := newTestingBackend(t)
-	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/alerts/"+id.String()+"/events?view=occurrences", nil))
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())

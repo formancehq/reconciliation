@@ -893,7 +893,7 @@ All endpoints share the `ErrorResponse` shape. The mapping is in
 | 409 | `TRANSACTION_REF_MISMATCH`  | A transaction reference does not back the resolution |
 | 409 | `IDEMPOTENCY_KEY_REUSED`    | The `Idempotency-Key` was used for another request on the same operation |
 | 503 | `UNAVAILABLE`               | The control ledger or the data ledgers cannot be read; the check of a resolution could not run |
-| 500 | `INTERNAL`                  | Anything else. The message is generic; the cause is in the logs |
+| 500 | `INTERNAL`                  | Anything else. The message is generic; the cause is in the logs, written by the application logger (JSON with `--json-formatting-logger`, with the request's `trace_id` and `span_id` when a traces exporter is set) |
 
 **Bounds on what people type.** An alert keeps its fields in one control-ledger value of at most
 16 KiB, next to its evidence, so the text a person adds is bounded and refused with `400

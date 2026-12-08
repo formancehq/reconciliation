@@ -98,7 +98,7 @@ func TestListEndpointsRejectUnknownQueryParameters(t *testing.T) {
 			t.Parallel()
 
 			b, _ := newTestingBackend(t)
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path+"?bogus=1", nil))
@@ -129,7 +129,7 @@ func TestListAlerts_RejectsPlainAndMalformedParameters(t *testing.T) {
 			t.Parallel()
 
 			b, _ := newTestingBackend(t)
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.target, nil))
@@ -234,7 +234,7 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 
 			b, svc := newTestingBackend(t)
 			tc.expect(svc)
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.target, nil))
@@ -251,7 +251,7 @@ func TestAuditAndLedgerIntrospectionRoutesAreNotServed(t *testing.T) {
 	t.Parallel()
 
 	b, _ := newTestingBackend(t)
-	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{})
+	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 	for _, path := range []string{
 		"/audit/entries", "/audit/signing-keys", "/audit/entries/1",
 		"/ledgers", "/ledgers/main/meta-fields", "/ledgers/main/accounts",

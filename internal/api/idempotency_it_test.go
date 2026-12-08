@@ -51,7 +51,7 @@ func ledgerRouter(t *testing.T) (http.Handler, *balances) {
 	require.NoError(t, err)
 	svc := service.NewPortService(st, eng, templates.DefaultRegistry(), res)
 	return newRouter(backend.NewDefaultBackend(svc), sharedapi.ServiceInfo{}, ModuleInfo{},
-		auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}), l
+		auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger), l
 }
 
 func TestIntegration_IdempotencyKeyOnTheControlLedger(t *testing.T) {
