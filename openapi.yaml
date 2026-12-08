@@ -363,7 +363,7 @@ paths:
         '200': { $ref: '#/components/responses/Alert' }
         '409': { $ref: '#/components/responses/AlertConflict' }
         '503':
-          description: The sources could not be read to check the resolution (`SERVICE_UNAVAILABLE`). Nothing was written; try again.
+          description: The sources could not be read to check the resolution (`UNAVAILABLE`). Nothing was written; try again.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -602,11 +602,24 @@ components:
       properties:
         errorCode:
           type: string
+          enum:
+            - VALIDATION
+            - NOT_FOUND
+            - CONFLICT
+            - INVALID_TRANSITION
+            - TRANSACTION_REF_MISMATCH
+            - IDEMPOTENCY_KEY_REUSED
+            - UNAVAILABLE
+            - INTERNAL
+          description: |
+            RFC-0016 codes. Clients branch on `errorCode` and the HTTP status, never on
+            `errorMessage`. A 401 comes from the auth middleware, with no body.
           example: VALIDATION
         errorMessage:
           type: string
         details:
           type: string
+          description: What to fix when one input is at fault, such as the path parameter (`ruleID`, `alertID`) or `body`.
 
     # --- Ledger introspection schemas (UI federation) ----------------------
 

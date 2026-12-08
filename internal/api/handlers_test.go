@@ -112,7 +112,8 @@ func TestGetRule_InvalidUUID(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	var e sharedapi.ErrorResponse
 	sharedapi.Decode(t, rec.Body, &e)
-	require.EqualValues(t, ErrInvalidID, e.ErrorCode)
+	require.EqualValues(t, ErrValidation, e.ErrorCode)
+	require.Equal(t, "ruleID", e.Details)
 }
 
 func TestDeleteRule_Nominal(t *testing.T) {

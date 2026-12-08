@@ -37,7 +37,7 @@ func previewRuleHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req service.PreviewRuleRequest
 		if err := decodeStrict(r, &req); err != nil {
-			api.BadRequest(w, ErrMissingOrInvalidBody, err)
+			badBody(w, err)
 			return
 		}
 		preview, err := b.GetService().PreviewRule(r.Context(), &req)

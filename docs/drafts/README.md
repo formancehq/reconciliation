@@ -63,9 +63,8 @@ The branch `spike/control-ledger-layout` serves the contract on the control ledg
 |---|---|
 | `X-Request-ID` on every response | Not sent |
 | `Idempotency-Key` with `Idempotent-Replay` | Served on the eight writes since 2026-12-07, with the marker transaction of RFC 0022 `895cd22`. The marker rides on the request's first commit and stores no response: a replay answers the success status with the entity as it is now; a recorded refusal replays word for word. See `../technical/control-ledger-layout-spike.md`, Idempotency-Key. Markers are kept for the life of the control ledger, beyond 24 hours |
-| 503 `UNAVAILABLE` | 503 `SERVICE_UNAVAILABLE` |
 | `version` an integer, `ETag` `"3"` | `version` a string, `ETag` `"3"` |
-| Error codes `VALIDATION`, `NOT_FOUND`, `INTERNAL` | Also `INVALID_ID` and `MISSING_OR_INVALID_BODY`, which the target folds into `VALIDATION` |
+| 401 `UNAUTHENTICATED` and 403 `PERMISSION_DENIED`, with the error body | A bare 401 with no body, from the go-libs auth middleware, for a missing or invalid token and for a missing scope alike; no 403 |
 | `GET /alerts` defaults to `OPEN` and `ACKNOWLEDGED` | Every status unless the query filters on `status` |
 | Query parameters (`status`, `ruleID`, `periodID`, `severity`, `enabled`, `templateKind`, `verdict`) | A `query` filter DSL on the rules and alerts lists. Captures and the timeline take their filters as query parameters, as the contract does |
 | Lists ordered by `id` with opaque cursors | Alerts most recently seen first, offset cursors, paged in memory |

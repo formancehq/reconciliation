@@ -23,7 +23,7 @@ func listRuleActivitiesHandler(b backend.Backend) http.HandlerFunc {
 
 		id, err := uuid.Parse(chi.URLParam(r, "ruleID"))
 		if err != nil {
-			api.BadRequest(w, ErrInvalidID, err)
+			badPathID(w, "ruleID", err)
 			return
 		}
 		q := store.GetRuleActivitiesQuery{}

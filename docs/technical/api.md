@@ -309,7 +309,8 @@ unless `enabled` is `false`. `severity` defaults to `medium`. Validation failure
 `400 VALIDATION`, for example an unknown `templateKind` or an invalid spec. Create and `PATCH`
 share the rule checks: `name` is not empty, `severity` is one of `info`, `low`, `medium`, `high`,
 `critical`, and `schedule.kind` is `on_demand` or `cron`, with a valid cron `expr`. A body that is
-not JSON, or that names a field the rule does not have, returns `400 MISSING_OR_INVALID_BODY`.
+not JSON, or that names a field the rule does not have, returns `400 VALIDATION` with `details`
+`body`.
 
 The rule and its sequence (`eval:rule:{id}`) are created in one unit of work
 (`rulelife.CreateWith`), with a `rule.created` record that carries the revision and a snapshot.
@@ -434,7 +435,7 @@ its alerts stay readable.
 The request has no body field. There is no `at` parameter (RFC 0022): the sources are read
 **live** (ADR-003), so the evaluation is dated by the service's clock, which is its read time, and
 belongs to that time's period. A body that names a field, such as the former `at`, returns
-`400 MISSING_OR_INVALID_BODY`. Each source is one internally consistent aggregate, and the
+`400 VALIDATION` with `details` `body`. Each source is one internally consistent aggregate, and the
 template's per-asset `tolerances` absorb the skew between ledgers.
 
 The evaluation commits its capture and every alert transition in one unit of work
@@ -669,8 +670,8 @@ answers `400`.
 
 `OPEN → ACKNOWLEDGED`. Any other status returns `409 INVALID_TRANSITION`.
 
-**Who acts.** Alert actions name no actor: a body with `by` answers `400 MISSING_OR_INVALID_BODY`
-(unknown field). With auth on, the actor is the token's subject; a token without `sub` falls back to
+**Who acts.** Alert actions name no actor: a body with `by` answers `400 VALIDATION`
+(unknown field, `details` `body`). With auth on, the actor is the token's subject; a token without `sub` falls back to
 its `client_id`, as `client:<id>`, and a token with neither is refused (`400 VALIDATION`). Without
 auth, the action is recorded as `anonymous`, with `actor.source = "anonymous"`. Transitions
 recorded before requests stopped carrying `by` keep `actor.source = "declared"`.
@@ -706,7 +707,7 @@ rule that is turned off, a deleted rule and the meta-alerts are resolved without
 | The transaction does not exist, or is reverted | `409 TRANSACTION_REF_MISMATCH` |
 | It was committed before the alert's current episode opened (a reopened alert counts from its reopen) | `409 TRANSACTION_REF_MISMATCH` |
 | Named by `reference` on a ledger with no reference index | `409 TRANSACTION_REF_MISMATCH` (cite the `transactionID`) |
-| The ledgers cannot be read | `503 SERVICE_UNAVAILABLE` |
+| The ledgers cannot be read | `503 UNAVAILABLE` |
 
 The resolution lists them as `ledger#id` or `ledger@reference`. For a deleted rule's alert the
 ledger is not checked, only existence, revert and time. The transactions are read in parallel, one read per
@@ -876,17 +877,14 @@ All endpoints share the `ErrorResponse` shape. The mapping is in
 
 | HTTP | `errorCode` | When |
 |---|---|---|
-| 400 | `VALIDATION`                | Unknown templateKind, invalid spec, invalid list filter, unknown query parameter, a missing note on an acceptance, a token that names no subject, an invalid `expiresAt`, `until` or transaction reference, or a value past its bound (below) |
-| 400 | `MISSING_OR_INVALID_BODY`   | The request body is missing, is not valid JSON, names an unknown field, or is above 1 MiB |
-| 400 | `INVALID_ID`                | Path UUID malformed |
-| 401 | `UNAUTHORIZED`              | Missing/invalid token |
-| 403 | `FORBIDDEN`                 | Token lacks the required scope |
+| 400 | `VALIDATION`                | Unknown templateKind, invalid spec, invalid list filter, unknown query parameter, a missing note on an acceptance, a token that names no subject, an invalid `expiresAt`, `until` or transaction reference, or a value past its bound (below). Also a path ID that is not a UUID (`details` names the parameter, `ruleID` or `alertID`) and a body that is missing, is not valid JSON, names an unknown field, or is above 1 MiB (`details` is `body`) |
+| 401 | none                        | Missing or invalid token, or a token without the `reconciliation:read` or `reconciliation:write` scope the method needs. The go-libs auth middleware answers before the service, with no body: there is no 403 |
 | 404 | `NOT_FOUND`                 | Resource doesn't exist, or the rule is deleted |
 | 409 | `CONFLICT`                  | A stale `If-Match`, or a write that lost a race to a concurrent one |
 | 409 | `INVALID_TRANSITION`        | The entity's state forbids the action: evaluating a rule that is off, acknowledging an alert that is not open, resolving, accepting or snoozing a closed alert, resolving a continuous rule's alert that still fails |
 | 409 | `TRANSACTION_REF_MISMATCH`  | A transaction reference does not back the resolution |
 | 409 | `IDEMPOTENCY_KEY_REUSED`    | The `Idempotency-Key` was used for another request on the same operation |
-| 503 | `SERVICE_UNAVAILABLE`       | The control ledger or the data ledgers cannot be read; the check of a resolution could not run |
+| 503 | `UNAVAILABLE`               | The control ledger or the data ledgers cannot be read; the check of a resolution could not run |
 | 500 | `INTERNAL`                  | Anything else. The message is generic; the cause is in the logs |
 
 **Bounds on what people type.** An alert keeps its fields in one control-ledger value of at most

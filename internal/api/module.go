@@ -24,9 +24,11 @@ import (
 )
 
 const (
-	ErrInvalidID            = "INVALID_ID"
-	ErrMissingOrInvalidBody = "MISSING_OR_INVALID_BODY"
-	ErrValidation           = "VALIDATION"
+	// ErrValidation answers a request the service cannot take as sent: a
+	// malformed path ID, a body that is missing, not JSON, names an unknown
+	// field or is too large, or a value the rule or the action refuses.
+	// details names what to fix when one field is at fault (RFC-0016).
+	ErrValidation = "VALIDATION"
 	// ErrConflict answers a write whose If-Match no longer matches the entity
 	// (RFC 0022, optimistic concurrency; RFC-0016 maps conflict to 409).
 	ErrConflict = "CONFLICT"
@@ -35,7 +37,7 @@ const (
 	ErrInvalidTransition = "INVALID_TRANSITION"
 	// ErrUnavailable answers a request that needs the monitored ledgers when
 	// they cannot be read, such as the check of a resolution.
-	ErrUnavailable = "SERVICE_UNAVAILABLE"
+	ErrUnavailable = "UNAVAILABLE"
 	// ErrInternal is a fault of the service; its cause is in the logs only.
 	ErrInternal = "INTERNAL"
 	// ErrTransactionRefMismatch answers a resolution whose transaction
@@ -110,12 +112,22 @@ func provideEngine(resolvers engine.Resolvers) (*engine.Engine, error) {
 	return engine.New(resolvers, engine.DefaultLimits)
 }
 
+// badPathID answers a path parameter that is not a UUID: 400 VALIDATION,
+// with the parameter's name as details.
+func badPathID(w http.ResponseWriter, param string, err error) {
+	api.BadRequestWithDetails(w, ErrValidation, err, param)
+}
+
+// badBody answers a request body that is missing, is not valid JSON, names an
+// unknown field or is above the size limit: 400 VALIDATION, details "body".
+func badBody(w http.ResponseWriter, err error) {
+	api.BadRequestWithDetails(w, ErrValidation, err, "body")
+}
+
 func handleServiceErrors(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, service.ErrValidation):
 		api.BadRequest(w, ErrValidation, err)
-	case errors.Is(err, service.ErrInvalidID):
-		api.BadRequest(w, ErrInvalidID, err)
 	case errors.Is(err, store.ErrInvalidQuery):
 		api.BadRequest(w, ErrValidation, err)
 	case errors.Is(err, store.ErrNotFound):

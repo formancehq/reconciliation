@@ -155,6 +155,10 @@ func TestHTTPOnMemstate(t *testing.T) {
 		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/snooze", `{"untill":"2099-01-01T00:00:00Z"}`)
 		require.Equal(t, http.StatusBadRequest, rec.Code)
 		require.Contains(t, rec.Body.String(), "untill")
+		var e sharedapi.ErrorResponse
+		sharedapi.Decode(t, rec.Body, &e)
+		require.Equal(t, ErrValidation, e.ErrorCode)
+		require.Equal(t, "body", e.Details)
 	})
 
 	t.Run("the rules list counts the alert from the rule's state", func(t *testing.T) {

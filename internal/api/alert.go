@@ -141,7 +141,7 @@ func getAlertHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "alertID"))
 		if err != nil {
-			api.BadRequest(w, ErrInvalidID, err)
+			badPathID(w, "alertID", err)
 			return
 		}
 		alert, err := b.GetService().GetAlert(r.Context(), id)
@@ -204,7 +204,7 @@ func listAlertEventsHandler(b backend.Backend) http.HandlerFunc {
 
 		id, err := uuid.Parse(chi.URLParam(r, "alertID"))
 		if err != nil {
-			api.BadRequest(w, ErrInvalidID, err)
+			badPathID(w, "alertID", err)
 			return
 		}
 		q := store.GetAlertEventsQuery{}
@@ -240,12 +240,12 @@ func ackAlertHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "alertID"))
 		if err != nil {
-			api.BadRequest(w, ErrInvalidID, err)
+			badPathID(w, "alertID", err)
 			return
 		}
 		var req service.AckAlertRequest
 		if err := decodeStrict(r, &req); err != nil {
-			api.BadRequest(w, ErrMissingOrInvalidBody, err)
+			badBody(w, err)
 			return
 		}
 		alert, err := b.GetService().AckAlert(r.Context(), id, &req)
@@ -262,12 +262,12 @@ func resolveAlertHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "alertID"))
 		if err != nil {
-			api.BadRequest(w, ErrInvalidID, err)
+			badPathID(w, "alertID", err)
 			return
 		}
 		var req service.ResolveAlertRequest
 		if err := decodeStrict(r, &req); err != nil {
-			api.BadRequest(w, ErrMissingOrInvalidBody, err)
+			badBody(w, err)
 			return
 		}
 		alert, err := b.GetService().ResolveAlert(r.Context(), id, &req)
@@ -284,12 +284,12 @@ func acceptAlertHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "alertID"))
 		if err != nil {
-			api.BadRequest(w, ErrInvalidID, err)
+			badPathID(w, "alertID", err)
 			return
 		}
 		var req service.AcceptAlertRequest
 		if err := decodeStrict(r, &req); err != nil {
-			api.BadRequest(w, ErrMissingOrInvalidBody, err)
+			badBody(w, err)
 			return
 		}
 		alert, err := b.GetService().AcceptAlert(r.Context(), id, &req)
@@ -306,12 +306,12 @@ func snoozeAlertHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "alertID"))
 		if err != nil {
-			api.BadRequest(w, ErrInvalidID, err)
+			badPathID(w, "alertID", err)
 			return
 		}
 		var req service.SnoozeAlertRequest
 		if err := decodeStrict(r, &req); err != nil {
-			api.BadRequest(w, ErrMissingOrInvalidBody, err)
+			badBody(w, err)
 			return
 		}
 		alert, err := b.GetService().SnoozeAlert(r.Context(), id, &req)
@@ -328,12 +328,12 @@ func unsnoozeAlertHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "alertID"))
 		if err != nil {
-			api.BadRequest(w, ErrInvalidID, err)
+			badPathID(w, "alertID", err)
 			return
 		}
 		var req service.UnsnoozeAlertRequest
 		if err := decodeOptionalBody(r, &req); err != nil {
-			api.BadRequest(w, ErrMissingOrInvalidBody, err)
+			badBody(w, err)
 			return
 		}
 		alert, err := b.GetService().UnsnoozeAlert(r.Context(), id, &req)

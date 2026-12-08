@@ -54,6 +54,14 @@ func TestContractDeclaresTheBadIDAnswer(t *testing.T) {
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)
 			assert.Equal(t, http.StatusBadRequest, rec.Code, "%s %s answers a bad ID with 400", method, path)
+			var e sharedapi.ErrorResponse
+			sharedapi.Decode(t, rec.Body, &e)
+			param := "ruleID"
+			if strings.Contains(path, "{alertID}") {
+				param = "alertID"
+			}
+			assert.Equal(t, ErrValidation, e.ErrorCode, "%s %s answers VALIDATION", method, path)
+			assert.Equal(t, param, e.Details, "%s %s names the bad parameter", method, path)
 			assert.Contains(t, responses, "400", "%s %s declares its 400", method, path)
 		}
 	}

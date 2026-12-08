@@ -123,7 +123,7 @@ test("409 INVALID_TRANSITION is an invalid transition, not a conflict", async ()
 })
 
 test("a 503 reads as try again later, the server's text kept for the logs", async () => {
-  stubFetch(503, { errorCode: "SERVICE_UNAVAILABLE", errorMessage: "ledger unavailable: rpc error" })
+  stubFetch(503, { errorCode: "UNAVAILABLE", errorMessage: "ledger unavailable: rpc error" })
   const err = await rejection(reconClient.getRule("r1"))
   assert.equal(err.isUnavailable, true)
   assert.equal(err.isUnreachable, false)

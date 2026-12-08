@@ -77,7 +77,7 @@ func createRuleHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req service.CreateRuleRequest
 		if err := decodeStrict(r, &req); err != nil {
-			api.BadRequest(w, ErrMissingOrInvalidBody, err)
+			badBody(w, err)
 			return
 		}
 		rule, err := b.GetService().CreateRule(r.Context(), &req)
@@ -120,7 +120,7 @@ func getRuleHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "ruleID"))
 		if err != nil {
-			api.BadRequest(w, ErrInvalidID, err)
+			badPathID(w, "ruleID", err)
 			return
 		}
 		rule, err := b.GetService().GetRule(r.Context(), id)
@@ -137,7 +137,7 @@ func deleteRuleHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "ruleID"))
 		if err != nil {
-			api.BadRequest(w, ErrInvalidID, err)
+			badPathID(w, "ruleID", err)
 			return
 		}
 		if err := b.GetService().DeleteRule(r.Context(), id); err != nil {
@@ -165,12 +165,12 @@ func patchRuleHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "ruleID"))
 		if err != nil {
-			api.BadRequest(w, ErrInvalidID, err)
+			badPathID(w, "ruleID", err)
 			return
 		}
 		var req patchRuleRequest
 		if err := decodeStrict(r, &req); err != nil {
-			api.BadRequest(w, ErrMissingOrInvalidBody, err)
+			badBody(w, err)
 			return
 		}
 		patch := store.RulePatch{
@@ -259,12 +259,12 @@ func evaluateRuleHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "ruleID"))
 		if err != nil {
-			api.BadRequest(w, ErrInvalidID, err)
+			badPathID(w, "ruleID", err)
 			return
 		}
 		var req evaluateRuleRequest
 		if err := decodeOptionalBody(r, &req); err != nil {
-			api.BadRequest(w, ErrMissingOrInvalidBody, err)
+			badBody(w, err)
 			return
 		}
 		ev, err := b.GetService().EvaluateRule(r.Context(), id, service.EvaluateRuleRequest{})

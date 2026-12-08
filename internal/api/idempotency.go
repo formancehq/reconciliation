@@ -96,7 +96,7 @@ func idempotent(b backend.Backend, op string, replay replayFunc, next http.Handl
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxRequestBodySize))
 		if err != nil {
-			api.BadRequest(w, ErrMissingOrInvalidBody, err)
+			badBody(w, err)
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
@@ -304,7 +304,7 @@ func replayCreatedRule(w http.ResponseWriter, r *http.Request, b backend.Backend
 func replayRule(w http.ResponseWriter, r *http.Request, b backend.Backend, _ controlstate.Claimed) {
 	id, err := uuid.Parse(chi.URLParam(r, "ruleID"))
 	if err != nil {
-		api.BadRequest(w, ErrInvalidID, err)
+		badPathID(w, "ruleID", err)
 		return
 	}
 	rule, err := b.GetService().GetRule(r.Context(), id)
@@ -324,7 +324,7 @@ type captureService interface {
 func replayEvaluation(w http.ResponseWriter, r *http.Request, b backend.Backend, held controlstate.Claimed) {
 	ruleID, err := uuid.Parse(chi.URLParam(r, "ruleID"))
 	if err != nil {
-		api.BadRequest(w, ErrInvalidID, err)
+		badPathID(w, "ruleID", err)
 		return
 	}
 	evaluationID, err := uuid.Parse(held.Fields[service.ClaimEvaluationField])
@@ -348,7 +348,7 @@ func replayEvaluation(w http.ResponseWriter, r *http.Request, b backend.Backend,
 func replayAlert(w http.ResponseWriter, r *http.Request, b backend.Backend, _ controlstate.Claimed) {
 	id, err := uuid.Parse(chi.URLParam(r, "alertID"))
 	if err != nil {
-		api.BadRequest(w, ErrInvalidID, err)
+		badPathID(w, "alertID", err)
 		return
 	}
 	alert, err := b.GetService().GetAlert(r.Context(), id)
