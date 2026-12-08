@@ -4,7 +4,7 @@ Audit of 2026-12-03. This document is the source of truth for what the v3 code c
 
 | Pin | Value |
 |---|---|
-| Code | `spike/control-ledger-layout` at `8c7e782a` (audited at `67069e55`; fixes `0ffd3a02`, `356815ad`, `83b6f9b0`; removals `926ae329`, `5aa9083b`; list paging B3 `17a5fd66`; UI handover alignment `cbe83714`..`3fd775f7`; product review fixes `0f13af19`..`3d02d6ca`; console error states `a5ac97ed`, `8c7e782a`, frontend only) |
+| Code | `spike/control-ledger-layout` at `504684ee` (audited at `67069e55`; fixes `0ffd3a02`, `356815ad`, `83b6f9b0`; removals `926ae329`, `5aa9083b`; list paging B3 `17a5fd66`; UI handover alignment `cbe83714`..`3fd775f7`; product review fixes `0f13af19`..`3d02d6ca`; console error states `a5ac97ed`, `8c7e782a`, frontend only; timeline and alert events `9f467171`, `504684ee`) |
 | UI handover | [Reconciliation UI Handover](https://claude.ai/artifact/TtcHe7Kbzygx11Qwh92pa3), for the platform front team: screens, API calls, actions, error states, dashboard vs Console widgets |
 | Last integration run | 2026-12-07 at `30745f3f` (code of `832e413f`) on a native build of Ledger `main` `30a8654e9`, plain and auth-enabled: 183 `TestIntegration_` tests, 180 passed, 3 benchmarks skipped (they need `RECON_BENCH=1`); unit tests green under `-race`. Before that: `3fd775f7` on `e5484eac3`, 182 tests, 179 passed |
 | Ledger | `main` at `e5484eac3` (2026-12-02, protocol 40); re-read at `30a8654e9` (2026-12-07): still protocol 40, nothing the spike calls changed (section 7), and the whole suite passes on it, auth included. The CI pin stays `nightly-e5484eac3` |
