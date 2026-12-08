@@ -12,6 +12,7 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledger"
+	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 	"github.com/formancehq/reconciliation/internal/ledgerresolver"
@@ -40,8 +41,8 @@ func TestIntegration_ResolverServesATemplate(t *testing.T) {
 	defer func() { _ = client.Close() }()
 
 	name := "recon-it-resolver-" + uuid.NewString()
-	defer func() { _ = client.DeleteLedger(context.Background(), name) }()
-	require.NoError(t, client.CreateLedger(ctx, name, []*commonpb.SetMetadataFieldTypeCommand{{
+	defer func() { _ = ledgertest.DeleteLedger(context.Background(), client, name) }()
+	require.NoError(t, ledgertest.CreateLedger(ctx, client, name, []*commonpb.SetMetadataFieldTypeCommand{{
 		TargetType: commonpb.TargetType_TARGET_TYPE_ACCOUNT,
 		Key:        "closingBalance",
 		Type:       commonpb.MetadataType_METADATA_TYPE_INT64,
@@ -57,7 +58,7 @@ func TestIntegration_ResolverServesATemplate(t *testing.T) {
 	}}})
 	require.NoError(t, err)
 	closing := func(v int64) {
-		require.NoError(t, client.SaveAccountMetadataValues(ctx, name, statement,
+		require.NoError(t, ledgertest.SaveAccountMetadataValues(ctx, client, name, statement,
 			map[string]*commonpb.MetadataValue{"closingBalance": {Type: &commonpb.MetadataValue_IntValue{IntValue: v}}}))
 	}
 	closing(1500)

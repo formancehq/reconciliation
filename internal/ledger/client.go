@@ -158,20 +158,12 @@ func (c *Client) Apply(ctx context.Context, requests ...*servicepb.Request) (*se
 	return c.applyIdempotent(ctx, "", requests)
 }
 
-// ApplyIdempotent sends requests as one atomic batch under an idempotency key:
-// the ledger replays the first outcome for the same key and content, and
-// rejects the same key with a different content (AlreadyExists).
-func (c *Client) ApplyIdempotent(ctx context.Context, key string, requests ...*servicepb.Request) (*servicepb.ApplyResponse, error) {
-	return c.applyIdempotent(ctx, key, requests)
-}
-
-// applyIdempotent sends an atomic batch under an idempotency key. A repeated
-// batch with the same key is deduplicated by the ledger (it returns the cached
-// outcome instead of applying twice) — the at-least-once safety net for
-// crash-replays. An empty key disables dedup.
-// ApplyIdempotentReplay is ApplyIdempotent that also reports whether the
-// ledger replayed the outcome of an earlier commit under the same key (its
-// ledger-apply-replayed trailer) instead of applying the batch.
+// ApplyIdempotentReplay sends requests as one atomic batch under an
+// idempotency key: the ledger replays the first outcome for the same key and
+// content, and rejects the same key with a different content (AlreadyExists).
+// It reports whether the ledger replayed the outcome of an earlier commit
+// under the key (its ledger-apply-replayed trailer) instead of applying the
+// batch. An empty key disables dedup.
 func (c *Client) ApplyIdempotentReplay(ctx context.Context, key string, requests ...*servicepb.Request) (*servicepb.ApplyResponse, bool, error) {
 	var trailer metadata.MD
 	resp, err := c.applyIdempotent(ctx, key, requests, grpc.Trailer(&trailer))
@@ -345,17 +337,11 @@ func (c *Client) signingKeyRegistered(ctx context.Context, keyID string) (bool, 
 	return false, nil
 }
 
-// CreateLedger creates a ledger with an initial metadata schema, account types,
-// and default chart-enforcement mode. Ignores AlreadyExists so bootstrap is
-// idempotent. Note: the zero value of ChartEnforcementMode is STRICT — pass
-// AUDIT explicitly for a gradual rollout.
-func (c *Client) CreateLedger(ctx context.Context, name string, schema []*commonpb.SetMetadataFieldTypeCommand, accountTypes map[string]*commonpb.AccountType, enforcement commonpb.ChartEnforcementMode) error {
-	return c.CreateLedgerWithMetadata(ctx, name, schema, accountTypes, enforcement, nil)
-}
-
-// CreateLedgerWithMetadata is CreateLedger with ledger metadata written
-// atomically with the creation. An existing ledger is left as it is: its
-// metadata is not changed, so the caller reads it back to know who made it.
+// CreateLedgerWithMetadata creates a ledger with an initial metadata schema,
+// account types and chart-enforcement mode, and writes the ledger metadata
+// atomically with the creation. The zero value of ChartEnforcementMode is
+// STRICT. An existing ledger is left as it is: its metadata is not changed,
+// so the caller reads it back to know who made it.
 func (c *Client) CreateLedgerWithMetadata(ctx context.Context, name string, schema []*commonpb.SetMetadataFieldTypeCommand, accountTypes map[string]*commonpb.AccountType, enforcement commonpb.ChartEnforcementMode, metadata map[string]*commonpb.MetadataValue) error {
 	_, err := c.Apply(ctx, &servicepb.Request{
 		Type: &servicepb.Request_CreateLedger{
@@ -433,22 +419,6 @@ func (c *Client) GetLedgerInfo(ctx context.Context, name string) (*commonpb.Ledg
 	return info, nil
 }
 
-// DeleteLedger removes a ledger. Ignores NotFound so cleanup is idempotent.
-// Primarily a test-hygiene helper — the reconciliation control ledger is never
-// deleted at runtime.
-func (c *Client) DeleteLedger(ctx context.Context, name string) error {
-	_, err := c.Apply(ctx, &servicepb.Request{
-		Type: &servicepb.Request_DeleteLedger{
-			DeleteLedger: &servicepb.DeleteLedgerRequest{Name: name},
-		},
-	})
-	if status.Code(err) == codes.NotFound {
-		return nil
-	}
-
-	return err
-}
-
 // CreateIndex creates an index on a ledger. Ignores AlreadyExists.
 func (c *Client) CreateIndex(ctx context.Context, ledger string, index *servicepb.CreateIndexRequest) error {
 	index.Ledger = ledger
@@ -508,37 +478,6 @@ func (c *Client) SaveNumscript(ctx context.Context, ledger, name, content, versi
 	return err
 }
 
-// SaveAccountMetadataValues saves typed metadata on an account (no transaction).
-// Setting metadata on a fresh address creates the account.
-func (c *Client) SaveAccountMetadataValues(ctx context.Context, ledgerName, address string, metadata map[string]*commonpb.MetadataValue) error {
-	_, err := c.Apply(ctx, addMetadataRequest(ledgerName, address, metadata))
-
-	return err
-}
-
-// addMetadataRequest builds a single AddMetadata action for an account.
-func addMetadataRequest(ledgerName, address string, metadata map[string]*commonpb.MetadataValue) *servicepb.Request {
-	return &servicepb.Request{
-		Type: &servicepb.Request_Apply{
-			Apply: &servicepb.LedgerApplyRequest{
-				Ledger: ledgerName,
-				Action: &servicepb.LedgerAction{
-					Data: &servicepb.LedgerAction_AddMetadata{
-						AddMetadata: &commonpb.SaveMetadataCommand{
-							Target: &commonpb.Target{
-								Target: &commonpb.Target_Account{
-									Account: &commonpb.TargetAccount{Addr: address},
-								},
-							},
-							Metadata: metadata,
-						},
-					},
-				},
-			},
-		},
-	}
-}
-
 // QueryAccountsFunc streams every account matching filter and invokes fn for
 // each, following the ledger's x-next-cursor across pages (one ListAccounts call
 // returns a single page). Reads live state.
@@ -574,49 +513,6 @@ func (c *Client) QueryAccountsFunc(ctx context.Context, ledgerName string, filte
 			}
 
 			if ferr := fn(acct); ferr != nil {
-				return ferr
-			}
-		}
-
-		cursor = nextCursorFromTrailer(stream.Trailer())
-		if cursor == "" {
-			return nil
-		}
-	}
-}
-
-// ListTransactionsFunc streams every transaction matching filter (address order)
-// and invokes fn for each, paging internally via the stream's next-cursor
-// trailer — the transaction-side mirror of QueryAccountsFunc. Used to read a
-// rule's capture history from the control ledger: captures are
-// first-class transactions, so they are queryable live (no event sink needed).
-func (c *Client) ListTransactionsFunc(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter, fn func(*commonpb.Transaction) error) error {
-	var cursor string
-
-	for {
-		stream, err := c.service.ListTransactions(ctx, &servicepb.ListTransactionsRequest{
-			Ledger: ledgerName,
-			Options: &commonpb.ListOptions{
-				Filter:   filter,
-				PageSize: queryPageSize,
-				Cursor:   cursor,
-			},
-		})
-		if err != nil {
-			return fmt.Errorf("list transactions on %s: %w", ledgerName, err)
-		}
-
-		for {
-			tx, rerr := stream.Recv()
-			if errors.Is(rerr, io.EOF) {
-				break
-			}
-
-			if rerr != nil {
-				return fmt.Errorf("recv transaction on %s: %w", ledgerName, rerr)
-			}
-
-			if ferr := fn(tx); ferr != nil {
 				return ferr
 			}
 		}

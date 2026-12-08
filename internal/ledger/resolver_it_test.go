@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 	"github.com/google/uuid"
@@ -46,11 +47,11 @@ func TestIntegration_LiveReads(t *testing.T) {
 	// returns FailedPrecondition, not AlreadyExists).
 	ledgerA := "recon-it-src-a-" + uuid.NewString()
 	ledgerB := "recon-it-src-b-" + uuid.NewString()
-	defer func() { _ = client.DeleteLedger(ctx, ledgerA) }()
-	defer func() { _ = client.DeleteLedger(ctx, ledgerB) }()
+	defer func() { _ = ledgertest.DeleteLedger(ctx, client, ledgerA) }()
+	defer func() { _ = ledgertest.DeleteLedger(ctx, client, ledgerB) }()
 
 	for _, l := range []string{ledgerA, ledgerB} {
-		require.NoError(t, client.CreateLedger(ctx, l, nil, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT), "create %s", l)
+		require.NoError(t, ledgertest.CreateLedger(ctx, client, l, nil, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT), "create %s", l)
 	}
 
 	// Fresh accounts per run so the test is isolated on the shared dev ledgers.
@@ -88,8 +89,8 @@ func TestIntegration_LiveListAccounts(t *testing.T) {
 	// Unique per run so a soft-deleted fixed name can't wedge the test (see
 	// TestIntegration_LiveReads).
 	ledgerName := "recon-it-src-la-" + uuid.NewString()
-	defer func() { _ = client.DeleteLedger(ctx, ledgerName) }()
-	require.NoError(t, client.CreateLedger(ctx, ledgerName, nil, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
+	defer func() { _ = ledgertest.DeleteLedger(ctx, client, ledgerName) }()
+	require.NoError(t, ledgertest.CreateLedger(ctx, client, ledgerName, nil, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
 
 	// Fresh per-run prefix so the test is isolated on the shared dev ledger.
 	prefix := "la:" + uuid.NewString() + ":"
@@ -142,8 +143,8 @@ func TestIntegration_ColorAwareBalances(t *testing.T) {
 	defer func() { _ = client.Close() }()
 
 	ledgerName := "recon-it-color-" + uuid.NewString()
-	defer func() { _ = client.DeleteLedger(ctx, ledgerName) }()
-	require.NoError(t, client.CreateLedger(ctx, ledgerName, nil, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
+	defer func() { _ = ledgertest.DeleteLedger(ctx, client, ledgerName) }()
+	require.NoError(t, ledgertest.CreateLedger(ctx, client, ledgerName, nil, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
 
 	const asset = "USD/2"
 	account := "colored:" + uuid.NewString()
@@ -183,12 +184,12 @@ func TestIntegration_MetadataOperators(t *testing.T) {
 	defer func() { _ = client.Close() }()
 
 	ledgerName := "recon-it-md-" + uuid.NewString()
-	defer func() { _ = client.DeleteLedger(ctx, ledgerName) }()
+	defer func() { _ = ledgertest.DeleteLedger(ctx, client, ledgerName) }()
 
 	// Declare `tier` as INT64 so the query engine interprets it numerically, and
 	// build its accounts index (a metadata filter needs both — declaring a type
 	// does not by itself make the field queryable).
-	require.NoError(t, client.CreateLedger(ctx, ledgerName,
+	require.NoError(t, ledgertest.CreateLedger(ctx, client, ledgerName,
 		[]*commonpb.SetMetadataFieldTypeCommand{{
 			TargetType: commonpb.TargetType_TARGET_TYPE_ACCOUNT,
 			Key:        "tier",
@@ -207,9 +208,9 @@ func TestIntegration_MetadataOperators(t *testing.T) {
 	for addr, amount := range map[string]uint64{acctLow: 100, acctHigh: 200, acctNone: 300} {
 		writeBalance(ctx, t, client, ledgerName, addr, asset, amount)
 	}
-	require.NoError(t, client.SaveAccountMetadataValues(ctx, ledgerName, acctLow,
+	require.NoError(t, ledgertest.SaveAccountMetadataValues(ctx, client, ledgerName, acctLow,
 		map[string]*commonpb.MetadataValue{"tier": {Type: &commonpb.MetadataValue_IntValue{IntValue: 1}}}))
-	require.NoError(t, client.SaveAccountMetadataValues(ctx, ledgerName, acctHigh,
+	require.NoError(t, ledgertest.SaveAccountMetadataValues(ctx, client, ledgerName, acctHigh,
 		map[string]*commonpb.MetadataValue{"tier": {Type: &commonpb.MetadataValue_IntValue{IntValue: 5}}}))
 
 	// $gt: only tier=5 (200) is above 3; scoped to this run's prefix. Retried

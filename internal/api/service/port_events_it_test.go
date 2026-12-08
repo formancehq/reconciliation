@@ -11,6 +11,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/ledgerstate"
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledger"
+	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/formancehq/reconciliation/internal/templates"
@@ -32,7 +33,7 @@ func TestIntegration_EventRelayOnTheControlLedger(t *testing.T) {
 	defer func() { _ = client.Close() }()
 
 	name := "recon-it-relay-" + uuid.NewString()[:8]
-	defer func() { _ = client.DeleteLedger(context.Background(), name) }()
+	defer func() { _ = ledgertest.DeleteLedger(context.Background(), client, name) }()
 	st := ledgerstate.New(client, name, ledgerstate.Recon{})
 	require.NoError(t, st.Claim(ctx))
 	require.NoError(t, st.Provision(ctx))

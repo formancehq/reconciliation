@@ -11,6 +11,7 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/controlstate/ledgerstate"
 	"github.com/formancehq/reconciliation/internal/ledger"
+	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 )
 
@@ -26,7 +27,7 @@ func TestIntegration_ClaimControlLedger(t *testing.T) {
 
 	t.Run("creates the ledger with its marker, then accepts it again", func(t *testing.T) {
 		name := "recon-it-claim-" + uuid.NewString()[:8]
-		t.Cleanup(func() { _ = client.DeleteLedger(ctx, name) })
+		t.Cleanup(func() { _ = ledgertest.DeleteLedger(ctx, client, name) })
 		store := ledgerstate.New(client, name, ledgerstate.Recon{})
 
 		require.NoError(t, store.Claim(ctx))
@@ -41,8 +42,8 @@ func TestIntegration_ClaimControlLedger(t *testing.T) {
 
 	t.Run("refuses a ledger it did not create, and leaves it untouched", func(t *testing.T) {
 		name := "recon-it-foreign-" + uuid.NewString()[:8]
-		t.Cleanup(func() { _ = client.DeleteLedger(ctx, name) })
-		require.NoError(t, client.CreateLedger(ctx, name, nil, ledgerstate.Recon{}.AccountTypes(), commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT))
+		t.Cleanup(func() { _ = ledgertest.DeleteLedger(ctx, client, name) })
+		require.NoError(t, ledgertest.CreateLedger(ctx, client, name, nil, ledgerstate.Recon{}.AccountTypes(), commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT))
 		before, err := client.GetLedgerInfo(ctx, name)
 		require.NoError(t, err)
 

@@ -17,6 +17,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/ledgerstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/ledger"
+	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/ledgerauth"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
@@ -71,7 +72,7 @@ func TestIntegration_LeastPrivilegeScopes(t *testing.T) {
 	store.SetScriptMode(ledgerstate.ScriptsStored) // the default: needs WriteLedger to save, WriteTransaction to run
 	_, err := store.Discover(ctx)
 	require.NoError(t, err)
-	require.NoError(t, recon.CreateLedger(ctx, name, nil, ledgerstate.Recon{}.AccountTypes(), commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT))
+	require.NoError(t, ledgertest.CreateLedger(ctx, recon, name, nil, ledgerstate.Recon{}.AccountTypes(), commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT))
 	require.NoError(t, store.Provision(ctx))
 
 	rid := uuid.NewString()
@@ -100,7 +101,7 @@ func TestIntegration_LeastPrivilegeScopes(t *testing.T) {
 		return []alertlife.Outcome{{Fingerprint: "asset:USD/2", Amount: "-500"}}, nil
 	}, 3)
 	require.NoError(t, err, "an evaluation needs only the runtime scopes")
-	err = runtime.CreateLedger(ctx, "denied-"+uuid.NewString()[:8], nil, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
+	err = ledgertest.CreateLedger(ctx, runtime, "denied-"+uuid.NewString()[:8], nil, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
 	assert.Equal(t, codes.PermissionDenied, status.Code(err), "creating a ledger needs WriteLedger: %v", err)
 
 	// A token that claims more than its key allows is refused outright.

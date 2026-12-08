@@ -21,6 +21,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/ledgerstate"
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledger"
+	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/templates"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -39,7 +40,7 @@ func ledgerRouter(t *testing.T) (http.Handler, *balances) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Close() })
 	name := "recon-it-idem-" + uuid.NewString()[:8]
-	t.Cleanup(func() { _ = client.DeleteLedger(context.Background(), name) })
+	t.Cleanup(func() { _ = ledgertest.DeleteLedger(context.Background(), client, name) })
 	st := ledgerstate.New(client, name, ledgerstate.Recon{})
 	require.NoError(t, st.Claim(t.Context()))
 	require.NoError(t, st.Provision(t.Context()))

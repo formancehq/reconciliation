@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/formancehq/reconciliation/internal/ledger"
+	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 	"github.com/google/uuid"
@@ -22,13 +23,13 @@ func TestIntegration_LedgerTransactionsChecker(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Close() })
 	name := "refs-" + uuid.NewString()[:8]
-	require.NoError(t, client.CreateLedger(ctx, name, nil, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
-	t.Cleanup(func() { _ = client.DeleteLedger(ctx, name) })
+	require.NoError(t, ledgertest.CreateLedger(ctx, client, name, nil, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
+	t.Cleanup(func() { _ = ledgertest.DeleteLedger(ctx, client, name) })
 	require.NoError(t, client.CreateIndex(ctx, name, &servicepb.CreateIndexRequest{Id: commonpb.TxBuiltinIndexID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_REFERENCE)}))
 
 	apply := func(action *servicepb.LedgerAction) {
 		t.Helper()
-		_, err := client.ApplyIdempotent(ctx, uuid.NewString(), &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{Ledger: name, Action: action}}})
+		_, err := ledgertest.ApplyIdempotent(ctx, client, uuid.NewString(), &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{Ledger: name, Action: action}}})
 		require.NoError(t, err)
 	}
 	send := func(ref string) {

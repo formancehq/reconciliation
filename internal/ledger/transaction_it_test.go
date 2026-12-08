@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 	"github.com/google/uuid"
@@ -22,11 +23,11 @@ func TestIntegration_TransactionLookups(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Close() })
 	name := "refs-" + uuid.NewString()[:8]
-	require.NoError(t, client.CreateLedger(ctx, name, nil, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
-	t.Cleanup(func() { _ = client.DeleteLedger(ctx, name) })
+	require.NoError(t, ledgertest.CreateLedger(ctx, client, name, nil, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
+	t.Cleanup(func() { _ = ledgertest.DeleteLedger(ctx, client, name) })
 
 	ref := "fix-" + uuid.NewString()[:8]
-	_, err = client.ApplyIdempotent(ctx, uuid.NewString(), &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+	_, err = ledgertest.ApplyIdempotent(ctx, client, uuid.NewString(), &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
 		Ledger: name,
 		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{CreateTransaction: &servicepb.CreateTransactionPayload{
 			Script:    &commonpb.Script{Plain: "send [USD/2 100] (\n\tsource = @world allowing unbounded overdraft\n\tdestination = @bank\n)\n"},

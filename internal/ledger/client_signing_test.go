@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"testing"
 
+	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 	"github.com/stretchr/testify/require"
@@ -49,7 +50,7 @@ func (s *signingServer) ListSigningKeys(_ *servicepb.ListSigningKeysRequest, str
 // applyTestWrite sends one account-metadata write under the idempotency key
 // idem-1: any batch goes through the same signing path.
 func applyTestWrite(client *Client) error {
-	_, err := client.ApplyIdempotent(context.Background(), "idem-1", addMetadataRequest("recon", "acct:1",
+	_, err := ledgertest.ApplyIdempotent(context.Background(), client, "idem-1", ledgertest.AddMetadataRequest("recon", "acct:1",
 		map[string]*commonpb.MetadataValue{"k": {Type: &commonpb.MetadataValue_StringValue{StringValue: "v"}}}))
 	return err
 }

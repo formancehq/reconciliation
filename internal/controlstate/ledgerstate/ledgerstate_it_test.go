@@ -16,6 +16,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/ledgerstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/ledger"
+	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 	"github.com/google/uuid"
@@ -38,8 +39,8 @@ func newStore(t testing.TB, layout ledgerstate.Layout, enforcement commonpb.Char
 	t.Cleanup(func() { _ = client.Close() })
 
 	name := "recon-it-cs2-" + uuid.NewString()[:8]
-	require.NoError(t, client.CreateLedger(context.Background(), name, nil, layout.AccountTypes(), enforcement))
-	t.Cleanup(func() { _ = client.DeleteLedger(context.Background(), name) })
+	require.NoError(t, ledgertest.CreateLedger(context.Background(), client, name, nil, layout.AccountTypes(), enforcement))
+	t.Cleanup(func() { _ = ledgertest.DeleteLedger(context.Background(), client, name) })
 
 	store := ledgerstate.New(client, name, layout)
 	require.NoError(t, store.Provision(context.Background()))
@@ -142,7 +143,7 @@ func TestIntegration_ReconChart(t *testing.T) {
 
 	// The ledger's STRICT chart is the second line: an address the layout let
 	// through by mistake is refused, and not reported as a conflict.
-	_, err = client.ApplyIdempotent(ctx, uuid.NewString(), &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+	_, err = ledgertest.ApplyIdempotent(ctx, client, uuid.NewString(), &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
 		Ledger: name,
 		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{CreateTransaction: &servicepb.CreateTransactionPayload{
 			Script: &commonpb.Script{Plain: "send [V 1] (\n\tsource = @pool:rule:" + rid + " allowing unbounded overdraft\n\tdestination = @alert:rule:" + rid + ":per:2026_11:fp:9c4e\n)\n"},
@@ -190,7 +191,7 @@ func TestIntegration_RejectedBatchFreesItsReferences(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, snap.Get(a).Exists(), "nothing of the rejected batch was applied")
 	var refs []string
-	require.NoError(t, client.ListTransactionsFunc(ctx, name, nil, func(tx *commonpb.Transaction) error {
+	require.NoError(t, ledgertest.ListTransactionsFunc(ctx, client, name, nil, func(tx *commonpb.Transaction) error {
 		refs = append(refs, tx.GetReference())
 		return nil
 	}))
