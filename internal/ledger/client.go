@@ -17,6 +17,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/ledgerpb/grpcprotocol"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/signaturepb"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -122,6 +123,11 @@ func NewClient(address string, creds credentials.TransportCredentials, dialOpts 
 		// FailedPrecondition before the handler runs — which is what keeps a
 		// stale vendored contract from silently misdecoding on the server.
 		grpcprotocol.ClientOption(),
+		// Carry the caller's trace context on every RPC, so a Reconciliation
+		// request or evaluation and the Ledger's handling of it form one trace
+		// (the Ledger's gRPC server is instrumented with otelgrpc too). It uses
+		// the global tracer provider and propagator the service installs.
+		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
 		grpc.WithDefaultServiceConfig(GRPCRetryPolicy),
 		grpc.WithDefaultCallOptions(
 			grpc.MaxCallSendMsgSize(64*1024*1024),
