@@ -2,15 +2,13 @@
 
 /**
  * Overview landing — the "observe" glance: how many breaks are open (by
- * severity), how the rule fleet looks, and the most recent alert activity.
+ * severity), how the rule fleet looks, and which rules hold active alerts.
  * Every tile/row is a shortcut into Rules or Alerts.
  *
- * The counts come from the rules list, where each rule carries its live alert
- * counts; the recent list reads one page of open and one of acknowledged
- * alerts. The Overview never lists every alert.
- *
- * (There is no global captures feed in the API — captures are per-rule — so
- * recent activity is derived from alerts; per-rule history lives in rule detail.)
+ * Everything comes from the rules list, where each rule carries its live
+ * alert counts: the Overview reads no alert. The alerts list is in address
+ * order, not by time, so a page of it would only show the oldest rules'
+ * alerts.
  */
 import { Bell, ListChecks, ShieldCheck, ArrowRight, Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -19,51 +17,29 @@ import { cn } from "@workspace/ui/lib/utils"
 import {
   useReconResource,
   listAllRules,
-  listAlertsPage,
-  resourceKey,
   overviewFigures,
-  recentActiveAlerts,
+  rulesWithActiveAlerts,
   formatRelative,
   isOnDemand,
-  alertEvidenceGap,
-  type Alert,
   type Rule,
 } from "@/lib/recon"
 import { useReconNav } from "../ReconContext"
-import { Loading, ErrorState, SeverityBadge, StatusBadge } from "../ui"
+import { Loading, ErrorState, SeverityBadge } from "../ui"
 
-interface Data {
-  /** One page of open and one of acknowledged alerts, for the recent list. */
-  recent: Alert[]
-  rules: Rule[]
-}
-
-const RECENT = 6
+/** The rules with active alerts the Overview lists. */
+const LISTED = 6
 
 export function OverviewPanel() {
-  const { goAlerts, goRules, openAlert, dataVersion } = useReconNav()
+  const { goAlerts, goRules, dataVersion } = useReconNav()
 
-  const res = useReconResource<Data>(async (signal) => {
-    const [open, acknowledged, rules] = await Promise.all([
-      listAlertsPage({ status: "OPEN", pageSize: RECENT, signal }),
-      listAlertsPage({ status: "ACKNOWLEDGED", pageSize: RECENT, signal }),
-      listAllRules(signal),
-    ])
-    const alerts = [...(open.data ?? []), ...(acknowledged.data ?? [])]
-    return { recent: recentActiveAlerts(alerts, RECENT), rules }
-  }, [dataVersion])
+  const res = useReconResource<Rule[]>((signal) => listAllRules(signal), [dataVersion])
 
   if (res.loading) return <Loading label="Loading overview…" />
   if (res.error) return <ErrorState error={res.error} onRetry={res.refetch} />
 
-  const recent = res.data?.recent ?? []
-  const rules = res.data?.rules ?? []
+  const rules = res.data ?? []
   const figures = overviewFigures(rules)
-  const ruleName = (alert: Alert) =>
-    rules.find(
-      (rule) =>
-        rule.id === alert.ruleID
-    )?.name ?? alert.ruleID
+  const withAlerts = rulesWithActiveAlerts(rules, LISTED)
 
   const enabledRules = rules.filter((r) => r.enabled)
   const failingRules = rules.filter((r) => r.lastVerdict === "fail" || r.lastVerdict === "error")
@@ -132,7 +108,7 @@ export function OverviewPanel() {
         </Tile>
       </div>
 
-      {rules.length === 0 && recent.length === 0 && (
+      {rules.length === 0 && (
         <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed py-10 text-center">
           <p className="text-sm text-muted-foreground">
             No rules yet. Create one to start observing your ledgers.
@@ -143,48 +119,68 @@ export function OverviewPanel() {
         </div>
       )}
 
-      <div>
-        <section>
-          <SectionHead
-            title="Active alerts"
-            action={{ label: "All alerts", onClick: () => goAlerts("ALL") }}
-          />
-          {recent.length === 0 ? (
-            <p className="rounded-md border border-dashed px-3 py-8 text-center text-sm text-muted-foreground">
-              No active alerts. All clear right now.
-            </p>
-          ) : (
-            <ul className="divide-y rounded-md border">
-              {recent.map((a) => (
-                <li key={resourceKey(a)}>
-                  <button
-                    type="button"
-                    onClick={() => openAlert(a.id)}
-                    className="flex w-full flex-wrap items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-accent"
+      <section>
+        <SectionHead
+          title="Rules with active alerts"
+          action={{ label: "All alerts", onClick: () => goAlerts("ALL") }}
+        />
+        {withAlerts === undefined ? (
+          <p className="rounded-md border border-dashed px-3 py-8 text-center text-sm text-muted-foreground">
+            The alert counts could not be read.
+          </p>
+        ) : withAlerts.rules.length === 0 ? (
+          <p className="rounded-md border border-dashed px-3 py-8 text-center text-sm text-muted-foreground">
+            No active alerts. All clear right now.
+          </p>
+        ) : (
+          <ul className="divide-y rounded-md border">
+            {withAlerts.rules.map((rule) => (
+              <li key={rule.id}>
+                <button
+                  type="button"
+                  onClick={() => goAlerts("ACTIVE", rule.id)}
+                  className="flex w-full flex-wrap items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-accent"
+                >
+                  <SeverityBadge severity={rule.severity} />
+                  <div className="min-w-40 flex-1 basis-40 truncate text-sm font-medium">
+                    {rule.name}
+                  </div>
+                  <span className="shrink-0 text-xs tabular-nums">
+                    {rule.alerts!.open > 0 && (
+                      <span className="font-medium text-destructive-foreground">
+                        {rule.alerts!.open} open
+                      </span>
+                    )}
+                    {rule.alerts!.open > 0 && rule.alerts!.acknowledged > 0 && " · "}
+                    {rule.alerts!.acknowledged > 0 && (
+                      <span className="text-warning-foreground">
+                        {rule.alerts!.acknowledged} acknowledged
+                      </span>
+                    )}
+                  </span>
+                  <span
+                    className="shrink-0 text-xs text-muted-foreground"
+                    title={rule.lastEvaluatedAt}
                   >
-                    <SeverityBadge severity={a.severity} />
-                    <div className="min-w-40 flex-1 basis-40">
-                      <div className="truncate text-sm font-medium">
-                        {ruleName(a)}
-                      </div>
-                      <div className="truncate text-xs text-muted-foreground">
-                        {alertEvidenceGap(a) ?? a.fingerprint}
-                      </div>
-                    </div>
-                    <StatusBadge status={a.status} />
-                    <span
-                      className="shrink-0 text-xs text-muted-foreground"
-                      title={a.lastSeenAt}
-                    >
-                      {formatRelative(a.lastSeenAt)}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
+                    {rule.lastEvaluatedAt ? `ran ${formatRelative(rule.lastEvaluatedAt)}` : "never ran"}
+                  </span>
+                </button>
+              </li>
+            ))}
+            {withAlerts.more > 0 && (
+              <li>
+                <button
+                  type="button"
+                  onClick={() => goAlerts("ACTIVE")}
+                  className="w-full px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent"
+                >
+                  {withAlerts.more} more rule{withAlerts.more === 1 ? "" : "s"} with active alerts
+                </button>
+              </li>
+            )}
+          </ul>
+        )}
+      </section>
     </div>
   )
 }
