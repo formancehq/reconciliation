@@ -120,6 +120,12 @@ func NewGetAlertEventsQuery(opts PaginatedQueryOptions[AlertEventsFilters]) GetA
 type CapturesFilters struct {
 	Period  string `json:"period"`
 	Verdict string `json:"verdict,omitempty"`
+	// AfterTransactionID and BeforeTransactionID keep the captures recorded
+	// strictly between these control-ledger transactions; zero leaves that
+	// side open. OldestFirst lists them oldest first.
+	AfterTransactionID  uint64 `json:"afterTransactionID,omitempty"`
+	BeforeTransactionID uint64 `json:"beforeTransactionID,omitempty"`
+	OldestFirst         bool   `json:"oldestFirst,omitempty"`
 }
 
 type GetCapturesQuery bunpaginate.OffsetPaginatedQuery[PaginatedQueryOptions[CapturesFilters]]

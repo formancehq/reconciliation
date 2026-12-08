@@ -165,15 +165,36 @@ func FilterTransactionTimestamp(from, to time.Time) *commonpb.QueryFilter {
 	}
 }
 
+// FilterTransactionIDBetween matches the transactions whose ID is in
+// (after, before), both exclusive; zero leaves that side open. A range of
+// transaction IDs needs no index. Nil when both sides are open.
+func FilterTransactionIDBetween(after, before uint64) *commonpb.QueryFilter {
+	if after == 0 && before == 0 {
+		return nil
+	}
+	cond := &commonpb.UintCondition{}
+	if after != 0 {
+		cond.Min, cond.MinExclusive = new(after), true
+	}
+	if before != 0 {
+		cond.Max, cond.MaxExclusive = new(before), true
+	}
+	return transactionIDCondition(cond)
+}
+
 // FilterTransactionIDAbove matches the transactions whose ID is greater than
-// after. It ranges over the ledger's transaction IDs, which needs no index:
+// after, transaction 0 excluded when after is 0. It needs no index:
 // transactions only.
 func FilterTransactionIDAbove(after uint64) *commonpb.QueryFilter {
+	return transactionIDCondition(&commonpb.UintCondition{Min: new(after), MinExclusive: true})
+}
+
+func transactionIDCondition(cond *commonpb.UintCondition) *commonpb.QueryFilter {
 	return &commonpb.QueryFilter{
 		Filter: &commonpb.QueryFilter_BuiltinUint{
 			BuiltinUint: &commonpb.BuiltinUintCondition{
 				Field: commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_ID,
-				Cond:  &commonpb.UintCondition{Min: &after, MinExclusive: true},
+				Cond:  cond,
 			},
 		},
 	}

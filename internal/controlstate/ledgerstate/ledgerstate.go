@@ -741,10 +741,11 @@ func mapCursorError(cursor string, err error) error {
 
 // Records implements controlstate.RecordReader with one ListTransactions
 // call on the indexed transaction metadata cs_subject (and cs_record_kind),
-// newest first. Seq is the transaction ID, At its timestamp. A time bound
-// reads the transaction timestamp index, which the ledger materializes for
-// the whole window before it intersects the subject. Like List, it relies on
-// the ledger's linearizable, index-aligned reads.
+// newest first, or oldest first. Seq is the transaction ID, At its
+// timestamp. A time bound reads the transaction timestamp index, which the
+// ledger materializes for the whole window before it intersects the subject.
+// A Seq bound ranges over the transaction IDs, which needs no index. Like
+// List, it relies on the ledger's linearizable, index-aligned reads.
 func (s *Store) Records(ctx context.Context, subject controlstate.Key, q controlstate.RecordQuery, cursor string, limit int) ([]controlstate.Recorded, string, error) {
 	if limit <= 0 {
 		limit = DefaultPageSize
@@ -765,7 +766,10 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, q control
 	if !q.From.IsZero() || !q.To.IsZero() {
 		filters = append(filters, ledgerschema.FilterTransactionTimestamp(q.From, q.To))
 	}
-	txs, next, err := s.client.ListTransactionsPage(ctx, s.ledger, ledgerschema.FilterAll(filters...), cursor, limit)
+	if f := ledgerschema.FilterTransactionIDBetween(q.After, q.Before); f != nil {
+		filters = append(filters, f)
+	}
+	txs, next, err := s.client.ListTransactionsPageOrdered(ctx, s.ledger, ledgerschema.FilterAll(filters...), cursor, limit, q.OldestFirst)
 	if err != nil {
 		return nil, "", mapCursorError(cursor, mapReadError(err))
 	}
@@ -782,8 +786,13 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, q control
 		}
 		out = append(out, r)
 	}
-	// The ledger lists newest first; sort anyway, the port promises it.
-	slices.SortFunc(out, func(a, b controlstate.Recorded) int { return cmp.Compare(b.Seq, a.Seq) })
+	// Sort anyway, the port promises the order.
+	slices.SortFunc(out, func(a, b controlstate.Recorded) int {
+		if q.OldestFirst {
+			return cmp.Compare(a.Seq, b.Seq)
+		}
+		return cmp.Compare(b.Seq, a.Seq)
+	})
 	return out, next, nil
 }
 
@@ -806,7 +815,7 @@ func (s *Store) Feed(ctx context.Context, after uint64, limit int) ([]controlsta
 		ledgerschema.FilterMetadataExists(metaRecordKind, false),
 		ledgerschema.FilterTransactionIDAbove(after),
 	)
-	txs, err := s.client.ListTransactionsOldestFirst(ctx, s.ledger, filter, limit)
+	txs, _, err := s.client.ListTransactionsPageOrdered(ctx, s.ledger, filter, "", limit, true)
 	if err != nil {
 		return nil, mapReadError(err)
 	}

@@ -37,9 +37,16 @@ func (c *Client) ListAccountsPage(ctx context.Context, ledgerName string, filter
 // ListTransactionsPage reads one page of the transactions matching filter,
 // newest first. cursor and next work as in ListAccountsPage.
 func (c *Client) ListTransactionsPage(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter, cursor string, size int) (txs []*commonpb.Transaction, next string, err error) {
+	return c.ListTransactionsPageOrdered(ctx, ledgerName, filter, cursor, size, false)
+}
+
+// ListTransactionsPageOrdered is ListTransactionsPage, oldest first when
+// oldestFirst is set. The Ledger's page token is relative to the order, so
+// every page of a walk must ask for the same order.
+func (c *Client) ListTransactionsPageOrdered(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter, cursor string, size int, oldestFirst bool) (txs []*commonpb.Transaction, next string, err error) {
 	stream, err := c.service.ListTransactions(ctx, &servicepb.ListTransactionsRequest{
 		Ledger:  ledgerName,
-		Options: &commonpb.ListOptions{Filter: filter, PageSize: pageSize(size), Cursor: cursor},
+		Options: &commonpb.ListOptions{Filter: filter, PageSize: pageSize(size), Cursor: cursor, Reverse: oldestFirst},
 	})
 	if err != nil {
 		return nil, "", fmt.Errorf("list transactions on %s: %w", ledgerName, err)
@@ -55,30 +62,6 @@ func (c *Client) ListTransactionsPage(ctx context.Context, ledgerName string, fi
 		txs = append(txs, tx)
 	}
 	return txs, nextCursorFromTrailer(stream.Trailer()), nil
-}
-
-// ListTransactionsOldestFirst returns the first page of the transactions
-// that match filter, oldest first. Ledger v3 lists newest first by default;
-// this asks for the reverse order.
-func (c *Client) ListTransactionsOldestFirst(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter, size int) ([]*commonpb.Transaction, error) {
-	stream, err := c.service.ListTransactions(ctx, &servicepb.ListTransactionsRequest{
-		Ledger:  ledgerName,
-		Options: &commonpb.ListOptions{Filter: filter, PageSize: pageSize(size), Reverse: true},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list transactions on %s: %w", ledgerName, err)
-	}
-	var txs []*commonpb.Transaction
-	for {
-		tx, rerr := stream.Recv()
-		if errors.Is(rerr, io.EOF) {
-			return txs, nil
-		}
-		if rerr != nil {
-			return nil, fmt.Errorf("recv transaction on %s: %w", ledgerName, rerr)
-		}
-		txs = append(txs, tx)
-	}
 }
 
 func pageSize(size int) uint32 {

@@ -1,3 +1,4 @@
+import type { AlertEvent } from "./common"
 import type { Alert, Capture } from "./types"
 import { formatAmount } from "./display.ts"
 
@@ -151,4 +152,93 @@ export function evidenceGap(evidence: unknown): string | undefined {
   const outcomes = captureEvidenceOutcomes(evidence)
   const outcome = outcomes.find((o) => !o.passed) ?? outcomes[0]
   return outcome ? outcomeGap(outcome.evidence) : undefined
+}
+
+/** A transition of an alert, by the control-ledger transaction that wrote it. */
+export interface AlertTransition {
+  transactionID: bigint
+  evaluationID?: string
+}
+
+/** One life of an alert: from its opening (or a reopening) to the resolution that follows. */
+export interface AlertLife {
+  opening: AlertTransition
+  /** Absent while it lives, and on an accepted alert's last life: its acceptance still reads later runs. */
+  closing?: AlertTransition
+}
+
+/**
+ * Split an alert's transitions (the changes view, every page) into its lives,
+ * oldest first. Undefined when a transition has no transaction ID, or when
+ * there is none: the caller then reads the period unbounded rather than miss
+ * a run.
+ */
+export function alertLives(
+  events: Pick<AlertEvent, "transactionId" | "evaluationID" | "newStatus">[],
+  alert: Pick<Alert, "status" | "resolution">
+): AlertLife[] | undefined {
+  if (events.length === 0) return undefined
+  const transitions: (AlertTransition & { resolved: boolean })[] = []
+  for (const event of events) {
+    if (!event.transactionId || !/^\d+$/.test(event.transactionId)) return undefined
+    transitions.push({
+      transactionID: BigInt(event.transactionId),
+      evaluationID: event.evaluationID ?? undefined,
+      resolved: event.newStatus === "RESOLVED",
+    })
+  }
+  transitions.sort((a, b) => (a.transactionID < b.transactionID ? -1 : a.transactionID > b.transactionID ? 1 : 0))
+  const lives: AlertLife[] = []
+  let opening: AlertTransition | undefined
+  for (const { resolved, ...transition } of transitions) {
+    if (!opening && !resolved) opening = transition
+    else if (opening && resolved) {
+      lives.push({ opening, closing: transition })
+      opening = undefined
+    }
+  }
+  if (opening) lives.push({ opening })
+  const last = lives.at(-1)
+  if (last?.closing && alert.status === "RESOLVED" && alert.resolution?.kind === "accepted_by_business")
+    delete last.closing
+  return lives
+}
+
+export interface CaptureRange {
+  afterTransactionID?: string
+  beforeTransactionID?: string
+}
+
+/** Reads the first capture of the alert's period in a range: newest first, or oldest first with order "asc". */
+export type FindCapture = (query: CaptureRange & { order?: "asc" }) => Promise<Capture | undefined>
+
+/**
+ * The control-ledger range that holds one life's captures. A transition and
+ * the capture of the evaluation that made it land in the same batch, in an
+ * order the API does not promise, so each bound reads the nearest capture
+ * and compares its evaluation: the opening run is the last capture before
+ * the opening transition when it is the same evaluation, or else comes after
+ * it; the resolving run is the first capture after the resolution when it is
+ * the same evaluation, or else came before it, or there is none (a person's
+ * resolution, a deleted rule).
+ */
+export async function captureRangeOfLife(life: AlertLife, find: FindCapture): Promise<CaptureRange> {
+  const range: CaptureRange = {}
+  const open = life.opening
+  let after = open.transactionID - 1n
+  if (open.evaluationID && open.transactionID > 1n) {
+    const before = await find({ beforeTransactionID: String(open.transactionID) })
+    if (before?.evaluationID === open.evaluationID) after = BigInt(before.transactionID) - 1n
+  }
+  if (after > 0n) range.afterTransactionID = String(after)
+  const close = life.closing
+  if (close) {
+    let end = close.transactionID + 1n
+    if (close.evaluationID) {
+      const next = await find({ afterTransactionID: String(close.transactionID), order: "asc" })
+      if (next?.evaluationID === close.evaluationID) end = BigInt(next.transactionID) + 1n
+    }
+    range.beforeTransactionID = String(end)
+  }
+  return range
 }

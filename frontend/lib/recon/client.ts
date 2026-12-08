@@ -13,6 +13,7 @@
  */
 import { getReconEndpoint } from "./endpoint.ts"
 import { collectReconPages } from "./pagination.ts"
+
 import { newIdempotencyKey } from "./idempotency.ts"
 import { ruleTimelineQuery, type AlertEventsView, type RuleTimelineFilters } from "./timelineFilters.ts"
 import type {
@@ -38,6 +39,17 @@ import type {
   RuleResponse,
   RulesResponse,
 } from "./types"
+
+export interface CaptureListOptions {
+  period?: string
+  afterTransactionID?: string
+  beforeTransactionID?: string
+  /** "asc" lists the oldest first; the default is the newest first. */
+  order?: "asc" | "desc"
+  /** Reads one capture: the first in the order asked. */
+  firstOnly?: boolean
+  signal?: AbortSignal
+}
 
 const BASE = "/api/recon"
 
@@ -323,21 +335,27 @@ export const reconClient = {
     )
     return { ...response.cursor, data: cursorItems(response.cursor) }
   },
-  async listCaptures(
-    ruleId: string,
-    opts?: { period?: string; signal?: AbortSignal }
-  ) {
-    return collectReconPages(async (cursor) => {
+  // A rule's captures, newest first unless order is "asc". The range bounds
+  // them by control-ledger transaction (both exclusive); the cursor carries
+  // every filter, so later pages send it alone.
+  async listCaptures(ruleId: string, opts?: CaptureListOptions) {
+    const first = {
+      pageSize: opts?.firstOnly ? 1 : 1000,
+      periodID: opts?.period,
+      afterTransactionID: opts?.afterTransactionID,
+      beforeTransactionID: opts?.beforeTransactionID,
+      order: opts?.order === "asc" ? "asc" : undefined,
+    }
+    const page = async (cursor?: string) => {
       const response = await reconRequest<CapturesResponse>(
         "GET",
         `/rules/${encodeURIComponent(ruleId)}/captures`,
-        {
-          query: { pageSize: 1000, cursor, periodID: opts?.period },
-          signal: opts?.signal,
-        }
+        { query: cursor ? { cursor } : first, signal: opts?.signal }
       )
       return response.cursor
-    })
+    }
+    if (opts?.firstOnly) return (await page()).data ?? []
+    return collectReconPages(page)
   },
   // GET /alerts defaults to the active view (open, then acknowledged); the
   // console also shows resolved alerts, so it reads that view too.

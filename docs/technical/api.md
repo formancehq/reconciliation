@@ -467,8 +467,27 @@ The immutable capture each evaluation writes (ADR-003): a record on the rule's s
 verdict, the trigger (`scheduled`, `manual`, or `resolve` for the check of a resolution), the rule
 revision, the PIT and each outcome's evidence, passes included. Newest first, cursor-paginated on
 the control ledger. Optional `?periodID=` keeps one reconciliation period and `?verdict=` (`pass`,
-`fail` or `error`) one verdict; both are filtered by the ledger, so every page is full. A deleted
-rule's captures stay readable.
+`fail` or `error`) one verdict; both are filtered by the ledger, so every page is full.
+`?afterTransactionID=` and `?beforeTransactionID=` keep the captures recorded strictly between two
+control-ledger transactions, and `?order=asc` lists them oldest first (`desc` is the default). A
+range of transaction IDs needs no index and has no window cap, unlike the timeline's dates:
+
+- an alert's captures lie in its lives, each from an opening (or a reopening) to the resolution that
+  follows. A transition and the capture of the evaluation that made it share a batch, in no promised
+  order, so each bound reads the nearest capture and compares its `evaluationID`: the opening run is
+  the last capture before the opening transition when it is the same evaluation, else it comes
+  after; the resolving run is the first capture after the resolution when it is the same evaluation,
+  else the range ends one above the resolution (a person's resolution, a deleted rule). An accepted
+  alert's last life keeps the open end. The console reads its alert detail so (`listAlertCaptures`),
+  instead of a continuous rule's whole history;
+- a client syncs incrementally with `afterTransactionID` set to the last `transactionID` it read
+  and `order=asc`.
+
+`beforeTransactionID` must exceed `afterTransactionID` plus one (so at least 1), or the request
+answers `400 VALIDATION`; `afterTransactionID=0` keeps every capture, since no capture is the
+ledger's first transaction. The cursor carries every filter and the order, and its range is
+checked like the query's. A deleted rule's captures stay
+readable.
 
 ```json
 {

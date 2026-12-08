@@ -58,7 +58,7 @@ import {
   listAllRules,
   getAlert,
   getRule,
-  listCaptures,
+  listAlertCaptures,
   listAlertEvents,
   resourceKey,
   ruleResourceKey,
@@ -945,12 +945,11 @@ function AlertDetail({ alertId }: { alertId: string }) {
     captureLoad: CaptureLoadState
   }>(async (signal) => {
     const alert = await getAlert(alertId, signal)
+    // The alert's transitions bound its captures, so a long-lived continuous
+    // rule is not read back from its first run.
     const [ruleR, capsR] = await Promise.allSettled([
       getRule(alert.ruleID, signal),
-      listCaptures(alert.ruleID, {
-        period: alert.periodID,
-        signal,
-      }),
+      listAlertCaptures(alert, signal),
     ])
     if (ruleR.status === "rejected")
       log.debug("getRule for alert failed (rule may be gone)", {

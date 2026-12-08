@@ -234,16 +234,16 @@ func (s *Store) apply(uow controlstate.UnitOfWork) error {
 // sets none.
 const DefaultPageSize = 100
 
-// Records implements controlstate.RecordReader: newest first, the cursor is
-// the Seq of the last record returned. Every field can be matched, with or
-// without a kind.
+// Records implements controlstate.RecordReader: newest first, or oldest
+// first, the cursor is the Seq of the last record returned. Every field can
+// be matched, with or without a kind.
 func (s *Store) Records(ctx context.Context, subject controlstate.Key, q controlstate.RecordQuery, cursor string, limit int) ([]controlstate.Recorded, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
-	after := uint64(0)
+	last := uint64(0)
 	if cursor != "" {
-		if _, err := fmt.Sscan(cursor, &after); err != nil {
+		if _, err := fmt.Sscan(cursor, &last); err != nil {
 			return nil, "", fmt.Errorf("%w: cursor %q", controlstate.ErrInvalid, cursor)
 		}
 	}
@@ -252,12 +252,16 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, q control
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	all := s.records[subject]
+	all := slices.Clone(s.records[subject])
+	if !q.OldestFirst {
+		slices.Reverse(all)
+	}
 	var out []controlstate.Recorded
-	for i := len(all) - 1; i >= 0; i-- {
-		r := all[i]
-		if (after != 0 && r.Seq >= after) || (q.Kind != "" && r.Kind != q.Kind) || !matches(r.Fields, q.Match) ||
-			(!q.From.IsZero() && r.At.Before(q.From)) || (!q.To.IsZero() && !r.At.Before(q.To)) {
+	for _, r := range all {
+		passed := last != 0 && (q.OldestFirst && r.Seq <= last || !q.OldestFirst && r.Seq >= last)
+		if passed || (q.Kind != "" && r.Kind != q.Kind) || !matches(r.Fields, q.Match) ||
+			(!q.From.IsZero() && r.At.Before(q.From)) || (!q.To.IsZero() && !r.At.Before(q.To)) ||
+			r.Seq <= q.After || (q.Before != 0 && r.Seq >= q.Before) {
 			continue
 		}
 		if len(out) == limit {

@@ -299,7 +299,14 @@ paths:
       tags: [reconciliation.v3]
       summary: List a rule's captures
       description: |
-        One capture per evaluation, newest first.
+        One capture per evaluation, newest first, or oldest first with `order=asc`.
+        `afterTransactionID` and `beforeTransactionID` keep the captures recorded strictly between
+        two control-ledger transactions. A client syncs incrementally with `afterTransactionID` set
+        to the last `transactionID` it read and `order=asc`. An alert's captures lie in its lives,
+        from an opening to the resolution that follows: a transition and the capture of its
+        evaluation share a batch in no promised order, so bound each life by the nearest capture
+        with the same `evaluationID` (docs/technical/api.md). A range of transaction IDs needs no index and has no window cap. Every
+        filter runs on the control ledger; a cursor carries them.
 
         Requires `reconciliation:read`.
       parameters:
@@ -308,6 +315,9 @@ paths:
       - $ref: '#/components/parameters/Cursor'
       - $ref: '#/components/parameters/PeriodID'
       - $ref: '#/components/parameters/Verdict'
+      - $ref: '#/components/parameters/AfterTransactionID'
+      - $ref: '#/components/parameters/BeforeTransactionID'
+      - $ref: '#/components/parameters/CaptureOrder'
       responses:
         '200':
           $ref: '#/components/responses/Captures'
@@ -811,6 +821,37 @@ components:
         - pass
         - fail
         - error
+    AfterTransactionID:
+      name: afterTransactionID
+      in: query
+      required: false
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+      description: Keeps what was recorded after this control-ledger transaction, excluded.
+    BeforeTransactionID:
+      name: beforeTransactionID
+      in: query
+      required: false
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      description: |
+        Keeps what was recorded before this control-ledger transaction, excluded. It must exceed
+        `afterTransactionID` plus one, or the request answers 400 `VALIDATION`.
+    CaptureOrder:
+      name: order
+      in: query
+      required: false
+      schema:
+        type: string
+        enum:
+        - asc
+        - desc
+        default: desc
+      description: '`desc` lists the newest first, `asc` the oldest first.'
     TimelineView:
       name: view
       in: query

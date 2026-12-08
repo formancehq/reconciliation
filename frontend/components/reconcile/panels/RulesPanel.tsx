@@ -156,10 +156,10 @@ function RulesList({
     const [entries, alerts] = await Promise.all([
       Promise.all(
         currentRules.map(async (rule) => {
-          const caps = await listCaptures(
-            rule.id,
-            { signal }
-          ).catch(() => [] as Capture[])
+          const caps = await listCaptures(rule.id, {
+            firstOnly: true,
+            signal,
+          }).catch(() => [] as Capture[])
           return [resourceKey(rule), caps[0] ?? null] as const
         })
       ),

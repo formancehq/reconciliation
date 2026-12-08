@@ -67,7 +67,7 @@ The branch `spike/control-ledger-layout` serves the contract on the control ledg
 | `version` an integer, `ETag` `"3"` | `version` a string, `ETag` `"3"` |
 | Error codes `VALIDATION`, `NOT_FOUND`, `INTERNAL` | Also `INVALID_ID` and `MISSING_OR_INVALID_BODY`, which the target folds into `VALIDATION` |
 | `GET /alerts` defaults to `OPEN` and `ACKNOWLEDGED` | Every status unless the query filters on `status` |
-| Query parameters (`status`, `ruleID`, `periodID`, `severity`, `enabled`, `templateKind`, `verdict`) | A `query` filter DSL on lists, and `period` on captures and on the timeline |
+| Query parameters (`status`, `ruleID`, `periodID`, `severity`, `enabled`, `templateKind`, `verdict`) | A `query` filter DSL on the rules and alerts lists. Captures and the timeline take their filters as query parameters, as the contract does |
 | Lists ordered by `id` with opaque cursors | Alerts most recently seen first, offset cursors, paged in memory |
 | `resolution.transactionRefs` as `{ledger, transactionID \| reference}` | Strings `ledger#id` or `ledger@reference` |
 | Evidence `schemaVersion` `3` | `2` |

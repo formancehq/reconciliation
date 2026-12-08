@@ -292,7 +292,7 @@ On 2026-12-01 the service and the console moved to the port. `internal/api/servi
 | `DELETE /rules/{id}` | `rulelife.Delete`, then the `CloseAlerts` sweep. |
 | `GET /rules` | One list on `state=active`, then the page's sequences in one `Load` (last evaluation); counts from the gauges in one read (`ledgerstate.Store.Gauges`). |
 | `POST /rules/{id}/evaluate` | `alertlife.Evaluate`: the capture and every alert transition in one unit of work. Since 2026-12-02 it returns that capture, and takes no `at`. |
-| `GET /rules/{id}/captures` | The capture records on the rule's sequence, newest first. |
+| `GET /rules/{id}/captures` | The capture records on the rule's sequence, newest first or oldest first (`order`), narrowed by period, verdict and a range of control-ledger transactions (`afterTransactionID`, `beforeTransactionID`). |
 | `GET /rules/{id}/timeline` | Every record on the sequence: rule changes, and each capture followed by the alert transitions it lists, under the evaluation's correlation ID. Filters `view`, `category`, `periodID`, `verdict`, `startTime` and `endTime`, all on the ledger (see [Timeline filters](#timeline-filters)). |
 | `GET /alerts`, `GET /alerts/{id}` | Lists on the projected fields; an alert is found by its API ID, a name-based UUID of its key, projected as `id`. |
 | `GET /alerts/{id}/events` | The activity records on the alert (`ListAlertEvents`). Occurrences were first a bump only; since [Alert events](#alert-events) each writes an `alert.occurred` activity and shows here. |
@@ -370,6 +370,13 @@ Tests: `RecordsFilterOnAField` in the contract suite (memory and live Ledger), `
 Records written before 2026-12-08 carry no `notable`: on a ledger that holds them, the `changes` view hides them. No released ledger holds any.
 
 Tests: `RecordsFilterOnAField` (a match without a kind) and `RecordsBetweenTimes` in the contract suite (memory and live Ledger), `TestNotableCaptures`, `TestAlertTransitionsAreNotable`, `TestCloseAlertsResolvesOpenAndAcknowledgedOnly` (the closing is a change), `TestPortRuleTimelineFilters`, `TestPortEvaluationAndAlertLifecycle` (the events' changes view), `TestRuleTimelineFilters`, `TestRuleTimelineRejectsBadFilters`, `TestCheckTimelineWindow`, `TestAlertEventsView`, `frontend/lib/recon/timelineFilters.test.ts`.
+
+<a id="captures-transaction-range"></a>
+
+**Captures by transaction range (2026-12-08).** `GET /rules/{id}/captures` takes `afterTransactionID`, `beforeTransactionID` (both exclusive) and `order` (`desc` by default, `asc`). The records port gains `RecordQuery.After`, `Before` and `OldestFirst`. The Ledger adapter adds `ledgerschema.FilterTransactionIDBetween`, a range on `TX_BUILTIN_INDEX_ID`, which needs no index, as the event relay's `Feed` already does, and pages with `ListOptions.reverse` for the oldest first (`proto/ledger/common.proto:2888-2889`, vendored at protocol 40); every page repeats the order, and the cursor carries it. No window cap: unlike a timestamp bound, an ID range is not materialized over the control ledger. The handler checks a cursor's range like the query's.
+- **Why.** The alert detail read every capture of the alert's period: on a continuous rule, the rule's whole history, all pages. It now splits the alert's transitions (the changes view) into lives, from an opening or a reopening to the resolution that follows, and reads one range per life (`alertLives`, `captureRangeOfLife` in `frontend/lib/recon/captureEvidence.ts`, `listAlertCaptures` in `resources.ts`, the latest 10 lives). A transition and its evaluation's capture share a batch, in an order the port does not promise (the Ledger adapter writes in key order, alert keys before the sequence; memstate in record order), so each bound reads the nearest capture and compares its `evaluationID`. A resolution without a run (a person's, a deleted rule) ends the range one above it. A missing transaction ID leaves the period unbounded. The rules list reads one capture per rule (`firstOnly`) instead of all of them.
+- **API clients** sync incrementally: `afterTransactionID` set to the last `transactionID` read, `order=asc`.
+- Tests: `RecordsBetweenSequences` in the contract suite (memory and live Ledger), `TestCapturesByTransactionRange` (range, order, cursor walk, 400s, a tampered cursor's range), `alertLives` and `captureRangeOfLife` in `captureEvidence.test.ts`.
 
 **Event IDs on occurrences.** An occurrence writes a UUIDv7 to `live.lastEvent` with its bump, and the capture lists it as an `alert.occurred` transition. A restore keeps it, since it is written.
 

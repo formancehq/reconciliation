@@ -4,7 +4,9 @@
  * There is one contract, one client and one code path; the seam is kept
  * because the panels are written against it.
  */
-import { reconClient } from "./client.ts"
+import { reconClient, type CaptureListOptions } from "./client.ts"
+import { collectReconPages } from "./pagination.ts"
+import { alertLives, captureRangeOfLife, type FindCapture } from "./captureEvidence.ts"
 import type { AlertEventsView, RuleTimelineFilters } from "./timelineFilters.ts"
 import type {
   AcceptAlertRequest,
@@ -50,9 +52,44 @@ export async function getAlert(
 
 export async function listCaptures(
   ruleId: string,
-  opts?: { period?: string; signal?: AbortSignal }
+  opts?: CaptureListOptions
 ): Promise<Capture[]> {
   return reconClient.listCaptures(ruleId, opts)
+}
+
+/** The lives read back on an alert detail: a flapping alert shows its latest ones. */
+const MAX_ALERT_LIVES = 10
+
+/**
+ * An alert's captures, newest first: one range per life of the alert (from
+ * its opening to its resolution, captureRangeOfLife), instead of every
+ * capture of its period, which on a continuous rule is the rule's whole
+ * history. A life costs at most two single-capture reads for its bounds.
+ */
+export async function listAlertCaptures(
+  alert: Pick<Alert, "id" | "ruleID" | "periodID" | "status" | "resolution">,
+  signal?: AbortSignal
+): Promise<Capture[]> {
+  const base = { period: alert.periodID, signal }
+  const lives = alertLives(await listAllAlertChanges(alert.id, signal), alert)
+  if (!lives) return reconClient.listCaptures(alert.ruleID, base)
+  const find: FindCapture = async (query) =>
+    (await reconClient.listCaptures(alert.ruleID, { ...base, ...query, firstOnly: true }))[0]
+  const byEvaluation = new Map<string, Capture>()
+  for (const life of lives.slice(-MAX_ALERT_LIVES)) {
+    const range = await captureRangeOfLife(life, find)
+    for (const capture of await reconClient.listCaptures(alert.ruleID, { ...base, ...range }))
+      byEvaluation.set(capture.evaluationID, capture)
+  }
+  return [...byEvaluation.values()].sort((a, b) => b.transactionID - a.transactionID)
+}
+
+/** Every event of an alert on the changes view (occurrences hidden), newest first. */
+export async function listAllAlertChanges(
+  alertId: string,
+  signal?: AbortSignal
+): Promise<AlertEvent[]> {
+  return collectReconPages((cursor) => reconClient.listAlertEvents(alertId, cursor, signal, "changes"))
 }
 
 export function listRuleTimeline(

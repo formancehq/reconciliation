@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/formancehq/go-libs/pointer"
@@ -82,17 +83,50 @@ func getPaginatedQueryOptionsCaptures(r *http.Request) (*store.PaginatedQueryOpt
 	if err != nil {
 		return nil, err
 	}
-	// The rule id comes from the path; `periodID` and `verdict` are the
-	// optional filters, both applied by the Ledger.
-	verdict := r.URL.Query().Get(QueryKeyVerdict)
-	switch verdict {
+	// The rule id comes from the path; `periodID`, `verdict` and the
+	// transaction range are the optional filters, all applied by the Ledger.
+	qs := r.URL.Query()
+	f := store.CapturesFilters{Period: qs.Get(QueryKeyPeriod), Verdict: qs.Get(QueryKeyVerdict)}
+	for _, b := range []struct {
+		key string
+		dst *uint64
+	}{{QueryKeyAfterTx, &f.AfterTransactionID}, {QueryKeyBeforeTx, &f.BeforeTransactionID}} {
+		if raw := qs.Get(b.key); raw != "" {
+			if *b.dst, err = strconv.ParseUint(raw, 10, 64); err != nil {
+				return nil, fmt.Errorf("invalid '%s' query param: a transaction ID", b.key)
+			}
+		}
+	}
+	// Zero is an open bound in the filters: a range that ends before
+	// transaction 0 or 1 holds nothing, so it is refused, not read as open.
+	if qs.Get(QueryKeyBeforeTx) != "" && f.BeforeTransactionID == 0 {
+		return nil, fmt.Errorf("invalid '%s' query param: above '%s' plus one", QueryKeyBeforeTx, QueryKeyAfterTx)
+	}
+	switch qs.Get(QueryKeyOrder) {
+	case "", "desc":
+	case "asc":
+		f.OldestFirst = true
+	default:
+		return nil, fmt.Errorf("invalid '%s' query param: asc or desc", QueryKeyOrder)
+	}
+	if err := validateCapturesFilters(f); err != nil {
+		return nil, err
+	}
+	return pointer.For(store.NewPaginatedQueryOptions(f).WithPageSize(pageSize)), nil
+}
+
+// validateCapturesFilters checks the captures filters, from the query or
+// from a cursor: a cursor is the caller's, so it is checked too.
+func validateCapturesFilters(f store.CapturesFilters) error {
+	switch f.Verdict {
 	case "", "pass", "fail", "error":
 	default:
-		return nil, fmt.Errorf("invalid '%s' query param: pass, fail or error", QueryKeyVerdict)
+		return fmt.Errorf("invalid '%s' query param: pass, fail or error", QueryKeyVerdict)
 	}
-	return pointer.For(store.NewPaginatedQueryOptions(store.CapturesFilters{
-		Period: r.URL.Query().Get(QueryKeyPeriod), Verdict: verdict,
-	}).WithPageSize(pageSize)), nil
+	if f.BeforeTransactionID != 0 && f.BeforeTransactionID <= f.AfterTransactionID+1 {
+		return fmt.Errorf("'%s' must be above '%s' plus one: the range is exclusive", QueryKeyBeforeTx, QueryKeyAfterTx)
+	}
+	return nil
 }
 
 // getPaginatedQueryOptionsRuleActivities reads a rule's timeline filters:

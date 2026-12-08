@@ -54,14 +54,15 @@ func renderCapture(c *models.Capture) *captureResponse {
 	return response
 }
 
-// listRuleCapturesHandler returns a rule's evaluation history — the immutable
-// captures recorded per evaluation (ADR-003), most-recent-first and
-// cursor-paginated. Optional `?periodID=` scopes to one reconciliation period.
-// Unlike the alert timeline, captures are live ledger transactions, so this is
-// backed today (no event sink required).
+// listRuleCapturesHandler returns a rule's evaluation history, the captures
+// recorded per evaluation, newest first (or oldest first with `order=asc`)
+// and cursor-paginated. `periodID` and `verdict` filter them, and
+// `afterTransactionID` / `beforeTransactionID` bound them by control-ledger
+// transaction, both exclusive.
 func listRuleCapturesHandler(b backend.Backend) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if err := validateQueryParams(r.URL.RawQuery, QueryKeyCursor, QueryKeyPageSize, QueryKeyPeriod, QueryKeyVerdict); err != nil {
+		if err := validateQueryParams(r.URL.RawQuery, QueryKeyCursor, QueryKeyPageSize, QueryKeyPeriod, QueryKeyVerdict,
+			QueryKeyAfterTx, QueryKeyBeforeTx, QueryKeyOrder); err != nil {
 			api.BadRequest(w, ErrValidation, err)
 			return
 		}
@@ -79,6 +80,10 @@ func listRuleCapturesHandler(b backend.Backend) http.HandlerFunc {
 				return
 			}
 			if err := validateCursorPageSize(q.PageSize); err != nil {
+				api.BadRequest(w, ErrValidation, fmt.Errorf("invalid '%s' query param: %w", QueryKeyCursor, err))
+				return
+			}
+			if err := validateCapturesFilters(q.Options.Options); err != nil {
 				api.BadRequest(w, ErrValidation, fmt.Errorf("invalid '%s' query param: %w", QueryKeyCursor, err))
 				return
 			}

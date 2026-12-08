@@ -30,6 +30,9 @@ const (
 	QueryKeyView      = "view"
 	QueryKeyCategory  = "category"
 	QueryKeyStartTime = "startTime"
+	QueryKeyAfterTx   = "afterTransactionID"
+	QueryKeyBeforeTx  = "beforeTransactionID"
+	QueryKeyOrder     = "order"
 	QueryKeyEndTime   = "endTime"
 )
 

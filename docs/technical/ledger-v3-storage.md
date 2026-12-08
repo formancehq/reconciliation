@@ -215,7 +215,7 @@ and a capture stays within 12 KiB (see [templates.md](./templates.md#evidence-si
 | `Load(keys...)` | One `ListAccounts` on an `or` of exact addresses. A missing entity has version 0 |
 | `List(kind, match)` | `ListAccounts` on the kind's prefix and an exact match per projected field, every page |
 | `ListPage(kind, match, cursor, limit)` | One `ListAccounts` page, in address order (100 by default). The API's alert list reads one per status it crosses |
-| `Records(subject, query, cursor, limit)` | One `ListTransactions` page on `cs_subject`, `cs_record_kind` when the query names a kind, an exact match per projected record field, and a range on the transaction timestamp when the query has a time bound, newest first. The API's captures, timelines and alert events read one such page per request |
+| `Records(subject, query, cursor, limit)` | One `ListTransactions` page on `cs_subject`, `cs_record_kind` when the query names a kind, an exact match per projected record field, a range on the transaction timestamp when the query has a time bound, and a range on the transaction ID when it has a sequence bound (no index needed), newest first or, with `reverse`, oldest first. The API's captures, timelines and alert events read one such page per request |
 | `Feed(after, limit)` | `ListTransactions` on transactions above an ID that carry `cs_record_kind`, oldest first. The event relay reads it |
 | `Gauges(keys...)` | One `ListAccounts` on an `or` of exact gauge addresses. Returns each negative balance, negated |
 

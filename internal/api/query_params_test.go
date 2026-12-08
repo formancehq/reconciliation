@@ -90,7 +90,7 @@ func TestListEndpointsRejectUnknownQueryParameters(t *testing.T) {
 	}{
 		{path: "/rules", reads: "reads only cursor, pageSize, and query"},
 		{path: "/alerts", reads: "reads only cursor, pageSize, and query"},
-		{path: "/rules/" + id + "/captures", reads: "reads only cursor, pageSize, periodID, and verdict"},
+		{path: "/rules/" + id + "/captures", reads: "reads only afterTransactionID, beforeTransactionID, cursor, order, pageSize, periodID, and verdict"},
 		{path: "/rules/" + id + "/timeline", reads: "reads only category, cursor, endTime, pageSize, periodID, startTime, verdict, and view"},
 		{path: "/alerts/" + id + "/events", reads: "reads only cursor, pageSize, and view"},
 	} {

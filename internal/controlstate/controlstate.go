@@ -379,16 +379,21 @@ type Recorded struct {
 // refuse with ErrInvalid a field it does not index (a ledger filters only the
 // fields its layout projects, for Kind or, when Kind is empty, for any kind).
 // From and To keep the records committed in [From, To); a zero bound leaves
-// that side open.
+// that side open. After and Before keep the records whose Seq is in
+// (After, Before), both exclusive; zero leaves that side open. OldestFirst
+// reverses the order.
 type RecordQuery struct {
-	Kind     string
-	Match    map[string]string
-	From, To time.Time
+	Kind          string
+	Match         map[string]string
+	From, To      time.Time
+	After, Before uint64
+	OldestFirst   bool
 }
 
 // RecordReader reads back the records committed about an entity, newest
-// first, one page at a time, narrowed by q. cursor and next work as in
-// Lister.ListPage.
+// first unless q asks for the oldest first, one page at a time, narrowed by
+// q. cursor and next work as in Lister.ListPage; a cursor is only valid with
+// the query that returned it.
 type RecordReader interface {
 	Records(ctx context.Context, subject Key, q RecordQuery, cursor string, limit int) (records []Recorded, next string, err error)
 }

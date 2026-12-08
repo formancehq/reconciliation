@@ -184,6 +184,21 @@ paths:
           required: false
           description: Keep one verdict. Filtered on the control ledger.
           schema: { type: string, enum: [pass, fail, error] }
+        - name: afterTransactionID
+          in: query
+          required: false
+          description: Keep the captures recorded after this control-ledger transaction, excluded. A range of transaction IDs needs no index and has no window cap.
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: beforeTransactionID
+          in: query
+          required: false
+          description: Keep the captures recorded before this control-ledger transaction, excluded. It must exceed `afterTransactionID` plus one.
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: order
+          in: query
+          required: false
+          description: '`desc` lists the newest first, `asc` the oldest first. With `afterTransactionID`, `asc` reads what was recorded since a known capture.'
+          schema: { type: string, enum: [asc, desc], default: desc }
       responses:
         '200': { $ref: '#/components/responses/Captures' }
         default: { $ref: '#/components/responses/ErrorResponse' }

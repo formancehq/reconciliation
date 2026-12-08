@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { Capture } from "./types.ts"
-import { evidenceGap, outcomeGap, selectAlertCaptureEvidence } from "./captureEvidence.ts"
+import { alertLives, captureRangeOfLife, type FindCapture, evidenceGap, outcomeGap, selectAlertCaptureEvidence } from "./captureEvidence.ts"
 
 test("balance_equation: off by the absolute residual, with the tolerance", () => {
   assert.equal(
@@ -121,4 +121,71 @@ test("selectAlertCaptureEvidence keeps a capture without the alert's outcome, ne
     capture: undefined,
     outcome: undefined,
   })
+})
+
+const ev = (transactionId: string | undefined, newStatus: "OPEN" | "ACKNOWLEDGED" | "RESOLVED", evaluationID?: string) => ({
+  transactionId,
+  newStatus,
+  evaluationID,
+})
+
+test("alertLives: one life per opening, closed by the resolution that follows", () => {
+  const lives = alertLives(
+    [ev("300", "OPEN", "e3"), ev("120", "RESOLVED", "e2"), ev("90", "ACKNOWLEDGED"), ev("57", "OPEN", "e1")],
+    { status: "OPEN" }
+  )
+  assert.deepEqual(lives, [
+    { opening: { transactionID: 57n, evaluationID: "e1" }, closing: { transactionID: 120n, evaluationID: "e2" } },
+    { opening: { transactionID: 300n, evaluationID: "e3" } },
+  ])
+})
+
+test("alertLives: an accepted alert's last life keeps the open end", () => {
+  const lives = alertLives([ev("120", "RESOLVED"), ev("57", "OPEN", "e1")], {
+    status: "RESOLVED",
+    resolution: { kind: "accepted_by_business", by: "", at: "" },
+  })
+  assert.deepEqual(lives, [{ opening: { transactionID: 57n, evaluationID: "e1" } }])
+})
+
+test("alertLives: undefined without every transaction ID, or without transitions", () => {
+  assert.equal(alertLives([ev("57", "OPEN"), ev(undefined, "RESOLVED")], { status: "RESOLVED" }), undefined)
+  assert.equal(alertLives([ev("x7", "OPEN")], { status: "OPEN" }), undefined)
+  assert.equal(alertLives([], { status: "OPEN" }), undefined)
+})
+
+const run = (transactionID: number, evaluationID: string) => ({ transactionID, evaluationID }) as Capture
+const finder = (before: Capture | undefined, after: Capture | undefined): FindCapture =>
+  async (q) => (q.order === "asc" ? after : before)
+
+test("captureRangeOfLife: the runs land after their transitions", async () => {
+  const life = { opening: { transactionID: 57n, evaluationID: "e1" }, closing: { transactionID: 120n, evaluationID: "e2" } }
+  assert.deepEqual(await captureRangeOfLife(life, finder(run(40, "e0"), run(123, "e2"))), {
+    afterTransactionID: "56",
+    beforeTransactionID: "124",
+  })
+})
+
+test("captureRangeOfLife: the runs land before their transitions", async () => {
+  const life = { opening: { transactionID: 57n, evaluationID: "e1" }, closing: { transactionID: 120n, evaluationID: "e2" } }
+  assert.deepEqual(await captureRangeOfLife(life, finder(run(55, "e1"), run(200, "e9"))), {
+    afterTransactionID: "54",
+    beforeTransactionID: "121",
+  })
+})
+
+test("captureRangeOfLife: a resolution without a run ends at the resolution", async () => {
+  const life = { opening: { transactionID: 57n, evaluationID: "e1" }, closing: { transactionID: 120n } }
+  let asked = 0
+  const range = await captureRangeOfLife(life, async (q) => {
+    asked++
+    return q.order === "asc" ? run(200, "e9") : run(40, "e0")
+  })
+  assert.deepEqual(range, { afterTransactionID: "56", beforeTransactionID: "121" })
+  assert.equal(asked, 1, "no lookup after a resolution that names no evaluation")
+})
+
+test("captureRangeOfLife: a living alert keeps the open end", async () => {
+  const life = { opening: { transactionID: 1n, evaluationID: "e1" } }
+  assert.deepEqual(await captureRangeOfLife(life, finder(undefined, undefined)), {})
 })

@@ -80,6 +80,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"RecordsPageNewestFirst", testRecordsPageNewestFirst},
 		{"RecordsFilterOnAField", testRecordsFilterOnAField},
 		{"RecordsBetweenTimes", testRecordsBetweenTimes},
+		{"RecordsBetweenSequences", testRecordsBetweenSequences},
 		{"BumpHoldGuardsTheStatus", testBumpHoldGuardsTheStatus},
 		{"ReceiptNamesTheRecords", testReceiptNamesTheRecords},
 		{"FeedReadsRecordsInCommitOrder", testFeedReadsRecordsInCommitOrder},
@@ -1137,6 +1138,63 @@ func testRecordsBetweenTimes(t *testing.T, s Store) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"1"}, ns(page))
 	assert.Empty(t, next)
+}
+
+// testRecordsBetweenSequences: After and Before keep the records whose Seq
+// is strictly between them, OldestFirst reverses the order, and a page walk
+// keeps both.
+func testRecordsBetweenSequences(t *testing.T, s Store) {
+	ctx := t.Context()
+	rule := newKey("rule")
+	e := create(t, s, rule, map[string]string{"n": "0"})
+	for i := 1; i <= 5; i++ {
+		u := replace(e, map[string]string{"n": strconv.Itoa(i)})
+		u.Records = []controlstate.Record{{Kind: "capture", Subject: rule, Fields: map[string]string{"n": strconv.Itoa(i)}}}
+		require.NoError(t, commitErr(ctx, s, u))
+		e = load(t, s, rule)
+	}
+	all, _, err := s.Records(ctx, rule, controlstate.RecordQuery{Kind: "capture"}, "", 10)
+	require.NoError(t, err)
+	require.Len(t, all, 5)
+	seq := func(n int) uint64 { return all[5-n].Seq } // all is newest first: n=5 at index 0
+	ns := func(rs []controlstate.Recorded) []string {
+		out := make([]string, 0, len(rs))
+		for _, r := range rs {
+			out = append(out, r.Fields["n"])
+		}
+		return out
+	}
+
+	between, _, err := s.Records(ctx, rule, controlstate.RecordQuery{Kind: "capture", After: seq(1), Before: seq(5)}, "", 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"4", "3", "2"}, ns(between), "After and Before are exclusive")
+
+	since, _, err := s.Records(ctx, rule, controlstate.RecordQuery{Kind: "capture", After: seq(2), OldestFirst: true}, "", 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"3", "4", "5"}, ns(since), "oldest first after a Seq")
+
+	upTo, _, err := s.Records(ctx, rule, controlstate.RecordQuery{Kind: "capture", Before: seq(3)}, "", 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"2", "1"}, ns(upTo))
+
+	q := controlstate.RecordQuery{Kind: "capture", After: seq(1), OldestFirst: true}
+	page, next, err := s.Records(ctx, rule, q, "", 2)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"2", "3"}, ns(page))
+	require.NotEmpty(t, next)
+	page, next, err = s.Records(ctx, rule, q, next, 2)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"4", "5"}, ns(page))
+	if next != "" {
+		page, next, err = s.Records(ctx, rule, q, next, 2)
+		require.NoError(t, err)
+		assert.Empty(t, page)
+	}
+	assert.Empty(t, next)
+
+	none, _, err := s.Records(ctx, rule, controlstate.RecordQuery{Kind: "capture", After: seq(5)}, "", 10)
+	require.NoError(t, err)
+	assert.Empty(t, none)
 }
 
 // testBumpHoldGuardsTheStatus: an occurrence that holds the alert's status
