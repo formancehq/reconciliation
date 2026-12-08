@@ -426,7 +426,9 @@ function CreateRuleDialogOpen({
                     </span>{" "}
                     {serverError.isConflict
                       ? "Someone changed this rule since you opened it. Close this dialog, reopen the rule to load its latest version, then apply your edit again."
-                      : backendError}
+                      : serverError.isUnavailable
+                        ? serverError.message
+                        : backendError}
                   </li>
                 )}
               </ul>

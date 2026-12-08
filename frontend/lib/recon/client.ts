@@ -40,11 +40,23 @@ import type {
 
 const BASE = "/api/recon"
 
-/** A recon API error carrying the server's error envelope + HTTP status. */
+/** What a person reads on a 503: the Ledger could not be read, nothing changed. */
+export const UNAVAILABLE_MESSAGE =
+  "The Ledger cannot be reached right now. Nothing was changed: try again in a moment."
+
+/**
+ * A recon API error carrying the server's error envelope + HTTP status.
+ *
+ * A 503 (the Ledger stayed unavailable through the server's retries) gets
+ * UNAVAILABLE_MESSAGE as its message, so every screen shows "try again
+ * later"; the server's own text stays in serverMessage for the logs.
+ */
 export class ReconError extends Error {
   readonly errorCode: string
   readonly details?: string
   readonly status: number
+  /** The server's errorMessage, as sent. */
+  readonly serverMessage: string
 
   constructor(
     status: number,
@@ -52,11 +64,24 @@ export class ReconError extends Error {
     errorMessage: string,
     details?: string
   ) {
-    super(errorMessage || `Reconciliation request failed (${status})`)
+    super(
+      status === 503
+        ? UNAVAILABLE_MESSAGE
+        : errorMessage || `Reconciliation request failed (${status})`
+    )
     this.name = "ReconError"
     this.status = status
     this.errorCode = errorCode
     this.details = details
+    this.serverMessage = errorMessage
+  }
+
+  /**
+   * The Ledger could not be read (503). Nothing was written, and the same
+   * request, with the same Idempotency-Key, can be sent again.
+   */
+  get isUnavailable(): boolean {
+    return this.status === 503
   }
 
   /** The entity changed since it was read (If-Match no longer matches). */

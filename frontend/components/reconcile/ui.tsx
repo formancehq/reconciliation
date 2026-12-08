@@ -89,9 +89,15 @@ export function EmptyState({ icon, title, children }: { icon?: ReactNode; title:
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const isRecon = error instanceof ReconError;
   const unreachable = isRecon && error.isUnreachable;
-  const title = unreachable ? 'Reconciliation backend unreachable' : isRecon ? `${error.errorCode}` : 'Something went wrong';
+  const title = unreachable
+    ? 'Reconciliation backend unreachable'
+    : isRecon && error.isUnavailable
+      ? 'Ledger unavailable'
+      : isRecon
+        ? `${error.errorCode}`
+        : 'Something went wrong';
   const message = isRecon ? error.message : error instanceof Error ? error.message : String(error);
-  const details = isRecon ? error.details : undefined;
+  const details = isRecon && !error.isUnavailable ? error.details : undefined;
   return (
     <div className="flex h-full min-h-40 flex-col items-center justify-center gap-3 px-6 text-center">
       {unreachable ? <PlugZap className="h-7 w-7 text-destructive-foreground" /> : <AlertTriangle className="h-7 w-7 text-amber-foreground" />}
