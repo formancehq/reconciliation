@@ -357,15 +357,30 @@ func (s *PortService) ruleHistoryVisible(ctx context.Context, ruleID uuid.UUID) 
 	return err
 }
 
+// visibleRecords reads one page of the records on the rule's sequence while it
+// checks that the rule's history is visible. Neither read needs the other:
+// the sequence's address derives from the rule ID. So they run at once, one
+// Ledger round trip per page instead of two. A rule that is not visible
+// answers its error, whatever the records read found.
+func (s *PortService) visibleRecords(ctx context.Context, ruleID uuid.UUID, q controlstate.RecordQuery, cursor string, limit int) ([]controlstate.Recorded, string, error) {
+	visible := make(chan error, 1)
+	go func() { visible <- s.ruleHistoryVisible(ctx, ruleID) }()
+	_, seqKey := rulelife.Keys(ruleID.String())
+	recs, next, err := s.cs.Records(ctx, seqKey, q, cursor, limit)
+	if verr := <-visible; verr != nil {
+		return nil, "", verr
+	}
+	if err != nil {
+		return nil, "", portErr(err)
+	}
+	return recs, next, nil
+}
+
 // ListCaptures returns one page of the rule's captures, newest first or
 // oldest first: the capture records on its sequence, filtered by period and
 // verdict (the layout projects both) and by a range of control-ledger
 // transactions (no index needed), all on the Ledger.
 func (s *PortService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q store.GetCapturesQuery) (*bunpaginate.Cursor[models.Capture], error) {
-	if err := s.ruleHistoryVisible(ctx, ruleID); err != nil {
-		return nil, err
-	}
-	_, seqKey := rulelife.Keys(ruleID.String())
 	match := map[string]string{}
 	if p := q.Options.Options.Period; p != "" {
 		match["period"] = p
@@ -375,9 +390,9 @@ func (s *PortService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q stor
 	}
 	f := q.Options.Options
 	rq := controlstate.RecordQuery{Kind: "capture", Match: match, After: f.AfterTransactionID, Before: f.BeforeTransactionID, OldestFirst: f.OldestFirst}
-	recs, next, err := s.cs.Records(ctx, seqKey, rq, q.Options.Continue, pageLimit(q.PageSize))
+	recs, next, err := s.visibleRecords(ctx, ruleID, rq, q.Options.Continue, pageLimit(q.PageSize))
 	if err != nil {
-		return nil, portErr(err)
+		return nil, err
 	}
 	captures := make([]models.Capture, 0, len(recs))
 	for _, r := range recs {
@@ -392,13 +407,9 @@ func (s *PortService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q stor
 // the evaluation's correlation ID, so the page size counts records and a
 // page may hold more activities. Every filter runs on the Ledger.
 func (s *PortService) ListRuleActivities(ctx context.Context, ruleID uuid.UUID, q store.GetRuleActivitiesQuery) (*bunpaginate.Cursor[models.RuleActivity], error) {
-	if err := s.ruleHistoryVisible(ctx, ruleID); err != nil {
-		return nil, err
-	}
-	_, seqKey := rulelife.Keys(ruleID.String())
-	recs, next, err := s.cs.Records(ctx, seqKey, timelineQuery(q.Options.Options), q.Options.Continue, pageLimit(q.PageSize))
+	recs, next, err := s.visibleRecords(ctx, ruleID, timelineQuery(q.Options.Options), q.Options.Continue, pageLimit(q.PageSize))
 	if err != nil {
-		return nil, portErr(err)
+		return nil, err
 	}
 	var items []models.RuleActivity
 	for _, r := range recs {
