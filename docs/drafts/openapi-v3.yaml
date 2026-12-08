@@ -1636,6 +1636,12 @@ components:
           description: |
             How many alert transitions the evaluation made. A rule's timeline lists the first 50 at
             most; the rule's alerts hold them all.
+        notable:
+          type: boolean
+          description: |
+            True when the evaluation changed the rule's verdict, or opened, reopened or resolved an
+            alert. A rule's timeline on `view=changes` keeps exactly these evaluations, so a client
+            knows from the response of `POST /rules/{ruleID}/evaluate` whether that view shows it.
     CaptureResponse:
       type: object
       required:

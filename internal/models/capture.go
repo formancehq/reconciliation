@@ -39,4 +39,7 @@ type Capture struct {
 	// rule's timeline lists the first 50 at most; the rule's alerts hold
 	// them all.
 	TransitionCount int `json:"transitionCount,omitempty"`
+	// Notable is true when the evaluation changed the verdict, or opened,
+	// reopened or resolved an alert: the capture a rule's changes view keeps.
+	Notable bool `json:"notable"`
 }

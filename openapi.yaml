@@ -1469,6 +1469,9 @@ components:
         transitionCount:
           type: integer
           description: How many alert transitions the evaluation made. The rule's timeline lists the first 50 at most; the rule's alerts hold them all.
+        notable:
+          type: boolean
+          description: True when the evaluation changed the rule's verdict, or opened, reopened or resolved an alert, the evaluations the timeline's `view=changes` keeps.
         evidence:
           oneOf:
             - type: array

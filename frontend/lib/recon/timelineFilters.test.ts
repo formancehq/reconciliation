@@ -4,6 +4,7 @@ import {
   DEFAULT_RULE_TIMELINE_FILTERS,
   MAX_RANGE_DAYS,
   boundDayRange,
+  evaluationShownFromResponse,
   hiddenEvaluationNotice,
   invalidDateRange,
   narrowsTimeline,
@@ -112,4 +113,18 @@ test("a month of days asks for at most a month of time", () => {
   const q = ruleTimelineQuery({ view: "all", startDate: "2026-10-01", endDate: "2026-10-31" })
   const span = new Date(q.endTime!).getTime() - new Date(q.startTime!).getTime()
   assert.ok(span <= MAX_RANGE_DAYS * 24 * 60 * 60 * 1000, `span ${span}`)
+})
+
+test("the evaluate response tells whether the views alone show the run", () => {
+  const changes = DEFAULT_RULE_TIMELINE_FILTERS
+  assert.equal(changes.view, "changes")
+  assert.equal(evaluationShownFromResponse(changes, { notable: true }), true)
+  assert.equal(evaluationShownFromResponse(changes, { notable: false }), false)
+  assert.equal(evaluationShownFromResponse(changes, {}), undefined, "a response without notable needs a read")
+  assert.equal(evaluationShownFromResponse({ ...changes, view: "all" }, { notable: false }), true)
+  assert.equal(
+    evaluationShownFromResponse({ ...changes, verdict: "fail" }, { notable: true }),
+    undefined,
+    "other filters need a read of the filtered timeline"
+  )
 })

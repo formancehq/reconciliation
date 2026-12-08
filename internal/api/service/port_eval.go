@@ -166,7 +166,7 @@ func captureOfRun(rule *models.Rule, run alertlife.Run, sum alertlife.Summary, l
 		TransactionID: sum.CaptureSeq, RuleID: rule.ID,
 		PeriodID: run.Period, TemplateKind: string(rule.TemplateKind), Verdict: sum.Verdict, Trigger: run.Trigger,
 		CapturedAt: last.ended, RuleRevision: rule.Revision, PIT: run.At, StartedAt: last.started,
-		TransitionCount: sum.Transitions,
+		TransitionCount: sum.Transitions, Notable: sum.Notable,
 	}
 	c.EvaluationID, _ = uuid.Parse(run.EvaluationID)
 	// The planner's failure wins over the read's: it is what the capture
@@ -313,6 +313,7 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) models.Capture {
 		PIT: parseStamp(f["pit"]), StartedAt: parseStamp(cmp.Or(f[captureReadStartedAt], f["at"])), Error: f["error"], FailedStage: f[alertlife.FieldFailedStage],
 	}
 	c.TransitionCount, _ = strconv.Atoi(f["transitionCount"])
+	c.Notable = f[rulelife.FieldNotable] == "true"
 	c.EvaluationID, _ = uuid.Parse(f["evaluation"])
 	switch {
 	case f[alertlife.FieldEvidence] != "":

@@ -451,6 +451,7 @@ The evaluation commits its capture and every alert transition in one unit of wor
   "pit":             "…",
   "startedAt":       "…",
   "transitionCount": 1,
+  "notable":         true,
   "evidence":        [ { "fingerprint": "asset:USD/2", "passed": false, "evidence": {…} }, … ]
 }
 ```
@@ -463,7 +464,9 @@ written before 2026-12-02 has only its run time in both. A failure to read or ev
 sources is not an HTTP error: the verdict is `error`, the capture records `error` and
 `failedStage`, and the `evaluation.failed` meta-alert opens. `verdict` is the outcome; the
 capture has no separate `result`. `transitionCount` is how many alert transitions the evaluation
-made, `0` when it moved none.
+made, `0` when it moved none. `notable` is true when the evaluation changed the verdict, or opened,
+reopened or resolved an alert: the evaluations the timeline keeps on `view=changes`. A client knows
+from the response whether that view shows the run, with no read of the timeline.
 
 A rule that is turned off returns `409 INVALID_TRANSITION`. A deleted rule returns `404`.
 
@@ -513,6 +516,7 @@ readable.
         "pit":             "2026-03-01T00:00:00Z",
         "startedAt":       "2026-03-01T00:00:00Z",
         "transitionCount": 1,
+        "notable":         true,
         "evidence": [
           { "fingerprint": "asset:USD/2", "passed": false, "evidence": { "schemaVersion": 2, "…": "…" } }
         ]

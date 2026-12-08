@@ -260,6 +260,7 @@ func TestIdempotencyKeyOnEvaluate(t *testing.T) {
 	assert.Equal(t, a.Data.TransactionID, b.Data.TransactionID)
 	assert.Equal(t, a.Data.Verdict, b.Data.Verdict)
 	assert.Equal(t, a.Data.TransitionCount, b.Data.TransitionCount)
+	assert.Equal(t, a.Data.Notable, b.Data.Notable)
 
 	captures := do(t, h, http.MethodGet, path+"/captures", "")
 	var page sharedapi.BaseResponse[captureResponse]

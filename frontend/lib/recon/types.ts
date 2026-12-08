@@ -360,6 +360,11 @@ export interface Capture {
   /** How many alert transitions the evaluation made. */
   transitionCount?: number
   /**
+   * The evaluation changed the verdict, or opened, reopened or resolved an
+   * alert: the timeline's changes view shows it.
+   */
+  notable?: boolean
+  /**
    * Where a failed evaluation stopped: reading the sources, evaluating them,
    * or committing a result the control ledger refused for good.
    */

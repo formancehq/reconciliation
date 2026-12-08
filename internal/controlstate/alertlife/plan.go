@@ -215,6 +215,10 @@ type Summary struct {
 	// Transitions counts the alert transitions of the evaluation, as the
 	// capture's transitionCount records them.
 	Transitions int
+	// Notable is true when the evaluation changed the verdict, or opened,
+	// reopened or resolved an alert: its capture shows on a rule's changes
+	// view.
+	Notable bool
 	// CaptureSeq is the position of the capture record (its transaction ID
 	// on a ledger), from the commit's receipt; 0 when the store gives none.
 	CaptureSeq uint64
@@ -414,6 +418,7 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	}
 	if p.notable(st.Seq.Fields["lastVerdict"], sum.Verdict) {
 		capture[rulelife.FieldNotable] = "true"
+		sum.Notable = true
 	}
 	if len(p.transitions) > 0 {
 		listed := p.transitions[:min(len(p.transitions), MaxCapturedTransitions)]

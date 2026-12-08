@@ -46,6 +46,7 @@ import {
   recoverDeletedRule,
   invalidDateRange,
   hiddenEvaluationNotice,
+  evaluationShownFromResponse,
   verdictResult,
   transitionsNote,
   DEFAULT_RULE_TIMELINE_FILTERS,
@@ -134,10 +135,13 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
         activity.correlationID === evaluation.evaluationID
       // A routine evaluation does not show on the changes view: say so, and
       // offer every evaluation, rather than leave the timeline unchanged. The
-      // control ledger's reads are linearizable, so one read of the filtered
-      // timeline sees the evaluation that just returned, or its filters hide it.
-      const shown = await listRuleTimeline(ruleId, undefined, undefined, appliedFilters)
-      const hidden = hiddenEvaluationNotice(appliedFilters, (shown.data ?? []).some(isThisRun))
+      // response's notable answers for the views alone; other filters need one
+      // read of the filtered timeline, which sees the evaluation that just
+      // returned since the control ledger's reads are linearizable.
+      const shown =
+        evaluationShownFromResponse(appliedFilters, evaluation) ??
+        ((await listRuleTimeline(ruleId, undefined, undefined, appliedFilters)).data ?? []).some(isThisRun)
+      const hidden = hiddenEvaluationNotice(appliedFilters, shown)
       const action = hidden
         ? {
             label: "Show all evaluations",

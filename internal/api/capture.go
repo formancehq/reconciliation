@@ -29,6 +29,7 @@ type captureResponse struct {
 	PIT             *time.Time      `json:"pit,omitempty"`
 	StartedAt       *time.Time      `json:"startedAt,omitempty"`
 	TransitionCount int             `json:"transitionCount"`
+	Notable         bool            `json:"notable"`
 	Error           string          `json:"error,omitempty"`
 	FailedStage     string          `json:"failedStage,omitempty"`
 }
@@ -49,6 +50,7 @@ func renderCapture(c *models.Capture) *captureResponse {
 	response.PIT = &c.PIT
 	response.StartedAt = &c.StartedAt
 	response.TransitionCount = c.TransitionCount
+	response.Notable = c.Notable
 	response.Error = c.Error
 	response.FailedStage = c.FailedStage
 	return response

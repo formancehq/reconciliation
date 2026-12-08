@@ -111,6 +111,22 @@ export function narrowsTimeline(filters: RuleTimelineFilters): boolean {
 }
 
 /**
+ * Whether the timeline shows an evaluation that just returned, known from the
+ * response alone: with no filter but the view, every evaluation shows on
+ * "all", and on "changes" those the server marks notable. Undefined when
+ * other filters narrow the timeline, or the response carries no notable:
+ * read the filtered timeline then.
+ */
+export function evaluationShownFromResponse(
+  filters: RuleTimelineFilters,
+  evaluation: { notable?: boolean }
+): boolean | undefined {
+  if (narrowsTimeline(filters)) return undefined
+  if (filters.view !== "changes") return true
+  return typeof evaluation.notable === "boolean" ? evaluation.notable : undefined
+}
+
+/**
  * What to tell someone whose evaluation the timeline's filters hide: on the
  * changes view, a routine evaluation (same verdict, no alert opened, reopened
  * or resolved); otherwise the filters. Nothing when the timeline shows it.

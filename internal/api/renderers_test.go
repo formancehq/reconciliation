@@ -49,7 +49,7 @@ func TestRenderersAlwaysExposeAuditFields(t *testing.T) {
 	require.NoError(t, err)
 	var capture map[string]any
 	require.NoError(t, json.Unmarshal(captureJSON, &capture))
-	for _, field := range []string{"ruleRevision", "pit", "startedAt", "transitionCount"} {
+	for _, field := range []string{"ruleRevision", "pit", "startedAt", "transitionCount", "notable"} {
 		require.Contains(t, capture, field)
 	}
 	require.NotContains(t, capture, "result", "the contract names the outcome verdict only")

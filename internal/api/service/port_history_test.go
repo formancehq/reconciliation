@@ -190,3 +190,24 @@ func TestRepeatedDeleteReadsNoAlert(t *testing.T) {
 	require.NoError(t, svc.DeleteRule(t.Context(), r.ID), "a repeated DELETE still answers 204")
 	require.Zero(t, cs.alertPages.Load(), "the gauge shows no active alert: no alert is listed")
 }
+
+// TestCaptureSaysWhetherTheRunIsNotable: the evaluation's response and its
+// capture read back agree on notable, the filter of the changes view: the
+// first failure opens an alert, the repeat only records an occurrence.
+func TestCaptureSaysWhetherTheRunIsNotable(t *testing.T) {
+	f := newPortFixture(t)
+	r := f.rule(true)
+
+	first := f.evaluate(r.ID)
+	require.Equal(t, "fail", first.Verdict)
+	require.True(t, first.Notable, "the first failure opens an alert")
+	repeat := f.evaluate(r.ID)
+	require.False(t, repeat.Notable, "a repeat failure only records an occurrence")
+
+	page, err := f.svc.ListCaptures(t.Context(), r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	require.NoError(t, err)
+	require.Len(t, page.Data, 2)
+	require.Equal(t, repeat.TransactionID, page.Data[0].TransactionID)
+	require.False(t, page.Data[0].Notable)
+	require.True(t, page.Data[1].Notable)
+}
