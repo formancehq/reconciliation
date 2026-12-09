@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { overviewFigures, rulesWithActiveAlerts } from "./overview.ts"
+import { highestOpenAlertSeverity, overviewFigures, rulesWithActiveAlerts } from "./overview.ts"
 import type { Rule } from "./types"
 
 const rule = (severity: string, alerts?: Rule["alerts"]) => ({ severity, alerts }) as unknown as Rule
@@ -11,7 +11,22 @@ test("figures add up the rules' counts", () => {
     rule("critical", { open: 0, acknowledged: 3, accepted: 1 }),
     rule("high", { open: 1, acknowledged: 0, accepted: 2 }),
   ])
-  assert.deepEqual(figures, { open: 3, acknowledged: 4, accepted: 3, highestOpenSeverity: "high" })
+  assert.deepEqual(figures, { open: 3, acknowledged: 4, accepted: 3 })
+})
+
+test("the highest severity is the open alerts' own, not their rule's current one", async () => {
+  // The rule went from high to critical after its alerts opened: they stay high.
+  const asked: string[] = []
+  const highest = await highestOpenAlertSeverity(async (severity) => {
+    asked.push(severity)
+    return severity === "high" || severity === "low"
+  })
+  assert.equal(highest, "high")
+  assert.deepEqual(asked, ["critical", "high"])
+})
+
+test("no open alert at any severity leaves the highest unknown", async () => {
+  assert.equal(await highestOpenAlertSeverity(async () => false), undefined)
 })
 
 test("a rule without its counts makes every figure unknown, never zero", () => {
@@ -25,7 +40,7 @@ test("an older server without the accepted count leaves it unknown", () => {
 })
 
 test("no rules: every figure is zero", () => {
-  assert.deepEqual(overviewFigures([]), { open: 0, acknowledged: 0, accepted: 0, highestOpenSeverity: undefined })
+  assert.deepEqual(overviewFigures([]), { open: 0, acknowledged: 0, accepted: 0 })
 })
 
 const ranked = (id: string, severity: string, open: number, acknowledged: number, lastEvaluatedAt?: string) =>

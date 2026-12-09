@@ -1158,8 +1158,8 @@ function AlertDetail({ alertId }: { alertId: string }) {
           </Button>
           <span className="min-w-0 text-sm font-medium break-words">
             {ruleName ?? goneRuleName(alert.ruleID)}
-            {alertEvidenceGap(alert) && (
-              <span className="font-normal text-destructive-foreground"> — {alertEvidenceGap(alert)}</span>
+            {headerGap(alert) && (
+              <span className="font-normal text-destructive-foreground"> — {headerGap(alert)}</span>
             )}
           </span>
           <SeverityBadge severity={alert.severity} />
@@ -2073,13 +2073,23 @@ function defaultSnoozeUntil(): string {
 
 /** How far the alert's latest failing evidence is from what the rule allows. */
 
+/**
+ * The gap the header names: the alert's last failing evidence while it is
+ * active, or the gap an acceptance tolerates. A fixed or passing alert has no
+ * gap left, though it keeps its last failing evidence.
+ */
+function headerGap(alert: Alert): string | undefined {
+  if (alert.status === "RESOLVED" && alert.resolution?.kind !== "accepted_by_business") return undefined
+  return alertEvidenceGap(alert)
+}
+
 /** Why a resolved alert is closed, from its resolution kind. */
 function closedBecause(alert: Alert): string | undefined {
   switch (alert.resolution?.kind) {
     case "auto":
       return "the rule passed"
     case "fixed_by_booking":
-      return "resolved by hand"
+      return "fixed by a booking"
     case "accepted_by_business":
       return "accepted"
     case "not_reported":

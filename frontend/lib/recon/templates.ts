@@ -215,6 +215,15 @@ export function backendLedgerError(
 }
 
 /** Validation details are preferred, but older wrappers may only preserve errorMessage. */
+/**
+ * The line the form's summary shows for a 400: the missing ledger in plain
+ * words, else the server's text as sent.
+ */
+export function serverValidationSummary(validation: string | undefined): string | undefined {
+  const ledger = missingLedgerName(validation)
+  return ledger === undefined ? validation : `Ledger "${ledger}" does not exist.`
+}
+
 export function backendValidationText(
   error: { details?: string; message: string } | null | undefined
 ): string | undefined {

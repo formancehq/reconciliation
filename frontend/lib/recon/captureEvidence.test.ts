@@ -123,6 +123,23 @@ test("selectAlertCaptureEvidence keeps a capture without the alert's outcome, ne
   })
 })
 
+test("selectAlertCaptureEvidence: a resolved alert's latest evaluation is the passing run that closed it", () => {
+  // A resolution keeps the alert's last failing evaluation and evidence; the
+  // run that checked it (or resolved it on its own) passed after it.
+  const fail = { fingerprint: "asset:USD/2", passed: false, evidence: { operation: "balance_equation" } }
+  const pass = { fingerprint: "asset:USD/2", passed: true, evidence: { operation: "balance_equation" } }
+  const failed = capture({ evaluationID: "e2", capturedAt: "2026-12-01T10:00:00Z", evidence: [fail] })
+  const check = capture({ evaluationID: "e3", trigger: "resolve", verdict: "pass", capturedAt: "2026-12-01T11:00:00Z", evidence: [pass] })
+  const later = capture({ evaluationID: "e4", capturedAt: "2026-12-01T12:00:00Z", evidence: [pass] })
+  const resolved = { ...alert, status: "RESOLVED" as const }
+
+  const picked = selectAlertCaptureEvidence([later, check, failed], resolved)
+  assert.equal(picked.capture, check, "the first passing run after the last failure, not a later one")
+  assert.equal(picked.outcome?.passed, true)
+  assert.equal(selectAlertCaptureEvidence([later, check, failed], { ...alert, status: "OPEN" }).capture, failed, "an active alert keeps its last evaluation")
+  assert.equal(selectAlertCaptureEvidence([failed], resolved).capture, failed, "no passing run loaded: the last evaluation")
+})
+
 const ev = (transactionID: number | undefined, newStatus: "OPEN" | "ACKNOWLEDGED" | "RESOLVED", evaluationID?: string) => ({
   transactionID,
   newStatus,

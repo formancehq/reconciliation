@@ -28,6 +28,7 @@ import createLogger from "@/lib/logger"
 import {
   allAssets,
   backendValidationText,
+  serverValidationSummary,
   captureEvidenceOutcomes,
   changeRuleTemplate,
   createRuleFormDraft,
@@ -421,14 +422,11 @@ function CreateRuleDialogOpen({
                 ))}
                 {serverError && (
                   <li>
-                    <span className="font-medium">
-                      {serverError.errorCode}:
-                    </span>{" "}
                     {serverError.isConflict
                       ? "Someone changed this rule since you opened it. Close this dialog, reopen the rule to load its latest version, then apply your edit again."
                       : serverError.isUnavailable
                         ? serverError.message
-                        : backendError}
+                        : serverValidationSummary(backendError)}
                   </li>
                 )}
               </ul>

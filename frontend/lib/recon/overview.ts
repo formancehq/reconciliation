@@ -16,8 +16,6 @@ export interface OverviewFigures {
   open?: number
   acknowledged?: number
   accepted?: number
-  /** The highest severity among rules with an open alert; an alert takes its rule's severity. */
-  highestOpenSeverity?: Severity
 }
 
 export function overviewFigures(rules: Rule[]): OverviewFigures {
@@ -25,19 +23,29 @@ export function overviewFigures(rules: Rule[]): OverviewFigures {
   let open = 0
   let acknowledged = 0
   let accepted: number | undefined = 0
-  let highest: Severity | undefined
   for (const rule of rules) {
     const counts = rule.alerts!
     open += counts.open
     acknowledged += counts.acknowledged
     accepted = accepted === undefined || counts.accepted === undefined ? undefined : accepted + counts.accepted
-    if (
-      counts.open > 0 &&
-      (!highest || SEVERITY_ORDER.indexOf(rule.severity) < SEVERITY_ORDER.indexOf(highest))
-    )
-      highest = rule.severity
   }
-  return { open, acknowledged, accepted, highestOpenSeverity: highest }
+  return { open, acknowledged, accepted }
+}
+
+/**
+ * The highest severity among OPEN alerts. An alert keeps the severity its rule
+ * had when it opened, so the rules' current severities cannot answer: a rule
+ * raised from high to critical still holds high alerts. hasOpen asks the
+ * server for one open alert of a severity; the levels are asked from the
+ * highest down, and the first one that holds an alert answers.
+ */
+export async function highestOpenAlertSeverity(
+  hasOpen: (severity: Severity) => Promise<boolean>
+): Promise<Severity | undefined> {
+  for (const severity of SEVERITY_ORDER) {
+    if (await hasOpen(severity)) return severity
+  }
+  return undefined
 }
 
 /** The rules that hold active alerts, the first `limit` of them, and how many more. */

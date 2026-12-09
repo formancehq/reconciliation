@@ -59,6 +59,11 @@ export function findCaptureEvidenceOutcome(
  * Select evidence for the alert's exact evaluation context. The returned
  * capture can exist without an outcome; callers must treat that as a neutral
  * empty state rather than falling back to the alert's older failure evidence.
+ *
+ * A resolved alert keeps the evaluation and evidence of its last failure: a
+ * resolution does not rewrite them. Its latest evaluation is then the first
+ * run of the same rule and period that passed for its fingerprint after that
+ * failure: the resolution check, or the run that resolved it on its own.
  */
 export function selectAlertCaptureEvidence(
   captures: Capture[],
@@ -66,20 +71,29 @@ export function selectAlertCaptureEvidence(
     Alert,
     "ruleID" | "periodID" | "lastEvaluationID" | "fingerprint"
   > &
-    object
+    Partial<Pick<Alert, "status">>
 ): AlertCaptureEvidenceSelection {
-  const capture = captures.find(
-    (candidate) =>
-      candidate.ruleID === alert.ruleID &&
-      candidate.periodID === alert.periodID &&
-      candidate.evaluationID === alert.lastEvaluationID
+  const ownRun = (candidate: Capture) =>
+    candidate.ruleID === alert.ruleID && candidate.periodID === alert.periodID
+  const last = captures.find(
+    (candidate) => ownRun(candidate) && candidate.evaluationID === alert.lastEvaluationID
   )
+  if (alert.status === "RESOLVED" && last) {
+    const closing = captures
+      .filter(
+        (candidate) =>
+          ownRun(candidate) &&
+          Date.parse(candidate.capturedAt) > Date.parse(last.capturedAt) &&
+          findCaptureEvidenceOutcome(candidate, alert.fingerprint)?.passed === true
+      )
+      .sort((a, b) => Date.parse(a.capturedAt) - Date.parse(b.capturedAt))[0]
+    if (closing)
+      return { capture: closing, outcome: findCaptureEvidenceOutcome(closing, alert.fingerprint) }
+  }
 
   return {
-    capture,
-    outcome: capture
-      ? findCaptureEvidenceOutcome(capture, alert.fingerprint)
-      : undefined,
+    capture: last,
+    outcome: last ? findCaptureEvidenceOutcome(last, alert.fingerprint) : undefined,
   }
 }
 

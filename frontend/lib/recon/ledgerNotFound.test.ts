@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { backendLedgerError, missingLedgerName } from "./templates.ts"
+import { backendLedgerError, missingLedgerName, serverValidationSummary } from "./templates.ts"
 
 const message = 'invalid template spec: data ledger not found: "treasury-eu"'
 
@@ -16,4 +16,13 @@ test("the error lands on every source that reads that ledger, and only those", (
   assert.equal(backendLedgerError(message, "main"), undefined)
   assert.equal(backendLedgerError(message, ""), undefined)
   assert.equal(backendLedgerError(undefined, "treasury-eu"), undefined)
+})
+
+test("the form's summary says which ledger is missing, without the server's wrapping", () => {
+  assert.equal(
+    serverValidationSummary('templates: invalid spec: data ledger not found: "ho-dta"'),
+    'Ledger "ho-dta" does not exist.'
+  )
+  assert.equal(serverValidationSummary("templates: invalid spec: unindexed metadata key"), "templates: invalid spec: unindexed metadata key")
+  assert.equal(serverValidationSummary(undefined), undefined)
 })

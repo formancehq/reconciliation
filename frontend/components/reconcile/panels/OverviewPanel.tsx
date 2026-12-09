@@ -5,8 +5,10 @@
  * severity), how the rule fleet looks, and which rules hold active alerts.
  * Every tile/row is a shortcut into Rules or Alerts.
  *
- * Everything comes from the rules list, where each rule carries its live
- * alert counts: the Overview reads no alert. The alerts list is in address
+ * The counts come from the rules list, where each rule carries its live
+ * alert counts. The highest severity comes from the open alerts themselves,
+ * one alert per severity at most: an alert keeps its rule's severity at
+ * opening, so the rules' current severities cannot answer. The alerts list is in address
  * order, not by time, so a page of it would only show the oldest rules'
  * alerts.
  */
@@ -18,10 +20,13 @@ import {
   useReconResource,
   listAllRules,
   overviewFigures,
+  highestOpenAlertSeverity,
+  reconClient,
   rulesWithActiveAlerts,
   formatRelative,
   isOnDemand,
   type Rule,
+  type Severity,
 } from "@/lib/recon"
 import { useReconNav } from "../ReconContext"
 import { Loading, ErrorState, SeverityBadge } from "../ui"
@@ -32,12 +37,27 @@ const LISTED = 6
 export function OverviewPanel() {
   const { goAlerts, goRules, dataVersion } = useReconNav()
 
-  const res = useReconResource<Rule[]>((signal) => listAllRules(signal), [dataVersion])
+  const res = useReconResource<{ rules: Rule[]; highestSeverity?: Severity }>(
+    async (signal) => {
+      const rules = await listAllRules(signal)
+      const figures = overviewFigures(rules)
+      // Only when an alert is open: at most one small read per severity.
+      const highestSeverity = figures.open
+        ? await highestOpenAlertSeverity(async (severity) => {
+            const page = await reconClient.listAlertsPage({ status: "OPEN", severity, pageSize: 1, signal })
+            return (page.data ?? []).length > 0
+          })
+        : undefined
+      return { rules, highestSeverity }
+    },
+    [dataVersion]
+  )
 
   if (res.loading) return <Loading label="Loading overview…" />
   if (res.error) return <ErrorState error={res.error} onRetry={res.refetch} />
 
-  const rules = res.data ?? []
+  const rules = res.data?.rules ?? []
+  const highestSeverity = res.data?.highestSeverity
   const figures = overviewFigures(rules)
   const withAlerts = rulesWithActiveAlerts(rules, LISTED)
 
@@ -64,12 +84,12 @@ export function OverviewPanel() {
                 : "text-green-foreground"
           }
         >
-          {figures.highestOpenSeverity ? (
+          {highestSeverity ? (
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted-foreground">
                 Highest severity
               </span>
-              <SeverityBadge severity={figures.highestOpenSeverity} />
+              <SeverityBadge severity={highestSeverity} />
             </div>
           ) : figures.open === 0 ? (
             <span className="text-xs text-muted-foreground">All clear</span>
