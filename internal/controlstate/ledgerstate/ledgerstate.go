@@ -784,7 +784,11 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, q control
 		if !ok {
 			continue
 		}
-		r := controlstate.Recorded{Record: controlstate.Record{Kind: k, Subject: subject}, Seq: tx.GetId(), At: txTime(tx)}
+		at, err := txTime(tx)
+		if err != nil {
+			return nil, "", err
+		}
+		r := controlstate.Recorded{Record: controlstate.Record{Kind: k, Subject: subject}, Seq: tx.GetId(), At: at}
 		if err := json.Unmarshal([]byte(md[metaRecordFields]), &r.Fields); err != nil {
 			return nil, "", fmt.Errorf("record fields: %w", err)
 		}
@@ -801,11 +805,15 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, q control
 }
 
 // txTime reads a transaction's timestamp, microseconds since the epoch.
-func txTime(tx *commonpb.Transaction) time.Time {
-	if ts := tx.GetTimestamp(); ts != nil {
-		return time.UnixMicro(int64(ts.GetData())).UTC()
+// txTime is the commit time of a record's transaction. The Ledger dates every
+// transaction, so one without a date is an error, never year 1 (AGENTS.md,
+// invariant 2).
+func txTime(tx *commonpb.Transaction) (time.Time, error) {
+	ts := tx.GetTimestamp()
+	if ts == nil {
+		return time.Time{}, fmt.Errorf("record in transaction %d: no timestamp", tx.GetId())
 	}
-	return time.Time{}
+	return time.UnixMicro(int64(ts.GetData())).UTC(), nil
 }
 
 // Feed implements controlstate.Feeder: the transactions that carry a record,
@@ -834,7 +842,11 @@ func (s *Store) Feed(ctx context.Context, after uint64, limit int) ([]controlsta
 		if !ok {
 			return nil, fmt.Errorf("record in transaction %d: subject %q is not kind/id", tx.GetId(), md[metaSubject])
 		}
-		r := controlstate.Recorded{Record: controlstate.Record{Kind: k, Subject: controlstate.Key{Kind: kind, ID: id}}, Seq: tx.GetId(), At: txTime(tx)}
+		at, err := txTime(tx)
+		if err != nil {
+			return nil, err
+		}
+		r := controlstate.Recorded{Record: controlstate.Record{Kind: k, Subject: controlstate.Key{Kind: kind, ID: id}}, Seq: tx.GetId(), At: at}
 		if err := json.Unmarshal([]byte(md[metaRecordFields]), &r.Fields); err != nil {
 			return nil, fmt.Errorf("record fields in transaction %d: %w", tx.GetId(), err)
 		}

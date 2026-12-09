@@ -209,7 +209,11 @@ func (r *EventRelay) publish(ctx context.Context, page []controlstate.Recorded) 
 			skips = append(skips, fmt.Errorf("event %s skipped: alert %s: %w", rec.Fields["event"], rec.Subject, err))
 			continue
 		}
-		ev := alertEventOf(alert.ID, rec)
+		ev, err := alertEventOf(alert.ID, rec)
+		if err != nil {
+			skips = append(skips, fmt.Errorf("event %s skipped: %w", rec.Fields["event"], err))
+			continue
+		}
 		id := rec.Fields["event"]
 		msg := publish.NewMessage(ctx, publish.EventMessage{
 			IdempotencyKey: id,

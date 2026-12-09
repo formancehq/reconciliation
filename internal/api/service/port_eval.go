@@ -294,9 +294,14 @@ func (s *PortService) ActiveRules(ctx context.Context) ([]ScheduledRule, error) 
 			}
 		}
 		_, seqKey := rulelife.Keys(e.Key.ID)
-		r.Since = parseStamp(e.Fields[ruleCreatedAt])
-		if last, err := time.Parse(time.RFC3339, seqs.Get(seqKey).Fields[tick.Field]); err == nil {
+		// A start that does not read back is reported, not taken as year 1.
+		d := &decoder{f: e.Fields}
+		r.Since = d.stamp(ruleCreatedAt, e.Fields[ruleCreatedAt])
+		if last := d.stamp(tick.Field, seqs.Get(seqKey).Fields[tick.Field]); !last.IsZero() {
 			r.Since = last
+		}
+		if d.err != nil && r.ScheduleErr == nil {
+			r.ScheduleErr = fmt.Errorf("read the start of its window: %w", d.err)
 		}
 		if c, known := counts[e.Key]; known {
 			r.MayHoldAccepted = c[alertlife.AssetAccepted] > 0
@@ -307,16 +312,17 @@ func (s *PortService) ActiveRules(ctx context.Context) ([]ScheduledRule, error) 
 }
 
 // captureOf reads a capture record into the API's model.
-func captureOf(ruleID uuid.UUID, r controlstate.Recorded) models.Capture {
+func captureOf(ruleID uuid.UUID, r controlstate.Recorded) (models.Capture, error) {
 	f := r.Fields
+	d := &decoder{f: f}
 	c := models.Capture{
 		TransactionID: r.Seq, RuleID: ruleID, PeriodID: f["period"], TemplateKind: f["templateKind"],
-		Verdict: models.Verdict(f["verdict"]), Trigger: f["trigger"], CapturedAt: parseStamp(cmp.Or(f[captureReadEndedAt], f["at"])), RuleRevision: f["ruleRevision"],
-		PIT: parseStamp(f["pit"]), StartedAt: parseStamp(cmp.Or(f[captureReadStartedAt], f["at"])), Error: f["error"], FailedStage: f[alertlife.FieldFailedStage],
+		Verdict: models.Verdict(f["verdict"]), Trigger: f["trigger"], CapturedAt: d.stampOf(captureReadEndedAt, "at"), RuleRevision: f["ruleRevision"],
+		PIT: d.stamp("pit", f["pit"]), StartedAt: d.stampOf(captureReadStartedAt, "at"), Error: f["error"], FailedStage: f[alertlife.FieldFailedStage],
 	}
-	c.TransitionCount, _ = strconv.Atoi(f["transitionCount"])
+	c.TransitionCount = int(d.int("transitionCount"))
 	c.Notable = f[rulelife.FieldNotable] == "true"
-	c.EvaluationID, _ = uuid.Parse(f["evaluation"])
+	c.EvaluationID = d.uuid("evaluation", f["evaluation"])
 	switch {
 	case f[alertlife.FieldEvidence] != "":
 		c.Evidence = json.RawMessage(f[alertlife.FieldEvidence])
@@ -325,7 +331,10 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) models.Capture {
 	default:
 		c.Evidence = json.RawMessage("[]")
 	}
-	return c
+	if d.err != nil {
+		return models.Capture{}, fmt.Errorf("capture %d of rule %s: %w", r.Seq, ruleID, d.err)
+	}
+	return c, nil
 }
 
 // ruleHistoryVisible checks that a rule's history can be read: the rule
@@ -384,7 +393,11 @@ func (s *PortService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q stor
 	}
 	captures := make([]models.Capture, 0, len(recs))
 	for _, r := range recs {
-		captures = append(captures, captureOf(ruleID, r))
+		c, err := captureOf(ruleID, r)
+		if err != nil {
+			return nil, err
+		}
+		captures = append(captures, c)
 	}
 	return ledgerPage(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.CapturesFilters]](q), captures, next, 0, next == ""), nil
 }
@@ -401,7 +414,11 @@ func (s *PortService) ListRuleActivities(ctx context.Context, ruleID uuid.UUID, 
 	}
 	var items []models.RuleActivity
 	for _, r := range recs {
-		items = append(items, activitiesOf(ruleID, r)...)
+		acts, err := activitiesOf(ruleID, r)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, acts...)
 	}
 	return ledgerPage(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.RuleActivitiesFilters]](q), items, next, 0, next == ""), nil
 }
@@ -428,10 +445,14 @@ func timelineQuery(f store.RuleActivitiesFilters) controlstate.RecordQuery {
 	return q
 }
 
-func activitiesOf(ruleID uuid.UUID, r controlstate.Recorded) []models.RuleActivity {
+func activitiesOf(ruleID uuid.UUID, r controlstate.Recorded) ([]models.RuleActivity, error) {
 	f := r.Fields
+	d := &decoder{f: f}
 	seq := strconv.FormatUint(r.Seq, 10)
-	at := parseStamp(f["at"])
+	at := d.stamp("at", f["at"])
+	if d.err != nil {
+		return nil, fmt.Errorf("record %d of rule %s: %w", r.Seq, ruleID, d.err)
+	}
 	base := models.RuleActivity{
 		TransactionID: r.Seq, RuleID: ruleID, OccurredAt: at, RecordedAt: at,
 	}
@@ -440,24 +461,31 @@ func activitiesOf(ruleID uuid.UUID, r controlstate.Recorded) []models.RuleActivi
 		a.ID, a.Kind, a.Category = seq+":0", f["action"], "rule"
 		a.RuleRevision = f["revision"]
 		payload := map[string]any{}
-		if raw := f["snapshot"]; raw != "" && json.Valid([]byte(raw)) {
-			payload["snapshot"] = json.RawMessage(raw)
+		if snap := d.raw("snapshot", f["snapshot"]); snap != nil {
+			payload["snapshot"] = snap
 		}
 		if p := f["previousRevision"]; p != "" {
 			payload["previousRevision"] = p
 		}
 		a.Payload = json.RawMessage(encodeJSON(payload))
-		return []models.RuleActivity{a}
+		if d.err != nil {
+			return nil, fmt.Errorf("record %d of rule %s: %w", r.Seq, ruleID, d.err)
+		}
+		return []models.RuleActivity{a}, nil
 	}
-	c := captureOf(ruleID, r)
+	c, err := captureOf(ruleID, r)
+	if err != nil {
+		return nil, err
+	}
 	ev := base
 	ev.ID, ev.Kind, ev.Category = seq+":0", "evaluation.completed", "evaluation"
 	ev.RuleRevision, ev.CorrelationID = c.RuleRevision, c.EvaluationID.String()
 	ev.Payload = json.RawMessage(encodeJSON(c))
 	out := []models.RuleActivity{ev}
 	var transitions []alertlife.CapturedTransition
-	if raw := f["transitions"]; raw != "" {
-		_ = json.Unmarshal([]byte(raw), &transitions)
+	d.json("transitions", f["transitions"], &transitions)
+	if d.err != nil {
+		return nil, fmt.Errorf("capture %d of rule %s: %w", r.Seq, ruleID, d.err)
 	}
 	for i, t := range transitions {
 		a := base
@@ -474,5 +502,5 @@ func activitiesOf(ruleID uuid.UUID, r controlstate.Recorded) []models.RuleActivi
 		}))
 		out = append(out, a)
 	}
-	return out
+	return out, nil
 }

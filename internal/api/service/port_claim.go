@@ -55,8 +55,8 @@ func (s *PortService) GetCapture(ctx context.Context, ruleID, evaluationID uuid.
 		if err != nil {
 			return nil, err
 		}
-		if c, ok := captureNamed(ruleID, page, want); ok {
-			return c, nil
+		if c, ok, err := captureNamed(ruleID, page, want); err != nil || ok {
+			return c, err
 		}
 	} else if err := s.ruleHistoryVisible(ctx, ruleID); err != nil {
 		return nil, err
@@ -67,8 +67,8 @@ func (s *PortService) GetCapture(ctx context.Context, ruleID, evaluationID uuid.
 		if err != nil {
 			return nil, portErr(err)
 		}
-		if c, ok := captureNamed(ruleID, page, want); ok {
-			return c, nil
+		if c, ok, err := captureNamed(ruleID, page, want); err != nil || ok {
+			return c, err
 		}
 		if next == "" {
 			return nil, fmt.Errorf("evaluation %s of rule %s: %w", evaluationID, ruleID, store.ErrNotFound)
@@ -78,12 +78,15 @@ func (s *PortService) GetCapture(ctx context.Context, ruleID, evaluationID uuid.
 }
 
 // captureNamed returns the capture record of evaluation want in page.
-func captureNamed(ruleID uuid.UUID, page []controlstate.Recorded, want string) (*models.Capture, bool) {
+func captureNamed(ruleID uuid.UUID, page []controlstate.Recorded, want string) (*models.Capture, bool, error) {
 	for _, r := range page {
 		if r.Fields["evaluation"] == want { // the capture record's field, as captureOf reads it
-			c := captureOf(ruleID, r)
-			return &c, true
+			c, err := captureOf(ruleID, r)
+			if err != nil {
+				return nil, false, err
+			}
+			return &c, true, nil
 		}
 	}
-	return nil, false
+	return nil, false, nil
 }

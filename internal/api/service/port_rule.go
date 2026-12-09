@@ -57,11 +57,12 @@ func ruleFields(r *models.Rule) map[string]string {
 // ruleOf decodes a rule entry, and its sequence for the last evaluation.
 func ruleOf(id uuid.UUID, e, seq controlstate.Entry) (*models.Rule, error) {
 	f := e.Fields
+	d := &decoder{f: f}
 	r := &models.Rule{
 		ID: id, Name: f[ruleName], TemplateKind: models.TemplateKind(f[ruleTemplate]),
 		TemplateSpec: json.RawMessage(f[ruleSpec]), Enabled: f[rulelife.FieldEnabled] == "true",
 		Severity: models.Severity(f[ruleSeverity]), PeriodType: models.PeriodType(f[rulePeriodType]),
-		CreatedAt: parseStamp(f[ruleCreatedAt]), UpdatedAt: parseStamp(f[ruleUpdatedAt]),
+		CreatedAt: d.stamp(ruleCreatedAt, f[ruleCreatedAt]), UpdatedAt: d.stamp(ruleUpdatedAt, f[ruleUpdatedAt]),
 		Revision: f[ruleRevisionField], StateVersion: uint64(e.Version),
 	}
 	for field, dst := range map[string]any{ruleSchedule: &r.Schedule, ruleLabels: &r.Labels} {
@@ -72,7 +73,7 @@ func ruleOf(id uuid.UUID, e, seq controlstate.Entry) (*models.Rule, error) {
 		}
 	}
 	if at := seq.Fields["lastCaptureAt"]; at != "" {
-		t := parseStamp(at)
+		t := d.stamp("lastCaptureAt", at)
 		r.LastEvaluatedAt = &t
 		r.LastVerdict = models.Verdict(seq.Fields["lastVerdict"])
 		if raw := seq.Fields["lastEvaluationID"]; raw != "" {
@@ -82,6 +83,9 @@ func ruleOf(id uuid.UUID, e, seq controlstate.Entry) (*models.Rule, error) {
 			}
 			r.LastEvaluationID = evaluation
 		}
+	}
+	if d.err != nil {
+		return nil, fmt.Errorf("rule %s: %w", id, d.err)
 	}
 	return r, nil
 }
