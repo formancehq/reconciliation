@@ -114,8 +114,8 @@ period type:
 
 - `evaluation.failed`: the sources could not be read or evaluated (resolver
   timeout, budget exceeded, unknown template kind).
-- `alert.cap`: an evaluation planned more alert transitions than the cap, so no
-  data alert moved.
+- `alert.cap`: an evaluation planned more alert writes than the cap, or more
+  metadata than one Ledger batch carries, so no data alert moved.
 
 The next successful run resolves them. Being outside every reconciliation period,
 they never count against a period's status. No evaluation can use the period

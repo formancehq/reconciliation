@@ -125,6 +125,11 @@ const DefaultMaxTransitions = 200
 // turn, and the capture says how many waited (occurrencesSkipped).
 const DefaultMaxOccurrences = 200
 
+// reserveBytes is the part of Run.MaxBytes kept for what a plan adds besides
+// its data alerts: the capture (CaptureBytes), the sequence, and the two
+// meta-alerts with their activity records.
+const reserveBytes = CaptureBytes + 2*AlertFieldsBytes + 16<<10
+
 // Outcome is what an evaluation found for one fingerprint. Amount is the
 // signed integer the acceptance window compares, in minor units; empty when
 // the template has none.
@@ -155,6 +160,9 @@ type Run struct {
 	// MaxOccurrences bounds the occurrences recorded; 0 means the default.
 	// Occurrences past it are skipped, not capped: they wait for a later run.
 	MaxOccurrences int
+	// MaxBytes bounds the metadata of the plan, as UnitOfWork.Bytes measures
+	// it; 0 means controlstate.MaxUnitBytes.
+	MaxBytes int
 	// NewEventID returns the ID of an alert event; nil means UUIDv7.
 	NewEventID func() string
 	// Resolve, when set, is a person's resolution checked by this
@@ -317,6 +325,9 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	if p.run.MaxOccurrences <= 0 {
 		p.run.MaxOccurrences = DefaultMaxOccurrences
 	}
+	if p.run.MaxBytes <= 0 {
+		p.run.MaxBytes = controlstate.MaxUnitBytes
+	}
 	meta := func(fp string) controlstate.Entry {
 		k := AlertKey(run.RuleID, MetaPeriod, fp)
 		if e, ok := st.Meta[fp]; ok && e.Key == k {
@@ -363,19 +374,25 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 		if failing > 0 {
 			sum.Verdict = VerdictFail
 		}
-		// Occurrences do not count towards the cap: a period with more open
-		// alerts than the cap would otherwise stay capped for good, so nothing
-		// would open or resolve in it again.
-		dataSum.Skipped = data.flushBumps(p.run.MaxOccurrences)
-		if transitions := len(data.uow.Put); transitions > p.run.MaxTransitions {
+		// The plan commits as one batch, which the store refuses above its
+		// metadata limit: the alert writes count against MaxBytes, all or
+		// nothing like MaxTransitions, and the occurrences take what is left.
+		// Occurrences do not cap the plan: a period with more open alerts than
+		// fit would otherwise stay capped for good, so nothing would open or
+		// resolve in it again.
+		budget := p.run.MaxBytes - reserveBytes
+		transitions, planned := len(data.uow.Put), data.uow.Bytes()
+		if transitions > p.run.MaxTransitions || planned > budget {
 			if run.Resolve != nil {
-				return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: the evaluation that checks it plans %d transitions", ErrNotChecked, transitions)
+				return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: the evaluation that checks it plans %d transitions of %d bytes", ErrNotChecked, transitions, planned)
 			}
 			sum.Capped = true
 			p.fail(meta(MetaCap), MetaPeriod, Outcome{Fingerprint: MetaCap, Amount: fmt.Sprint(transitions), Extra: metaExtra(run, map[string]string{
 				"plannedTransitions": fmt.Sprint(transitions), "maxTransitions": fmt.Sprint(p.run.MaxTransitions),
+				"plannedBytes": fmt.Sprint(planned), "maxBytes": fmt.Sprint(p.run.MaxBytes),
 			})}, &Summary{})
 		} else {
+			dataSum.Skipped = data.flushBumps(p.run.MaxOccurrences, budget-planned)
 			p.merge(data)
 			sum.Opened, sum.Occurred, sum.Reopened = dataSum.Opened, dataSum.Occurred, dataSum.Reopened
 			sum.Resolved, sum.Kept, sum.Skipped = dataSum.Resolved, dataSum.Kept, dataSum.Skipped
@@ -523,12 +540,12 @@ type deferredBump struct {
 	o Outcome
 }
 
-// flushBumps records at most limit deferred occurrences, the alerts seen
-// longest ago first, and returns how many it skipped. A skipped alert keeps
-// its status and is counted by a later run; it is not held during this one,
-// so a resolution written meanwhile lands, and the next failing run reopens
-// the alert.
-func (p *planner) flushBumps(limit int) int {
+// flushBumps records at most limit deferred occurrences, within maxBytes as
+// UnitOfWork.Bytes measures them, the alerts seen longest ago first, and
+// returns how many it skipped. A skipped alert keeps its status and is
+// counted by a later run; it is not held during this one, so a resolution
+// written meanwhile lands, and the next failing run reopens the alert.
+func (p *planner) flushBumps(limit, maxBytes int) int {
 	pending := p.deferred
 	p.deferred, p.deferBumps = nil, false
 	slices.SortStableFunc(pending, func(a, b deferredBump) int {
@@ -537,11 +554,20 @@ func (p *planner) flushBumps(limit int) int {
 		}
 		return cmp.Compare(a.e.Key.ID, b.e.Key.ID)
 	})
-	skipped := max(0, len(pending)-limit)
-	for _, d := range pending[:len(pending)-skipped] {
+	used := 0
+	for i, d := range pending[:min(len(pending), limit)] {
+		bumps, records, transitions, observed := len(p.uow.Bumps), len(p.uow.Records), len(p.transitions), len(p.observed)
 		p.bump(d.e, d.o)
+		used += controlstate.BumpBytes(p.uow.Bumps[bumps]) + controlstate.RecordBytes(p.uow.Records[records])
+		if used > maxBytes {
+			// Past the budget: take this occurrence back, it waits with the
+			// rest.
+			p.uow.Bumps, p.uow.Records = p.uow.Bumps[:bumps], p.uow.Records[:records]
+			p.transitions, p.observed = p.transitions[:transitions], p.observed[:observed]
+			return len(pending) - i
+		}
 	}
-	return skipped
+	return max(0, len(pending)-limit)
 }
 
 // lastSeen is when the alert was last seen failing: its last occurrence, or
