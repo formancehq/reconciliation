@@ -34,7 +34,12 @@ const nextCursorTrailerKey = "x-next-cursor"
 
 // queryPageSize is the per-page size for streamed account queries; QueryAccounts
 // follows the cursor across pages, so this only trades round-trips for memory.
-const queryPageSize = 200
+// It is the Ledger's ceiling (ledger main f75d690cf, internal/query/
+// pagination.go:17): each page costs a round trip and a server-side query, so
+// reading 10,000 accounts on v3.0.0-rc.6 takes 116 ms at 1000 against 521 ms
+// at 200 (TestIntegration_BenchListAccounts). The client still receives the
+// stream one account at a time.
+const queryPageSize = 1000
 
 // GRPCRetryPolicy retries UNAVAILABLE for as long as one leader election
 // lasts, and no longer. A call makes at most 5 attempts, with waits of 0.25,

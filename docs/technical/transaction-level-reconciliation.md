@@ -927,7 +927,7 @@ laptop.
 | `AggregateVolumes` prefix, live | 0.22 s | 2.9 s |
 | `AggregateVolumes` prefix, at checkpoint | 3.9 s | 62 s (both SHAs) |
 | `ListAccounts` scan, live, page 1000 (first pass; a second pass on a warm cache reads ≈92k/s, §7.10) | 1.1 s (≈90k/s) | 21.3 s (≈47k/s) |
-| `ListAccounts` scan, live, **page 200** (recon's `queryPageSize`) | 5.3 s | — |
+| `ListAccounts` scan, live, **page 200** (recon's `queryPageSize` until 2026-12-09, now 1000) | 5.3 s | — |
 | `ListAccounts` scan, at checkpoint, one reader | 26.3 s (3.8k/s) | 5 min 10 s |
 | Create query checkpoint | 1.09 s | 0.61 s |
 | **Keyed diff of two scopes, live** (parallel scans + merge-join + gzip) | 2.1 s | 21.9 s |
