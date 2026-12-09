@@ -105,7 +105,7 @@ func (s *Store) ReadClaim(ctx context.Context, seq uint64) (controlstate.Claimed
 func claimedError(st *status.Status) (*controlstate.ClaimedError, bool) {
 	for _, d := range st.Details() {
 		info, ok := d.(*errdetails.ErrorInfo)
-		if !ok || info.GetDomain() != "ledger" || info.GetReason() != "TRANSACTION_REFERENCE_CONFLICT" {
+		if !ok || info.GetDomain() != ledger.ErrorDomain || info.GetReason() != ledger.ReasonTransactionReferenceConflict {
 			continue
 		}
 		ref, ok := strings.CutPrefix(info.GetMetadata()["reference"], claimRefPrefix)

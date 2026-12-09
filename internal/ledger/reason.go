@@ -16,6 +16,11 @@ const (
 
 	ReasonIndexNotFound    = "INDEX_NOT_FOUND"
 	ReasonMissingSignature = "MISSING_SIGNATURE"
+	// A reused idempotency key with another payload, and a transaction
+	// reference another transaction holds (Ledger main f75d690cf,
+	// internal/domain/errors.go:321-322).
+	ReasonIdempotencyKeyConflict       = "IDEMPOTENCY_KEY_CONFLICT"
+	ReasonTransactionReferenceConflict = "TRANSACTION_REFERENCE_CONFLICT"
 )
 
 // ErrorReason returns the reason of the ErrorInfo a gRPC error carries in
