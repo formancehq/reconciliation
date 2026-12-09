@@ -143,13 +143,21 @@ So the scheduler keeps two contexts apart:
 with an error logged; an unbounded wait would hang shutdown, and the process is
 going down regardless.
 
-The fx `OnStop` hook waits for `Run` to return, bounded by fx's own stop context.
-It never fails shutdown: by then the loop is stopped either way.
+The fx `OnStop` hook waits for `Run` to return. It never fails shutdown: by
+then the loop is stopped either way.
 
-**Why 10 s, and why it must stay under fx's timeout.** fx cancels the `OnStop`
-context at `fx.DefaultTimeout` (15 s; this app does not override it). A grace at
-or above that is unreachable: fx would cut the drain short first, and the
-specific warning would never print.
+**Why 10 s: the grace is the only bound in the process.** go-libs stops the fx
+app with `context.Background()` (`pkg/service/app.go`, v5.6.1), and fx applies
+its `StopTimeout` only in its own `Run`, so the `OnStop` context has no
+deadline, and go-libs' `--total-stop-timeout` has no effect. What bounds
+shutdown from outside is Kubernetes: it kills the pod
+`terminationGracePeriodSeconds` after `SIGTERM`, 30 s by default, which the
+Operator does not change. go-libs' `GRACE_PERIOD` wait (unset by default; the
+Operator sets it only when configured) runs before the scheduler's hook, and
+the scheduler keeps ticking through it. So `GRACE_PERIOD`, the 10 s drain and
+the other `OnStop` hooks must fit in those 30 s; the grace takes at most half
+(`TestShutdownGraceFitsTheKubernetesTerminationGrace`). An evaluation killed
+past that loses its tick, not its state: its commit is all or nothing.
 
 The grace is a *shutdown* budget, not a bound on how long an evaluation may run.
 The templates do not apply `engine.Limits.MaxWallClock`: they compute in Go and

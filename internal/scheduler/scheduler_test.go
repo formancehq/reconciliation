@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/fx"
 
 	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
@@ -431,16 +430,20 @@ func TestRun_DrainsInFlightEvaluationOnCancel(t *testing.T) {
 	}
 }
 
-// The drain grace must stay strictly under fx's stop timeout. fx cancels the
-// OnStop context at its own deadline, so a grace at or above it is unreachable:
-// the drain gets cut short by fx and Run's expiry branch never runs, leaving an
-// operator with fx's generic timeout message. A first pass set 30s against
-// fx's 15s and the branch was dead in production.
-func TestShutdownGraceFitsInsideFxStopTimeout(t *testing.T) {
+// Nothing in the process bounds shutdown but the drain grace: go-libs stops
+// the fx app with context.Background() (pkg/service/app.go, v5.6.1), and fx
+// applies StopTimeout only in its own Run, so the OnStop context never
+// expires. What bounds it from outside is Kubernetes, which kills the pod
+// terminationGracePeriodSeconds after SIGTERM: 30 s by default, and the
+// Operator does not change it. The grace leaves half of that to GRACE_PERIOD
+// and the other OnStop hooks, so an evaluation is not killed mid-commit on a
+// rolling deploy.
+func TestShutdownGraceFitsTheKubernetesTerminationGrace(t *testing.T) {
 	t.Parallel()
 
-	require.Less(t, defaultShutdownGrace, fx.DefaultTimeout,
-		"the drain grace must expire before fx gives up on OnStop, or Run's expiry path is unreachable")
+	const kubernetesTerminationGrace = 30 * time.Second
+	require.LessOrEqual(t, defaultShutdownGrace, kubernetesTerminationGrace/2,
+		"the drain grace must leave room in the pod's termination grace for GRACE_PERIOD and the other OnStop hooks")
 }
 
 // Past the grace, a stuck evaluation stops holding shutdown open.

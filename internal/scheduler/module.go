@@ -64,8 +64,9 @@ func FXModuleFromFlags(cmd *cobra.Command) fx.Option {
 			// after cancel would let the process exit mid-evaluation, which is
 			// the very thing Run's split contexts exist to prevent.
 			//
-			// The wait is bounded by fx's own stop context so a stuck drain
-			// cannot hold the process open past its shutdown budget, and it
+			// Run bounds the drain itself (defaultShutdownGrace). The stop
+			// context is watched too, though go-libs passes one with no
+			// deadline today: a caller that sets one still cuts the wait. It
 			// never fails shutdown: by this point the loop is stopped either
 			// way, and returning an error would only mask the real cause.
 			OnStop: func(stopCtx context.Context) error {
