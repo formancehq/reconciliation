@@ -109,7 +109,9 @@ ledger_it_image := "ghcr.io/formancehq/ledger:v3.0.0-rc.6"
 # Run the integration suite against throwaway single-node ledgers of the pinned
 # tag, one set per run, on random local ports. Data and WAL live on tmpfs: fast,
 # and free of the ledger's disk-usage write block (80% by default) on a full
-# Docker disk. The containers are removed on exit, and their logs are printed
+# Docker disk. The tmpfs is sized for that block: on CI, v3.0.0-rc.6 uses 404 MiB
+# right after start and passed 1.8 GiB a minute into the suite, so 2 GiB blocked
+# writes; a tmpfs takes memory only for what is written. The containers are removed on exit, and their logs are printed
 # when the suite fails. The signing test gets a ledger of its own: it registers
 # a signing key and turns require_signatures on, both cluster-wide.
 tests-integration-ephemeral:
@@ -120,7 +122,7 @@ tests-integration-ephemeral:
     trap 'for n in ${names[@]+"${names[@]}"}; do [ "$status" = 0 ] || docker logs --tail 100 "$n" >&2 || true; docker rm -f "$n" >/dev/null; done' EXIT
     start_ledger() {
         local name="$1"
-        docker run -d --name "$name" -p 127.0.0.1::8888 --tmpfs /var/lib/ledger:size=2g \
+        docker run -d --name "$name" -p 127.0.0.1::8888 --tmpfs /var/lib/ledger:size=8g \
             {{ ledger_it_image }} run --node-id 1 --cluster-id "$name" --bootstrap \
             --bind-addr 127.0.0.1:7777 --data-dir /var/lib/ledger/data --wal-dir /var/lib/ledger/wal >/dev/null
         names+=("$name")
