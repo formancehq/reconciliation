@@ -31,14 +31,14 @@ func NewReader(client *Client) *Reader {
 	return &Reader{client: client}
 }
 
-// Account is a data-ledger account: its address, typed metadata flattened to
-// strings, and per-asset balances. Kept engine-free so internal/ledger stays a
-// leaf — the engine adapter (internal/ledgerresolver) maps it to engine.Account.
+// Account is a data-ledger account: its address and typed metadata flattened
+// to strings. Kept engine-free so internal/ledger stays a leaf — the engine
+// adapter (internal/ledgerresolver) maps it to engine.Account. Balances come
+// from AggregateBalance only.
 type Account struct {
 	Address  string
 	Ledger   string
 	Metadata map[string]string
-	Balances map[string]*big.Int
 }
 
 // AggregateBalance returns the per-asset aggregate balance of the accounts in
@@ -152,14 +152,12 @@ func (r *Reader) ValidateQuery(ctx context.Context, ledgerName string, query jso
 }
 
 // accountFromProto projects a ledger account onto the engine-free Account view:
-// address, string-flattened metadata, and a per-asset balance derived from each
-// asset's volumes.
+// address and string-flattened metadata.
 func accountFromProto(ledgerName string, acct *commonpb.Account) Account {
 	return Account{
 		Address:  acct.GetAddress(),
 		Ledger:   ledgerName,
 		Metadata: commonpb.MetadataToMap(acct.GetMetadata()),
-		Balances: commonpb.BalancesByAsset(acct),
 	}
 }
 

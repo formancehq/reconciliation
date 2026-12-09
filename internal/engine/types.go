@@ -1,15 +1,11 @@
 package engine
 
-import (
-	"math/big"
-)
-
 // Account is a ledger account as the templates read it. Fields are
-// intentionally narrow: only what the templates need.
+// intentionally narrow: only what the templates need. It carries no balance:
+// every source's balance is read by AggregateBalance, so the templates share
+// one definition of it.
 type Account struct {
 	Address  string
 	Ledger   string
 	Metadata map[string]string
-	Balance  *big.Int // single-asset shortcut: meaningful only when caller scoped to one asset
-	Balances map[string]*big.Int
 }

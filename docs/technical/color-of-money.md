@@ -42,16 +42,17 @@ It removes the dimension at the wire, deliberately:
 |---|---|---|
 | `AggregateVolumes` | [client.go](../../internal/ledger/client.go) | sends `CollapseColors: true`; the result loop then keys by `GetAsset()` and adds, so buckets fold twice over |
 | `GetAccount` | [client.go](../../internal/ledger/client.go) | sends `CollapseColors: true` — a point read returns one entry per asset with `color = ""` |
-| `ListAccounts` (streamed) | [resolver.go](../../internal/ledger/resolver.go), [ledger_meta.go](../../internal/api/ledger_meta.go) | **no collapse flag exists** on `ListAccountsRequest`, so rows arrive per `(asset, color)` and are summed client-side by `commonpb.BalancesByAsset` |
+| `ListAccounts` (streamed) | [resolver.go](../../internal/ledger/resolver.go) | **no collapse flag exists** on `ListAccountsRequest`, so rows arrive per `(asset, color)`; recon reads no balance from them. The stream serves the `account_metadata` source, which reads addresses and metadata only, and `ledger.Account` carries no balance since 2026-12-09 |
 | Control ledger (`Load`, `Gauges`) | [ledgerstate.go](../../internal/controlstate/ledgerstate/ledgerstate.go) | not summed: `entryOf` and `Gauges` read only the uncolored bucket and skip any colored row (§4) |
 
 The two server flags are locked by
 [client_color_test.go](../../internal/ledger/client_color_test.go), which feeds an uncolored
-and a `RESERVED` row for the same asset and asserts the single summed total. The client-side
-fold is deliberately centralised in one function,
-`commonpb.BalancesByAsset` ([account_volumes.go](../../internal/ledgerpb/commonpb/account_volumes.go)),
-called by the resolver and by [ledger_meta.go](../../internal/api/ledger_meta.go), so that color
-handling for data ledgers lives in one place. That is the seam §5 needs, and it already exists.
+and a `RESERVED` row for the same asset and asserts the single summed total. Every data-ledger
+balance recon reads goes through `AggregateVolumes`, so color handling for data ledgers lives in
+one place, the collapse flag on that call. That is the seam §5 needs, and it already exists. The
+client-side fold `commonpb.BalancesByAsset`
+([account_volumes.go](../../internal/ledgerpb/commonpb/account_volumes.go)) is left with no caller
+outside tests.
 
 Above the client, nothing carries a bucket either:
 
@@ -118,10 +119,10 @@ not get re-investigated:
   (`INSUFFICIENT_FUNDS`, or a Numscript execution error that says so) to `ErrConflict`. The
   upstream `ColorKnown` asymmetry, where a Numscript insufficient-funds error omits the `color`
   key while a direct-posting failure carries it, never reaches this logic.
-- The streamed-account path for data ledgers already handles uncollapsed rows correctly:
-  `BalancesByAsset` **accumulates** per asset rather than assigning, so a multi-bucket account
-  cannot have its balance overwritten by whichever row sorts last. Rows arrive sorted by
-  `(asset, color)` ascending, which is exactly the shape that punishes an assigning fold.
+- The streamed-account path for data ledgers reads no balance, so uncollapsed rows cannot be
+  folded wrongly there. Should it read one again, `BalancesByAsset` **accumulates** per asset
+  rather than assigning: rows arrive sorted by `(asset, color)` ascending, which is exactly the
+  shape that punishes an assigning fold.
 
 ## 5. What a bucket-aware source would take
 

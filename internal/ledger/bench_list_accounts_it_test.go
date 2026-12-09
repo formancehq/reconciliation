@@ -20,9 +20,9 @@ import (
 )
 
 // TestIntegration_BenchListAccounts measures what an account_metadata source
-// pays to read its accounts: the page size of the stream, and the per-asset
-// balances accountFromProto derives from every account although that source
-// only sums a metadata value.
+// pays to read its accounts against the page size of the stream. It also
+// measured the per-asset balances accountFromProto then derived from every
+// account, for nothing: 2.7 ms on 10,000 accounts, since removed.
 //
 // RECON_BENCH_ACCOUNTS accounts (10000) each hold two assets and an indexed
 // INT64 metadata value. Each point is the median of RECON_BENCH_REPS reads (10).
@@ -97,26 +97,6 @@ func TestIntegration_BenchListAccounts(t *testing.T) {
 		t.Logf("page size %4d: %3d pages, median %s, min %s", size, pages, median(times), slices.Min(times))
 	}
 
-	all, _ := read(1000)
-	project := func(withBalances bool) time.Duration {
-		var times []time.Duration
-		for range reps {
-			start := time.Now()
-			out := make([]Account, 0, len(all))
-			for _, a := range all {
-				p := Account{Address: a.GetAddress(), Ledger: ledgerName, Metadata: commonpb.MetadataToMap(a.GetMetadata())}
-				if withBalances {
-					p.Balances = commonpb.BalancesByAsset(a)
-				}
-				out = append(out, p)
-			}
-			times = append(times, time.Since(start))
-			require.Len(t, out, accounts)
-		}
-		return median(times)
-	}
-	with, without := project(true), project(false)
-	t.Logf("projection of %d accounts: with balances %s, without %s", accounts, with, without)
 }
 
 func mintRequest(ledgerName, account string) *servicepb.Request {

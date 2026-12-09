@@ -58,7 +58,6 @@ func toEngineAccounts(accts []ledger.Account) []engine.Account {
 			Address:  a.Address,
 			Ledger:   a.Ledger,
 			Metadata: a.Metadata,
-			Balances: a.Balances,
 		}
 	}
 

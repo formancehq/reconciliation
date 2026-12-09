@@ -113,23 +113,22 @@ func TestIntegration_LiveListAccounts(t *testing.T) {
 
 	byAddr := listByAddress(ctx, t, reader, ledgerName, q, 10)
 	require.Len(t, byAddr, 2)
-	require.Equal(t, "100", byAddr[acctA].Balances[asset].String())
-	require.Equal(t, "200", byAddr[acctB].Balances[asset].String())
+	require.Contains(t, byAddr, acctA)
+	require.Contains(t, byAddr, acctB)
 	require.Equal(t, ledgerName, byAddr[acctA].Ledger)
+	requireEventualBalance(ctx, t, reader, ledgerName, q, asset, "300")
 
 	// Budget: limit below the match count aborts with an error, never truncates.
 	_, err = reader.ListAccounts(ctx, ledgerName, q, 1)
 	require.Error(t, err, "accounts budget must abort")
 
-	// A later write is reflected by the live per-account read.
-	writeBalance(ctx, t, client, ledgerName, acctA, asset, 50)
+	// A later account is listed by the live per-account read.
+	acctC := prefix + "c"
+	writeBalance(ctx, t, client, ledgerName, acctC, asset, 50)
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		live := listByAddress(ctx, t, reader, ledgerName, q, 10)
-		if !assert.Contains(c, live, acctA) {
-			return
-		}
-		assert.Equal(c, "150", live[acctA].Balances[asset].String())
+		assert.Contains(c, listByAddress(ctx, t, reader, ledgerName, q, 10), acctC)
 	}, 5*time.Second, 25*time.Millisecond)
+	requireEventualBalance(ctx, t, reader, ledgerName, q, asset, "350")
 }
 
 // TestIntegration_ColorAwareBalances proves compatibility with Ledger v3's
@@ -156,13 +155,6 @@ func TestIntegration_ColorAwareBalances(t *testing.T) {
 	writeColoredBalance(ctx, t, client, ledgerName, account, asset, "RESERVED", 25)
 
 	requireEventualBalance(ctx, t, reader, ledgerName, query, asset, "125")
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		accounts, listErr := reader.ListAccounts(ctx, ledgerName, query, 1)
-		if !assert.NoError(c, listErr) || !assert.Len(c, accounts, 1) {
-			return
-		}
-		assert.Equal(c, "125", accounts[0].Balances[asset].String())
-	}, 5*time.Second, 25*time.Millisecond)
 
 	protoAccount, err := client.GetAccount(ctx, ledgerName, account)
 	require.NoError(t, err)
