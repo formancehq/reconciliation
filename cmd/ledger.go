@@ -11,8 +11,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"go.uber.org/fx"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	"github.com/formancehq/go-libs/v5/pkg/messaging/publish"
 	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
@@ -233,7 +231,7 @@ func provisionV3(ctx context.Context, client *ledger.Client, st *ledgerstate.Sto
 	// idempotent, so a restart registers the same key again. Without a key it
 	// does nothing.
 	if err := client.RegisterConfiguredSigningKey(ctx); err != nil {
-		if status.Code(err) == codes.Unauthenticated && strings.Contains(err.Error(), "missing signature") {
+		if ledger.ErrorReason(err, ledger.SigningErrorDomain) == ledger.ReasonMissingSignature {
 			// The ledger takes an unsigned registration only while it has no
 			// key at all (bootstrap). On a shared cluster the platform
 			// registers this key (RFC 0022, UQ5).

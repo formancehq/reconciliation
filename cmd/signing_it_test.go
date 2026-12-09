@@ -99,6 +99,13 @@ func TestIntegration_SignedServeOnAClusterThatRequiresSignatures(t *testing.T) {
 	require.True(t, slices.ContainsFunc(keys, func(k ledger.SigningKeyInfo) bool { return k.KeyID == key.ID }),
 		"startup registers the configured key")
 
+	// A key the cluster does not know cannot register itself once the cluster
+	// has one: the Ledger refuses the unsigned registration (reason
+	// MISSING_SIGNATURE), and startup says the operator must register it.
+	other := sha256.Sum256([]byte("a key the cluster does not know"))
+	err = serveOnce(t, serveArgs("--"+auditSigningKeySeedFlag+"="+hex.EncodeToString(other[:])))
+	require.ErrorContains(t, err, "needs this public key registered by its operator")
+
 	require.NoError(t, ledgertest.SetSigningConfig(ctx, signed, true))
 
 	// Without a seed, startup stops before any write.
