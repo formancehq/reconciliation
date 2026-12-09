@@ -25,7 +25,7 @@ Docs live under `docs/technical/`, ADRs under `docs/prd/`. When sources disagree
 1. The code and its tests.
 2. `openapi.yaml`.
 3. `docs/technical/`.
-4. The ADRs: they record intent, and an accepted ADR does not prove the code follows it.
+4. The ADRs: they record intent, and an accepted ADR does not prove the code follows it. `docs/prd/adr-index.md` gives the status and implementation of each.
 
 `docs/drafts/` and `docs/archive/` describe no current behaviour. Fix a doc that drifts from the code in the same change.
 
@@ -58,12 +58,13 @@ Docs live under `docs/technical/`, ADRs under `docs/prd/`. When sources disagree
 
 ## Docs
 
-A behaviour change updates `docs/technical/` in the same change:
+A behaviour change updates its doc in the same change:
 
 | Change | Doc |
 |---|---|
-| API, errors, events | `api.md` and `openapi.yaml` |
-| Control-ledger accounts, assets, indexes | `ledger-v3-storage.md` |
-| Rule or alert lifecycle | `workflows.md` |
-| Scheduler | `scheduler.md` |
-| Status of a release claim | `v3-handover.md` |
+| API, errors, events | `docs/technical/api.md` and `openapi.yaml` |
+| Control-ledger accounts, assets, indexes | `docs/technical/ledger-v3-storage.md` |
+| Rule or alert lifecycle | `docs/technical/workflows.md` |
+| Scheduler | `docs/technical/scheduler.md` |
+| Status of a release claim | `docs/technical/v3-handover.md` |
+| An ADR accepted, superseded, amended or implemented | `docs/prd/adr-index.md` |

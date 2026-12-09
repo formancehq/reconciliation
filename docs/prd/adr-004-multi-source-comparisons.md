@@ -351,3 +351,17 @@ This record stays as decided. On `spike/control-ledger-layout` the following hol
   exact, self-describing evidence then holds only for the summary: to reproduce the full evidence,
   a reader needs a copy whose SHA-256 matches `evidenceDigest`. Reconciliation does not store that
   copy. See [templates.md](../technical/templates.md#evidence-size).
+
+## Amendment (2026-12-09)
+
+This record stays as decided. Two facts of the 2026-12-02 amendment changed on
+`spike/control-ledger-layout` on 2026-12-04:
+
+- **The contract stamp is gone** (`5aa9083b`). `ContractVersion.Effective`,
+  `validateTemplateContract` and `internal/api/service/contract_version.go` no longer exist. A
+  persisted V1 rule names a retired template kind: its evaluation fails at the evaluate stage
+  (`templates.ErrUnknownTemplate`, `internal/api/service/port_eval.go`), with an `ERROR` capture
+  and the meta-alert `evaluation.failed`.
+- **`stale_holds` left the spike** (`926ae329`). It comes back with slice P7. Its design is kept at
+  [`f2456dc4`](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/docs/technical/stale-holds.md).
+  The amendments of 2026-09-07 and 2026-09-08 on its scope apply when it returns.

@@ -1,6 +1,6 @@
 # ADR-006: Templates evaluate in Go, CEL leaves reconciliation v3
 
-**Status:** Accepted, to be implemented in S5 ([EN-2755](https://formance-team.atlassian.net/browse/EN-2755)) of the re-implementation ([EN-2746](https://formance-team.atlassian.net/browse/EN-2746)). Supersedes [ADR-001](./adr-001-cel-kernel.md).
+**Status:** Accepted. Implemented on `spike/control-ledger-layout` on 2026-12-01 (see the amendment below); slice S5 ([EN-2755](https://formance-team.atlassian.net/browse/EN-2755)) of the re-implementation ([EN-2746](https://formance-team.atlassian.net/browse/EN-2746)) carries it over. Supersedes [ADR-001](./adr-001-cel-kernel.md).
 
 **Date:** 2026-10-08 (decided 2026-10-07, review point 12b)
 

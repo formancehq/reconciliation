@@ -38,6 +38,7 @@ The slices of epic EN-2746 copy these documents as they rewrite the code, as dec
 | Topic | Link |
 |-------|------|
 | **PRD v0.5** | [prd/README.md](./prd/README.md) |
+| **Decision index** — status and implementation of every ADR | [prd/adr-index.md](./prd/adr-index.md) |
 | **API reference** | [technical/api.md](./technical/api.md) |
 | **Lifecycle workflows** | [technical/workflows.md](./technical/workflows.md) |
 | **Template catalog** | [technical/templates.md](./technical/templates.md) |

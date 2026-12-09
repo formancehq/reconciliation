@@ -8,7 +8,7 @@
 | Code module    | `reconciliation` (unchanged)           |
 | Product name   | **Reconciliation** (decided 2026-10-21; *Ledger Clarity* was the working title) |
 | Tier           | EE (V1) + EE+ "Finance Ops" pack (V2+) |
-| Sub-pages      | [ADR-001](./adr-001-cel-kernel.md) *(superseded)* · [ADR-002](../archive/adr-002-pit-consistency.md) *(archived)* · [ADR-003](./adr-003-checkpoint-anchor-and-crosscheck.md) · [ADR-004](./adr-004-multi-source-comparisons.md) · [ADR-005](./adr-005-transaction-level-reconciliation.md) *(proposed)* · [ADR-006](./adr-006-templates-without-cel.md) |
+| Sub-pages      | [Decision index](./adr-index.md) · [ADR-001](./adr-001-cel-kernel.md) *(superseded)* · [ADR-002](../archive/adr-002-pit-consistency.md) *(archived)* · [ADR-003](./adr-003-checkpoint-anchor-and-crosscheck.md) · [ADR-004](./adr-004-multi-source-comparisons.md) · [ADR-005](./adr-005-transaction-level-reconciliation.md) *(proposed)* · [ADR-006](./adr-006-templates-without-cel.md) |
 
 ---
 
