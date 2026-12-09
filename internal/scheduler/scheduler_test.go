@@ -46,6 +46,9 @@ func TestDueAt(t *testing.T) {
 		{"on_demand → not due", &models.Schedule{Kind: models.ScheduleOnDemand, Expr: "* * * * *"}, false, false},
 		{"empty expr → not due", &models.Schedule{Kind: models.ScheduleCron}, false, false},
 		{"invalid expr → error", cronSched("not a cron"), false, true},
+		// No February 30th: robfig/cron answers the zero time, which is not
+		// a firing at year 1.
+		{"a cron that never fires → not due", cronSched("0 0 30 2 *"), false, false},
 		{"with timezone parses", &models.Schedule{Kind: models.ScheduleCron, Expr: "0 9 * * *", TZ: "America/New_York"}, false, false}, // 9am NY ≠ 09:00 UTC
 	}
 	for _, tc := range cases {
@@ -185,6 +188,25 @@ func TestTick_RunsTheLatestMissedFiringOnce(t *testing.T) {
 	s.inFlight.Wait()
 
 	require.Equal(t, []time.Time{time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)}, svc.evaluatedAt(r.ID))
+}
+
+// A rule stored with a cron that never fires is never evaluated: not at
+// year 1 once, then re-read on every poll.
+func TestTick_NeverEvaluatesACronThatNeverFires(t *testing.T) {
+	t.Parallel()
+
+	r := rule(true, cronSched("0 0 30 2 *"))
+	svc := &fakeTickSvc{rules: []service.ScheduledRule{r}}
+	s := New(svc, time.Minute, testLogger())
+
+	now := time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)
+	for range 3 {
+		s.tick(context.Background(), now.Add(-time.Minute), now)
+		now = now.Add(time.Minute)
+	}
+	s.inFlight.Wait()
+
+	require.Empty(t, svc.evaluatedAt(r.ID))
 }
 
 // The expiry sweep runs only for a rule whose gauge counts an accepted alert.

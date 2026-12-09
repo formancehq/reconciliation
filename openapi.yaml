@@ -739,7 +739,12 @@ components:
       required: [kind]
       properties:
         kind: { type: string, enum: [on_demand, cron] }
-        expr: { type: string, example: "*/15 * * * *" }
+        expr:
+          type: string
+          example: "*/15 * * * *"
+          description: >-
+            A standard five-field cron expression. One that never fires, such
+            as 0 0 30 2 * (February 30th), answers 400 VALIDATION.
         tz: { type: string, example: "UTC" }
 
     Tolerances:

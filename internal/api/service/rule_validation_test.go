@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
@@ -190,5 +191,25 @@ func TestPreviewRule_OnAMissingOrUnavailableLedger(t *testing.T) {
 	}
 	if err := preview(fmt.Errorf("%w: %q", ledger.ErrLedgerUnavailable, "l")); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("unavailable ledger: want ErrUnavailable, got %v", err)
+	}
+}
+
+// TestValidateSchedule_RefusesACronThatNeverFires — a cron that parses but
+// has no firing, such as February 30th, is refused at create and at patch:
+// the rule would never run, and nothing would say why. A rare one, such as
+// February 29th, is accepted.
+func TestValidateSchedule_RefusesACronThatNeverFires(t *testing.T) {
+	t.Parallel()
+
+	for _, expr := range []string{"0 0 30 2 *", "0 0 31 4 *", "0 0 31 11 *"} {
+		err := validateSchedule(&models.Schedule{Kind: models.ScheduleCron, Expr: expr})
+		if err == nil || !strings.Contains(err.Error(), "never fires") {
+			t.Errorf("%q: want a never-fires error, got %v", expr, err)
+		}
+	}
+	for _, expr := range []string{"0 0 29 2 *", "0 9 * * 1-5"} {
+		if err := validateSchedule(&models.Schedule{Kind: models.ScheduleCron, Expr: expr, TZ: "Europe/Paris"}); err != nil {
+			t.Errorf("%q: %v", expr, err)
+		}
 	}
 }

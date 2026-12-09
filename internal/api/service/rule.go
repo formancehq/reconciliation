@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/robfig/cron/v3"
 
@@ -129,8 +130,14 @@ func validateSchedule(s *models.Schedule) error {
 	if tz == "" {
 		tz = "UTC"
 	}
-	if _, err := cron.ParseStandard(fmt.Sprintf("CRON_TZ=%s %s", tz, s.Expr)); err != nil {
+	schedule, err := cron.ParseStandard(fmt.Sprintf("CRON_TZ=%s %s", tz, s.Expr))
+	if err != nil {
 		return fmt.Errorf("schedule.expr is not a valid cron expression: %v", err)
+	}
+	// A cron that parses can still have no firing, such as February 30th:
+	// robfig/cron searches five years ahead and answers the zero time.
+	if schedule.Next(time.Now()).IsZero() {
+		return fmt.Errorf("schedule.expr %q never fires", s.Expr)
 	}
 	return nil
 }

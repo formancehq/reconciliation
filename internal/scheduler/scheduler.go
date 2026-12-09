@@ -254,14 +254,15 @@ func cronExpr(sched *models.Schedule) string {
 
 // dueAt returns the latest firing of a cron schedule in (last, now], and
 // whether there is one. Firings missed in between collapse into the latest:
-// a scheduler that slept does not replay them.
+// a scheduler that slept does not replay them. A cron with no firing, such as
+// February 30th, is never due: robfig/cron answers the zero time for it.
 func dueAt(sched *models.Schedule, last, now time.Time) (time.Time, bool, error) {
 	schedule, err := parseSchedule(sched)
 	if err != nil || schedule == nil {
 		return time.Time{}, false, err
 	}
 	next := schedule.Next(last)
-	if next.After(now) {
+	if next.IsZero() || next.After(now) {
 		return time.Time{}, false, nil
 	}
 	for {

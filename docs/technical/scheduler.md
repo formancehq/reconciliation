@@ -14,7 +14,9 @@ event delivery behave the same.
 
 The schedule is **validated at rule creation and on `PATCH`**: `schedule.kind`
 is `on_demand` or `cron`, and a bad cron expression is rejected up front, not
-discovered at run time.
+discovered at run time. So is a cron that parses but never fires, such as
+`0 0 30 2 *` (February 30th): it has no firing in the five years the cron
+library searches.
 
 ## How it works
 
@@ -40,7 +42,8 @@ first firing can still run up to one interval late. On each wake:
 3. A rule whose stored schedule does not decode is reported in the logs on every
    tick and is not evaluated.
 4. For a rule that is on, it checks whether its cron expression came due in the
-   window (`dueAt`). The window starts at the rule's last captured tick, else
+   window (`dueAt`). A cron that never fires, stored before the check above,
+   is never due. The window starts at the rule's last captured tick, else
    at its creation, when that is earlier than the previous tick. So a scheduler
    that was down runs the latest missed firing once (RFC 0022, Failover).
    Missed firings collapse into the latest. If one came due, it runs
