@@ -448,7 +448,9 @@ components:
       name: pageSize
       in: query
       description: |
-        The maximum number of results to return per page.
+        The maximum number of results to return per page, at most 100. A
+        larger value is read as 100, and the page's `pageSize` says so; 0 or a
+        value that is not a positive integer answers 400 VALIDATION.
       example: 100
       schema:
         type: integer
