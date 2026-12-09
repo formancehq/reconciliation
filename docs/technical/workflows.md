@@ -302,10 +302,10 @@ without the check.
 
 ```mermaid
 flowchart TB
-    Plan[alertlife.Plan] --> Count{"alert writes<br/>> MaxTransitions?"}
+    Plan[alertlife.Plan] --> Count{"alert writes<br/>> MaxTransitions<br/>or > byte budget?"}
     Count -- no --> Drive[Commit capture + every transition<br/>resolve alert.cap if open]
     Count -- yes --> Hold["Commit capture only<br/>no data alert moves"]
-    Hold --> Meta["Open alert.cap meta-alert<br/>period meta<br/>plannedTransitions, maxTransitions"]
+    Hold --> Meta["Open alert.cap meta-alert<br/>period meta<br/>plannedTransitions, maxTransitions,<br/>plannedBytes, maxBytes"]
 ```
 
 A fan-out rule — one whose sources declare asset `*`, so it emits an outcome per asset — turns
@@ -314,10 +314,16 @@ evaluation may read (50 000); it says nothing about how many alerts that read be
 finds hundreds of new breaks at once is reporting one systemic failure; opening hundreds of tickets
 buries it. One unit of work also has to fit in one ledger batch.
 
-So the planner counts the alert writes of a plan: every open, reopen and resolution. If the count
-exceeds `MaxTransitions`
-(`alertlife.DefaultMaxTransitions`, 200; 0 means the default), it moves **no** data alert and opens
-one `alert.cap` meta-alert with the planned count and the cap. A later run that fits resolves it.
+So the planner counts the alert writes of a plan: every open, reopen and resolution, and the
+metadata they carry. A unit of work commits as one Ledger batch, and the Ledger refuses a batch
+above 1 MiB of metadata by default, counted over the whole batch (Ledger `main` `f919af17d`,
+`internal/domain/processing/processor.go:285-288`): 200 opens with 4 KiB of evidence and a few
+labels each already carry 1.18 MB. The planner measures a plan with `UnitOfWork.Bytes`, an upper
+bound of what the Ledger adapter writes, against `controlstate.MaxUnitBytes` (768 KiB), of which
+it keeps 56 KiB for the capture, the sequence and the meta-alerts. If the writes exceed
+`MaxTransitions` (`alertlife.DefaultMaxTransitions`, 200; 0 means the default) or that byte budget,
+it moves **no** data alert and opens one `alert.cap` meta-alert with the planned count and size and
+both bounds. A later run that fits resolves it.
 
 Three properties are load-bearing:
 
@@ -328,11 +334,12 @@ Three properties are load-bearing:
   the cap stayed capped for good: every run counted an occurrence per alert, and nothing opened or
   resolved in it again. Occurrences now have their own bound, `MaxOccurrences`
   (`alertlife.DefaultMaxOccurrences`, 200): past it, the alerts seen longest ago get theirs, the
-  others wait for a later run, and the capture records `occurrencesSkipped`. A skipped alert is not
-  held during that run, so a resolution written meanwhile lands, and the next failing run reopens
-  it. A unit of work stays far inside the Ledger's bounds: the Ledger sets no count of writes per
-  batch, only sizes (64 MiB per gRPC message, 1 MiB of metadata per command, Ledger `main`
-  `e5484eac3`).
+  others wait for a later run, and the capture records `occurrencesSkipped`. The occurrences also
+  take only what is left of the byte budget once the writes are planned: past it they wait in the
+  same way. A skipped alert is not held during that run, so a resolution written meanwhile lands,
+  and the next failing run reopens it. Until 2026-12-09 the budget did not exist: the Ledger
+  refused a busy period's batch (`METADATA_LIMIT_EXCEEDED`) on every run, so every run recorded
+  `evaluation.failed` and nothing moved in the period (`TestIntegration_ABusyPeriodFitsOneCommand`).
 - **The evaluation is unaffected.** The capture is written with its real verdict (`fail`, not
   `error`), its evidence and `capped=true`.
 

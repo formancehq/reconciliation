@@ -86,16 +86,18 @@ func limitsOf(p *commonpb.ClusterPolicy) Limits {
 	return l
 }
 
-// checkLimits checks every transaction of a batch against the limits, before
-// the batch reaches the ledger: transaction metadata and each account's
-// metadata are entities, and one transaction is one command.
+// checkLimits checks a batch against the limits before it reaches the
+// ledger: transaction metadata and each account's metadata are entities, and
+// the whole batch is one command, so the command limit counts the metadata of
+// every transaction (ledger main f919af17d,
+// internal/domain/processing/processor.go:285-288).
 func checkLimits(l Limits, requests []*servicepb.Request) error {
+	command := uint64(0)
 	for i, r := range requests {
 		tx := r.GetApply().GetAction().GetCreateTransaction()
 		if tx == nil {
 			continue
 		}
-		command := uint64(0)
 		check := func(entity string, md map[string]*commonpb.MetadataValue) error {
 			if uint64(len(md)) > l.EntriesPerEntity {
 				return fmt.Errorf("%w: transaction %d: %s has %d metadata entries, the ledger allows %d", controlstate.ErrInvalid, i, entity, len(md), l.EntriesPerEntity)
@@ -125,9 +127,9 @@ func checkLimits(l Limits, requests []*servicepb.Request) error {
 				return err
 			}
 		}
-		if command > l.CommandBytes {
-			return fmt.Errorf("%w: transaction %d carries %d bytes of metadata, the ledger allows %d per command", controlstate.ErrInvalid, i, command, l.CommandBytes)
-		}
+	}
+	if command > l.CommandBytes {
+		return fmt.Errorf("%w: the batch carries %d bytes of metadata, the ledger allows %d per command", controlstate.ErrInvalid, command, l.CommandBytes)
 	}
 	return nil
 }

@@ -201,9 +201,13 @@ the `evaluation.failed` meta-alert keeps the same two fields. A rule change is a
 
 The Ledger enforces metadata limits per command. `Discover` reads them from the cluster policy at
 startup. The defaults are 128 entries per entity, 256 bytes per key, 16 KiB per value, 64 KiB per
-entity and 1 MiB per command. A policy that leaves a limit, or the idempotency retention, at 0
-keeps the default. The adapter checks every batch against them before it sends it, so a
-unit of work that breaks one fails with `ErrInvalid` and keeps its idempotency key free.
+entity and 1 MiB per command. A command is one batch: the Ledger adds up the metadata of every
+transaction in it (Ledger `main` `f919af17d`, `internal/domain/processing/processor.go:285-288`).
+A policy that leaves a limit, or the idempotency retention, at 0 keeps the default. The adapter
+checks every batch against them before it sends it, so a unit of work that breaks one fails with
+`ErrInvalid` and keeps its idempotency key free. The planners keep an evaluation's unit of work
+under `controlstate.MaxUnitBytes` (768 KiB) as `UnitOfWork.Bytes` measures it, an upper bound of
+what this adapter writes (`TestUnitBytesBoundTheLedgerBatch`).
 
 Evidence is bounded before it reaches the adapter: above 4 KiB per outcome it becomes a summary,
 and a capture stays within 12 KiB (see [templates.md](./templates.md#evidence-size)).

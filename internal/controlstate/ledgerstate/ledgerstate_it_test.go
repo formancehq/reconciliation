@@ -4,7 +4,9 @@ package ledgerstate_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -427,4 +429,62 @@ func TestIntegration_ReconOversizedEvidenceCommits(t *testing.T) {
 	snap, err := store.Load(ctx, alertlife.AlertKey(rid, "2026-11", "usd"))
 	require.NoError(t, err)
 	assert.Contains(t, snap.Get(alertlife.AlertKey(rid, "2026-11", "usd")).Fields[alertlife.FieldEvidence], `"evidenceTruncated":true`)
+}
+
+// TestIntegration_ABusyPeriodFitsOneCommand: an evaluation commits as one
+// batch, and the Ledger counts its metadata limit per command over the whole
+// batch. A busy period, 200 alerts that fail again with 4 KB of evidence each,
+// used to plan more than 1 MiB under both caps: the Ledger refused it on
+// every run, so nothing moved in the period. The planner now records the
+// occurrences that fit and lets the others wait, and alert writes past the
+// budget open alert.cap instead of being refused.
+func TestIntegration_ABusyPeriodFitsOneCommand(t *testing.T) {
+	store, _, _ := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
+	ctx := t.Context()
+	rid := uuid.NewString()
+	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString())
+	require.NoError(t, err)
+	// Each outcome carries its evidence and 20 labels, as a fan-out rule's do.
+	labels := map[string]string{}
+	for i := range 20 {
+		labels[fmt.Sprintf("label%02d", i)] = strings.Repeat("v", 30)
+	}
+	lb, err := json.Marshal(labels)
+	require.NoError(t, err)
+	outcomes := func(n, evidence int) []alertlife.Outcome {
+		ev := `{"residual":"-50","rows":"` + strings.Repeat("x", evidence) + `"}`
+		out := make([]alertlife.Outcome, n)
+		for i := range out {
+			out[i] = alertlife.Outcome{Fingerprint: fmt.Sprintf("asset:CUR%03d/2", i), Amount: "-50", Extra: map[string]string{
+				alertlife.FieldEvidence: ev, "labels": string(lb),
+			}}
+		}
+		return out
+	}
+	at := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	evaluate := func(outs []alertlife.Outcome) alertlife.Summary {
+		t.Helper()
+		at = at.Add(time.Minute)
+		sum, err := alertlife.Evaluate(ctx, store, alertlife.Run{RuleID: rid, Period: "continuous", At: at, Trigger: "manual"},
+			func(context.Context) ([]alertlife.Outcome, error) { return outs, nil }, 3)
+		require.NoError(t, err)
+		require.NoError(t, sum.Failure, "the batch is not refused")
+		return sum
+	}
+
+	// 200 new failures with 4 KB of evidence: past the budget, alert.cap.
+	sum := evaluate(outcomes(200, 4000))
+	assert.True(t, sum.Capped)
+	assert.Equal(t, alertlife.VerdictFail, sum.Verdict)
+
+	// The same 200 alerts open with a small evidence, then fail again with
+	// 4 KB each: the occurrences that fit are recorded, the others wait.
+	sum = evaluate(outcomes(200, 100))
+	require.False(t, sum.Capped)
+	require.Equal(t, 200, sum.Opened)
+	sum = evaluate(outcomes(200, 4000))
+	assert.Equal(t, alertlife.VerdictFail, sum.Verdict)
+	assert.Equal(t, 200, sum.Occurred)
+	assert.Positive(t, sum.Skipped)
+	assert.Less(t, sum.Skipped, 200)
 }

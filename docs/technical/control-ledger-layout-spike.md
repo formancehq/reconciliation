@@ -141,7 +141,7 @@ Package `internal/controlstate/alertlife` holds the evaluation planner and the a
 
 - An open, acknowledged or accepted alert of the evaluated period that the evaluation no longer reports is resolved with the resolution `not_reported`, not `auto`: after a rule change that renamed its sources, the gap did not pass, it left the result. Alerts of other periods never move.
 - A read or evaluation failure moves no data alert. The capture records the error, and the meta-alert `evaluation.failed` opens or takes an occurrence. The next successful run resolves it.
-- A plan with more alert transitions than `MaxTransitions` (200 by default) moves no data alert and opens `alert.cap`, with the planned count. A later run that fits resolves it.
+- A plan with more alert writes than `MaxTransitions` (200 by default), or more metadata than its byte budget (`controlstate.MaxUnitBytes`, 768 KiB, under the Ledger's 1 MiB per batch), moves no data alert and opens `alert.cap`, with the planned count and size. A later run that fits resolves it. Occurrences past `MaxOccurrences` or past what is left of the budget wait for a later run.
 - Every transition except an occurrence expects the alert's version and moves its status unit, and records an `activity` with an event ID (UUIDv7) for the publisher. An occurrence records an `alert.occurred` activity on its bump transaction (see [Alert events](#alert-events)).
 - The idempotency key is derived from the rule, the period and every version the plan expects, so a re-plan after a conflict never reuses a rejected key.
 

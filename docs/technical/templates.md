@@ -87,13 +87,17 @@ A `metadata[<key>]` filter needs the target ledger to have declared that key's t
 
 ## Alert cap
 
-One evaluation plans at most 200 alert transitions (`alertlife.DefaultMaxTransitions`). The cap counts
-transitions: every write and every bump the plan holds. That is each open, reopen, resolve and
-occurrence. Above the cap the evaluation moves no data alert: the plan is withheld, the capture is
-still recorded, and the meta-alert `alert.cap` opens, or takes an occurrence, with
-`plannedTransitions` and `maxTransitions` in its evidence. The next evaluation under the cap
-resolves it. A manual resolve that re-checks the rule fails instead when that check plans more
-than 200 transitions.
+One evaluation plans at most 200 alert writes (`alertlife.DefaultMaxTransitions`): each open,
+reopen and resolve. Those writes must also fit one Ledger batch: the planner measures them against
+a byte budget (`controlstate.MaxUnitBytes`, 768 KiB, under the Ledger's 1 MiB of metadata per
+command). Above either bound the evaluation moves no data alert: the plan is withheld, the capture
+is still recorded, and the meta-alert `alert.cap` opens, or takes an occurrence, with
+`plannedTransitions`, `maxTransitions`, `plannedBytes` and `maxBytes` in its evidence. The next
+evaluation under the cap resolves it. Occurrences do not count towards the cap: at most 200 are
+recorded (`alertlife.DefaultMaxOccurrences`), within what is left of the byte budget, and the
+others wait for a later run (`occurrencesSkipped` on the capture). A manual resolve that re-checks
+the rule fails instead when that check is capped. See
+[workflows.md §6b](./workflows.md#6b-the-alert-cap--withholding-a-runaway-plan).
 
 ## Evidence size
 
