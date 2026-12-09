@@ -4,9 +4,9 @@ Audit of 2026-12-03. This document is the source of truth for what the v3 code c
 
 | Pin | Value |
 |---|---|
-| Code | `spike/control-ledger-layout` at `da8a0090`, plus the commit that follows it (audited at `67069e55`; fixes `0ffd3a02`, `356815ad`, `83b6f9b0`; removals `926ae329`, `5aa9083b`; list paging B3 `17a5fd66`; UI handover alignment `cbe83714`..`3fd775f7`; product review fixes `0f13af19`..`3d02d6ca`; console error states `a5ac97ed`, `8c7e782a`, frontend only; timeline and alert events `9f467171`, `504684ee`; endpoint audit `34e2eabc`..`c3aa61d6` and its review `3e3acc95`; tests and Codecov `d67f6e5a`, `64f9a512`; console Overview `207a6d31`; contract error codes `bb5c6809`; trace context on Ledger RPCs `a22b421a`; test-only Ledger calls moved to `ledgertest` `d5092fed`; one go-libs major, v5, `bfabce4a`; scopes declared on every operation and checked against the method rule `3fbedc56`; request logs on the application logger `600e9f17`; the Ledger's formatters in `.golangci.yml` `ce8b0c23`; code generators pinned in the Nix shell and `generate` in `just pre-commit` `6496b2fc`; AGENTS.md routing by code area `e2be4eec`; the ADR index `d8c6f2c9`; Operator facts re-checked `da8a0090`; AGENTS.md invariants, definition of done and known traps, the commit after `da8a0090`) |
+| Code | `spike/control-ledger-layout` at `23d4b8e5`, plus the commit that follows it (audited at `67069e55`; fixes `0ffd3a02`, `356815ad`, `83b6f9b0`; removals `926ae329`, `5aa9083b`; list paging B3 `17a5fd66`; UI handover alignment `cbe83714`..`3fd775f7`; product review fixes `0f13af19`..`3d02d6ca`; console error states `a5ac97ed`, `8c7e782a`, frontend only; timeline and alert events `9f467171`, `504684ee`; endpoint audit `34e2eabc`..`c3aa61d6` and its review `3e3acc95`; tests and Codecov `d67f6e5a`, `64f9a512`; console Overview `207a6d31`; contract error codes `bb5c6809`; trace context on Ledger RPCs `a22b421a`; test-only Ledger calls moved to `ledgertest` `d5092fed`; one go-libs major, v5, `bfabce4a`; scopes declared on every operation and checked against the method rule `3fbedc56`; request logs on the application logger `600e9f17`; the Ledger's formatters in `.golangci.yml` `ce8b0c23`; code generators pinned in the Nix shell and `generate` in `just pre-commit` `6496b2fc`; AGENTS.md routing by code area `e2be4eec`; the ADR index `d8c6f2c9`; Operator facts re-checked `da8a0090`; AGENTS.md invariants, definition of done and known traps `23d4b8e5`; what the Operator lacks to deploy v3.0.0, the commit after `23d4b8e5`) |
 | UI handover | [Reconciliation UI Handover](https://claude.ai/artifact/TtcHe7Kbzygx11Qwh92pa3), for the platform front team: screens, API calls, actions, error states, dashboard vs Console widgets |
-| Last integration run | 2026-12-08 at `600e9f17` on a native build of Ledger `main` `e5484eac3` (the CI pin), plain and auth-enabled, under `-race`: 192 `TestIntegration_` tests and subtests, 188 passed, 4 benchmarks skipped (they need `RECON_BENCH=1`); the unit tests pass in the same run. Same result the same day at `bfabce4a`, `d5092fed` and `bb5c6809`. `ce8b0c23` reorders imports only; its unit tests pass under `-race` and the `it` build compiles. `6496b2fc` changes the dev tooling and regenerates code with no change in behaviour (version headers, a comment, an import name in a mock); its unit tests pass under `-race` and the `it` build compiles. `e2be4eec`, `d8c6f2c9`, `da8a0090` and the commit after it change docs only. Before that: 2026-12-07 at `30745f3f` (code of `832e413f`) on Ledger `main` `30a8654e9`, 183 tests, 180 passed |
+| Last integration run | 2026-12-08 at `600e9f17` on a native build of Ledger `main` `e5484eac3` (the CI pin), plain and auth-enabled, under `-race`: 192 `TestIntegration_` tests and subtests, 188 passed, 4 benchmarks skipped (they need `RECON_BENCH=1`); the unit tests pass in the same run. Same result the same day at `bfabce4a`, `d5092fed` and `bb5c6809`. `ce8b0c23` reorders imports only; its unit tests pass under `-race` and the `it` build compiles. `6496b2fc` changes the dev tooling and regenerates code with no change in behaviour (version headers, a comment, an import name in a mock); its unit tests pass under `-race` and the `it` build compiles. `e2be4eec`, `d8c6f2c9`, `da8a0090`, `23d4b8e5` and the commit after it change docs only. Before that: 2026-12-07 at `30745f3f` (code of `832e413f`) on Ledger `main` `30a8654e9`, 183 tests, 180 passed |
 | Ledger | `main` at `e5484eac3` (2026-12-02, protocol 40); re-read at `30a8654e9` (2026-12-07): still protocol 40, nothing the spike calls changed (section 7), and the whole suite passes on it, auth included. The CI pin stays `nightly-e5484eac3` |
 | RFC | 0022, internal-rfcs#37 at `51a7239` (OPEN, CHANGES_REQUESTED) |
 | EN-1480 POC | `poc/en-1480-batch-aggregate` at `8c146a688`, not on main. Results: [EN-1480 BatchAggregateVolumes](https://claude.ai/artifact/1AEVWdvSyELx8sLohKy7q8) |
@@ -150,6 +150,37 @@ Sources: Ledger `main` `e5484eac3` (AGENTS.md, 245 lines), Connectivity `main` `
 Where Recon is aligned: one go-libs major, v5.6.1, wired like the Ledger (`observefx`, `authnfx`, `servicefx`; v1.7.2 and its logger bridge removed on 2026-12-08), one logger for the whole process, HTTP requests included, so request errors follow `--json-formatting-logger` and carry the request's `trace_id` and `span_id` when traces are on (`TestRequestErrorsGoToTheApplicationLogger`, `TestRequestErrorsCarryTheRequestSpan`), error envelope, RFC-0016 error codes on every service error (`bb5c6809`) and cursors, strict decoding, classification by `ErrorInfo` reason, retries on `UNAVAILABLE` only with bounded backoff, the trace context on every Ledger RPC (`otelgrpc` on the client, so a request and the Ledger's server spans form one trace; `TestClientCarriesTheTraceContextOnUnaryRPC`, `…OnStreamingRPC`), `-race`, and Codecov at 80 % on new code, fed by the unit run and the integration run against a pinned Ledger (2026-12-08: 83 % of the code in Codecov's scope from the unit run, 91 % with the integration run), shared `formancehq/ci` workflows, CI check of the protocol version. Neither Ledger nor Connectivity has ETag / If-Match on HTTP; Recon is ahead there. One open point: a stale `If-Match` answers `409`, where HTTP would use `412` (RFC-0016 allows `409`).
 
 Deployment check from the go-libs v5 move: `--otel-traces`, `--otel-metrics` and `--licence-enabled` are gone. Traces and metrics are on when `--otel-traces-exporter` or `--otel-metrics-exporter` names an exporter (`stdout` or `otlp`); empty, the default, turns them off. A deployment that passes the removed flags on the command line fails at startup; as environment variables (`OTEL_TRACES`, `OTEL_METRICS`, `LICENCE_ENABLED`) they are ignored. The Operator passes environment variables only, and names the exporter (`OTEL_TRACES_EXPORTER=otlp`, `OTEL_METRICS_EXPORTER=otlp`) whenever it turns telemetry on, so a Stack keeps its traces and metrics (Operator `main` `c4049800`, 2026-12-08, `internal/resources/settings/opentelemetry.go:217-238` with a collector, `:260-280` without). The licence check runs only in a build with the `production` tag, as for every go-libs v5 service; with v1 it never ran, because `--licence-enabled` was read from the persistent flags and Recon declared it on the command.
+
+The Operator cannot deploy v3.0.0 yet. Checked on Operator `main` `c4049800`, 2026-12-08:
+
+- It lists Reconciliation among the modules incompatible with Ledger v3 (`internal/resources/ledgers/compatibility.go:15-26`) and refuses to switch a Stack's Ledger to v3 while the module is installed (`:63-91`).
+- The Reconciliation reconciler requires a Ledger before `v3.0.0-0` (`internal/resources/reconciliations/init.go:121`). Once the primary Ledger v3 cluster exists, `CleanupLegacyModuleOnV3` deletes the module's Deployments, Jobs, AuthClient and GatewayHTTPAPI.
+- What the Operator calls the "v3 topology" is the Postgres line from v2.4.0 (`ReconciliationV3Version`, `api/formance.com/v1beta1/reconciliation_types.go:24`). For it the Operator:
+  - runs the database migrations (`init.go:83`);
+  - starts a `serve` and a `worker` Deployment (`deployments.go:56`, `:67`);
+  - passes the `POSTGRES_*` variables;
+  - issues an AuthClient with `ledger:read payments:read` (`init.go:69`).
+
+  The spike has no Postgres, no `migrate` command and no `worker` command: it runs `serve` only.
+
+Deploying v3.0.0 is Operator work. The Operator's Connectivity reconciler is the model for it:
+
+- It waits for a ready primary Ledger v3.
+- It creates a ledger-operator `Credentials` with `superuser: false` and fixed scopes, and waits for its `keyID` and the Secret distributed into the Stack namespace (`internal/resources/connectivities/init.go:827-894`).
+- It routes the Ledger gRPC traffic through the Stack Gateway (#576).
+
+For Recon v3, the Operator work is:
+
+1. **A version gate.** v3.0.0 and later require Ledger v3; earlier versions keep requiring Ledger v2.
+2. **A `Credentials` object**, holding the scopes the token claims by default: `ledgerauth.RuntimeScopes` plus `ProvisioningScopes` (`internal/ledgerauth/token.go:44-55`). `ledger:WriteOps` serves one call only, `RegisterSigningKey`, which runs only when a signing seed is set (`internal/ledger/client.go:257-271`; UQ5).
+3. **The environment** (go-libs binds every flag to its upper-case name):
+   - the Ledger connection: `LEDGER_GRPC_ADDRESS`, `LEDGER_AUTH_KEY_ID`, `LEDGER_AUTH_KEY_FILE`, `LEDGER_AUTH_SUBJECT`, and the `LEDGER_TLS_*` variables, or `LEDGER_INSECURE`;
+   - `LEDGER_CONTROL_V3_NAME`;
+   - `AUDIT_SIGNING_KEY_SEED_FILE`, when signing;
+   - the publisher variables, since alert events go out only with a broker.
+4. **Removals.** Drop the database, the migration job and the worker.
+
+Not ticketed yet.
 
 ## 7. RFC 0022
 
