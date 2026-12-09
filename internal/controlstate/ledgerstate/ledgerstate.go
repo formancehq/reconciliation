@@ -648,7 +648,12 @@ var (
 		"TRANSIENT_ACCOUNT_NON_ZERO":     true, // a guard without a write saw a later version
 	}
 	// unavailableReasons: transient. Retry the same unit with the same key.
+	// The Ledger also sends every reason of its unavailable kind with the
+	// code Unavailable (ledger main f75d690cf, internal/domain/reason.go:
+	// 126-135, internal/adapter/grpcerr/errors.go:115-116), which mapError
+	// reads as transient too, so a reason added later is retried as well.
 	unavailableReasons = map[string]bool{
+		"BALANCE_NOT_PRELOADED":     true, // a balance the preload missed, as after a node starts
 		"MAINTENANCE_MODE":          true,
 		"STALE_PROPOSAL":            true,
 		"STALE_INPUTS_RESOLUTION":   true,
@@ -702,7 +707,7 @@ func mapError(err error) error {
 		return fmt.Errorf("%w: %s", controlstate.ErrKeyReused, st.Message())
 	case conflictReasons[reason]:
 		return fmt.Errorf("%w: %s", controlstate.ErrConflict, st.Message())
-	case unavailableReasons[reason], reason == "" && transientCodes[st.Code()]:
+	case unavailableReasons[reason], st.Code() == codes.Unavailable, reason == "" && transientCodes[st.Code()]:
 		return fmt.Errorf("%w (%s): %s", controlstate.ErrUnavailable, cmp.Or(reason, st.Code().String()), st.Message())
 	case reason == "" && (st.Code() == codes.Internal || st.Code() == codes.Unknown):
 		// No reason: a transport failure such as a stream reset, whose batch
