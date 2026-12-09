@@ -691,13 +691,16 @@ func mapError(err error) error {
 	if ce, ok := claimedError(st); ok {
 		return ce
 	}
+	// Classified by reason only, never by message text (AGENTS.md, invariant
+	// 3). Checked live on Ledger e5484eac3: a reused key carries
+	// IDEMPOTENCY_KEY_CONFLICT, and a Numscript short of funds carries
+	// INSUFFICIENT_FUNDS, inline and stored (ledger main f75d690cf,
+	// internal/domain/processing/numscript/vm.go:181-187).
 	reason := reasonOf(st)
 	switch {
-	case reason == "IDEMPOTENCY_KEY_CONFLICT",
-		reason == "" && st.Code() == codes.AlreadyExists && strings.Contains(st.Message(), "idempotency key"):
+	case reason == "IDEMPOTENCY_KEY_CONFLICT":
 		return fmt.Errorf("%w: %s", controlstate.ErrKeyReused, st.Message())
-	case conflictReasons[reason],
-		reason == "NUMSCRIPT_EXECUTION_ERROR" && strings.Contains(strings.ToLower(st.Message()), "insufficient"):
+	case conflictReasons[reason]:
 		return fmt.Errorf("%w: %s", controlstate.ErrConflict, st.Message())
 	case unavailableReasons[reason], reason == "" && transientCodes[st.Code()]:
 		return fmt.Errorf("%w (%s): %s", controlstate.ErrUnavailable, cmp.Or(reason, st.Code().String()), st.Message())
