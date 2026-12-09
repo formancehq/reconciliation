@@ -420,7 +420,8 @@ Returns the rule with its `ETag`. A deleted rule returns `404`.
 #### `PATCH /rules/{id}` — partial update
 
 Changes `name`, `templateKind`, `templateSpec`, `enabled`, `severity`, `schedule` or `labels`.
-`periodType` is not editable: the field is ignored. The rule as patched is checked as on create:
+`periodType` is not editable: a `PATCH` that sends it returns `400 VALIDATION` (`unknown field`),
+as the body is decoded strictly. The rule as patched is checked as on create:
 a new `templateKind` or `templateSpec`, an empty `name`, an unknown `severity` or a bad `schedule`
 return `400 VALIDATION`. Turning a rule on or off is an edit like the others.
 

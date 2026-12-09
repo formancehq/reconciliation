@@ -50,11 +50,11 @@ paths:
             the only filter. The server reads only `query`, `pageSize`, and
             `cursor`, and returns 400 for any other parameter.
 
-            Rule keys: `id` (a prefix match), `name`, `templateKind`, `enabled`
-            (a boolean), `lastVerdict` (`pass`, `fail`, or `error`), and the
-            datetimes `createdAt`, `updatedAt`, and `lastEvaluatedAt`. A rule
-            that has never run has no `lastEvaluatedAt`, so a comparison on it
-            never returns that rule, but `$not` returns it.
+            A filter is exact matches (`$match`) joined by `$and`; any other
+            operator returns 400. Rule keys: `enabled` (a boolean),
+            `templateKind`, `id` (the whole id, never a prefix), `name`, and
+            `lastVerdict` (`pass`, `fail`, or `error`). Datetimes and labels are
+            not filter keys and return 400.
           schema: { type: string }
           example: '{"$match":{"lastVerdict":"error"}}'
       requestBody: { $ref: '#/components/requestBodies/ListFilter' }
@@ -123,10 +123,25 @@ paths:
         - Authorization: [reconciliation:write]
     delete:
       summary: Delete a rule definition while preserving its audit history
+      description: Deletes the rule, then resolves its open and acknowledged alerts (`rule_deleted`). Deleting a rule already deleted answers `204` and finishes a sweep left pending. An unknown rule answers `404`.
       operationId: deleteRule
       tags: [reconciliation]
+      parameters: [{ $ref: '#/components/parameters/IfMatch' }]
       responses:
         '204': { $ref: '#/components/responses/NoContent' }
+        '409':
+          description: The rule changed since the caller read it (`If-Match` no longer matches). The response carries the current `ETag`; nothing is deleted.
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: The rule is deleted, but the sweep of its alerts was cut short (`UNAVAILABLE`). Send the `DELETE` again to finish it.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         default: { $ref: '#/components/responses/ErrorResponse' }
       security:
         - Authorization: [reconciliation:write]
@@ -359,7 +374,7 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/ResolveAlertRequest' }
-      description: On a continuous rule the server evaluates the rule first and refuses the resolution with `409 INVALID_TRANSITION` while the gap is still there. A periodic rule, a rule that is turned off and the meta-alerts are resolved without that check.
+      description: On a continuous rule the server evaluates the rule first and refuses the resolution with `409 INVALID_TRANSITION` while the gap is still there. A periodic rule, a rule that is turned off or deleted, and the meta-alerts are resolved without that check.
       responses:
         '200': { $ref: '#/components/responses/Alert' }
         '409': { $ref: '#/components/responses/AlertConflict' }
