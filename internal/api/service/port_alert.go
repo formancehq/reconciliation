@@ -337,12 +337,19 @@ func (s *PortService) actOn(ctx context.Context, key controlstate.Key, err error
 	s.committed()
 	// The action is committed: a failed read-back must not read as a failed
 	// action, which a retry would then repeat. Read again before giving up.
+	// It pauses between tries only, 100 then 200 ms, and not once the
+	// request is gone.
 	var snap controlstate.Snapshot
 	for attempt := range 3 {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Duration(attempt) * 100 * time.Millisecond):
+			}
+		}
 		if snap, err = s.cs.Load(ctx, key); err == nil || ctx.Err() != nil {
 			break
 		}
-		time.Sleep(time.Duration(attempt+1) * 100 * time.Millisecond)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w: %w", ErrUnavailable, ErrRecordedReadFailed, err)
