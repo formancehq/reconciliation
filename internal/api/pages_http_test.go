@@ -1,6 +1,7 @@
 package api
 
 import (
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -112,7 +113,9 @@ func TestCapturesByTransactionRange(t *testing.T) {
 	}
 	assert.Equal(t, []uint64{all[2], all[1], all[0]}, walked, "oldest first, the range and order kept by the cursor")
 
-	for _, q := range []string{"order=up", "afterTransactionID=-1", "afterTransactionID=x", "afterTransactionID=5&beforeTransactionID=6", "afterTransactionID=6&beforeTransactionID=5", "beforeTransactionID=0"} {
+	for _, q := range []string{"order=up", "afterTransactionID=-1", "afterTransactionID=x", "afterTransactionID=5&beforeTransactionID=6", "afterTransactionID=6&beforeTransactionID=5", "beforeTransactionID=0",
+		// after+1 overflows at the largest ID: the range is still empty.
+		"afterTransactionID=18446744073709551615&beforeTransactionID=5"} {
 		bad := do(t, h, http.MethodGet, path+"?"+q, "")
 		require.Equal(t, http.StatusBadRequest, bad.Code, q)
 		assert.Equal(t, ErrValidation, errorCode(t, bad), q)
@@ -125,6 +128,9 @@ func TestCapturesByTransactionRange(t *testing.T) {
 	}
 	rec := do(t, h, http.MethodGet, path+"?cursor="+url.QueryEscape(tampered.EncodeAsCursor()), "")
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	tampered.Options.Options = store.CapturesFilters{AfterTransactionID: math.MaxUint64, BeforeTransactionID: 5}
+	rec = do(t, h, http.MethodGet, path+"?cursor="+url.QueryEscape(tampered.EncodeAsCursor()), "")
+	require.Equal(t, http.StatusBadRequest, rec.Code, "a cursor whose range overflows is refused too: %s", rec.Body.String())
 }
 
 // GET /alerts defaults to the active view, as the v3.0.0 contract does.

@@ -123,7 +123,8 @@ func validateCapturesFilters(f store.CapturesFilters) error {
 	if f.Verdict != "" && !models.Verdict(f.Verdict).Valid() {
 		return fmt.Errorf("invalid '%s' query param: pass, fail or error", QueryKeyVerdict)
 	}
-	if f.BeforeTransactionID != 0 && f.BeforeTransactionID <= f.AfterTransactionID+1 {
+	// before-after, never after+1: after+1 overflows at the largest ID.
+	if b, a := f.BeforeTransactionID, f.AfterTransactionID; b != 0 && (b <= a || b-a < 2) {
 		return fmt.Errorf("'%s' must be above '%s' plus one: the range is exclusive", QueryKeyBeforeTx, QueryKeyAfterTx)
 	}
 	return nil
