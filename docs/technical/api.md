@@ -916,7 +916,8 @@ All endpoints share the `ErrorResponse` shape. The mapping is in
 |---|---|---|
 | 400 | `VALIDATION`                | Unknown templateKind, invalid spec, invalid list filter, unknown query parameter, a missing note on an acceptance, a token that names no subject, an invalid `expiresAt`, `until` or transaction reference, or a value past its bound (below). Also a path ID that is not a UUID (`details` names the parameter, `ruleID` or `alertID`) and a body that is missing, is not valid JSON, names an unknown field, or is above 1 MiB (`details` is `body`) |
 | 401 | none                        | Missing or invalid token, or a token without the `reconciliation:read` or `reconciliation:write` scope the method needs. The go-libs auth middleware answers before the service, with no body: there is no 403 |
-| 404 | `NOT_FOUND`                 | Resource doesn't exist, or the rule is deleted |
+| 404 | `NOT_FOUND`                 | Resource doesn't exist, or the rule is deleted. Also a path no route serves (`no route GET /path`), answered before auth |
+| 405 | `VALIDATION`                | A method the path does not take (`method PUT is not allowed on /rules`), answered before auth. The `Allow` header lists the methods it takes. The enum has no code of its own for it |
 | 409 | `CONFLICT`                  | A stale `If-Match`, or a write that lost a race to a concurrent one |
 | 409 | `INVALID_TRANSITION`        | The entity's state forbids the action: evaluating a rule that is off, acknowledging an alert that is not open, resolving, accepting or snoozing a closed alert, resolving a continuous rule's alert that still fails |
 | 409 | `TRANSACTION_REF_MISMATCH`  | A transaction reference does not back the resolution |

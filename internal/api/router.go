@@ -1,7 +1,9 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/go-chi/chi/v5"
@@ -102,7 +104,35 @@ func newRouter(
 		mountRuleAndAlertRoutes(r, b)
 	})
 
+	// chi answers these two in plain text and with an empty body; every
+	// answer of the API is an ErrorResponse with a code of the contract
+	// (api.md, "Error responses"). Neither goes through auth, as before.
+	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
+		api.WriteErrorResponse(w, http.StatusNotFound, api.ErrorCodeNotFound,
+			fmt.Errorf("no route %s %s", req.Method, req.URL.Path))
+	})
+	r.MethodNotAllowed(func(w http.ResponseWriter, req *http.Request) {
+		if allow := allowedMethods(r, req.URL.Path); allow != "" {
+			w.Header().Set("Allow", allow)
+		}
+		api.WriteErrorResponse(w, http.StatusMethodNotAllowed, api.ErrorCodeValidation,
+			fmt.Errorf("method %s is not allowed on %s", req.Method, req.URL.Path))
+	})
+
 	return r
+}
+
+// allowedMethods lists the methods a route of r takes on path, for the Allow
+// header of a 405. chi v5.3.0 builds its own from the first route it walks,
+// so it named POST alone on /rules, which also takes GET.
+func allowedMethods(r chi.Routes, path string) string {
+	var allow []string
+	for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		if r.Match(chi.NewRouteContext(), m, path) {
+			allow = append(allow, m)
+		}
+	}
+	return strings.Join(allow, ", ")
 }
 
 // withLogger binds logger to the request context, with that context, so the
