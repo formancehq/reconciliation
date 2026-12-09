@@ -7,7 +7,7 @@ It also depends on mattpocock-skills (tdd, code-review, diagnosing-bugs, pr, res
 
 ## Before editing
 
-Read the docs of the area you touch, and keep its invariants. An area with no row still has rules: find the area that owns its callers and read that row.
+State lives on a control ledger (RFC 0022): start with `docs/technical/architecture.md`, then `docs/technical/control-ledger-layout-spike.md`. Read the docs of the area you touch, and keep its invariants. An area with no row still has rules: find the area that owns its callers and read that row.
 
 | Area | Read | Invariants |
 |---|---|---|
@@ -29,17 +29,16 @@ Docs live under `docs/technical/`, ADRs under `docs/prd/`. When sources disagree
 
 `docs/drafts/` and `docs/archive/` describe no current behaviour. Fix a doc that drifts from the code in the same change.
 
-## Money and counts
+## Invariants
 
-- Amounts are integers in minor units (`big.Int`), end to end. Floating point never touches an amount.
-- A value that cannot be read is an error, never a zero. A silent zero passes a check or skips a sweep.
+Numbered so a review can cite them. Each area's own invariants are in the table above.
 
-## Ledger v3
-
-- State lives on a control ledger (RFC 0022). Start with `docs/technical/architecture.md`, then `docs/technical/control-ledger-layout-spike.md`.
-- Ledger facts drift between revisions. Check each one on a Ledger main checkout and cite the SHA and `path:line`.
-- Classify Ledger refusals by their `ErrorInfo` reason, never by message text. A refusal without a reason is a rejection (`ledgerstate.mapError`).
-- The vendored protos and `internal/ledgerpb/grpcprotocol.Version` are one contract. Move them together with `just sync-ledger-proto`.
+1. Amounts are integers in minor units (`big.Int`), end to end. Floating point never touches an amount.
+2. A value that cannot be read is an error, never a zero. A silent zero passes a check or skips a sweep.
+3. Ledger refusals are classified by their `ErrorInfo` reason, never by message text. A refusal without a reason is a rejection (`ledgerstate.mapError`).
+4. The vendored protos and `internal/ledgerpb/grpcprotocol.Version` are one contract. They move together, with `just sync-ledger-proto`.
+5. Data ledgers are read live, with no query checkpoint (ADR-003). The Ledger caps live query checkpoints for the whole cluster (`--query-checkpoint-limit`, 10 by default).
+6. A Ledger fact is checked on a Ledger `main` checkout and cited with its SHA and `path:line`. Facts drift between revisions.
 
 ## Tests
 
@@ -68,3 +67,18 @@ A behaviour change updates its doc in the same change:
 | Scheduler | `docs/technical/scheduler.md` |
 | Status of a release claim | `docs/technical/v3-handover.md` |
 | An ADR accepted, superseded, amended or implemented | `docs/prd/adr-index.md` |
+
+## Definition of done
+
+1. The change and its docs, per the table above.
+2. `docs/technical/v3-handover.md` in the same commit: its "Code" line names the previous commit plus the one that follows, and its "Last integration run" line says what was tested.
+3. `just tests` passes.
+4. `nix develop --impure --command just pre-commit` leaves no diff: it generates, tidies and lints with the `it` tag, as CI's Dirty job does.
+5. The integration suite passes when the change touches `internal/ledger*`, `internal/controlstate/ledgerstate`, `internal/api/service` or `cmd` (see Tests).
+6. The final diff holds only the change. A check you could not run is reported as not run.
+
+## Known traps
+
+- grpc-go caps `maxAttempts` at 5 unless the dial sets `grpc.WithMaxCallAttempts`. Raising it in `ledger.GRPCRetryPolicy` alone changes nothing (`TestRetryPolicyAttemptsPerCall`).
+- Ledger lists come in entity order only: accounts by address, transactions newest first. There is no server sort by a field (EN-1351), so `GET /alerts` lists in address order and clients sort what they load.
+- golangci-lint shares its cache across worktrees of the module. A finding on a path that does not exist here comes from another worktree: run `golangci-lint cache clean`, then lint again.
