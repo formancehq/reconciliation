@@ -82,6 +82,29 @@ func TestMapReadErrorMarksTransientOnly(t *testing.T) {
 	assert.NoError(t, mapReadError(nil))
 }
 
+// A read fails on the transport as a commit does: Internal or Unknown with no
+// reason is a stream reset, not the Ledger's own error (that one carries its
+// ErrorInfo, grpcerr/errors.go:24 on ledger main f75d690cf). A read classifies
+// it as a commit does, so the API answers 503 for both, never 500 for one.
+func TestMapReadErrorClassifiesTheTransportAsACommitDoes(t *testing.T) {
+	for _, tc := range []struct {
+		code   codes.Code
+		reason string
+		want   bool
+	}{
+		{codes.Internal, "", true},
+		{codes.Unknown, "", true},
+		{codes.Internal, "SOME_REASON", false},
+		{codes.InvalidArgument, "", false},
+	} {
+		err := ledgerErr(t, tc.code, tc.reason, "stream reset")
+		read := errors.Is(mapReadError(fmt.Errorf("load: %w", err)), controlstate.ErrUnavailable)
+		commit := errors.Is(mapError(err), controlstate.ErrUnavailable)
+		assert.Equal(t, tc.want, read, "read %s %q", tc.code, tc.reason)
+		assert.Equal(t, commit, read, "a read and a commit classify %s %q alike", tc.code, tc.reason)
+	}
+}
+
 // TestMapCursorErrorBlamesOnlyTheCallersCursor: a refused read with the
 // caller's cursor is a bad cursor (400); without one, or for another code, the
 // error stays as the read mapped it.

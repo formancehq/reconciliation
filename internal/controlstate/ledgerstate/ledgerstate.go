@@ -697,11 +697,10 @@ func mapError(err error) error {
 		return fmt.Errorf("%w: %s", controlstate.ErrConflict, st.Message())
 	case unavailableReasons[reason], st.Code() == codes.Unavailable, reason == "" && transientCodes[st.Code()]:
 		return fmt.Errorf("%w (%s): %s", controlstate.ErrUnavailable, cmp.Or(reason, st.Code().String()), st.Message())
-	case reason == "" && (st.Code() == codes.Internal || st.Code() == codes.Unknown):
-		// No reason: a transport failure such as a stream reset, whose batch
-		// may or may not have landed. Retrying with the same key is what
-		// resolves it (a landed batch replays), so it is unavailable, not a
-		// rejection.
+	case transportFailure(st, reason):
+		// A batch cut by the transport may or may not have landed. Retrying
+		// with the same key is what resolves it (a landed batch replays), so
+		// it is unavailable, not a rejection.
 		return fmt.Errorf("%w (%s): %s", controlstate.ErrUnavailable, st.Code(), st.Message())
 	default:
 		// Any other refusal, including one without a reason, is a rejection.
@@ -714,14 +713,24 @@ func mapError(err error) error {
 	}
 }
 
-// mapReadError marks a transient read failure as ErrUnavailable; any other
-// error is returned as it is.
+// transportFailure reports Internal or Unknown with no reason: a failure of the
+// transport, such as a stream reset. The Ledger's own internal errors carry
+// their ErrorInfo (ledger main f75d690cf, internal/adapter/grpcerr/errors.go:24),
+// so a bare one never comes from its logic. A commit and a read classify it
+// alike, as unavailable.
+func transportFailure(st *status.Status, reason string) bool {
+	return reason == "" && (st.Code() == codes.Internal || st.Code() == codes.Unknown)
+}
+
+// mapReadError marks a transient read failure as ErrUnavailable, a transport
+// failure included; any other error is returned as it is.
 func mapReadError(err error) error {
 	if err == nil {
 		return nil
 	}
 	st, ok := status.FromError(err) // unwraps to the gRPC status
-	if ok && (unavailableReasons[ledger.ErrorReason(err, ledger.ErrorDomain)] || transientCodes[st.Code()]) {
+	reason := ledger.ErrorReason(err, ledger.ErrorDomain)
+	if ok && (unavailableReasons[reason] || transientCodes[st.Code()] || transportFailure(st, reason)) {
 		return fmt.Errorf("%w: %w", controlstate.ErrUnavailable, err)
 	}
 	return err

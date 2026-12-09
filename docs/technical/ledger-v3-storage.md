@@ -130,7 +130,9 @@ references of bumps and records make the replay fail with `ErrConflict` instead 
 `ErrRejected` (never retried). A refusal with the gRPC code `Unavailable` is `ErrUnavailable`
 whatever its reason, since the Ledger sends every reason of its unavailable kind with that code. A gRPC `Internal` or `Unknown` with no reason, such as a stream
 reset, may have landed: it is `ErrUnavailable`, and a retry with the same key replays a landed
-batch. A failed `Gauges` read is classified like the other reads.
+batch. A read (`mapReadError`) classifies the same transport failure as `ErrUnavailable`, so the
+API answers `503` for it whether it cuts a read or a commit; an `Internal` that carries a reason is the
+Ledger's own error and stays `500`. A failed `Gauges` read is classified like the other reads.
 
 **Invalid units.** `UnitOfWork.Validate` refuses, with `ErrInvalid`, a unit that holds a bump on a
 key it also writes: the adapters would order the hold and the write differently.
