@@ -39,7 +39,6 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -643,9 +642,9 @@ var (
 	// conflictReasons: the state moved since it was loaded. Re-load and
 	// re-plan under a new key.
 	conflictReasons = map[string]bool{
-		"TRANSACTION_REFERENCE_CONFLICT": true, // a version taken by another writer
-		"INSUFFICIENT_FUNDS":             true, // a status unit no longer held
-		"TRANSIENT_ACCOUNT_NON_ZERO":     true, // a guard without a write saw a later version
+		ledger.ReasonTransactionReferenceConflict: true, // a version taken by another writer
+		"INSUFFICIENT_FUNDS":                      true, // a status unit no longer held
+		"TRANSIENT_ACCOUNT_NON_ZERO":              true, // a guard without a write saw a later version
 	}
 	// unavailableReasons: transient. Retry the same unit with the same key.
 	// The Ledger also sends every reason of its unavailable kind with the
@@ -676,17 +675,6 @@ var transientCodes = map[codes.Code]bool{
 	codes.Aborted: true, codes.Canceled: true,
 }
 
-// reasonOf returns the ledger ErrorInfo reason of a gRPC error, "" when it
-// carries none.
-func reasonOf(st *status.Status) string {
-	for _, d := range st.Details() {
-		if info, ok := d.(*errdetails.ErrorInfo); ok && info.GetDomain() == "ledger" {
-			return info.GetReason()
-		}
-	}
-	return ""
-}
-
 // mapError classifies a refused commit for the port.
 func mapError(err error) error {
 	st, ok := status.FromError(err) // unwraps to the gRPC status
@@ -701,9 +689,9 @@ func mapError(err error) error {
 	// IDEMPOTENCY_KEY_CONFLICT, and a Numscript short of funds carries
 	// INSUFFICIENT_FUNDS, inline and stored (ledger main f75d690cf,
 	// internal/domain/processing/numscript/vm.go:181-187).
-	reason := reasonOf(st)
+	reason := ledger.ErrorReason(err, ledger.ErrorDomain)
 	switch {
-	case reason == "IDEMPOTENCY_KEY_CONFLICT":
+	case reason == ledger.ReasonIdempotencyKeyConflict:
 		return fmt.Errorf("%w: %s", controlstate.ErrKeyReused, st.Message())
 	case conflictReasons[reason]:
 		return fmt.Errorf("%w: %s", controlstate.ErrConflict, st.Message())
@@ -733,7 +721,7 @@ func mapReadError(err error) error {
 		return nil
 	}
 	st, ok := status.FromError(err) // unwraps to the gRPC status
-	if ok && (unavailableReasons[reasonOf(st)] || transientCodes[st.Code()]) {
+	if ok && (unavailableReasons[ledger.ErrorReason(err, ledger.ErrorDomain)] || transientCodes[st.Code()]) {
 		return fmt.Errorf("%w: %w", controlstate.ErrUnavailable, err)
 	}
 	return err
