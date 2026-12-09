@@ -36,7 +36,10 @@ func TestMapErrorClassifiesEveryKind(t *testing.T) {
 		{codes.AlreadyExists, "TRANSACTION_REFERENCE_CONFLICT", "reference exists", controlstate.ErrConflict},
 		{codes.FailedPrecondition, "INSUFFICIENT_FUNDS", "", controlstate.ErrConflict},
 		{codes.FailedPrecondition, "TRANSIENT_ACCOUNT_NON_ZERO", "", controlstate.ErrConflict},
-		{codes.FailedPrecondition, "NUMSCRIPT_EXECUTION_ERROR", "insufficient funds on @x", controlstate.ErrConflict},
+		{codes.FailedPrecondition, "INSUFFICIENT_FUNDS", "numscript insufficient funds: amount=\"5\"", controlstate.ErrConflict},
+		// The message is never read: a Numscript error that says
+		// "insufficient" without the reason is not a conflict.
+		{codes.FailedPrecondition, "NUMSCRIPT_EXECUTION_ERROR", "insufficient funds on @x", controlstate.ErrRejected},
 		{codes.AlreadyExists, "IDEMPOTENCY_KEY_CONFLICT", "", controlstate.ErrKeyReused},
 		{codes.Unavailable, "MAINTENANCE_MODE", "", controlstate.ErrUnavailable},
 		{codes.Unavailable, "STALE_PROPOSAL", "", controlstate.ErrUnavailable},
@@ -50,7 +53,7 @@ func TestMapErrorClassifiesEveryKind(t *testing.T) {
 		// No reason is never a conflict: the protocol gate refuses that way.
 		{codes.FailedPrecondition, "", "incompatible Ledger gRPC protocol", controlstate.ErrRejected},
 		{codes.AlreadyExists, "", "exists", controlstate.ErrRejected},
-		{codes.AlreadyExists, "", "idempotency key already used", controlstate.ErrKeyReused},
+		{codes.AlreadyExists, "", "idempotency key already used", controlstate.ErrRejected},
 		// A transport failure with no reason may have landed: retry with the
 		// same key (a landed batch replays), never "rejected".
 		{codes.Internal, "", "stream reset", controlstate.ErrUnavailable},

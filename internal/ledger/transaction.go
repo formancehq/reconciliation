@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -18,8 +17,8 @@ import (
 var ErrTransactionNotFound = errors.New("transaction not found")
 
 // ErrNoReferenceIndex means the ledger cannot look a transaction up by its
-// reference: it has no reference index (Ledger v3 answers FailedPrecondition
-// "index not found"). The transaction ID still works.
+// reference: it has no reference index (Ledger v3 answers reason
+// INDEX_NOT_FOUND). The transaction ID still works.
 var ErrNoReferenceIndex = errors.New("the ledger has no transaction reference index")
 
 // GetTransaction reads one committed transaction by ID. A transaction the
@@ -44,13 +43,12 @@ func (c *Client) GetTransaction(ctx context.Context, ledgerName string, id uint6
 // of a ledger.
 func (c *Client) GetTransactionByReference(ctx context.Context, ledgerName, reference string) (*commonpb.Transaction, error) {
 	txs, _, err := c.ListTransactionsPage(ctx, ledgerName, ledgerschema.FilterReference(reference), "", 2)
-	if st, ok := status.FromError(errors.Unwrap(err)); ok && err != nil {
-		switch {
-		case st.Code() == codes.NotFound:
-			return nil, fmt.Errorf("%w: %s reference %q", ErrTransactionNotFound, ledgerName, reference)
-		case st.Code() == codes.FailedPrecondition && strings.Contains(st.Message(), "index not found"):
-			return nil, fmt.Errorf("%w: %s", ErrNoReferenceIndex, ledgerName)
-		}
+	switch {
+	case err == nil:
+	case ErrorReason(err, ErrorDomain) == ReasonIndexNotFound:
+		return nil, fmt.Errorf("%w: %s", ErrNoReferenceIndex, ledgerName)
+	case status.Code(errors.Unwrap(err)) == codes.NotFound:
+		return nil, fmt.Errorf("%w: %s reference %q", ErrTransactionNotFound, ledgerName, reference)
 	}
 	if err != nil {
 		return nil, err

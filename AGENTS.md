@@ -35,7 +35,7 @@ Numbered so a review can cite them. Each area's own invariants are in the table 
 
 1. Amounts are integers in minor units (`big.Int`), end to end. Floating point never touches an amount.
 2. A value that cannot be read is an error, never a zero. A silent zero passes a check or skips a sweep.
-3. Ledger refusals are classified by their `ErrorInfo` reason, never by message text. A refusal without a reason is a rejection (`ledgerstate.mapError`).
+3. Ledger refusals are classified by their `ErrorInfo` reason (`ledger.ErrorReason`), never by message text. A refusal without a reason is a rejection (`ledgerstate.mapError`).
 4. The vendored protos and `internal/ledgerpb/grpcprotocol.Version` are one contract. They move together, with `just sync-ledger-proto`.
 5. Data ledgers are read live, with no query checkpoint (ADR-003). The Ledger caps live query checkpoints for the whole cluster (`--query-checkpoint-limit`, 10 by default).
 6. A Ledger fact is checked on a Ledger `main` checkout and cited with its SHA and `path:line`. Facts drift between revisions.
