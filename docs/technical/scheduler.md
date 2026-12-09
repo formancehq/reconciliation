@@ -79,6 +79,17 @@ writes nothing; the tick is then tried again on the next interval.
 **Timezone:** the rule's `schedule.tz` when set, else **UTC** (never the host's
 local zone).
 
+**Clock changes:** a cron at a fixed hour (its hour field is neither `*` nor
+`*/n`, or `@daily`, `@weekly`, `@monthly`, `@yearly`) follows the wall clock of
+its time zone, as Vixie cron does, so it fires once a day across a clock
+change. A local time the clock skips fires at the first instant after the
+jump: `30 2 * * *` in Europe/Paris fires at 03:00 CEST on the day the clock
+jumps forward. A local time the clock repeats fires once, at its first
+occurrence: 02:30 CEST on the day it falls back. A cron whose hour is a
+wildcard (`*`, `*/n`, `@hourly`) fires on every real instant, the repeated hour
+included. The tick is named by the real instant of the firing, so every
+replica names it alike (`service.ParseCron`).
+
 **Enabling it:** off by default. `--scheduler-enabled` turns it on;
 `--scheduler-interval` (default `1m`) sets the poll interval: the longest the
 scheduler sleeps, so how late it sees a new or changed rule and how often it

@@ -746,7 +746,13 @@ components:
             A standard five-field cron expression, or @yearly, @monthly,
             @weekly, @daily or @hourly. @every, and a cron that never fires
             such as 0 0 30 2 * (February 30th), answer 400 VALIDATION.
-        tz: { type: string, example: "UTC" }
+        tz:
+          type: string
+          example: "Europe/Paris"
+          description: >-
+            IANA time zone of the cron, UTC when empty. A cron at a fixed hour
+            follows its wall clock: a local time the clock skips fires at the
+            first instant after the jump, and one it repeats fires once.
 
     Tolerances:
       type: object

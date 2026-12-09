@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -210,6 +211,51 @@ func TestTick_NeverEvaluatesACronThatNeverFires(t *testing.T) {
 	s.inFlight.Wait()
 
 	require.Empty(t, svc.evaluatedAt(r.ID))
+}
+
+// A daily rule in a time zone with a clock change runs once a day across
+// it: polled every minute, it is not skipped on the day the clock jumps
+// forward, nor run twice on the day it falls back.
+func TestTick_ADailyRuleRunsOnceADayAcrossAClockChange(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, expr, tz string
+		from           time.Time
+		want           []time.Time
+	}{
+		{"Paris, spring forward", "30 2 * * *", "Europe/Paris", time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC), []time.Time{
+			time.Date(2026, 3, 29, 1, 0, 0, 0, time.UTC), time.Date(2026, 3, 30, 0, 30, 0, 0, time.UTC),
+		}},
+		{"Paris, fall back", "30 2 * * *", "Europe/Paris", time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC), []time.Time{
+			time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC), time.Date(2026, 10, 26, 1, 30, 0, 0, time.UTC),
+		}},
+		{"Santiago, midnight skipped", "0 0 * * *", "America/Santiago", time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC), []time.Time{
+			time.Date(2026, 9, 6, 4, 0, 0, 0, time.UTC), time.Date(2026, 9, 7, 3, 0, 0, 0, time.UTC),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := rule(true, &models.Schedule{Kind: models.ScheduleCron, Expr: tc.expr, TZ: tc.tz})
+			svc := &fakeTickSvc{rules: []service.ScheduledRule{r}}
+			s := New(svc, time.Minute, testLogger())
+
+			last := tc.from
+			for now := last.Add(time.Minute); now.Before(tc.from.Add(48 * time.Hour)); now = now.Add(time.Minute) {
+				s.tick(context.Background(), last, now)
+				last = now
+			}
+			s.inFlight.Wait()
+
+			// Evaluations run concurrently: compare the instants in order.
+			got := svc.evaluatedAt(r.ID)
+			for i := range got {
+				got[i] = got[i].UTC()
+			}
+			slices.SortFunc(got, time.Time.Compare)
+			require.Equal(t, tc.want, got)
+		})
+	}
 }
 
 // The expiry sweep runs only for a rule whose gauge counts an accepted alert.
