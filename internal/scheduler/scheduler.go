@@ -263,17 +263,53 @@ func dueAt(sched *models.Schedule, last, now time.Time) (time.Time, bool, error)
 	if err != nil || schedule == nil {
 		return time.Time{}, false, err
 	}
-	next := schedule.Next(last)
-	if next.IsZero() || next.After(now) {
-		return time.Time{}, false, nil
+	at, due := latestFiring(schedule, last, now)
+	return at, due, nil
+}
+
+// latestFiring returns the latest firing of s in (last, now], and whether
+// there is one, in a few dozen Next calls whatever the gap: walking every
+// firing from last cost one call per missed firing, 525,600 for a cron every
+// minute paused a year, on every rule of the same tick.
+//
+// It looks back from now by a window that doubles until a firing lands in
+// it, then narrows to the second between a start after which something fires
+// by now (lo) and one after which nothing does (hi). Firings are whole
+// minutes apart, so the first firing after lo is the latest one. It relies
+// only on Next being monotonic, which TestLatestFiringMatchesTheWalk checks
+// against the walk across time zones with clock changes.
+func latestFiring(s cron.Schedule, last, now time.Time) (time.Time, bool) {
+	fires := func(start time.Time) bool {
+		f := s.Next(start)
+		return !f.IsZero() && !f.After(now)
 	}
-	for {
-		after := schedule.Next(next)
-		if after.After(now) || after.IsZero() {
-			return next, true, nil
+	if !fires(last) {
+		return time.Time{}, false
+	}
+	// A century bounds the window, below time.Duration's 292 years; past it,
+	// or past last, the search starts at last.
+	const maxWindow = 100 * 365 * 24 * time.Hour
+	lo, hi := last, now
+	for d := time.Minute; d < maxWindow; d *= 2 {
+		start := now.Add(-d)
+		if !start.After(last) {
+			break
 		}
-		next = after
+		if fires(start) {
+			lo = start
+			break
+		}
+		hi = start
 	}
+	for hi.Sub(lo) > time.Second {
+		mid := lo.Add(hi.Sub(lo) / 2)
+		if fires(mid) {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return s.Next(lo), true
 }
 
 // parseSchedule returns the cron schedule of sched in its time zone (UTC by

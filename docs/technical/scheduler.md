@@ -51,7 +51,10 @@ first firing can still run up to one interval late. On each wake:
    is never due. The window starts at the rule's last captured tick, else
    at its creation, when that is earlier than the previous tick. So a scheduler
    that was down runs the latest missed firing once (RFC 0022, Failover).
-   Missed firings collapse into the latest. If one came due, it runs
+   Missed firings collapse into the latest, which `latestFiring` finds by
+   searching back from now, in a few dozen cron lookups whatever the gap: a
+   rule turned back on after a year, or a scheduler back after a long outage,
+   does not step through every firing it missed. If one came due, it runs
    `EvaluateScheduled`, which runs `tick.Commit` with `alertlife.TickPlan`.
 
 **Tick name and read time.** The cron instant names the tick (`lastTick`), so
