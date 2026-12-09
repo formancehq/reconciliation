@@ -7,6 +7,8 @@ on:
       - release/*
       # The Ledger v3 prototype has no pull request: run the suite on its pushes.
       - feat/reconciliation-ledger-v3
+      # Spikes on the Ledger v3 line (RFC 0022) run the suite on their pushes too.
+      - spike/*
   pull_request:
     types: [ opened, synchronize, reopened ]
 
