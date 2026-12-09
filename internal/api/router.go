@@ -70,8 +70,7 @@ func newRouter(
 	// rest of the process.
 	r.Use(withLogger(logger))
 	// If-Match reaches the service, which checks it inside the write on the
-	// controlstate port (RFC 0022). The handlers also check it first, against
-	// the version they read.
+	// controlstate port (RFC 0022). The handlers do not check it first.
 	r.Use(func(handler http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if tag := r.Header.Get("If-Match"); tag != "" {

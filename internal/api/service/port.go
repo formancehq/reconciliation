@@ -117,13 +117,17 @@ func WithIfMatch(ctx context.Context, tag string) context.Context {
 // reads as it, so the write fails its version check.
 const neverMatches = controlstate.Version(^uint64(0))
 
-// ifMatch returns the version the request read, or Absent when it sent none.
+// ifMatch returns the version the request read, or Absent when it sent none
+// or a bare *, the only tag that matches any version (RFC 9110, section
+// 13.1.1). A quoted "*" and an empty tag, such as a client's lost ETag, are
+// entity tags no version has: they never skip the check.
 func ifMatch(ctx context.Context) controlstate.Version {
 	tag, _ := ctx.Value(ifMatchKey{}).(string)
-	tag = strings.Trim(strings.TrimPrefix(tag, "W/"), `"`)
+	tag = strings.TrimSpace(tag)
 	if tag == "" || tag == "*" {
 		return controlstate.Absent
 	}
+	tag = strings.Trim(strings.TrimPrefix(tag, "W/"), `"`)
 	n, err := strconv.ParseUint(tag, 10, 64)
 	if err != nil || n == 0 {
 		return neverMatches

@@ -218,7 +218,9 @@ Send it back in `If-Match` on `PATCH /rules/{id}`, `DELETE /rules/{id}` and the 
   tag, or a write that lost a race to a concurrent one, answers `409 CONFLICT` with the current
   `ETag`, so the caller can reload and retry.
 - A weak tag (`W/"3"`) and a bare one (`3`) are accepted like `"3"`.
-- `If-Match: *` or no header skips the check. A `PATCH` without `If-Match` still expects the
+- `If-Match: *` (a bare star) or no header skips the check. A quoted `"*"` and an empty tag
+  (`""`, `W/""`), such as a client's lost `ETag`, match no version: they answer `409 CONFLICT`
+  with the current `ETag`, like any stale tag (RFC 9110, section 13.1.1). A `PATCH` without `If-Match` still expects the
   version it was built on, so a concurrent change answers `409` and is never overwritten.
 - `If-Match` stays optional on the alert actions too, by choice (2026-12-09). Without it, an
   action applies to the alert as the service reads it at that moment: it still expects that

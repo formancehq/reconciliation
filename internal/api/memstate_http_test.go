@@ -94,6 +94,16 @@ func TestHTTPOnMemstate(t *testing.T) {
 		require.Equal(t, `"1"`, rec.Header().Get("ETag"))
 	})
 
+	// Only a bare * matches any version (RFC 9110, section 13.1.1). An empty
+	// tag, a client's lost ETag, matches none: it never skips the check.
+	for _, tag := range []string{`""`, `W/""`, `"*"`} {
+		t.Run("If-Match "+tag+" on a rule answers 409, it does not skip the check", func(t *testing.T) {
+			rec := do(t, h, http.MethodPatch, "/rules/"+rule.Data.ID, `{"name":"renamed"}`, "If-Match", tag)
+			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+			require.Equal(t, `"1"`, rec.Header().Get("ETag"))
+		})
+	}
+
 	ev := do(t, h, http.MethodPost, "/rules/"+rule.Data.ID+"/evaluate", "")
 	require.Equal(t, http.StatusOK, ev.Code, ev.Body.String())
 	var capture sharedapi.BaseResponse[captureResponse]
@@ -141,6 +151,14 @@ func TestHTTPOnMemstate(t *testing.T) {
 		require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 		require.Equal(t, `"`+alert.Version+`"`, rec.Header().Get("ETag"))
 	})
+
+	for _, tag := range []string{`""`, `W/""`, `"*"`} {
+		t.Run("If-Match "+tag+" on an alert answers 409, it does not skip the check", func(t *testing.T) {
+			rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/ack", `{}`, "If-Match", tag)
+			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+			require.Equal(t, `"`+alert.Version+`"`, rec.Header().Get("ETag"))
+		})
+	}
 
 	t.Run("a weak or bare If-Match that matches is accepted", func(t *testing.T) {
 		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/ack", `{}`, "If-Match", `W/"`+alert.Version+`"`)

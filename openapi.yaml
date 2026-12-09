@@ -474,7 +474,7 @@ components:
       name: If-Match
       in: header
       required: false
-      description: The rule's or alert's `ETag` as last read. A stale value answers `409 CONFLICT` and the change is not applied. Optional; without it, the write applies to the current version (a concurrent write still answers `409`), so a client acting on what it displayed sends it.
+      description: The rule's or alert's `ETag` as last read. A stale value answers `409 CONFLICT` and the change is not applied. Optional; without it, or with a bare `*`, the write applies to the current version (a concurrent write still answers `409`), so a client acting on what it displayed sends it. A quoted `"*"` and an empty tag (`""`) match no version and answer `409`.
       schema: { type: string }
     RuleID:
       name: ruleID
