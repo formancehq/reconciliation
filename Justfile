@@ -5,7 +5,7 @@ default:
     @just --list
 
 # Run pre-commit checks (generate, tidy, lint)
-pre-commit: tidy lint
+pre-commit: generate tidy lint
 alias pc := pre-commit
 
 # Run linter with auto-fix

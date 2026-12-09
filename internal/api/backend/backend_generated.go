@@ -13,7 +13,7 @@ import (
 	context "context"
 	reflect "reflect"
 
-	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
+	paginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
 	service "github.com/formancehq/reconciliation/internal/api/service"
 	models "github.com/formancehq/reconciliation/internal/models"
 	store "github.com/formancehq/reconciliation/internal/store"
@@ -165,10 +165,10 @@ func (mr *MockServiceMockRecorder) GetRule(ctx, id any) *gomock.Call {
 }
 
 // ListAlertEvents mocks base method.
-func (m *MockService) ListAlertEvents(ctx context.Context, alertID uuid.UUID, q store.GetAlertEventsQuery) (*bunpaginate.Cursor[models.AlertEvent], error) {
+func (m *MockService) ListAlertEvents(ctx context.Context, alertID uuid.UUID, q store.GetAlertEventsQuery) (*paginate.Cursor[models.AlertEvent], error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListAlertEvents", ctx, alertID, q)
-	ret0, _ := ret[0].(*bunpaginate.Cursor[models.AlertEvent])
+	ret0, _ := ret[0].(*paginate.Cursor[models.AlertEvent])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -180,10 +180,10 @@ func (mr *MockServiceMockRecorder) ListAlertEvents(ctx, alertID, q any) *gomock.
 }
 
 // ListAlerts mocks base method.
-func (m *MockService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*bunpaginate.Cursor[models.Alert], error) {
+func (m *MockService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*paginate.Cursor[models.Alert], error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListAlerts", ctx, q)
-	ret0, _ := ret[0].(*bunpaginate.Cursor[models.Alert])
+	ret0, _ := ret[0].(*paginate.Cursor[models.Alert])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -195,10 +195,10 @@ func (mr *MockServiceMockRecorder) ListAlerts(ctx, q any) *gomock.Call {
 }
 
 // ListCaptures mocks base method.
-func (m *MockService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q store.GetCapturesQuery) (*bunpaginate.Cursor[models.Capture], error) {
+func (m *MockService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q store.GetCapturesQuery) (*paginate.Cursor[models.Capture], error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListCaptures", ctx, ruleID, q)
-	ret0, _ := ret[0].(*bunpaginate.Cursor[models.Capture])
+	ret0, _ := ret[0].(*paginate.Cursor[models.Capture])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -210,10 +210,10 @@ func (mr *MockServiceMockRecorder) ListCaptures(ctx, ruleID, q any) *gomock.Call
 }
 
 // ListRuleActivities mocks base method.
-func (m *MockService) ListRuleActivities(ctx context.Context, ruleID uuid.UUID, q store.GetRuleActivitiesQuery) (*bunpaginate.Cursor[models.RuleActivity], error) {
+func (m *MockService) ListRuleActivities(ctx context.Context, ruleID uuid.UUID, q store.GetRuleActivitiesQuery) (*paginate.Cursor[models.RuleActivity], error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListRuleActivities", ctx, ruleID, q)
-	ret0, _ := ret[0].(*bunpaginate.Cursor[models.RuleActivity])
+	ret0, _ := ret[0].(*paginate.Cursor[models.RuleActivity])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -225,10 +225,10 @@ func (mr *MockServiceMockRecorder) ListRuleActivities(ctx, ruleID, q any) *gomoc
 }
 
 // ListRules mocks base method.
-func (m *MockService) ListRules(ctx context.Context, q store.GetRulesQuery) (*bunpaginate.Cursor[models.Rule], error) {
+func (m *MockService) ListRules(ctx context.Context, q store.GetRulesQuery) (*paginate.Cursor[models.Rule], error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListRules", ctx, q)
-	ret0, _ := ret[0].(*bunpaginate.Cursor[models.Rule])
+	ret0, _ := ret[0].(*paginate.Cursor[models.Rule])
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }

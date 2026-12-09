@@ -28,7 +28,9 @@ It also depends on mattpocock-skills (tdd, code-review, diagnosing-bugs, pr, res
 
 ## Generated code
 
-- `just generate` regenerates protos and mocks. It is not part of `just pre-commit`: the Nix shell ships an older `protoc-gen-go` than the committed files, and no `mockgen`. Run it outside Nix and commit the result.
+- `just generate` regenerates protos and mocks. `just pre-commit` runs it first, and CI's Dirty job fails when the committed files differ from its output.
+- Generate inside the Nix shell (`nix develop --impure --command just generate`). Tools on your own `PATH` write other version headers.
+- `protoc` comes from the stable channel. The generators come from `nixpkgs-unstable`, locked to the Ledger's revision. A `flake.lock` bump that moves them comes with the regenerated files in the same commit.
 
 ## Docs
 

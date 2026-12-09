@@ -46,13 +46,20 @@
             go_1_26
             gotools
             just
+            # protoc stays on the stable channel: its version is written in
+            # every committed .pb.go header.
             protobuf
+          ];
+          # The code generators come from the unstable channel, pinned in
+          # flake.lock to the Ledger's nixpkgs-unstable revision, so
+          # `just generate` writes exactly the committed files. A lock bump
+          # that moves them comes with a regeneration in the same commit.
+          unstablePackages = with pkgs-unstable; [
+            golangci-lint
+            mockgen
             protoc-gen-go
             protoc-gen-go-grpc
             protoc-gen-go-vtproto
-          ];
-          unstablePackages = with pkgs-unstable; [
-            golangci-lint
           ];
           otherPackages = [
             pkgs.nur.repos.goreleaser.goreleaser-pro
