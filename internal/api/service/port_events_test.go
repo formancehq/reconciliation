@@ -222,6 +222,42 @@ func TestEventRelaySkipsAMalformedAlertRecord(t *testing.T) {
 	assert.Zero(t, n)
 }
 
+// A skip whose page the cursor has moved past is reported even when a later
+// page fails: the cursor never comes back to it, so the error is its only
+// trace.
+func TestEventRelayReportsASkipWhenALaterPageFails(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	r := f.rule(true)
+
+	bad := alertlife.AlertKey(r.ID.String(), "continuous", "broken")
+	badEvent := uuid.Must(uuid.NewV7()).String()
+	_, err := f.cs.Commit(ctx, controlstate.UnitOfWork{
+		IdempotencyKey: "malformed-alert",
+		Expect:         []controlstate.Precondition{{Key: bad, Version: controlstate.Absent}},
+		Put:            []controlstate.Write{{Key: bad, Fields: map[string]string{alertlife.FieldStatus: alertlife.StatusOpen}}},
+		Records: []controlstate.Record{{Kind: "activity", Subject: bad, Fields: map[string]string{
+			"action": "alert.opened", "event": badEvent, "toStatus": alertlife.StatusOpen,
+		}}},
+	})
+	require.NoError(t, err)
+	f.evaluate(r.ID) // a well-formed alert opens after it
+
+	// One record a page: the bad record's page commits its cursor, then the
+	// broker fails on the next event.
+	broker := &fakeBroker{fail: errors.New("broker down")}
+	relay := NewEventRelay(f.cs, broker, f.svc)
+	relay.batch = 1
+	_, err = relay.Drain(ctx)
+	require.ErrorContains(t, err, "broker down")
+	require.ErrorContains(t, err, "event "+badEvent+" skipped", "the skip the cursor moved past is reported")
+
+	broker.fail = nil
+	n, err := relay.Drain(ctx)
+	require.NoError(t, err, "the skip is reported once")
+	assert.Equal(t, 1, n)
+}
+
 // Run publishes a commit at once, on the service's nudge, without waiting for
 // its poll; a broker failure goes to report, and the next nudge recovers.
 func TestEventRelayRunDrainsOnNudge(t *testing.T) {

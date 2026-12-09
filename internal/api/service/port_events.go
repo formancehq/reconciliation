@@ -119,30 +119,34 @@ func (r *EventRelay) Run(ctx context.Context, report func(error)) {
 // the last fully published page left it. An event whose alert cannot be
 // read into the API's model is skipped, not retried for ever: one bad record
 // must not stop every later event. The skips are returned once the feed is
-// drained, so Run reports them.
+// drained, so Run reports them, or with the error of a later page: the
+// cursor is past them, so the error is their only trace.
 func (r *EventRelay) Drain(ctx context.Context) (int, error) {
 	total := 0
 	var skipped []error
+	fail := func(err error) (int, error) {
+		return total, errors.Join(append(skipped, err)...)
+	}
 	for {
 		snap, err := r.cs.Load(ctx, relayCursor)
 		if err != nil {
-			return total, err
+			return fail(err)
 		}
 		cur := snap.Get(relayCursor)
 		after, err := cursorOf(cur)
 		if err != nil {
-			return total, err
+			return fail(err)
 		}
 		page, err := r.cs.Feed(ctx, after, r.batch)
 		if err != nil {
-			return total, err
+			return fail(err)
 		}
 		if len(page) == 0 {
 			return total, errors.Join(skipped...)
 		}
 		n, skips, err := r.publish(ctx, page)
 		if err != nil {
-			return total, err
+			return fail(err)
 		}
 		last := page[len(page)-1].Seq
 		_, err = r.cs.Commit(ctx, controlstate.UnitOfWork{
@@ -156,7 +160,7 @@ func (r *EventRelay) Drain(ctx context.Context) (int, error) {
 			// Read the cursor again and go on from there.
 			continue
 		case err != nil:
-			return total, err
+			return fail(err)
 		}
 		total += n
 		skipped = append(skipped, skips...)
