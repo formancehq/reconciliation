@@ -74,7 +74,7 @@ carries a `scope` field.
 - `address` — `$match` only: trailing-`*` prefix, else exact.
 - `metadata[<key>]` — `$match` (string / bool / integer equality), `$gt`/`$gte`/`$lt`/`$lte` (numeric or datetime-micros comparison), `$exists` (bool). `$like`/`$in` are not supported.
 
-A `metadata[<key>]` filter needs the target ledger to have declared that key's type **and** built its accounts index; the ledger enforces this at query time. So rule create validates every query against its ledger up front (`Reader.ValidateQuery`, dry-run probe) — a query on an unindexed / type-incompatible key is rejected as `400 VALIDATION` naming the key, rather than left to ERROR at evaluation. `address`-only queries need no index.
+A `metadata[<key>]` filter needs the target ledger to have declared that key's type **and** built its accounts index; the ledger enforces this at query time. So rule create validates every query against its ledger up front (`Reader.ValidateQuery`, dry-run probe) — a query on an unindexed / type-incompatible key (Ledger reason `INDEX_NOT_FOUND`), or a condition the target refuses (`FILTER_COMPILATION_ERROR`), is rejected as `400 VALIDATION` naming the key, rather than left to ERROR at evaluation. A ledger that does not exist or was deleted (`LEDGER_NOT_FOUND`, `LEDGER_DELETED`, or a bare `NotFound`, which is what the Ledger answers an account read on a missing ledger) is a `400` too. The probe's refusal is classified by its `ErrorInfo` reason only: any other refusal, one without a reason included (a Ledger behind the protocol gate), is not the rule's fault and answers `500`. `address`-only queries need no index.
 
 ---
 

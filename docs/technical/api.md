@@ -182,7 +182,11 @@ empty, invalid or unindexed query, or a source on a data ledger that does not ex
 rule with `400 VALIDATION`, and the message names the ledger. An empty query (`{}`, `""`) would read
 the whole ledger, whose balances sum to zero, so it counts as missing. A Ledger that stays unavailable
 through the client's retries answers `503 UNAVAILABLE`, which can be retried; any other read
-failure is `500 INTERNAL`.
+failure is `500 INTERNAL`. The Ledger's refusal is classified by its `ErrorInfo` reason, never by its
+gRPC code alone: `INDEX_NOT_FOUND` and `FILTER_COMPILATION_ERROR` blame the query, `LEDGER_NOT_FOUND`
+and `LEDGER_DELETED` the ledger, as does a bare `NotFound` (what the Ledger answers an account read
+on a ledger that does not exist), and a refusal with another reason or none (a Ledger behind the
+protocol gate) is a `500 INTERNAL`.
 
 See [templates.md](./templates.md#catalog) for the complete specs, arithmetic,
 fingerprints, and evidence.

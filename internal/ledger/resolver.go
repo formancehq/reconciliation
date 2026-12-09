@@ -108,14 +108,25 @@ var errProbeStop = errors.New("probe: stop")
 // ValidateQuery reports whether query is translatable and the target ledger can
 // actually plan it — the create-time guard against a rule that would only ERROR
 // at evaluation (POST /rules). It translates the query (→ ErrQueryUnsupported on a
-// bad operator/key/value) then issues a bounded probe read: a metadata filter on a
-// key with no ready, type-compatible accounts index fails the plan with gRPC
-// FailedPrecondition/InvalidArgument (→ ErrQueryIndex, wrapping the ledger's own
-// message, which names the offending key). A ledger that does not exist is
-// ErrLedgerNotFound, and a Ledger that stays Unavailable or past its deadline
-// through the retries is ErrLedgerUnavailable. Zero matches is success. Any
-// other error is returned as-is. An address-only (or empty) query needs no index
-// and always passes.
+// bad operator/key/value, or an empty query) then issues a bounded probe read.
+// The probe's refusal is classified by its ErrorInfo reason, never by its gRPC
+// code alone (AGENTS.md, invariant 3; Ledger main f75d690cf,
+// internal/domain/errors.go):
+//   - INDEX_NOT_FOUND (a metadata key with no type-compatible accounts index,
+//     internal/query/compile.go:448-481) and FILTER_COMPILATION_ERROR (a
+//     condition the target refuses) are ErrQueryIndex, wrapping the Ledger's
+//     message, which names the key;
+//   - LEDGER_NOT_FOUND and LEDGER_DELETED are ErrLedgerNotFound, and so is a
+//     bare NotFound, with no ErrorInfo: an account read on a ledger that does
+//     not exist answers one (internal/application/ctrl/controller_default.go:235,
+//     internal/adapter/grpc/server.go:696-698), and the Ledger's own client
+//     reads a bare NotFound as not found (internal/adapter/grpcerr/errors.go:28-31);
+//   - a Ledger that stays Unavailable or past its deadline through the
+//     retries, an index still building included, is ErrLedgerUnavailable.
+//
+// Any other refusal, one without a reason included (the protocol gate sends
+// none), is returned as it is: it is not the caller's mistake. Zero matches is
+// success. An address-only query needs no index and always passes.
 func (r *Reader) ValidateQuery(ctx context.Context, ledgerName string, query json.RawMessage) error {
 	filter, err := schema.TranslateQuery(query, dataLedgerLeaf)
 	if err != nil {
@@ -125,12 +136,13 @@ func (r *Reader) ValidateQuery(ctx context.Context, ledgerName string, query jso
 	err = r.client.QueryAccountsFunc(ctx, ledgerName, filter, func(*commonpb.Account) error {
 		return errProbeStop
 	})
-	switch {
+	switch reason := ErrorReason(err, ErrorDomain); {
 	case err == nil, errors.Is(err, errProbeStop):
 		return nil
-	case status.Code(err) == codes.FailedPrecondition, status.Code(err) == codes.InvalidArgument:
+	case reason == ReasonIndexNotFound, reason == ReasonFilterCompilation:
 		return fmt.Errorf("%w on ledger %q: %v", ErrQueryIndex, ledgerName, err)
-	case status.Code(err) == codes.NotFound:
+	case reason == ReasonLedgerNotFound, reason == ReasonLedgerDeleted,
+		reason == "" && status.Code(err) == codes.NotFound:
 		return fmt.Errorf("%w: %q", ErrLedgerNotFound, ledgerName)
 	case status.Code(err) == codes.Unavailable, status.Code(err) == codes.DeadlineExceeded:
 		return fmt.Errorf("%w: %q: %w", ErrLedgerUnavailable, ledgerName, err)

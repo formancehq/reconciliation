@@ -14,8 +14,13 @@ const (
 	ErrorDomain        = "ledger"
 	SigningErrorDomain = "ledger.signing"
 
-	ReasonIndexNotFound    = "INDEX_NOT_FOUND"
-	ReasonMissingSignature = "MISSING_SIGNATURE"
+	ReasonIndexNotFound = "INDEX_NOT_FOUND"
+	// A query the Ledger cannot plan, and a ledger that is gone (Ledger main
+	// f75d690cf, internal/domain/errors.go:319-320,363).
+	ReasonFilterCompilation = "FILTER_COMPILATION_ERROR"
+	ReasonLedgerNotFound    = "LEDGER_NOT_FOUND"
+	ReasonLedgerDeleted     = "LEDGER_DELETED"
+	ReasonMissingSignature  = "MISSING_SIGNATURE"
 	// A reused idempotency key with another payload, and a transaction
 	// reference another transaction holds (Ledger main f75d690cf,
 	// internal/domain/errors.go:321-322).

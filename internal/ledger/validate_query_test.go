@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -16,14 +17,23 @@ import (
 	schema "github.com/formancehq/reconciliation/internal/ledgerschema"
 )
 
-// listAccountsError answers every ListAccounts with one gRPC status.
+// listAccountsError answers every ListAccounts with one gRPC status, and
+// the ErrorInfo reason of the Ledger's domain when reason is set.
 type listAccountsError struct {
 	servicepb.UnimplementedBucketServiceServer
-	code codes.Code
+	code   codes.Code
+	reason string
 }
 
 func (s listAccountsError) ListAccounts(*servicepb.ListAccountsRequest, grpc.ServerStreamingServer[commonpb.Account]) error {
-	return status.Error(s.code, "from the ledger")
+	st := status.New(s.code, "from the ledger")
+	if s.reason != "" {
+		var err error
+		if st, err = st.WithDetails(&errdetails.ErrorInfo{Domain: ErrorDomain, Reason: s.reason}); err != nil {
+			return err
+		}
+	}
+	return st.Err()
 }
 
 // A rule or a preview on a data ledger that does not exist is the caller's
@@ -80,4 +90,43 @@ func TestAnEmptyQueryNeverReachesTheLedger(t *testing.T) {
 	_, err = reader.ListAccounts(t.Context(), "books", empty, 10)
 	require.ErrorIs(t, err, schema.ErrEmptyQuery)
 	require.Zero(t, srv.reads.Load())
+}
+
+// ValidateQuery blames the query only for the reasons the Ledger gives a
+// query it cannot plan, never for a gRPC code alone (AGENTS.md, invariant 3).
+// A refusal that is not the query's, such as the protocol gate, which sends
+// no reason, is returned as it is: the API answers 500, not 400.
+func TestValidateQueryClassifiesByReason(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		code   codes.Code
+		reason string
+		want   error
+	}{
+		{"a metadata key with no index", codes.FailedPrecondition, "INDEX_NOT_FOUND", ErrQueryIndex},
+		{"a condition the target refuses", codes.InvalidArgument, "FILTER_COMPILATION_ERROR", ErrQueryIndex},
+		{"a ledger that does not exist", codes.NotFound, "LEDGER_NOT_FOUND", ErrLedgerNotFound},
+		{"a deleted ledger", codes.FailedPrecondition, "LEDGER_DELETED", ErrLedgerNotFound},
+		{"the protocol gate, with no reason", codes.FailedPrecondition, "", nil},
+		{"a request the Ledger finds invalid", codes.InvalidArgument, "VALIDATION", nil},
+		// What the Ledger answers an account read on a missing ledger.
+		{"a bare not-found", codes.NotFound, "", ErrLedgerNotFound},
+		{"a not-found with another reason", codes.NotFound, "ACCOUNT_NOT_FOUND", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			reader := NewReader(dialBufconn(t, listAccountsError{code: tc.code, reason: tc.reason}))
+			err := reader.ValidateQuery(t.Context(), "books", []byte(`{"$match":{"metadata[desk]":"ops"}}`))
+			require.Error(t, err)
+			if tc.want != nil {
+				require.ErrorIs(t, err, tc.want)
+				return
+			}
+			for _, caller := range []error{ErrQueryIndex, ErrQueryUnsupported, ErrLedgerNotFound, ErrLedgerUnavailable} {
+				require.NotErrorIs(t, err, caller, "a refusal that is not the caller's mistake")
+			}
+		})
+	}
 }
