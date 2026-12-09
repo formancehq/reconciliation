@@ -488,6 +488,12 @@ func (c *Client) SaveNumscript(ctx context.Context, ledger, name, content, versi
 // codes.Unavailable while the field's index is still building; the client's
 // retry policy absorbs only the first few seconds of that (GRPCRetryPolicy).
 func (c *Client) QueryAccountsFunc(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter, fn func(*commonpb.Account) error) error {
+	// A stream left before its end stays open, and the Ledger's handler with
+	// it, until its context ends: for the scheduler, at shutdown. Cancelling
+	// on return closes the one fn stopped.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	var cursor string
 
 	for {
