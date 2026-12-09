@@ -215,6 +215,13 @@ Send it back in `If-Match` on `PATCH /rules/{id}`, `DELETE /rules/{id}` and the 
 - A weak tag (`W/"3"`) and a bare one (`3`) are accepted like `"3"`.
 - `If-Match: *` or no header skips the check. A `PATCH` without `If-Match` still expects the
   version it was built on, so a concurrent change answers `409` and is never overwritten.
+- `If-Match` stays optional on the alert actions too, by choice (2026-12-09). Without it, an
+  action applies to the alert as the service reads it at that moment: it still expects that
+  version, so a concurrent write answers `409`, and the alert's status still has to allow the
+  action (`409 INVALID_TRANSITION`). What it does not check is that the alert is still the one
+  the caller saw: a resolve sent for an alert that was resolved and reopened in between, with a
+  new amount, resolves the reopened alert. A client that acts on what it displayed, the console
+  included, sends the version it read in `If-Match`.
 - A tag that is not a version never matches.
 - An occurrence (a repeat failure) does not change an alert's version, so an action based on a
   read made before it still lands.
@@ -677,6 +684,10 @@ answers `400`.
 ```
 
 `OPEN → ACKNOWLEDGED`. Any other status returns `409 INVALID_TRANSITION`.
+
+**Which version.** Every alert action takes `If-Match`, optional: with it, the action applies only
+to the version read; without it, to the alert's current state (see
+[Versions, ETags and If-Match](#versions-etags-and-if-match)).
 
 **Who acts.** Alert actions name no actor: a body with `by` answers `400 VALIDATION`
 (unknown field, `details` `body`). With auth on, the actor is the token's subject; a token without `sub` falls back to
