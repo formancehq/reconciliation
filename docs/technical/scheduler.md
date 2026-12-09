@@ -44,8 +44,10 @@ first firing can still run up to one interval late. On each wake:
    This runs for rules that are off too, never for a deleted rule: each write
    expects the rule's version, so a deletion during the sweep stops it. A rule
    with no accepted alert costs no sweep.
-3. A rule whose stored schedule does not decode is reported in the logs on every
-   tick and is not evaluated.
+3. A rule whose stored schedule does not decode, or whose creation date or last
+   captured tick does not read back, is reported in the logs on every tick and
+   is not evaluated: a start read as year 1 would be a window of two thousand
+   years.
 4. For a rule that is on, it checks whether its cron expression came due in the
    window (`dueAt`). A cron that never fires, stored before the check above,
    is never due. The window starts at the rule's last captured tick, else

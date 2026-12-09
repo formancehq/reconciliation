@@ -167,9 +167,13 @@ func portErr(err error) error {
 
 func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
-func parseStamp(s string) time.Time {
-	t, _ := time.Parse(time.RFC3339Nano, s)
-	return t
+// readStamp reads a stored time. An absent one is the zero time; one that is
+// present but does not read back is an error (AGENTS.md, invariant 2).
+func readStamp(s string) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
+	}
+	return time.Parse(time.RFC3339Nano, s)
 }
 
 func encodeJSON(v any) string {
