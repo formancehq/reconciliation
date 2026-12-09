@@ -57,9 +57,8 @@ func (g Generic) Reference(k controlstate.Key, v controlstate.Version) string {
 	addr, _ := g.Address(k)
 	return fmt.Sprintf("%s:v%d", addr, v)
 }
-func (g Generic) Guards() (string, string)                    { return g.NS + ":guard:a", g.NS + ":guard:b" }
-func (g Generic) Projected(kind string) []string              { return g.Project[kind] }
-func (Generic) TxMetadata(controlstate.Key) map[string]string { return nil }
+func (g Generic) Guards() (string, string)       { return g.NS + ":guard:a", g.NS + ":guard:b" }
+func (g Generic) Projected(kind string) []string { return g.Project[kind] }
 func (g Generic) AccountTypes() map[string]*commonpb.AccountType {
 	a, b := g.Guards()
 	return map[string]*commonpb.AccountType{

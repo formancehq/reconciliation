@@ -548,9 +548,7 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 }
 
 func (s *Store) txMeta(k controlstate.Key) map[string]string {
-	m := map[string]string{metaSubject: k.String()}
-	maps.Copy(m, s.layout.TxMetadata(k))
-	return m
+	return map[string]string{metaSubject: k.String()}
 }
 
 // addRecord puts a record on its transaction: its kind, its fields, and the

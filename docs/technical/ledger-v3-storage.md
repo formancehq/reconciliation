@@ -189,11 +189,14 @@ The account metadata indexes are `template`, `enabled`, `state`, `id`, `status`,
 | Key | Indexed | Content |
 |---|---|---|
 | `cs_subject` | yes | The port key the transaction is about, `kind/id` |
-| `rule` | yes | The rule ID. Every transaction about a rule, its sequence or its alerts carries it; relay transactions do not |
 | `cs_record_kind` | yes | The record kind: `capture` or `activity` |
 | `cs_record_fields` | no | The record's fields, as one JSON value |
 | `period`, `verdict` | yes | A capture's period and verdict, also in `cs_record_fields`, projected so the captures list filters on the ledger (`Recon.RecordProjected`) |
 | `notable` | yes | `true` on the records a rule's timeline keeps in its `changes` view, also in `cs_record_fields`: every rule change, and a capture whose verdict differs from the previous one or that moved an alert other than by an occurrence. On an alert's account, every transition record, which the alert's events keep in their `changes` view; an occurrence carries none. Absent otherwise. Projected for every record kind, so `Records` filters on it without a kind |
+
+No transaction carries its rule ID: no read filters transactions on it, so neither the value nor
+an index for it is kept (2026-12-09). An alert keeps its rule on its account, under the `rule`
+account index the alert list filters on.
 
 A capture is a record of kind `capture` on `eval:rule:{rule}`. A failed evaluation's capture
 carries `error`, cut to 1 KiB (`alertlife.ErrorBytes`), and `failedStage` (`read` or `evaluate`);

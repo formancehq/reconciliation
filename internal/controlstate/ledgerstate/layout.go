@@ -31,8 +31,6 @@ type Layout interface {
 	// reach them. RecordProjected("") lists the fields projected for every
 	// kind, the only ones a filter without a kind reaches.
 	RecordProjected(kind string) []string
-	// TxMetadata is the extra transaction metadata of every write about k.
-	TxMetadata(k controlstate.Key) map[string]string
 	AccountTypes() map[string]*commonpb.AccountType
 	AccountIndexes() []string
 	TxIndexes() []string
@@ -52,7 +50,8 @@ func transient(name, pattern string) *commonpb.AccountType {
 //	pool:relay                                    gauge of the relay cursors, NORMAL
 //	relay:{name}                                  key {relay, name}: the event relay's cursor
 //
-// Every transaction carries the indexed transaction metadata rule.
+// No transaction carries its rule: no read filters transactions on it, and an
+// alert keeps its rule on its account, where the alert list filters.
 type Recon struct{}
 
 const (
@@ -172,14 +171,6 @@ func (Recon) RecordProjected(kind string) []string {
 // rule's timeline when its routine successes are hidden.
 const recordNotable = "notable"
 
-func (r Recon) TxMetadata(k controlstate.Key) map[string]string {
-	rule, err := r.rule(k)
-	if err != nil {
-		return nil
-	}
-	return map[string]string{ledgerschema.RecordMetaRule: rule}
-}
-
 func (Recon) AccountTypes() map[string]*commonpb.AccountType {
 	uuid := map[string]*commonpb.SegmentType{"rule": {Constraint: &commonpb.SegmentType_Uuid{Uuid: &commonpb.UUIDConstraint{}}}}
 	normal := func(name, pattern string, segs map[string]*commonpb.SegmentType) *commonpb.AccountType {
@@ -206,5 +197,5 @@ func (Recon) AccountIndexes() []string {
 	return []string{"template", "enabled", "state", "id", "status", "rule", "period", "fingerprint", "severity"}
 }
 func (Recon) TxIndexes() []string {
-	return []string{ledgerschema.RecordMetaRule, ledgerschema.RecordMetaKind, "period", "verdict", recordNotable}
+	return []string{ledgerschema.RecordMetaKind, "period", "verdict", recordNotable}
 }
