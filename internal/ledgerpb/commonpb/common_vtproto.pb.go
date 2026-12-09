@@ -1273,6 +1273,21 @@ func (m *ClusterPolicy) CloneVT() *ClusterPolicy {
 	r.MetadataMaxValueBytes = m.MetadataMaxValueBytes
 	r.MetadataMaxEntityBytes = m.MetadataMaxEntityBytes
 	r.MetadataMaxCommandBytes = m.MetadataMaxCommandBytes
+	r.TechnicalConfigPresent = m.TechnicalConfigPresent
+	r.RotationThreshold = m.RotationThreshold
+	r.BloomVolumes = m.BloomVolumes.CloneVT()
+	r.BloomMetadata = m.BloomMetadata.CloneVT()
+	r.BloomReferences = m.BloomReferences.CloneVT()
+	r.BloomLedgers = m.BloomLedgers.CloneVT()
+	r.BloomBoundaries = m.BloomBoundaries.CloneVT()
+	r.BloomTransactions = m.BloomTransactions.CloneVT()
+	r.BloomSinkConfigs = m.BloomSinkConfigs.CloneVT()
+	r.BloomNumscriptVersions = m.BloomNumscriptVersions.CloneVT()
+	r.BloomNumscriptContents = m.BloomNumscriptContents.CloneVT()
+	r.HashAlgorithm = m.HashAlgorithm
+	r.BloomLedgerMetadata = m.BloomLedgerMetadata.CloneVT()
+	r.BloomPreparedQueries = m.BloomPreparedQueries.CloneVT()
+	r.BloomIndexes = m.BloomIndexes.CloneVT()
 	if rhs := m.CapabilityActivations; rhs != nil {
 		tmpContainer := make([]*CapabilityActivation, len(rhs))
 		for k, v := range rhs {
@@ -3454,6 +3469,15 @@ func (m *FailureDetails_MetadataOnlyReference) CloneVT() isFailureDetails_Kind {
 	return r
 }
 
+func (m *FailureDetails_SigningKeyAlreadyExists) CloneVT() isFailureDetails_Kind {
+	if m == nil {
+		return (*FailureDetails_SigningKeyAlreadyExists)(nil)
+	}
+	r := new(FailureDetails_SigningKeyAlreadyExists)
+	r.SigningKeyAlreadyExists = m.SigningKeyAlreadyExists.CloneVT()
+	return r
+}
+
 func (m *FailureDetails_NumscriptDescriptionTooLong) CloneVT() isFailureDetails_Kind {
 	if m == nil {
 		return (*FailureDetails_NumscriptDescriptionTooLong)(nil)
@@ -3905,6 +3929,26 @@ func (m *IndexAlreadyExistsDetails) CloneVT() *IndexAlreadyExistsDetails {
 }
 
 func (m *IndexAlreadyExistsDetails) CloneMessageVT() proto.Message {
+	return m.CloneVT()
+}
+
+func (m *SigningKeyAlreadyExistsDetails) CloneVT() *SigningKeyAlreadyExistsDetails {
+	if m == nil {
+		return (*SigningKeyAlreadyExistsDetails)(nil)
+	}
+	r := new(SigningKeyAlreadyExistsDetails)
+	if rhs := m.KeyId; rhs != nil {
+		tmpVal := *rhs
+		r.KeyId = &tmpVal
+	}
+	if len(m.unknownFields) > 0 {
+		r.unknownFields = make([]byte, len(m.unknownFields))
+		copy(r.unknownFields, m.unknownFields)
+	}
+	return r
+}
+
+func (m *SigningKeyAlreadyExistsDetails) CloneMessageVT() proto.Message {
 	return m.CloneVT()
 }
 
@@ -7672,6 +7716,7 @@ func (m *TransactionState) CloneVT() *TransactionState {
 	r.Timestamp = m.Timestamp.CloneVT()
 	r.RevertedAt = m.RevertedAt.CloneVT()
 	r.RevertsTransaction = m.RevertsTransaction
+	r.UpdatedAt = m.UpdatedAt.CloneVT()
 	if rhs := m.Metadata; rhs != nil {
 		tmpContainer := make(map[string]*MetadataValue, len(rhs))
 		for k, v := range rhs {
@@ -11282,6 +11327,51 @@ func (this *ClusterPolicy) EqualVT(that *ClusterPolicy) bool {
 				return false
 			}
 		}
+	}
+	if this.TechnicalConfigPresent != that.TechnicalConfigPresent {
+		return false
+	}
+	if this.RotationThreshold != that.RotationThreshold {
+		return false
+	}
+	if !this.BloomVolumes.EqualVT(that.BloomVolumes) {
+		return false
+	}
+	if !this.BloomMetadata.EqualVT(that.BloomMetadata) {
+		return false
+	}
+	if !this.BloomReferences.EqualVT(that.BloomReferences) {
+		return false
+	}
+	if !this.BloomLedgers.EqualVT(that.BloomLedgers) {
+		return false
+	}
+	if !this.BloomBoundaries.EqualVT(that.BloomBoundaries) {
+		return false
+	}
+	if !this.BloomTransactions.EqualVT(that.BloomTransactions) {
+		return false
+	}
+	if !this.BloomSinkConfigs.EqualVT(that.BloomSinkConfigs) {
+		return false
+	}
+	if !this.BloomNumscriptVersions.EqualVT(that.BloomNumscriptVersions) {
+		return false
+	}
+	if !this.BloomNumscriptContents.EqualVT(that.BloomNumscriptContents) {
+		return false
+	}
+	if this.HashAlgorithm != that.HashAlgorithm {
+		return false
+	}
+	if !this.BloomLedgerMetadata.EqualVT(that.BloomLedgerMetadata) {
+		return false
+	}
+	if !this.BloomPreparedQueries.EqualVT(that.BloomPreparedQueries) {
+		return false
+	}
+	if !this.BloomIndexes.EqualVT(that.BloomIndexes) {
+		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
@@ -16505,6 +16595,31 @@ func (this *FailureDetails_NumscriptDescriptionInvalidChar) EqualVT(thatIface is
 	return true
 }
 
+func (this *FailureDetails_SigningKeyAlreadyExists) EqualVT(thatIface isFailureDetails_Kind) bool {
+	that, ok := thatIface.(*FailureDetails_SigningKeyAlreadyExists)
+	if !ok {
+		return false
+	}
+	if this == that {
+		return true
+	}
+	if this == nil && that != nil || this != nil && that == nil {
+		return false
+	}
+	if p, q := this.SigningKeyAlreadyExists, that.SigningKeyAlreadyExists; p != q {
+		if p == nil {
+			p = &SigningKeyAlreadyExistsDetails{}
+		}
+		if q == nil {
+			q = &SigningKeyAlreadyExistsDetails{}
+		}
+		if !p.EqualVT(q) {
+			return false
+		}
+	}
+	return true
+}
+
 func (this *AccountAddressEmptyDetails) EqualVT(that *AccountAddressEmptyDetails) bool {
 	if this == that {
 		return true
@@ -16923,6 +17038,25 @@ func (this *IndexAlreadyExistsDetails) EqualVT(that *IndexAlreadyExistsDetails) 
 
 func (this *IndexAlreadyExistsDetails) EqualMessageVT(thatMsg proto.Message) bool {
 	that, ok := thatMsg.(*IndexAlreadyExistsDetails)
+	if !ok {
+		return false
+	}
+	return this.EqualVT(that)
+}
+func (this *SigningKeyAlreadyExistsDetails) EqualVT(that *SigningKeyAlreadyExistsDetails) bool {
+	if this == that {
+		return true
+	} else if this == nil || that == nil {
+		return false
+	}
+	if p, q := this.KeyId, that.KeyId; (p == nil && q != nil) || (p != nil && (q == nil || *p != *q)) {
+		return false
+	}
+	return string(this.unknownFields) == string(that.unknownFields)
+}
+
+func (this *SigningKeyAlreadyExistsDetails) EqualMessageVT(thatMsg proto.Message) bool {
+	that, ok := thatMsg.(*SigningKeyAlreadyExistsDetails)
 	if !ok {
 		return false
 	}
@@ -21398,6 +21532,9 @@ func (this *TransactionState) EqualVT(that *TransactionState) bool {
 		return false
 	}
 	if this.RevertsTransaction != that.RevertsTransaction {
+		return false
+	}
+	if !this.UpdatedAt.EqualVT(that.UpdatedAt) {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -26861,6 +26998,172 @@ func (m *ClusterPolicy) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.BloomIndexes != nil {
+		size, err := m.BloomIndexes.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xe2
+	}
+	if m.BloomPreparedQueries != nil {
+		size, err := m.BloomPreparedQueries.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xda
+	}
+	if m.BloomLedgerMetadata != nil {
+		size, err := m.BloomLedgerMetadata.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xd2
+	}
+	if m.HashAlgorithm != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.HashAlgorithm))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xc8
+	}
+	if m.BloomNumscriptContents != nil {
+		size, err := m.BloomNumscriptContents.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xc2
+	}
+	if m.BloomNumscriptVersions != nil {
+		size, err := m.BloomNumscriptVersions.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xba
+	}
+	if m.BloomSinkConfigs != nil {
+		size, err := m.BloomSinkConfigs.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xb2
+	}
+	if m.BloomTransactions != nil {
+		size, err := m.BloomTransactions.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xaa
+	}
+	if m.BloomBoundaries != nil {
+		size, err := m.BloomBoundaries.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xa2
+	}
+	if m.BloomLedgers != nil {
+		size, err := m.BloomLedgers.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0x9a
+	}
+	if m.BloomReferences != nil {
+		size, err := m.BloomReferences.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0x92
+	}
+	if m.BloomMetadata != nil {
+		size, err := m.BloomMetadata.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0x8a
+	}
+	if m.BloomVolumes != nil {
+		size, err := m.BloomVolumes.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0x82
+	}
+	if m.RotationThreshold != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.RotationThreshold))
+		i--
+		dAtA[i] = 0x78
+	}
+	if m.TechnicalConfigPresent {
+		i--
+		if m.TechnicalConfigPresent {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x70
+	}
 	if len(m.CapabilityActivations) > 0 {
 		for iNdEx := len(m.CapabilityActivations) - 1; iNdEx >= 0; iNdEx-- {
 			size, err := m.CapabilityActivations[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
@@ -32196,6 +32499,27 @@ func (m *FailureDetails_NumscriptDescriptionInvalidChar) MarshalToSizedBufferVT(
 	}
 	return len(dAtA) - i, nil
 }
+func (m *FailureDetails_SigningKeyAlreadyExists) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *FailureDetails_SigningKeyAlreadyExists) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	if m.SigningKeyAlreadyExists != nil {
+		size, err := m.SigningKeyAlreadyExists.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x9
+		i--
+		dAtA[i] = 0xd2
+	}
+	return len(dAtA) - i, nil
+}
 func (m *AccountAddressEmptyDetails) MarshalVT() (dAtA []byte, err error) {
 	if m == nil {
 		return nil, nil
@@ -33069,6 +33393,46 @@ func (m *IndexAlreadyExistsDetails) MarshalToSizedBufferVT(dAtA []byte) (int, er
 		i -= len(*m.Index)
 		copy(dAtA[i:], *m.Index)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(*m.Index)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *SigningKeyAlreadyExistsDetails) MarshalVT() (dAtA []byte, err error) {
+	if m == nil {
+		return nil, nil
+	}
+	size := m.SizeVT()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBufferVT(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *SigningKeyAlreadyExistsDetails) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *SigningKeyAlreadyExistsDetails) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	if m == nil {
+		return 0, nil
+	}
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.unknownFields != nil {
+		i -= len(m.unknownFields)
+		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.KeyId != nil {
+		i -= len(*m.KeyId)
+		copy(dAtA[i:], *m.KeyId)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(*m.KeyId)))
 		i--
 		dAtA[i] = 0xa
 	}
@@ -41023,6 +41387,16 @@ func (m *TransactionState) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.UpdatedAt != nil {
+		size, err := m.UpdatedAt.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x42
+	}
 	if m.RevertsTransaction != 0 {
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.RevertsTransaction))
@@ -45840,6 +46214,63 @@ func (m *ClusterPolicy) SizeVT() (n int) {
 			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 		}
 	}
+	if m.TechnicalConfigPresent {
+		n += 2
+	}
+	if m.RotationThreshold != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.RotationThreshold))
+	}
+	if m.BloomVolumes != nil {
+		l = m.BloomVolumes.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.BloomMetadata != nil {
+		l = m.BloomMetadata.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.BloomReferences != nil {
+		l = m.BloomReferences.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.BloomLedgers != nil {
+		l = m.BloomLedgers.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.BloomBoundaries != nil {
+		l = m.BloomBoundaries.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.BloomTransactions != nil {
+		l = m.BloomTransactions.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.BloomSinkConfigs != nil {
+		l = m.BloomSinkConfigs.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.BloomNumscriptVersions != nil {
+		l = m.BloomNumscriptVersions.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.BloomNumscriptContents != nil {
+		l = m.BloomNumscriptContents.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.HashAlgorithm != 0 {
+		n += 2 + protohelpers.SizeOfVarint(uint64(m.HashAlgorithm))
+	}
+	if m.BloomLedgerMetadata != nil {
+		l = m.BloomLedgerMetadata.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.BloomPreparedQueries != nil {
+		l = m.BloomPreparedQueries.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.BloomIndexes != nil {
+		l = m.BloomIndexes.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -48594,6 +49025,18 @@ func (m *FailureDetails_NumscriptDescriptionInvalidChar) SizeVT() (n int) {
 	}
 	return n
 }
+func (m *FailureDetails_SigningKeyAlreadyExists) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.SigningKeyAlreadyExists != nil {
+		l = m.SigningKeyAlreadyExists.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	return n
+}
 func (m *AccountAddressEmptyDetails) SizeVT() (n int) {
 	if m == nil {
 		return 0
@@ -48878,6 +49321,20 @@ func (m *IndexAlreadyExistsDetails) SizeVT() (n int) {
 	_ = l
 	if m.Index != nil {
 		l = len(*m.Index)
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	n += len(m.unknownFields)
+	return n
+}
+
+func (m *SigningKeyAlreadyExistsDetails) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.KeyId != nil {
+		l = len(*m.KeyId)
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	n += len(m.unknownFields)
@@ -51931,6 +52388,10 @@ func (m *TransactionState) SizeVT() (n int) {
 	}
 	if m.RevertsTransaction != 0 {
 		n += 9
+	}
+	if m.UpdatedAt != nil {
+		l = m.UpdatedAt.SizeVT()
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -60689,6 +61150,496 @@ func (m *ClusterPolicy) UnmarshalVT(dAtA []byte) error {
 			}
 			m.CapabilityActivations = append(m.CapabilityActivations, &CapabilityActivation{})
 			if err := m.CapabilityActivations[len(m.CapabilityActivations)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 14:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TechnicalConfigPresent", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.TechnicalConfigPresent = bool(v != 0)
+		case 15:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field RotationThreshold", wireType)
+			}
+			m.RotationThreshold = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.RotationThreshold |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 16:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BloomVolumes", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.BloomVolumes == nil {
+				m.BloomVolumes = &BloomTypeConfig{}
+			}
+			if err := m.BloomVolumes.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 17:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BloomMetadata", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.BloomMetadata == nil {
+				m.BloomMetadata = &BloomTypeConfig{}
+			}
+			if err := m.BloomMetadata.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 18:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BloomReferences", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.BloomReferences == nil {
+				m.BloomReferences = &BloomTypeConfig{}
+			}
+			if err := m.BloomReferences.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 19:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BloomLedgers", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.BloomLedgers == nil {
+				m.BloomLedgers = &BloomTypeConfig{}
+			}
+			if err := m.BloomLedgers.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 20:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BloomBoundaries", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.BloomBoundaries == nil {
+				m.BloomBoundaries = &BloomTypeConfig{}
+			}
+			if err := m.BloomBoundaries.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 21:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BloomTransactions", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.BloomTransactions == nil {
+				m.BloomTransactions = &BloomTypeConfig{}
+			}
+			if err := m.BloomTransactions.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 22:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BloomSinkConfigs", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.BloomSinkConfigs == nil {
+				m.BloomSinkConfigs = &BloomTypeConfig{}
+			}
+			if err := m.BloomSinkConfigs.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 23:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BloomNumscriptVersions", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.BloomNumscriptVersions == nil {
+				m.BloomNumscriptVersions = &BloomTypeConfig{}
+			}
+			if err := m.BloomNumscriptVersions.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 24:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BloomNumscriptContents", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.BloomNumscriptContents == nil {
+				m.BloomNumscriptContents = &BloomTypeConfig{}
+			}
+			if err := m.BloomNumscriptContents.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 25:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field HashAlgorithm", wireType)
+			}
+			m.HashAlgorithm = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.HashAlgorithm |= HashAlgorithm(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 26:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BloomLedgerMetadata", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.BloomLedgerMetadata == nil {
+				m.BloomLedgerMetadata = &BloomTypeConfig{}
+			}
+			if err := m.BloomLedgerMetadata.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 27:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BloomPreparedQueries", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.BloomPreparedQueries == nil {
+				m.BloomPreparedQueries = &BloomTypeConfig{}
+			}
+			if err := m.BloomPreparedQueries.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 28:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BloomIndexes", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.BloomIndexes == nil {
+				m.BloomIndexes = &BloomTypeConfig{}
+			}
+			if err := m.BloomIndexes.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}
 			iNdEx = postIndex
@@ -72150,6 +73101,47 @@ func (m *FailureDetails) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &FailureDetails_NumscriptDescriptionInvalidChar{NumscriptDescriptionInvalidChar: v}
 			}
 			iNdEx = postIndex
+		case 154:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SigningKeyAlreadyExists", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if oneof, ok := m.Kind.(*FailureDetails_SigningKeyAlreadyExists); ok {
+				if err := oneof.SigningKeyAlreadyExists.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+			} else {
+				v := &SigningKeyAlreadyExistsDetails{}
+				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+				m.Kind = &FailureDetails_SigningKeyAlreadyExists{SigningKeyAlreadyExists: v}
+			}
+			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -73776,6 +74768,90 @@ func (m *IndexAlreadyExistsDetails) UnmarshalVT(dAtA []byte) error {
 			}
 			s := string(dAtA[iNdEx:postIndex])
 			m.Index = &s
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.unknownFields = append(m.unknownFields, dAtA[iNdEx:iNdEx+skippy]...)
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *SigningKeyAlreadyExistsDetails) UnmarshalVT(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return protohelpers.ErrIntOverflow
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: SigningKeyAlreadyExistsDetails: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: SigningKeyAlreadyExistsDetails: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field KeyId", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			s := string(dAtA[iNdEx:postIndex])
+			m.KeyId = &s
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
@@ -91404,6 +92480,42 @@ func (m *TransactionState) UnmarshalVT(dAtA []byte) error {
 			}
 			m.RevertsTransaction = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
 			iNdEx += 8
+		case 8:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field UpdatedAt", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.UpdatedAt == nil {
+				m.UpdatedAt = &Timestamp{}
+			}
+			if err := m.UpdatedAt.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
