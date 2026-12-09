@@ -1,6 +1,7 @@
 // Package ledgertest holds the Ledger calls only tests make: creating and
 // deleting scratch ledgers, seeding account metadata, committing a batch
-// under a key, and walking every transaction of a ledger.
+// under a key, walking every transaction of a ledger, and setting the
+// cluster's signing policy.
 //
 // The service never deletes a ledger, and its runtime token keeps the
 // provisioning scopes (ledger:WriteLedger among them), so these calls stay out
@@ -109,4 +110,18 @@ func ListTransactionsFunc(ctx context.Context, c Client, ledgerName string, filt
 		}
 		cursor = next
 	}
+}
+
+// SetSigningConfig turns the cluster's require_signatures policy on or off.
+// The policy is cluster-wide, so only a test on a Ledger of its own may call
+// it. Once the cluster knows a signing key the request must be signed: pass a
+// client that signs with a registered key.
+func SetSigningConfig(ctx context.Context, c Client, requireSignatures bool) error {
+	_, err := c.Apply(ctx, &servicepb.Request{
+		Type: &servicepb.Request_SetSigningConfig{
+			SetSigningConfig: &servicepb.SetSigningConfigRequest{RequireSignatures: requireSignatures},
+		},
+	})
+
+	return err
 }

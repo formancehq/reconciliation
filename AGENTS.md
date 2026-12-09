@@ -45,8 +45,9 @@ Numbered so a review can cite them. Each area's own invariants are in the table 
 - `just tests` runs the unit suite with `-race`.
 - Integration tests carry the `it` build tag and run against a live Ledger:
   - `RECON_LEDGER_ADDR` points at a plain ledger;
-  - `RECON_LEDGER_AUTH_ADDR` and `RECON_LEDGER_AUTH_DIR` point at a ledger with auth.
-  - `just tests-integration-ephemeral` starts its own Ledger, pinned by `ledger_it_image`. Point the tests at a Ledger of their own.
+  - `RECON_LEDGER_AUTH_ADDR` and `RECON_LEDGER_AUTH_DIR` point at a ledger with auth;
+  - `RECON_LEDGER_SIGNING_ADDR` points at a plain ledger no other test uses: the signing test registers a key and turns `require_signatures` on, both cluster-wide.
+  - `just tests-integration-ephemeral` starts its own Ledgers, plain and signing, pinned by `ledger_it_image`. Point the tests at Ledgers of their own.
 - A store concurrency fix comes with a race test: a wrapper store that commits the competing write right before the next commit (`alertlife/race_test.go`).
 
 ## Generated code

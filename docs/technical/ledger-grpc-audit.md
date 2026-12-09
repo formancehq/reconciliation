@@ -88,7 +88,7 @@ set aside: its usefulness is still to be shown.
 | R7 | Stored Numscript | Five programs (`cs_write`, `cs_bump`, `cs_bump_hold`, `cs_guard`, `cs_record`) post what the inline scripts post. `--control-scripts`: `stored` (saved at `1.0.0` at provisioning, run by reference; the default), `vars` (constant text plus variables), `inline` | The contract suite passes in the three modes. Throughput (16 rules in parallel, 20 occurrences and one transition per evaluation): no measurable difference, 725 to 837 evaluations/s in every mode across two runs. **Batch size of a typical evaluation: inline 15.0 KB, vars 17.8 KB, stored 9.6 KB (−36 %)**; the ledger keeps every byte, so `stored` is the default |
 | R8 | Reconciliation's own gRPC API | Not done: usefulness to be shown (decision 2026-12-01) | — |
 
-`TestIntegration_LeastPrivilegeScopes` runs when `RECON_LEDGER_AUTH_ADDR` and `RECON_LEDGER_AUTH_DIR` name a ledger started with auth (`--auth-enabled --tls-mode required --cluster-secret … --auth-ed25519-keys …`); the CI's throwaway ledger has no auth, so it skips there.
+`TestIntegration_LeastPrivilegeScopes` runs when `RECON_LEDGER_AUTH_ADDR` and `RECON_LEDGER_AUTH_DIR` name a ledger started with auth (`--auth-enabled --tls-mode required --cluster-secret … --auth-ed25519-keys …`); the CI's throwaway ledger has no auth, so it skips there. `TestIntegration_SignedServeOnAClusterThatRequiresSignatures` runs when `RECON_LEDGER_SIGNING_ADDR` names a plain ledger no other test uses; `just tests-integration-ephemeral` starts one, so it runs in CI.
 
 Two facts found on the way:
 

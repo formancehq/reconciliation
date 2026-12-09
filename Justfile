@@ -103,27 +103,41 @@ tests-integration:
 # of that commit on 2026-12-03.
 ledger_it_image := "ghcr.io/formancehq/ledger:nightly-e5484eac3"
 
-# Run the integration suite against a throwaway single-node ledger of the pinned
-# tag, one per run, on a random local port. Data and WAL live on tmpfs: fast,
+# Run the integration suite against throwaway single-node ledgers of the pinned
+# tag, one set per run, on random local ports. Data and WAL live on tmpfs: fast,
 # and free of the ledger's disk-usage write block (80% by default) on a full
-# Docker disk. The container is removed on exit, and its logs are printed when
-# the suite fails.
+# Docker disk. The containers are removed on exit, and their logs are printed
+# when the suite fails. The signing test gets a ledger of its own: it registers
+# a signing key and turns require_signatures on, both cluster-wide.
 tests-integration-ephemeral:
     #!/usr/bin/env bash
     set -euo pipefail
-    name="recon-it-ledger-$$"
-    docker run -d --name "$name" -p 127.0.0.1::8888 --tmpfs /var/lib/ledger:size=2g \
-        {{ ledger_it_image }} run --node-id 1 --cluster-id recon-it --bootstrap \
-        --bind-addr 127.0.0.1:7777 --data-dir /var/lib/ledger/data --wal-dir /var/lib/ledger/wal >/dev/null
+    names=()
     status=1
-    trap '[ "$status" = 0 ] || docker logs --tail 100 "$name" >&2 || true; docker rm -f "$name" >/dev/null' EXIT
-    addr="$(docker port "$name" 8888/tcp | head -1)"
-    for _ in $(seq 1 60); do
-        (exec 3<>"/dev/tcp/${addr%:*}/${addr##*:}") 2>/dev/null && break
-        sleep 1
-    done
-    echo "ledger {{ ledger_it_image }} on $addr"
-    RECON_LEDGER_ADDR="$addr" go test -count=1 -race -tags it -p 1 -run '^TestIntegration_' \
+    trap 'for n in ${names[@]+"${names[@]}"}; do [ "$status" = 0 ] || docker logs --tail 100 "$n" >&2 || true; docker rm -f "$n" >/dev/null; done' EXIT
+    start_ledger() {
+        local name="$1"
+        docker run -d --name "$name" -p 127.0.0.1::8888 --tmpfs /var/lib/ledger:size=2g \
+            {{ ledger_it_image }} run --node-id 1 --cluster-id "$name" --bootstrap \
+            --bind-addr 127.0.0.1:7777 --data-dir /var/lib/ledger/data --wal-dir /var/lib/ledger/wal >/dev/null
+        names+=("$name")
+    }
+    wait_ledger() {
+        local addr
+        addr="$(docker port "$1" 8888/tcp | head -1)"
+        for _ in $(seq 1 60); do
+            (exec 3<>"/dev/tcp/${addr%:*}/${addr##*:}") 2>/dev/null && break
+            sleep 1
+        done
+        echo "$addr"
+    }
+    start_ledger "recon-it-ledger-$$"
+    start_ledger "recon-it-signing-$$"
+    addr="$(wait_ledger "recon-it-ledger-$$")"
+    signing_addr="$(wait_ledger "recon-it-signing-$$")"
+    echo "ledger {{ ledger_it_image }} on $addr, signing ledger on $signing_addr"
+    RECON_LEDGER_ADDR="$addr" RECON_LEDGER_SIGNING_ADDR="$signing_addr" \
+        go test -count=1 -race -tags it -p 1 -run '^TestIntegration_' \
         -covermode atomic -coverprofile=coverage-it.out \
         -coverpkg=$(go list ./... | grep -vE '/internal/ledgerpb/[a-z]+pb$|/tools/' | paste -sd, -) ./...
     status=0
