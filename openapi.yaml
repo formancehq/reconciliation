@@ -375,6 +375,7 @@ paths:
   /alerts/{alertID}/accept:
     post:
       summary: Accept an alert (accepted_by_business)
+      description: The alert must be open or acknowledged. An alert of a deleted rule, which the deletion resolves, cannot be accepted (`409 INVALID_TRANSITION`).
       operationId: acceptAlert
       tags: [reconciliation]
       parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/IdempotencyKey' }]

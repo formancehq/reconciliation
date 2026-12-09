@@ -81,8 +81,9 @@ func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (contr
 // result is ErrStillFailing, which the API answers with 409. Otherwise the
 // evaluation's capture and the manual resolution land in one batch, so the
 // resolution carries the evidence that the gap is gone. A rule that is turned
-// off cannot be evaluated: its alerts, like the meta-alerts, are resolved
-// without the check.
+// off or deleted cannot be evaluated: its alerts, like the meta-alerts, are
+// resolved without the check, and so they are when the rule stops while the
+// check runs (its commit conflicts, and the retry finds it not evaluable).
 //
 // base is the caller's run, a template for
 // the checking evaluation: its evaluation ID, capture and meta-alert fields.
@@ -105,13 +106,24 @@ func ResolveCheckedRun(ctx context.Context, s Store, a Action, eval Evaluator, m
 	if err != nil {
 		return Summary{}, err
 	}
-	if period == MetaPeriod || errors.Is(rulelife.Evaluable(seq.Get(seqKey)), rulelife.ErrDisabled) {
+	if period == MetaPeriod || notEvaluable(rulelife.Evaluable(seq.Get(seqKey))) {
 		_, err := Resolve(ctx, s, a)
 		return Summary{Resolved: 1}, err
 	}
 	run := base
 	run.RuleID, run.Period, run.At, run.Trigger, run.Resolve, run.Tick = ruleID, period, a.At, "resolve", &a, ""
-	return Evaluate(ctx, s, run, eval, maxAttempts)
+	sum, err := Evaluate(ctx, s, run, eval, maxAttempts)
+	if notEvaluable(err) {
+		_, err := Resolve(ctx, s, a)
+		return Summary{Resolved: 1}, err
+	}
+	return sum, err
+}
+
+// notEvaluable reports whether err says the rule cannot be evaluated: it is
+// turned off or deleted.
+func notEvaluable(err error) bool {
+	return errors.Is(err, rulelife.ErrDisabled) || errors.Is(err, rulelife.ErrNotFound)
 }
 
 // AcceptOptions are the choices of the person who accepts an alert.

@@ -212,12 +212,15 @@ flowchart LR
 - **A manual resolution on a continuous rule** is checked: `alertlife.ResolveCheckedRun` runs an
   evaluation first. If the gap is still there, nothing is written (`409`). Otherwise the capture of
   that evaluation and the resolution land in one unit of work. A periodic rule, a rule that is off,
-  a deleted rule and the meta-alerts are resolved without the check (`alertlife.Resolve`).
+  a deleted rule and the meta-alerts are resolved without the check (`alertlife.Resolve`), and so is
+  a rule turned off or deleted while the check runs: its commit conflicts, and the retry finds it
+  not evaluable.
 - **Transaction references** are checked against the data ledgers before anything is written (see
   [api.md](./api.md#post-alertsidresolve)).
 - **An acceptance** records the latest amount. In mode `exact` it holds for that amount; in mode
   `up_to` it holds up to a ceiling (`limit` or `marginBps`). `expiresAt` is required on a
-  continuous rule (90 days at most) and refused on a periodic one.
+  continuous rule (90 days at most) and refused on a periodic one. An alert of a deleted rule cannot
+  be accepted (`409`): the deletion sweep resolves it.
 - **Expiry** does not wait for a failure. On every tick, the scheduler runs
   `alertlife.ExpireAcceptances` for every rule whose gauge counts an accepted alert: it reopens
   the accepted alerts past their `expiresAt`, reason `acceptance_expired`. The reopened alert keeps

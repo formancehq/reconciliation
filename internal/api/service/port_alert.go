@@ -504,6 +504,12 @@ func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *Accept
 		return nil, err
 	}
 	rule, _, err := s.loadRule(ctx, current.RuleID)
+	if errors.Is(err, store.ErrNotFound) {
+		// The alert exists: its rule is deleted, and the deletion sweep
+		// resolves it. An acceptance would never expire, since no scheduler
+		// visits a deleted rule.
+		return nil, fmt.Errorf("%w: accept: rule %s is deleted, its deletion resolves the alert", ErrInvalidTransition, current.RuleID)
+	}
 	if err != nil {
 		return nil, err
 	}
