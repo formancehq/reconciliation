@@ -42,7 +42,7 @@ Run them with `RECON_LEDGER_ADDR=<ledger> go test -tags it -run 'TestIntegration
 
 ## Benchmark
 
-`TestIntegration_BenchLayouts` ran with `RECON_BENCH=1`, and `RECON_BENCH_RULES`, `RECON_BENCH_CYCLES`, `RECON_BENCH_WORKERS` and `RECON_BENCH_OUT` set the scale and the output file. It was removed with the prototype store on 2026-12-01 (see [Prototype removed](#prototype-removed-2026-12-01)); the results below stay.
+`TestIntegration_BenchLayouts` ran with `RECON_BENCH=1`, and `RECON_BENCH_RULES`, `RECON_BENCH_CYCLES`, `RECON_BENCH_WORKERS` and `RECON_BENCH_OUT` set the scale and the output file. It was removed with the prototype store on 2026-12-01 (see [Prototype removed](#prototype-removed-2026-12-01)); the results below stay. They are historical: measured once, on a Ledger beta of the time, against a prototype that no longer exists. The current layout has not been re-measured since; the benchmark's single-layout half is in `9d890450^` (`internal/controlstate/ledgerstate/bench_it_test.go`).
 
 The run measured here: 100 rules, 20 cycles of 6 evaluations each, 16 workers. Each cycle runs in a period of its own:
 
