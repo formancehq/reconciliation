@@ -280,10 +280,9 @@ func parseSchedule(sched *models.Schedule) (cron.Schedule, error) {
 	if sched == nil || sched.Kind != models.ScheduleCron || sched.Expr == "" {
 		return nil, nil
 	}
-	tz := cmp.Or(sched.TZ, "UTC")
-	schedule, err := cron.ParseStandard(fmt.Sprintf("CRON_TZ=%s %s", tz, sched.Expr))
+	schedule, err := service.ParseCron(sched.Expr, sched.TZ)
 	if err != nil {
-		return nil, fmt.Errorf("parse cron %q (tz %s): %w", sched.Expr, tz, err)
+		return nil, fmt.Errorf("parse cron %q (tz %s): %w", sched.Expr, cmp.Or(sched.TZ, "UTC"), err)
 	}
 	return schedule, nil
 }

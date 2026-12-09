@@ -325,7 +325,8 @@ unless `enabled` is `false`. `severity` defaults to `medium`. Validation failure
 `400 VALIDATION`, for example an unknown `templateKind` or an invalid spec. Create and `PATCH`
 share the rule checks: `name` is not empty, `severity` is one of `info`, `low`, `medium`, `high`,
 `critical`, and `schedule.kind` is `on_demand` or `cron`, with a valid cron `expr` that fires
-(`0 0 30 2 *`, February 30th, never does). A body that is
+(`0 0 30 2 *`, February 30th, never does): five fields or a calendar descriptor such as `@daily`,
+never `@every`. A body that is
 not JSON, or that names a field the rule does not have, returns `400 VALIDATION` with `details`
 `body`.
 

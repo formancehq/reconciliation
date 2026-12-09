@@ -6,7 +6,12 @@
 ## What it does
 
 A rule can declare a **cron schedule** (`schedule.kind = "cron"`, with a cron
-`expr` and optional `tz`). When the scheduler is enabled, it evaluates each such
+`expr` and optional `tz`). The `expr` has five fields, or is one of the
+calendar descriptors `@yearly`, `@monthly`, `@weekly`, `@daily` and `@hourly`.
+`@every` is refused: it is a fixed delay with no floor but the second, so
+`@every 1s` would wake the scheduler and write a capture every second. The
+validation and the scheduler read the expression with one parser,
+`service.ParseCron`, so a stored `@every` is never scheduled either. When the scheduler is enabled, it evaluates each such
 rule at its scheduled times. A scheduled evaluation reads its data ledgers live
 and commits its capture and every alert transition in one unit of work, like a
 manual one (ADR-003), so detection, the period model, the alert lifecycle and

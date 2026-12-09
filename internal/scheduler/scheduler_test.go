@@ -49,6 +49,9 @@ func TestDueAt(t *testing.T) {
 		// No February 30th: robfig/cron answers the zero time, which is not
 		// a firing at year 1.
 		{"a cron that never fires → not due", cronSched("0 0 30 2 *"), false, false},
+		// @every is a fixed delay, not a calendar: refused like an unreadable cron.
+		{"@every → error", cronSched("@every 1s"), false, true},
+		{"@hourly → due on the hour", cronSched("@hourly"), true, false},
 		{"with timezone parses", &models.Schedule{Kind: models.ScheduleCron, Expr: "0 9 * * *", TZ: "America/New_York"}, false, false}, // 9am NY ≠ 09:00 UTC
 	}
 	for _, tc := range cases {
@@ -447,6 +450,7 @@ func TestNextWake(t *testing.T) {
 		{"a rule that is off → the poll", []service.ScheduledRule{rule(false, cronSched("0 9 * * *"))}, poll},
 		{"on demand → the poll", []service.ScheduledRule{rule(true, &models.Schedule{Kind: models.ScheduleOnDemand})}, poll},
 		{"an unparseable cron → the poll", []service.ScheduledRule{rule(true, cronSched("not a cron"))}, poll},
+		{"@every → the poll", []service.ScheduledRule{rule(true, cronSched("@every 1s"))}, poll},
 		{"a schedule that does not decode → the poll", []service.ScheduledRule{badSchedule}, poll},
 		{"the cron's time zone counts", []service.ScheduledRule{rule(true, &models.Schedule{Kind: models.ScheduleCron, Expr: "0 10 * * *", TZ: "Europe/Paris"})}, nine},
 	}

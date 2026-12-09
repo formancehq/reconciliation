@@ -207,9 +207,23 @@ func TestValidateSchedule_RefusesACronThatNeverFires(t *testing.T) {
 			t.Errorf("%q: want a never-fires error, got %v", expr, err)
 		}
 	}
-	for _, expr := range []string{"0 0 29 2 *", "0 9 * * 1-5"} {
+	for _, expr := range []string{"0 0 29 2 *", "0 9 * * 1-5", "@hourly", "@daily", "@weekly", "@monthly", "@yearly"} {
 		if err := validateSchedule(&models.Schedule{Kind: models.ScheduleCron, Expr: expr, TZ: "Europe/Paris"}); err != nil {
 			t.Errorf("%q: %v", expr, err)
+		}
+	}
+}
+
+// TestValidateSchedule_RefusesEvery — @every is a fixed delay with no floor
+// but the second: @every 1s woke the scheduler and wrote a capture every
+// second. Only five-field crons and the calendar descriptors are accepted.
+func TestValidateSchedule_RefusesEvery(t *testing.T) {
+	t.Parallel()
+
+	for _, expr := range []string{"@every 1s", "@every 1h", " @every 30m"} {
+		err := validateSchedule(&models.Schedule{Kind: models.ScheduleCron, Expr: expr})
+		if err == nil || !strings.Contains(err.Error(), "@every") {
+			t.Errorf("%q: want an @every error, got %v", expr, err)
 		}
 	}
 }

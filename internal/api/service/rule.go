@@ -1,10 +1,12 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -126,11 +128,7 @@ func validateSchedule(s *models.Schedule) error {
 	if s.Expr == "" {
 		return errors.New("schedule.expr is required for a cron schedule")
 	}
-	tz := s.TZ
-	if tz == "" {
-		tz = "UTC"
-	}
-	schedule, err := cron.ParseStandard(fmt.Sprintf("CRON_TZ=%s %s", tz, s.Expr))
+	schedule, err := ParseCron(s.Expr, s.TZ)
 	if err != nil {
 		return fmt.Errorf("schedule.expr is not a valid cron expression: %v", err)
 	}
@@ -140,6 +138,19 @@ func validateSchedule(s *models.Schedule) error {
 		return fmt.Errorf("schedule.expr %q never fires", s.Expr)
 	}
 	return nil
+}
+
+// ParseCron reads a cron schedule in its time zone, UTC when tz is empty:
+// five fields, or a calendar descriptor (@yearly, @monthly, @weekly, @daily,
+// @hourly). The validation and the scheduler both read it here, so a rule is
+// scheduled exactly as it was accepted. @every is refused: it is a fixed
+// delay with no floor but the second, and @every 1s woke the scheduler and
+// wrote a capture every second.
+func ParseCron(expr, tz string) (cron.Schedule, error) {
+	if strings.HasPrefix(strings.TrimSpace(expr), "@every") {
+		return nil, errors.New("@every is not supported: use a five-field cron or @hourly, @daily, @weekly, @monthly, @yearly")
+	}
+	return cron.ParseStandard(fmt.Sprintf("CRON_TZ=%s %s", cmp.Or(tz, "UTC"), expr))
 }
 
 // validatePatch checks the fields a patch changes, as create checks them.
