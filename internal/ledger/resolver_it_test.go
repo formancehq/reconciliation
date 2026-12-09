@@ -238,6 +238,23 @@ func TestIntegration_MetadataOperators(t *testing.T) {
 		assert.NotContains(c, byAddr, acctNone)
 	}, 10*time.Second, 50*time.Millisecond)
 
+	// An integer past 2^53 filters on its own value, not on the neighbour a
+	// float64 rounds it to: 2^53 + 1 matches its account only, not 2^53's.
+	wide := "md:" + uuid.NewString() + ":"
+	for addr, tier := range map[string]int64{wide + "exact": 9007199254740993, wide + "neighbour": 9007199254740992} {
+		amount := uint64(400)
+		if addr == wide+"neighbour" {
+			amount = 800
+		}
+		writeBalance(ctx, t, client, ledgerName, addr, asset, amount)
+		require.NoError(t, ledgertest.SaveAccountMetadataValues(ctx, client, ledgerName, addr,
+			map[string]*commonpb.MetadataValue{"tier": {Type: &commonpb.MetadataValue_IntValue{IntValue: tier}}}))
+	}
+	requireEventualBalance(ctx, t, reader, ledgerName, json.RawMessage(fmt.Sprintf(
+		`{"$and":[{"$match":{"address":%q}},{"$match":{"metadata[tier]":9007199254740993}}]}`, wide+"*")), asset, "400")
+	requireEventualBalance(ctx, t, reader, ledgerName, json.RawMessage(fmt.Sprintf(
+		`{"$and":[{"$match":{"address":%q}},{"$gte":{"metadata[tier]":9007199254740993}}]}`, wide+"*")), asset, "400")
+
 	// ValidateQuery: the indexed key + an address-only query are accepted; an
 	// unindexed metadata key is rejected as ErrQueryIndex (the create-time guard).
 	require.EventuallyWithT(t, func(c *assert.CollectT) {

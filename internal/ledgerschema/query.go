@@ -1,9 +1,11 @@
 package ledgerschema
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 )
@@ -17,6 +19,8 @@ import (
 // LeafMapper; structural nodes (and/or/not) are handled here.
 
 // LeafMapper maps one leaf predicate (operator, key, value) to a ledger filter.
+// A JSON number reaches it as a json.Number, never a float64, so an integer
+// keeps every digit (AGENTS.md, invariant 1).
 type LeafMapper func(op, key string, value any) (*commonpb.QueryFilter, error)
 
 // ErrEmptyQuery refuses a query with no predicate. No filter would read the
@@ -64,9 +68,16 @@ func decodeQueryObject(raw json.RawMessage) (map[string]any, error) {
 		raw = json.RawMessage(asString)
 	}
 
+	// UseNumber keeps a number as written: a float64 would round an integer
+	// past 2^53 to its neighbour, and the filter would test another value.
 	var node map[string]any
-	if err := json.Unmarshal(raw, &node); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&node); err != nil {
 		return nil, fmt.Errorf("decode query %q: %w", string(raw), err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("decode query %q: data after the query object", string(raw))
 	}
 
 	if len(node) == 0 {

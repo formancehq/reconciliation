@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"math/big"
+	"strconv"
 	"strings"
 
 	"google.golang.org/grpc/codes"
@@ -262,24 +262,20 @@ func metadataLeaf(op, key string, value any) (*commonpb.QueryFilter, error) {
 	}
 }
 
-// asInt64 coerces a query value to int64 for numeric / datetime-micros
-// comparisons. JSON numbers decode to float64 (the query walker unmarshals into
-// map[string]any), so a non-integral value or one past float64's exact-integer
-// range (±2^53) is rejected rather than silently truncated.
+// asInt64 reads a query value as an int64 for numeric and datetime-micros
+// comparisons. The query decodes its numbers as json.Number, so every int64
+// the Ledger indexes passes exactly. A fraction, an exponent or a value past
+// int64 is refused, never rounded (AGENTS.md, invariant 1).
 func asInt64(key string, value any) (int64, error) {
-	f, ok := value.(float64)
+	n, ok := value.(json.Number)
 	if !ok {
 		return 0, fmt.Errorf("data-ledger query: metadata[%s] expects a numeric value, got %T", key, value)
 	}
 
-	if f != math.Trunc(f) {
-		return 0, fmt.Errorf("data-ledger query: metadata[%s] expects an integer, got %v", key, f)
+	i, err := strconv.ParseInt(n.String(), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("data-ledger query: metadata[%s] expects an integer within int64, got %s", key, n)
 	}
 
-	const maxExact = 1 << 53
-	if f > maxExact || f < -maxExact {
-		return 0, fmt.Errorf("data-ledger query: metadata[%s] value %v exceeds the exact integer range", key, f)
-	}
-
-	return int64(f), nil
+	return i, nil
 }
