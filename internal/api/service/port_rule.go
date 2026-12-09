@@ -335,13 +335,18 @@ func (s *PortService) DeleteRule(ctx context.Context, id uuid.UUID) error {
 }
 
 // deleteRule commits the deletion from the rule as read. It reports false,
-// with no error, when the rule was deleted already.
+// with no error, when the rule was deleted already. It reads the rule once: a
+// second read that failed would have turned a deleted rule into one never
+// created, and a replayed DELETE, which finishes the sweep, into a 404.
 func (s *PortService) deleteRule(ctx context.Context, id uuid.UUID) (bool, error) {
 	_, snap, err := s.readRule(ctx, id)
-	switch {
-	case errors.Is(err, store.ErrNotFound) && s.ruleHistoryVisible(ctx, id) == nil:
-		return false, nil // deleted already: its sweep may remain
-	case err != nil:
+	if errors.Is(err, store.ErrNotFound) && snap != nil {
+		ruleKey, _ := rulelife.Keys(id.String())
+		if e := snap.Get(ruleKey); e.Exists() && rulelife.Deleted(e) {
+			return false, nil // deleted already: its sweep may remain
+		}
+	}
+	if err != nil {
 		return false, err
 	}
 	if _, err := rulelife.Delete(ctx, s.cs, snap, id.String(), ifMatch(ctx), stamp(s.now()), s.attempts); err != nil {
