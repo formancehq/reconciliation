@@ -6,6 +6,10 @@ on:
       - main
       - releases/*
       - release/*
+      # Spikes on the Ledger v3 line (RFC 0022) have no pull request: check
+      # generated code, lint and unit tests on their pushes. GoReleaser builds
+      # images only on main or with its label, and Deploy runs on main only.
+      - spike/*
   pull_request:
     types: [ assigned, opened, synchronize, reopened, labeled, edited ]
 

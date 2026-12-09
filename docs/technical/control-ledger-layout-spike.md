@@ -427,7 +427,7 @@ Checked again on 2026-12-03 on a native build of `e5484eac3` (main of 2026-12-02
 
 Changes:
 - `Justfile`: `ledger_it_image` = `ghcr.io/formancehq/ledger:nightly-1b606067c` (protocol 40), an immutable tag of main, with how to bump it. Done on 2026-12-02; bumped to `nightly-e5484eac3` on 2026-12-03 (the image exists on ghcr);
-- `integration.yml`: the suite also runs on pushes to `spike/*`. Proposed, not committed: it needs the `workflow` scope.
+- `integration.yml` and `main.yml`: since 2026-12-09 the integration suite, the Dirty job (generate, tidy, lint) and the unit tests also run on pushes to `spike/*`, which have no pull request. GoReleaser builds images only on `main` or with its label, and Deploy runs on `main` only.
 
 Not checked: pulling the `nightly-*` image from CI. It sits in the same package as the release images CI already pulls.
 
