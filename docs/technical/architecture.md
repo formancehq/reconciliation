@@ -19,9 +19,8 @@ exact accounts, assets and programs in [ledger-v3-storage.md](./ledger-v3-storag
 
 ```text
 internal/
-├── models/           Go types: Rule, Evaluation, Capture, Alert, AlertEvent, Resolution, RuleActivity
+├── models/           Go types: Rule, EvaluationResult, Capture, Alert, AlertEvent, Resolution, RuleActivity
 ├── store/            Contract types, list queries and sentinel errors shared by the service and the API
-├── contractversion/  The contract-version stamp carried in the request context
 ├── controlstate/     The port: Load, Commit (one unit of work), List, ListPage, Records, Feed
 │   ├── ledgerstate/       Ledger v3 adapter: one account per entity, the reconciliation chart,
 │   │                      stored Numscript programs, ownership marker, Discovery checks
@@ -34,6 +33,7 @@ internal/
 │                     signature (`just sync-ledger-proto`; see proto/ledger/README.md)
 │                     and grpcprotocol, the protocol revision declared on every RPC
 ├── ledger/           Ledger v3 gRPC client: transactions, accounts, logs, audit, request signing; live Reader
+│   └── ledgertest/        The Ledger calls only tests make (scratch ledgers, seeded metadata)
 ├── ledgerauth/       Ed25519 request signing and TLS; refuses an insecure transport by default
 ├── ledgerschema/     The activity metadata keys the audit labels read, and the query translator
 ├── ledgerresolver/   Adapter: ledger.Reader (live) → engine.LedgerResolver
@@ -44,7 +44,8 @@ internal/
     ├── service/      PortService: rules, evaluations, alerts, captures, timeline, transaction
     │                 references, startup recovery and the alert event relay
     ├── backend/      Backend interface and its generated mock
-    ├── rule.go / alert.go / capture.go / activity.go / audit.go   HTTP handlers
+    ├── rule.go / evaluation.go / alert.go / capture.go / activity.go   HTTP handlers
+    ├── idempotency.go  Idempotency-Key replay
     └── router.go
 ```
 
