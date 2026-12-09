@@ -178,8 +178,9 @@ ID and retains a machine path in the detail:
 ```
 
 All source queries are validated before persistence, on create, on `PATCH` and on preview. One
-invalid or unindexed query, or a source on a data ledger that does not exist, rejects the entire
-rule with `400 VALIDATION`, and the message names the ledger. A Ledger that stays unavailable
+empty, invalid or unindexed query, or a source on a data ledger that does not exist, rejects the entire
+rule with `400 VALIDATION`, and the message names the ledger. An empty query (`{}`, `""`) would read
+the whole ledger, whose balances sum to zero, so it counts as missing. A Ledger that stays unavailable
 through the client's retries answers `503 UNAVAILABLE`, which can be retried; any other read
 failure is `500 INTERNAL`.
 

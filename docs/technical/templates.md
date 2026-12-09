@@ -70,7 +70,7 @@ carries a `scope` field.
 > The operator-facing consequence is worth stating plainly — **an aggregate break does not say which
 > account drifted.**
 
-**Query selector.** A source's `query` is translated to a ledger account filter by `dataLedgerLeaf` ([resolver.go](../../internal/ledger/resolver.go)). Leaf keys `address` and `metadata[<key>]` combine with `$and`/`$or`/`$not`:
+**Query selector.** A source's `query` is translated to a ledger account filter by `dataLedgerLeaf` ([resolver.go](../../internal/ledger/resolver.go)). A query with no predicate is never read as no filter: the reader refuses it (`ledgerschema.ErrEmptyQuery`), so a rule stored with one fails its evaluation instead of passing. Leaf keys `address` and `metadata[<key>]` combine with `$and`/`$or`/`$not`:
 - `address` — `$match` only: trailing-`*` prefix, else exact.
 - `metadata[<key>]` — `$match` (string / bool / integer equality), `$gt`/`$gte`/`$lt`/`$lte` (numeric or datetime-micros comparison), `$exists` (bool). `$like`/`$in` are not supported.
 
@@ -153,7 +153,7 @@ Every template is aggregate-only and uses the shared named-source shape below.
 | `label` | Optional operator-facing name. It does not replace `id` in machine references. |
 | `kind` | Optional; defaults to `ledger`. Supported values are `ledger` and `account_metadata`. |
 | `ledger` | Required ledger name. |
-| `query` | Required, non-null query; validated against the ledger before persistence. |
+| `query` | Required, with at least one predicate; validated against the ledger before persistence. An empty query (`{}`, `""`) is refused as missing: it would read the whole ledger, whose balances sum to zero in double entry, so the rule would pass without checking anything. |
 | `asset` | Required valid asset code. One V2 source produces one declared asset amount, summed across every Ledger color bucket (see below). |
 | `metadataKey` | Required only for `account_metadata`; the matched accounts' integer values are summed. |
 

@@ -77,6 +77,22 @@ func TestCreateRule_RejectsUnindexedQuery(t *testing.T) {
 	}
 }
 
+// TestCreateRule_RejectsAnEmptyQuery — a source query with no predicate
+// would read the whole ledger, which the Ledger accepts: the template refuses
+// it as a missing query, before any read, and nothing is persisted.
+func TestCreateRule_RejectsAnEmptyQuery(t *testing.T) {
+	t.Parallel()
+
+	svc, cs := newValidatingService(t, validatingLedger{})
+	_, err := createParityRule(svc, paritySpec(t, "l", "r", `{}`, nil))
+	if !errors.Is(err, templates.ErrInvalidSpec) {
+		t.Fatalf("want ErrInvalidSpec, got %v", err)
+	}
+	if n := persisted(t, cs); n != 0 {
+		t.Fatalf("rule must not be persisted, got %d", n)
+	}
+}
+
 // TestCreateRule_RejectsUntranslatableQuery — an unsupported operator
 // (ledger.ErrQueryUnsupported) is likewise a 400.
 func TestCreateRule_RejectsUntranslatableQuery(t *testing.T) {

@@ -2,6 +2,7 @@ package ledgerschema
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
@@ -18,8 +19,21 @@ import (
 // LeafMapper maps one leaf predicate (operator, key, value) to a ledger filter.
 type LeafMapper func(op, key string, value any) (*commonpb.QueryFilter, error)
 
-// TranslateQuery converts a query JSON tree to a QueryFilter. Returns (nil, nil)
-// for an empty query (the caller decides the unconstrained default).
+// ErrEmptyQuery refuses a query with no predicate. No filter would read the
+// whole ledger, whose balances sum to zero in double entry: a rule on it
+// would pass without checking anything.
+var ErrEmptyQuery = errors.New("the query has no predicate, so it would read the whole ledger")
+
+// IsEmptyQuery reports whether raw holds no predicate: nothing, null, {}, or
+// a string wrapping one of those. A malformed query is not empty: its
+// translation reports it.
+func IsEmptyQuery(raw json.RawMessage) bool {
+	node, err := decodeQueryObject(raw)
+	return err == nil && node == nil
+}
+
+// TranslateQuery converts a query JSON tree to a QueryFilter. An empty query
+// is ErrEmptyQuery, never no filter.
 func TranslateQuery(raw json.RawMessage, leaf LeafMapper) (*commonpb.QueryFilter, error) {
 	node, err := decodeQueryObject(raw)
 	if err != nil {
@@ -27,7 +41,7 @@ func TranslateQuery(raw json.RawMessage, leaf LeafMapper) (*commonpb.QueryFilter
 	}
 
 	if node == nil {
-		return nil, nil
+		return nil, ErrEmptyQuery
 	}
 
 	return translateNode(node, leaf)

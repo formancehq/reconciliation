@@ -16,12 +16,20 @@ func echoLeaf(_, key string, value any) (*commonpb.QueryFilter, error) {
 	return schema.FilterMetadataString(key, value.(string)), nil
 }
 
+// TestTranslateQuery_Empty: a query with no predicate is refused, never read
+// as no filter. No filter reads the whole ledger, whose balances sum to zero
+// in double entry: a rule on it would pass without checking anything.
 func TestTranslateQuery_Empty(t *testing.T) {
 	t.Parallel()
 
-	f, err := schema.TranslateQuery(nil, echoLeaf)
-	require.NoError(t, err)
-	require.Nil(t, f, "empty query → nil (caller picks the default)")
+	for _, q := range []string{``, `null`, `{}`, ` { } `, `""`, `"{}"`, `"null"`} {
+		f, err := schema.TranslateQuery(json.RawMessage(q), echoLeaf)
+		require.ErrorIs(t, err, schema.ErrEmptyQuery, "query %q", q)
+		require.Nil(t, f, "query %q", q)
+		require.True(t, schema.IsEmptyQuery(json.RawMessage(q)), "query %q", q)
+	}
+	require.False(t, schema.IsEmptyQuery(json.RawMessage(`{"$match":{"address":"a:"}}`)))
+	require.False(t, schema.IsEmptyQuery(json.RawMessage(`{"$match"`)), "a malformed query is not empty: the translation reports it")
 }
 
 func TestTranslateQuery_Leaf(t *testing.T) {

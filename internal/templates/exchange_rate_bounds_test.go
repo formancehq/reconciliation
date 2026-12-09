@@ -14,8 +14,8 @@ func intPtr(v int) *int { return &v }
 func TestExchangeRateBounds_ValidateRateShapes(t *testing.T) {
 	t.Parallel()
 	base := []V2NamedSource{
-		v2LedgerSource("eur", "books", `{}`, "EUR/2"),
-		v2LedgerSource("usd", "bank", `{}`, "USD/6"),
+		v2LedgerSource("eur", "books", anyQuery, "EUR/2"),
+		v2LedgerSource("usd", "bank", anyQuery, "USD/6"),
 	}
 	valid := []RateConstraint{
 		{Min: "1.0773", Max: "1.0827"},
@@ -86,7 +86,7 @@ func TestExchangeRateBounds_ExactSignedAtMaximumTolerance(t *testing.T) {
 
 func TestExchangeRateBounds_BaseZeroIsUndefinedFailure(t *testing.T) {
 	t.Parallel()
-	const q = `{}`
+	const q = anyQuery
 	ledger := &fakeLedger{balances: map[string]map[string]*big.Int{
 		"books|" + q: {"EUR/2": big.NewInt(0)},
 		"bank|" + q:  {"USD/2": big.NewInt(0)},
@@ -113,7 +113,7 @@ func TestExchangeRateBounds_BaseZeroIsUndefinedFailure(t *testing.T) {
 
 func TestExchangeRateBounds_BaseZeroStillResolvesInvalidQuote(t *testing.T) {
 	t.Parallel()
-	const q = `{}`
+	const q = anyQuery
 	ledger := &fakeLedger{
 		balances: map[string]map[string]*big.Int{"books|" + q: {"EUR/2": big.NewInt(0)}},
 		accounts: map[string][]engine.Account{"bank|" + q: {{Address: "mirror:bank", Metadata: map[string]string{"amount": "invalid"}}}},

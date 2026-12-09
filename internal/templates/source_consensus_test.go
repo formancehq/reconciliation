@@ -15,9 +15,9 @@ func TestSourceConsensus_Validate(t *testing.T) {
 	t.Parallel()
 	valid := SourceConsensusSpec{
 		Sources: []V2NamedSource{
-			v2LedgerSource("book", "books", `{}`, "USD/2"),
-			v2LedgerSource("bank", "bank", `{}`, "USD/2"),
-			v2LedgerSource("processor", "processor", `{}`, "USD/2"),
+			v2LedgerSource("book", "books", anyQuery, "USD/2"),
+			v2LedgerSource("bank", "bank", anyQuery, "USD/2"),
+			v2LedgerSource("processor", "processor", anyQuery, "USD/2"),
 		},
 		Tolerances: Tolerances{"USD/2": "10"},
 	}
@@ -76,7 +76,7 @@ func TestSourceConsensus_ExactSpread(t *testing.T) {
 
 func TestSourceConsensus_MissingSourceFails(t *testing.T) {
 	t.Parallel()
-	const q = `{}`
+	const q = anyQuery
 	ledger := &fakeLedger{balances: map[string]map[string]*big.Int{
 		"books|" + q: {"USD/2": big.NewInt(0)},
 		"bank|" + q:  {},
@@ -105,7 +105,7 @@ func TestSourceConsensus_MissingSourceFails(t *testing.T) {
 
 func TestSourceConsensus_EmptyMetadataQueryIsMissing(t *testing.T) {
 	t.Parallel()
-	const q = `{}`
+	const q = anyQuery
 	ledger := &fakeLedger{accounts: map[string][]engine.Account{
 		"book|" + q: {{Address: "mirror:book", Metadata: map[string]string{"amount": "0"}}},
 		"bank|" + q: nil,
@@ -132,7 +132,7 @@ func TestSourceConsensus_EmptyMetadataQueryIsMissing(t *testing.T) {
 
 func TestSourceConsensus_MissingSourceStillResolvesLaterInvalidSource(t *testing.T) {
 	t.Parallel()
-	const q = `{}`
+	const q = anyQuery
 	ledger := &fakeLedger{accounts: map[string][]engine.Account{
 		"book|" + q: nil,
 		"bank|" + q: {{Address: "mirror:bank", Metadata: map[string]string{"amount": "invalid"}}},
@@ -153,7 +153,7 @@ func TestSourceConsensus_MissingSourceStillResolvesLaterInvalidSource(t *testing
 
 func TestV2MetadataSourcesShareEvaluationAccountBudget(t *testing.T) {
 	t.Parallel()
-	const q = `{}`
+	const q = anyQuery
 	ledger := &fakeLedger{accounts: map[string][]engine.Account{
 		"book|" + q: {{Address: "mirror:book", Metadata: map[string]string{"amount": "10"}}},
 		"bank|" + q: {{Address: "mirror:bank", Metadata: map[string]string{"amount": "10"}}},
@@ -177,7 +177,7 @@ func TestV2MetadataSourcesShareEvaluationAccountBudget(t *testing.T) {
 
 func TestV2MetadataSourcesAllowZeroMatchAtExhaustedBudget(t *testing.T) {
 	t.Parallel()
-	const q = `{}`
+	const q = anyQuery
 	ledger := &fakeLedger{accounts: map[string][]engine.Account{
 		"book|" + q: {{Address: "mirror:book", Metadata: map[string]string{"amount": "10"}}},
 		"bank|" + q: nil,

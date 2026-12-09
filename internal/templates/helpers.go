@@ -30,17 +30,6 @@ func zeroIfNil(v *big.Int) *big.Int {
 // engine's wiring is wrong (500-class).
 var ErrResolverUnavailable = errors.New("required resolver is not configured")
 
-// hasMeaningfulJSON returns true iff the RawMessage holds a non-null, non-empty
-// JSON value. Marshalling a struct with a nil json.RawMessage field produces
-// `null` (4 bytes) on round-trip — so `len(raw) > 0` is not enough; we also
-// reject the literal `null` token.
-func hasMeaningfulJSON(raw json.RawMessage) bool {
-	if len(raw) == 0 {
-		return false
-	}
-	return strings.TrimSpace(string(raw)) != "null"
-}
-
 // fingerprintFor builds a deterministic fingerprint string from a sequence of
 // (axis, value) pairs. The axes are joined by '|' in input order — so callers
 // MUST pass axes in the canonical order for the template (e.g. always

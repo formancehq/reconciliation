@@ -20,8 +20,8 @@ func TestBalanceEquation_Validate(t *testing.T) {
 	tmpl := NewBalanceEquation()
 	valid := BalanceEquationSpec{
 		Sources: []V2NamedSource{
-			v2LedgerSource("a", "ledger", `{}`, "USD/2"),
-			v2LedgerSource("b", "ledger", `{}`, "USD/2"),
+			v2LedgerSource("a", "ledger", anyQuery, "USD/2"),
+			v2LedgerSource("b", "ledger", anyQuery, "USD/2"),
 		},
 		Terms: []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 	}
@@ -114,7 +114,7 @@ func TestBalanceEquation_ExactBigInt(t *testing.T) {
 
 func TestBalanceEquation_MissingLedgerAssetIsExplicitZero(t *testing.T) {
 	t.Parallel()
-	const q = `{}`
+	const q = anyQuery
 	ledger := &fakeLedger{balances: map[string]map[string]*big.Int{
 		"books|" + q: {"USD/2": big.NewInt(0)},
 		"empty|" + q: {},

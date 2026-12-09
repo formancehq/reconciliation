@@ -19,11 +19,10 @@ func TestDataLedgerQueryDialect(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		query   string
-		wantNil bool
 		wantErr string
 	}{
-		{name: "empty query is no filter", query: "", wantNil: true},
-		{name: "empty object is no filter", query: `{}`, wantNil: true},
+		{name: "an empty query is refused", query: "", wantErr: "no predicate"},
+		{name: "an empty object is refused", query: `{}`, wantErr: "no predicate"},
 		{name: "exact address", query: `{"$match":{"address":"holds:h-1"}}`},
 		{name: "address prefix", query: `{"$match":{"address":"holds:*"}}`},
 		{name: "metadata string", query: `{"$match":{"metadata[desk]":"ops1"}}`},
@@ -65,11 +64,6 @@ func TestDataLedgerQueryDialect(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			if tc.wantNil {
-				require.Nil(t, filter, "an unconstrained query must leave the caller to decide the default")
-
-				return
-			}
 			require.NotNil(t, filter)
 		})
 	}

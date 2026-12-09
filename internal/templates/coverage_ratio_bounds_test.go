@@ -13,9 +13,9 @@ func TestCoverageRatioBounds_Validate(t *testing.T) {
 	t.Parallel()
 	valid := CoverageRatioBoundsSpec{
 		Sources: []V2NamedSource{
-			v2LedgerSource("cash", "books", `{}`, "USD/2"),
-			v2LedgerSource("securities", "books", `{}`, "USD/2"),
-			v2LedgerSource("liabilities", "books", `{}`, "USD/2"),
+			v2LedgerSource("cash", "books", anyQuery, "USD/2"),
+			v2LedgerSource("securities", "books", anyQuery, "USD/2"),
+			v2LedgerSource("liabilities", "books", anyQuery, "USD/2"),
 		},
 		NumeratorTerms:   []BalanceEquationTerm{{Source: "cash", Coefficient: 1}, {Source: "securities", Coefficient: 1}},
 		DenominatorTerms: []BalanceEquationTerm{{Source: "liabilities", Coefficient: 1}},
@@ -97,7 +97,7 @@ func TestCoverageRatioBounds_ExactPortfoliosAtMaximumTolerance(t *testing.T) {
 
 func TestCoverageRatioBounds_ZeroDenominatorIsFailure(t *testing.T) {
 	t.Parallel()
-	const q = `{}`
+	const q = anyQuery
 	ledger := &fakeLedger{balances: map[string]map[string]*big.Int{
 		"assets|" + q:      {"USD/2": big.NewInt(100)},
 		"liabilities|" + q: {"USD/2": big.NewInt(0)},

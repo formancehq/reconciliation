@@ -32,13 +32,13 @@ var queriesCases = map[models.TemplateKind]struct {
 		spec: mustMarshal(BalanceEquationSpec{
 			Sources: []V2NamedSource{
 				{ID: "a", Ledger: "ledger-a", Query: json.RawMessage(`{"$match":{"address":"assets:*"}}`), Asset: "USD/2"},
-				{ID: "b", Ledger: "ledger-b", Query: json.RawMessage(`{}`), Asset: "USD/2"},
+				{ID: "b", Ledger: "ledger-b", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
 			},
 			Terms: []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 		}),
 		want: []SourceSpec{
 			{Ledger: "ledger-a", Query: json.RawMessage(`{"$match":{"address":"assets:*"}}`), Asset: "USD/2"},
-			{Ledger: "ledger-b", Query: json.RawMessage(`{}`), Asset: "USD/2"},
+			{Ledger: "ledger-b", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
 		},
 	},
 	models.TemplateExchangeRateBounds: {
@@ -59,24 +59,24 @@ var queriesCases = map[models.TemplateKind]struct {
 	models.TemplateSourceConsensus: {
 		spec: mustMarshal(SourceConsensusSpec{
 			Sources: []V2NamedSource{
-				{ID: "book", Ledger: "books", Query: json.RawMessage(`{}`), Asset: "USD/2"},
+				{ID: "book", Ledger: "books", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
 				{ID: "bank", Ledger: "bank", Query: json.RawMessage(`{"$match":{"address":"bank:*"}}`), Asset: "USD/2"},
-				{ID: "processor", Ledger: "processor", Query: json.RawMessage(`{}`), Asset: "USD/2"},
+				{ID: "processor", Ledger: "processor", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
 			},
 			Tolerances: Tolerances{"USD/2": "10"},
 		}),
 		want: []SourceSpec{
-			{Ledger: "books", Query: json.RawMessage(`{}`), Asset: "USD/2"},
+			{Ledger: "books", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
 			{Ledger: "bank", Query: json.RawMessage(`{"$match":{"address":"bank:*"}}`), Asset: "USD/2"},
-			{Ledger: "processor", Query: json.RawMessage(`{}`), Asset: "USD/2"},
+			{Ledger: "processor", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
 		},
 	},
 	models.TemplateCoverageRatioBounds: {
 		spec: mustMarshal(CoverageRatioBoundsSpec{
 			Sources: []V2NamedSource{
 				{ID: "cash", Ledger: "books", Query: json.RawMessage(`{"$match":{"address":"cash:*"}}`), Asset: "USD/2"},
-				{ID: "securities", Ledger: "books", Query: json.RawMessage(`{}`), Asset: "USD/2"},
-				{ID: "liabilities", Ledger: "books", Query: json.RawMessage(`{}`), Asset: "USD/2"},
+				{ID: "securities", Ledger: "books", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
+				{ID: "liabilities", Ledger: "books", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
 			},
 			NumeratorTerms:   []BalanceEquationTerm{{Source: "cash", Coefficient: 1}, {Source: "securities", Coefficient: 1}},
 			DenominatorTerms: []BalanceEquationTerm{{Source: "liabilities", Coefficient: 1}},
@@ -84,8 +84,8 @@ var queriesCases = map[models.TemplateKind]struct {
 		}),
 		want: []SourceSpec{
 			{Ledger: "books", Query: json.RawMessage(`{"$match":{"address":"cash:*"}}`), Asset: "USD/2"},
-			{Ledger: "books", Query: json.RawMessage(`{}`), Asset: "USD/2"},
-			{Ledger: "books", Query: json.RawMessage(`{}`), Asset: "USD/2"},
+			{Ledger: "books", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
+			{Ledger: "books", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
 		},
 	},
 	models.TemplateBalanceBounds: {

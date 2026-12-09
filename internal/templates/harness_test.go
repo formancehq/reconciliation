@@ -106,3 +106,7 @@ func TestRegistry_UnknownKind(t *testing.T) {
 		t.Errorf("expected ErrUnknownTemplate, got %v", err)
 	}
 }
+
+// anyQuery is a source query for tests that do not look at it: a template
+// refuses a query with no predicate, which would read the whole ledger.
+const anyQuery = `{"$match":{"address":"x:"}}`

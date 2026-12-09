@@ -15,7 +15,7 @@ func boundsSpec(t *testing.T, asset string, bounds map[string]BalanceBound) json
 	return mustJSON(t, BalanceBoundsSpec{
 		Source: V2NamedSource{
 			ID: "treasury", Ledger: "book",
-			Query: json.RawMessage(`{}`), Asset: asset,
+			Query: json.RawMessage(anyQuery), Asset: asset,
 		},
 		Bounds: bounds,
 	})
@@ -23,7 +23,7 @@ func boundsSpec(t *testing.T, asset string, bounds map[string]BalanceBound) json
 
 func evaluateBounds(t *testing.T, spec json.RawMessage, balances map[string]*big.Int) []Outcome {
 	t.Helper()
-	eng, resolvers := newTestEngine(t, &fakeLedger{balances: map[string]map[string]*big.Int{"book|{}": balances}})
+	eng, resolvers := newTestEngine(t, &fakeLedger{balances: map[string]map[string]*big.Int{"book|" + anyQuery: balances}})
 	outcomes, err := NewBalanceBounds().Evaluate(context.Background(), spec, eng, resolvers, engine.EvalInput{})
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)

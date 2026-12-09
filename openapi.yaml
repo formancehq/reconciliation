@@ -799,7 +799,12 @@ components:
         ledger: { type: string, minLength: 1 }
         query:
           type: object
+          minProperties: 1
           additionalProperties: true
+          description: >-
+            The account filter. It must hold a predicate: an empty query would
+            read the whole ledger, whose balances sum to zero, and answers
+            400 VALIDATION.
         asset: { $ref: '#/components/schemas/Asset' }
     AccountMetadataNamedSource:
       type: object
@@ -811,7 +816,12 @@ components:
         ledger: { type: string, minLength: 1 }
         query:
           type: object
+          minProperties: 1
           additionalProperties: true
+          description: >-
+            The account filter. It must hold a predicate: an empty query would
+            read the whole ledger, whose balances sum to zero, and answers
+            400 VALIDATION.
         metadataKey:
           type: string
           minLength: 1

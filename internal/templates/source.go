@@ -7,6 +7,7 @@ import (
 	"math/big"
 
 	"github.com/formancehq/reconciliation/internal/engine"
+	"github.com/formancehq/reconciliation/internal/ledgerschema"
 )
 
 // SourceKind discriminates how a source produces its per-asset amount. It is an
@@ -61,7 +62,9 @@ func (s SourceSpec) validateAs(field, label string) error {
 	if s.Ledger == "" {
 		return fmt.Errorf("%w: Source %s is missing a ledger (field: %s.ledger)", ErrInvalidSpec, label, field)
 	}
-	if !hasMeaningfulJSON(s.Query) {
+	// A query with no predicate ({}, "") would read the whole ledger, whose
+	// balances sum to zero: it counts as missing.
+	if ledgerschema.IsEmptyQuery(s.Query) {
 		return fmt.Errorf("%w: Source %s is missing a query (field: %s.query)", ErrInvalidSpec, label, field)
 	}
 	switch s.kind() {

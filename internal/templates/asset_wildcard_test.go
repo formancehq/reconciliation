@@ -18,11 +18,11 @@ func TestAssetWildcard_FansOutPerAsset(t *testing.T) {
 	t.Parallel()
 
 	ledger := &fakeLedger{balances: map[string]map[string]*big.Int{
-		"book|{}": {
+		"book|" + anyQuery: {
 			"USD/2": big.NewInt(1000),
 			"EUR/2": big.NewInt(250),
 		},
-		"mirror|{}": {
+		"mirror|" + anyQuery: {
 			"USD/2": big.NewInt(1000),
 			"EUR/2": big.NewInt(200), // 50 short: this asset alone breaks
 		},
@@ -31,8 +31,8 @@ func TestAssetWildcard_FansOutPerAsset(t *testing.T) {
 
 	spec := mustJSON(t, BalanceEquationSpec{
 		Sources: []V2NamedSource{
-			v2LedgerSource("book", "book", `{}`, AssetWildcard),
-			v2LedgerSource("mirror", "mirror", `{}`, AssetWildcard),
+			v2LedgerSource("book", "book", anyQuery, AssetWildcard),
+			v2LedgerSource("mirror", "mirror", anyQuery, AssetWildcard),
 		},
 		Terms: []BalanceEquationTerm{{Source: "book", Coefficient: 1}, {Source: "mirror", Coefficient: -1}},
 	})
@@ -78,15 +78,15 @@ func TestAssetWildcard_AssetMissingOnOneSource(t *testing.T) {
 	t.Parallel()
 
 	ledger := &fakeLedger{balances: map[string]map[string]*big.Int{
-		"book|{}":   {"USD/2": big.NewInt(100), "GBP/2": big.NewInt(70)},
-		"mirror|{}": {"USD/2": big.NewInt(100)},
+		"book|" + anyQuery:   {"USD/2": big.NewInt(100), "GBP/2": big.NewInt(70)},
+		"mirror|" + anyQuery: {"USD/2": big.NewInt(100)},
 	}}
 	eng, resolvers := newTestEngine(t, ledger)
 
 	spec := mustJSON(t, BalanceEquationSpec{
 		Sources: []V2NamedSource{
-			v2LedgerSource("book", "book", `{}`, AssetWildcard),
-			v2LedgerSource("mirror", "mirror", `{}`, AssetWildcard),
+			v2LedgerSource("book", "book", anyQuery, AssetWildcard),
+			v2LedgerSource("mirror", "mirror", anyQuery, AssetWildcard),
 		},
 		Terms: []BalanceEquationTerm{{Source: "book", Coefficient: 1}, {Source: "mirror", Coefficient: -1}},
 	})
@@ -113,8 +113,8 @@ func TestAssetWildcard_Validation(t *testing.T) {
 	t.Run("mixing wildcard and named assets is rejected", func(t *testing.T) {
 		spec := mustJSON(t, BalanceEquationSpec{
 			Sources: []V2NamedSource{
-				v2LedgerSource("a", "l", `{}`, AssetWildcard),
-				v2LedgerSource("b", "l", `{}`, "USD/2"),
+				v2LedgerSource("a", "l", anyQuery, AssetWildcard),
+				v2LedgerSource("b", "l", anyQuery, "USD/2"),
 			},
 			Terms: []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 		})
@@ -127,10 +127,10 @@ func TestAssetWildcard_Validation(t *testing.T) {
 	t.Run("a metadata source cannot be a wildcard", func(t *testing.T) {
 		spec := mustJSON(t, BalanceEquationSpec{
 			Sources: []V2NamedSource{
-				v2LedgerSource("a", "l", `{}`, AssetWildcard),
+				v2LedgerSource("a", "l", anyQuery, AssetWildcard),
 				{
 					ID: "b", Kind: SourceAccountMetadata, Ledger: "l",
-					Query: json.RawMessage(`{}`), MetadataKey: "reported", Asset: AssetWildcard,
+					Query: json.RawMessage(anyQuery), MetadataKey: "reported", Asset: AssetWildcard,
 				},
 			},
 			Terms: []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
@@ -150,12 +150,12 @@ func TestAssetWildcard_MatchesRetiredMultiAssetParity(t *testing.T) {
 	t.Parallel()
 
 	balances := map[string]map[string]*big.Int{
-		"sub|{}": {
+		"sub|" + anyQuery: {
 			"USD/2": big.NewInt(5000),
 			"EUR/2": big.NewInt(300),
 			"GBP/2": big.NewInt(90),
 		},
-		"control|{}": {
+		"control|" + anyQuery: {
 			"USD/2": big.NewInt(5000),
 			"EUR/2": big.NewInt(280), // outside the zero tolerance
 			"GBP/2": big.NewInt(90),
@@ -164,8 +164,8 @@ func TestAssetWildcard_MatchesRetiredMultiAssetParity(t *testing.T) {
 	eng, resolvers := newTestEngine(t, &fakeLedger{balances: balances})
 	spec := mustJSON(t, BalanceEquationSpec{
 		Sources: []V2NamedSource{
-			v2LedgerSource("sub", "sub", `{}`, AssetWildcard),
-			v2LedgerSource("control", "control", `{}`, AssetWildcard),
+			v2LedgerSource("sub", "sub", anyQuery, AssetWildcard),
+			v2LedgerSource("control", "control", anyQuery, AssetWildcard),
 		},
 		Terms: []BalanceEquationTerm{{Source: "sub", Coefficient: 1}, {Source: "control", Coefficient: -1}},
 	})

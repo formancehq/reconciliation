@@ -1,6 +1,9 @@
 package ledger
 
 import (
+	"context"
+	"encoding/json"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,6 +13,7 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
+	schema "github.com/formancehq/reconciliation/internal/ledgerschema"
 )
 
 // listAccountsError answers every ListAccounts with one gRPC status.
@@ -41,4 +45,39 @@ func TestValidateQueryOnAnUnavailableLedger(t *testing.T) {
 	reader := NewReader(dialBufconn(t, listAccountsError{code: codes.Unavailable}))
 	err := reader.ValidateQuery(t.Context(), "books", []byte(`{"$match":{"address":"treasury:*"}}`))
 	require.ErrorIs(t, err, ErrLedgerUnavailable)
+}
+
+// countingReads counts the reads that reach the Ledger.
+type countingReads struct {
+	servicepb.UnimplementedBucketServiceServer
+	reads atomic.Int32
+}
+
+func (s *countingReads) ListAccounts(*servicepb.ListAccountsRequest, grpc.ServerStreamingServer[commonpb.Account]) error {
+	s.reads.Add(1)
+	return nil
+}
+
+func (s *countingReads) AggregateVolumes(context.Context, *servicepb.AggregateVolumesRequest) (*commonpb.AggregateResult, error) {
+	s.reads.Add(1)
+	return &commonpb.AggregateResult{}, nil
+}
+
+// A query with no predicate would read the whole ledger, whose balances sum
+// to zero in double entry, so a rule on it passes without checking anything.
+// Every read refuses it before it reaches the Ledger: a rule that holds one
+// fails its evaluation instead of passing.
+func TestAnEmptyQueryNeverReachesTheLedger(t *testing.T) {
+	t.Parallel()
+
+	srv := &countingReads{}
+	reader := NewReader(dialBufconn(t, srv))
+	empty := json.RawMessage(`{}`)
+
+	require.ErrorIs(t, reader.ValidateQuery(t.Context(), "books", empty), ErrQueryUnsupported)
+	_, err := reader.AggregateBalance(t.Context(), "books", empty)
+	require.ErrorIs(t, err, schema.ErrEmptyQuery)
+	_, err = reader.ListAccounts(t.Context(), "books", empty, 10)
+	require.ErrorIs(t, err, schema.ErrEmptyQuery)
+	require.Zero(t, srv.reads.Load())
 }
