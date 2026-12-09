@@ -334,8 +334,9 @@ unless `enabled` is `false`. `severity` defaults to `medium`. Validation failure
 share the rule checks: `name` is not empty, `severity` is one of `info`, `low`, `medium`, `high`,
 `critical`, and `schedule.kind` is `on_demand` or `cron`, with a valid cron `expr` that fires
 (`0 0 30 2 *`, February 30th, never does): five fields or a calendar descriptor such as `@daily`,
-never `@every`. A `tz` is an IANA time zone: a cron at a fixed hour fires once a day across its clock
-changes (see `scheduler.md`). A body that is
+never `@every`. A `tz` is an IANA time zone, UTC when empty, read apart from `expr`: `Local`, the
+host's zone, is refused, and `expr` may not name a zone of its own (`CRON_TZ=`, `TZ=`). A cron at a
+fixed hour fires once a day across its clock changes (see `scheduler.md`). A body that is
 not JSON, or that names a field the rule does not have, returns `400 VALIDATION` with `details`
 `body`.
 

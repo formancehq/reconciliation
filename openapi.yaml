@@ -768,9 +768,11 @@ components:
           type: string
           example: "Europe/Paris"
           description: >-
-            IANA time zone of the cron, UTC when empty. A cron at a fixed hour
-            follows its wall clock: a local time the clock skips fires at the
-            first instant after the jump, and one it repeats fires once.
+            IANA time zone of the cron, UTC when empty. Local, the host's zone,
+            answers 400 VALIDATION, and so does an expr that names a zone of its
+            own (CRON_TZ=, TZ=). A cron at a fixed hour follows its wall clock:
+            a local time the clock skips fires at the first instant after the
+            jump, and one it repeats fires once.
 
     Tolerances:
       type: object

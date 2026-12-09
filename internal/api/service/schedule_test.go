@@ -78,3 +78,30 @@ func TestParseCron_FixedTimesFollowTheWallClock(t *testing.T) {
 		})
 	}
 }
+
+// A time zone is a zone, read apart from the expression: it cannot bring a
+// cron field, and Local, which is the host's, is refused. A rule fires at the
+// same instants whatever the host.
+func TestParseCron_TheTimeZoneIsOnlyAZone(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ expr, tz string }{
+		{"* * * *", "UTC 30"}, // the tz would bring the minute field
+		{"0 9 * *", "Europe/Paris 15"},
+		{"0 9 * * *", "Local"},
+		{"CRON_TZ=Asia/Tokyo 0 9 * * *", ""}, // nor can the expression bring a zone
+		{"TZ=Asia/Tokyo 0 9 * * *", "Europe/Paris"},
+		{"0 9 * * *", "Mars/Olympus"},
+	} {
+		_, err := ParseCron(tc.expr, tc.tz)
+		require.Error(t, err, "%q in %q", tc.expr, tc.tz)
+	}
+
+	from := time.Date(2026, 12, 9, 10, 7, 0, 0, time.UTC)
+	to := from.Add(26 * time.Hour)
+	require.Equal(t, []string{"2026-12-10T08:00:00Z"}, firings(t, "0 9 * * *", "Europe/Paris", from, to))
+	require.Equal(t, []string{"2026-12-09T14:00:00Z", "2026-12-10T09:00:00Z"}, firings(t, "0 9,14 * * *", "", from, to))
+	require.Equal(t, []string{"2026-12-09T15:00:00Z"}, firings(t, "@daily", "Asia/Tokyo", from, to))
+	// A cron whose hour is a wildcard runs in its zone too: on the half hour
+	// of Kolkata, which is UTC+05:30.
+	require.Equal(t, []string{"2026-12-09T10:30:00Z", "2026-12-09T11:30:00Z"}, firings(t, "0 * * * *", "Asia/Kolkata", from, from.Add(2*time.Hour)))
+}

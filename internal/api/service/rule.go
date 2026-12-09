@@ -1,7 +1,6 @@
 package service
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -130,7 +129,7 @@ func validateSchedule(s *models.Schedule) error {
 	}
 	schedule, err := ParseCron(s.Expr, s.TZ)
 	if err != nil {
-		return fmt.Errorf("schedule.expr is not a valid cron expression: %v", err)
+		return fmt.Errorf("schedule.expr %q in schedule.tz %q is not a valid schedule: %v", s.Expr, s.TZ, err)
 	}
 	// A cron that parses can still have no firing, such as February 30th:
 	// robfig/cron searches five years ahead and answers the zero time.
@@ -158,22 +157,47 @@ func ParseCron(expr, tz string) (cron.Schedule, error) {
 	if strings.HasPrefix(expr, "@every") {
 		return nil, errors.New("@every is not supported: use a five-field cron or @hourly, @daily, @weekly, @monthly, @yearly")
 	}
-	tz = cmp.Or(tz, "UTC")
-	schedule, err := cron.ParseStandard(fmt.Sprintf("CRON_TZ=%s %s", tz, expr))
-	if err != nil || !fixedHour(expr) {
-		return schedule, err
+	// The zone is read apart from the expression, never joined to it: a tz
+	// such as "UTC 30" brought the minute field of a four-field cron, and an
+	// expression may not name a zone of its own.
+	if strings.HasPrefix(expr, "TZ=") || strings.HasPrefix(expr, "CRON_TZ=") {
+		return nil, errors.New("the time zone goes in schedule.tz, not in the expression")
 	}
-	loc, err := time.LoadLocation(tz)
+	loc, err := loadZone(tz)
 	if err != nil {
 		return nil, err
+	}
+	parsed, err := cron.ParseStandard(expr)
+	if err != nil {
+		return nil, err
+	}
+	spec, ok := parsed.(*cron.SpecSchedule)
+	if !ok {
+		return nil, fmt.Errorf("unsupported schedule %q", expr)
+	}
+	if !fixedHour(expr) {
+		spec.Location = loc
+		return spec, nil
 	}
 	// The same expression in UTC, which has no clock change, reads wall
 	// times.
-	wall, err := cron.ParseStandard("CRON_TZ=UTC " + expr)
-	if err != nil {
-		return nil, err
+	spec.Location = time.UTC
+	return wallClock{wall: spec, loc: loc}, nil
+}
+
+// loadZone reads a schedule's time zone, UTC when empty. Local is refused: it
+// is the host's zone, so the rule would fire at other instants on another
+// host. The zones come from the host's database, else from the copy embedded
+// in the binary (time/tzdata, imported by main), so an image without one
+// still knows them.
+func loadZone(tz string) (*time.Location, error) {
+	switch tz {
+	case "":
+		return time.UTC, nil
+	case "Local":
+		return nil, errors.New("schedule.tz Local is the host's time zone: name an IANA time zone, such as Europe/Paris")
 	}
-	return wallClock{wall: wall, loc: loc}, nil
+	return time.LoadLocation(tz)
 }
 
 // fixedHour reports whether a cron fires at fixed hours: its hour field is
