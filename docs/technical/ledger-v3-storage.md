@@ -127,7 +127,8 @@ references of bumps and records make the replay fail with `ErrConflict` instead 
 
 **Errors.** `mapError` classifies a refused batch by its Ledger `ErrorInfo` reason:
 `ErrConflict` (re-load and re-plan), `ErrUnavailable` (retry with the same key), `ErrKeyReused`, or
-`ErrRejected` (never retried). A gRPC `Internal` or `Unknown` with no reason, such as a stream
+`ErrRejected` (never retried). A refusal with the gRPC code `Unavailable` is `ErrUnavailable`
+whatever its reason, since the Ledger sends every reason of its unavailable kind with that code. A gRPC `Internal` or `Unknown` with no reason, such as a stream
 reset, may have landed: it is `ErrUnavailable`, and a retry with the same key replays a landed
 batch. A failed `Gauges` read is classified like the other reads.
 

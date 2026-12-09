@@ -43,6 +43,14 @@ func TestMapErrorClassifiesEveryKind(t *testing.T) {
 		{codes.AlreadyExists, "IDEMPOTENCY_KEY_CONFLICT", "", controlstate.ErrKeyReused},
 		{codes.Unavailable, "MAINTENANCE_MODE", "", controlstate.ErrUnavailable},
 		{codes.Unavailable, "STALE_PROPOSAL", "", controlstate.ErrUnavailable},
+		// A balance the preload missed, as after a node starts: a retry
+		// preloads it again (ledger main f75d690cf,
+		// internal/domain/errors.go:1383-1401).
+		{codes.Unavailable, "BALANCE_NOT_PRELOADED", "balance not preloaded", controlstate.ErrUnavailable},
+		// The Ledger sends every reason of its unavailable kind with the code
+		// Unavailable (internal/adapter/grpcerr/errors.go:115-116): one this
+		// list does not know yet is retried, not refused for good.
+		{codes.Unavailable, "A_REASON_ADDED_LATER", "", controlstate.ErrUnavailable},
 		{codes.Unavailable, "", "connection reset", controlstate.ErrUnavailable},
 		{codes.DeadlineExceeded, "", "", controlstate.ErrUnavailable},
 		{codes.InvalidArgument, "METADATA_LIMIT_EXCEEDED", "", controlstate.ErrRejected},
