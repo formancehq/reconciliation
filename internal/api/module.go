@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/fx"
@@ -117,6 +119,12 @@ func badBody(w http.ResponseWriter, err error) {
 
 func handleServiceErrors(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, controlstate.ErrInvalid):
+		// A unit of work the control ledger refuses as it stands, past one
+		// of its limits: the cause names transactions and keys, so it goes to
+		// the logs. The service bounds what people type, so this is a bug.
+		v5log.FromContext(r.Context()).Errorf("invalid unit of work: %v", err)
+		api.BadRequest(w, ErrValidation, errors.New("the control ledger cannot store this request as it stands; the cause is in the service logs"))
 	case errors.Is(err, service.ErrValidation):
 		api.BadRequest(w, ErrValidation, err)
 	case errors.Is(err, store.ErrInvalidQuery):
@@ -124,7 +132,11 @@ func handleServiceErrors(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, store.ErrNotFound):
 		api.NotFound(w, err)
 	case errors.Is(err, service.ErrConflict):
-		api.WriteErrorResponse(w, http.StatusConflict, ErrConflict, err)
+		// The cause names control-ledger keys, versions and, on a race lost
+		// on the Ledger, its refusal: it goes to the logs. The ETag header,
+		// where the handler sets one, gives the current version.
+		v5log.FromContext(r.Context()).Infof("conflict: %v", err)
+		api.WriteErrorResponse(w, http.StatusConflict, ErrConflict, conflictMessage(r))
 	case errors.Is(err, controlstate.ErrClaimed):
 		// The idempotency middleware answers instead, as a replay; this only
 		// shows if a request without it hits a held marker.
@@ -148,6 +160,22 @@ func handleServiceErrors(w http.ResponseWriter, r *http.Request, err error) {
 		v5log.FromContext(r.Context()).Errorf("internal error: %v", err)
 		api.WriteErrorResponse(w, http.StatusInternalServerError, ErrInternal, errors.New("internal error"))
 	}
+}
+
+// conflictMessage is what a 409 CONFLICT tells the caller: which entity moved,
+// named by the path, and what to do.
+func conflictMessage(r *http.Request) error {
+	entity := "entity"
+	switch first, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/"); first {
+	case "rules":
+		entity = "rule"
+	case "alerts":
+		entity = "alert"
+	}
+	if r.Header.Get("If-Match") != "" {
+		return fmt.Errorf("the %s changed since it was read: read it again, then retry with its current ETag", entity)
+	}
+	return fmt.Errorf("the %s changed since it was read: read it again, then retry", entity)
 }
 
 // unavailableMessage is what a 503 tells the caller: that the request can be

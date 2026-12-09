@@ -25,6 +25,23 @@ var (
 	ErrInvalidTransition = errors.New("alertlife: invalid transition")
 )
 
+// TransitionError is an action the alert's status forbids. It matches
+// ErrInvalidTransition, and carries the status and the action so the API can
+// word them in its own terms.
+type TransitionError struct {
+	// Status is the alert's stored status (StatusOpen, StatusAck, ...).
+	Status string
+	// Action is what the request asked, as a past participle: acknowledged,
+	// resolved, accepted, snoozed.
+	Action string
+}
+
+func (e *TransitionError) Error() string {
+	return fmt.Sprintf("%s: an alert %s cannot be %s", ErrInvalidTransition, e.Status, e.Action)
+}
+
+func (e *TransitionError) Unwrap() error { return ErrInvalidTransition }
+
 // MaxAcceptance is the longest acceptance of an alert of a continuous rule.
 const MaxAcceptance = 90 * 24 * time.Hour
 
@@ -48,7 +65,7 @@ type Action struct {
 func Ack(ctx context.Context, cs controlstate.ControlState, a Action) (controlstate.Versions, error) {
 	return act(ctx, cs, a, "alert.acknowledged", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
 		if status(e) != StatusOpen {
-			return nil, fmt.Errorf("%w: an alert %s cannot be acknowledged", ErrInvalidTransition, status(e))
+			return nil, &TransitionError{Status: status(e), Action: "acknowledged"}
 		}
 		f[FieldStatus] = StatusAck
 		f["ackBy"], f["ackAt"] = a.Actor, a.At.UTC().Format(time.RFC3339Nano)
@@ -266,7 +283,7 @@ func liveUnit(e controlstate.Entry, to string) (string, error) {
 	case StatusAck:
 		return AssetAck, nil
 	}
-	return "", fmt.Errorf("%w: an alert %s cannot be %s", ErrInvalidTransition, status(e), to)
+	return "", &TransitionError{Status: status(e), Action: to}
 }
 
 // act loads the alert, checks If-Match, and commits the transition: it

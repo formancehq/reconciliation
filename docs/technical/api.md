@@ -938,6 +938,18 @@ A `503` message is generic too: retry the request. Two cases have their own mess
 that was recorded but whose result could not be read back says so: reload the alert, do not repeat
 the action. A rule deleted whose alert sweep did not finish says so: send the `DELETE` again.
 
+An `errorMessage` speaks the API, never the control ledger: no package name, no control-ledger
+key or version, no Ledger refusal text. Those go to the logs, as for a `503`.
+
+- `409 CONFLICT` names the entity from the path and what to do: `the alert changed since it was
+  read: read it again, then retry with its current ETag` (the last words only when the request
+  sent `If-Match`). The `ETag` header, on the rule and alert writes, gives the current version.
+- `409 INVALID_TRANSITION` from an alert action names the API status: `an alert that is
+  ACKNOWLEDGED cannot be acknowledged`.
+- A unit of work the control ledger refuses as it stands, past one of its limits, answers `400
+  VALIDATION` with `the control ledger cannot store this request as it stands` and logs the cause
+  at error level: the bounds above keep what people type under those limits, so it is a bug.
+
 A failure to read or evaluate a rule's sources is not an HTTP error: the evaluation answers `200`
 with `verdict: "error"` and the `evaluation.failed` meta-alert opens.
 
