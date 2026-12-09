@@ -16,6 +16,7 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
+	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/store"
 )
 
@@ -255,4 +256,80 @@ func TestEventRelayRunDrainsOnNudge(t *testing.T) {
 		"the open (republished) and the occurrence")
 	cancel()
 	<-done
+}
+
+// restorableStore stands for a control ledger that can be restored from a
+// backup. It keeps every committed unit of work; restoring to a mark replays
+// the units before it into a fresh store, as a Ledger restore brings back the
+// whole state of its checkpoint: records with their event IDs, the relay's
+// cursor and the idempotency keys alike (Ledger main f75d690cf,
+// internal/infra/attributes/prepare.go:33-165 keeps every zone but the
+// cluster-local ones and the cache).
+type restorableStore struct {
+	controlstate.Store
+	t   *testing.T
+	log []controlstate.UnitOfWork
+}
+
+func (s *restorableStore) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+	v, err := s.Store.Commit(ctx, uow)
+	if err == nil {
+		s.log = append(s.log, uow)
+	}
+	return v, err
+}
+
+// backup marks the state a restore returns to.
+func (s *restorableStore) backup() int { return len(s.log) }
+
+func (s *restorableStore) restore(mark int) {
+	s.t.Helper()
+	fresh := memstate.New()
+	for _, uow := range s.log[:mark] {
+		_, err := fresh.Commit(s.t.Context(), uow)
+		require.NoError(s.t, err)
+	}
+	s.Store, s.log = fresh, s.log[:mark]
+}
+
+// A restore of the control ledger rewinds the records and the relay's cursor
+// together. The relay then republishes, under the IDs stored with them, the
+// events it had published after the backup's cursor, so Webhooks deduplicates
+// them; a transition lost with the restore is not published again, a new
+// transition gets a new ID, and the relay drains to the end instead of
+// looping on a cursor move the restore undid.
+func TestEventRelayAfterARestoreRepublishesUnderTheSameIDs(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	cs := &restorableStore{Store: f.cs, t: t}
+	f.svc = f.serviceOn(cs)
+	broker := &fakeBroker{}
+	drain := func(want int) []publishedEvent {
+		t.Helper()
+		before := len(broker.published(t))
+		n, err := NewEventRelay(cs, broker, nil).Drain(ctx)
+		require.NoError(t, err)
+		require.Equal(t, want, n)
+		return broker.published(t)[before:]
+	}
+
+	r := f.rule(true)
+	f.evaluate(r.ID) // opens
+	opened := drain(1)
+	f.evaluate(r.ID) // occurs again: committed, not published yet
+	mark := cs.backup()
+	again := drain(1)
+	f.evaluate(r.ID) // occurs a third time: lost with the restore
+	lost := drain(1)
+
+	cs.restore(mark)
+	republished := drain(1)
+	assert.Equal(t, again[0].ID, republished[0].ID, "an event published after the backup's cursor goes out again under its stored ID")
+	assert.NotEqual(t, opened[0].ID, republished[0].ID, "the backup's cursor already covered the open")
+
+	f.evaluate(r.ID) // a new transition after the restore
+	fresh := drain(1)
+	assert.NotEqual(t, lost[0].ID, fresh[0].ID, "a new transition gets a new ID, never the lost one's")
+	assert.Equal(t, EventTypeAlertUpdated, fresh[0].Type)
+	drain(0)
 }

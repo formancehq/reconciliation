@@ -829,6 +829,11 @@ use the Ledger events sink. Why is in
   reported in the logs. It does not block the events after it.
 - **At least once.** A broker failure, or a crash between publish and cursor, publishes the same
   events again with the same IDs. Webhooks deduplicates on the message UUID.
+- **After a restore of the control ledger.** The records, their event IDs and the relay's cursor
+  come back together, as they were in the backup. The relay publishes again, under the same IDs,
+  the events it had published after the backup's cursor. Events published after the backup was
+  taken are gone from the control ledger, but subscribers have already received them: no event
+  retracts them. A later transition gets a new ID.
 - **Where it runs.** On the replica that runs the scheduler (`--scheduler-enabled`), and only with
   a broker configured (`--publisher-http-enabled`, NATS, Kafka or SNS). Without a broker the relay stays off and the events wait in the control
   ledger; they go out, from the first one, once a broker is configured.
