@@ -21,8 +21,8 @@ import (
 // from its subject's gauge back to itself. It carries no record kind and no
 // subject metadata, so Records and Feed never return it. Its fields are
 // transaction metadata under claimMetaPrefix, written once with the marker
-// and never changed (controlstate.Claim bounds them below the ledger's
-// metadata limits).
+// and never changed (controlstate.Claim bounds them, each and together,
+// below the ledger's metadata limits).
 const (
 	claimRefPrefix  = "idem:"
 	claimMetaPrefix = "cs_claim."

@@ -19,6 +19,7 @@ package controlstatetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -1566,15 +1567,22 @@ func testHeldClaimWinsOverAStaleVersion(t *testing.T, s Store) {
 }
 
 // testClaimFieldsAreBounded: a claim whose fields would not fit a marker is
-// refused before anything is written, and its Ref stays free.
+// refused before anything is written, and its Ref stays free. Fields each
+// within their bound can still be too long together: sixteen of them would
+// fill the Ledger's 64 KiB per entity with no room for their names.
 func testClaimFieldsAreBounded(t *testing.T, s Store) {
 	ctx := t.Context()
 	rule := newKey("rule")
 	create(t, s, rule, map[string]string{"n": "1"})
 	ref := newClaimRef()
+	together := map[string]string{}
+	for i := range controlstate.MaxClaimBytes/controlstate.MaxClaimFieldBytes + 1 {
+		together[fmt.Sprintf("f%d", i)] = strings.Repeat("x", controlstate.MaxClaimFieldBytes)
+	}
 	for name, fields := range map[string]map[string]string{
-		"value too long": {"body": strings.Repeat("x", controlstate.MaxClaimFieldBytes+1)},
-		"bad name":       {"Body#1": "x"},
+		"value too long":           {"body": strings.Repeat("x", controlstate.MaxClaimFieldBytes+1)},
+		"bad name":                 {"Body#1": "x"},
+		"values too long together": together,
 	} {
 		_, err := controlstate.CommitReceipt(ctx, s, controlstate.UnitOfWork{
 			IdempotencyKey: newIdemKey(),

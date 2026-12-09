@@ -32,11 +32,14 @@ func (e *ClaimedError) Is(target error) bool { return target == ErrClaimed }
 
 // Bounds of a claim, so that its marker fits a Ledger transaction with room
 // to spare: the reference with its prefix, and the fields as metadata (the
-// Ledger allows 16 KiB per value, 64 KiB and 128 entries per entity).
+// Ledger allows 16 KiB per value, 64 KiB and 128 entries per entity). Each
+// field is bounded, and so are all of them together, names included: sixteen
+// fields of 4 KiB would fill the 64 KiB of the entity before their names.
 const (
 	MaxClaimRef        = 128
 	MaxClaimFields     = 16
 	MaxClaimFieldBytes = 4 << 10
+	MaxClaimBytes      = 32 << 10
 )
 
 // Claim is an idempotency marker (RFC 0022, Idempotency-Key storage). Its Ref
@@ -61,6 +64,7 @@ func (c *Claim) validate() error {
 	if len(c.Fields) > MaxClaimFields {
 		return fmt.Errorf("%w: claim with %d fields, at most %d", ErrInvalid, len(c.Fields), MaxClaimFields)
 	}
+	total := 0
 	for k, v := range c.Fields {
 		if !validClaimField(k) {
 			return fmt.Errorf("%w: claim field name %q", ErrInvalid, k)
@@ -68,6 +72,10 @@ func (c *Claim) validate() error {
 		if len(v) > MaxClaimFieldBytes {
 			return fmt.Errorf("%w: claim field %q of %d bytes, at most %d", ErrInvalid, k, len(v), MaxClaimFieldBytes)
 		}
+		total += len(k) + len(v)
+	}
+	if total > MaxClaimBytes {
+		return fmt.Errorf("%w: claim fields of %d bytes together, at most %d", ErrInvalid, total, MaxClaimBytes)
 	}
 	return validKey(c.Subject)
 }
