@@ -481,7 +481,9 @@ For example, liquid cash plus eligible securities can be compared with customer 
 - Both portfolios contain at least one term. Coefficients are non-zero signed integers.
 - `ratio` accepts the same exact `{min,max}` or `{target,toleranceBps}` shapes as
   `exchange_rate_bounds`; bounds are inclusive and no binary floating point is used.
-- Missing ledger assets contribute explicit zero with `present: false` evidence.
+- A source that reports nothing for the asset appears in the evidence with `present: false` and
+  counts as zero in the totals, but the control fails with `undefinedReason: source_missing` (see
+  "Missing sources and limits" below).
 - A denominator total of zero fails with `undefinedReason: "denominator_total_zero"` and no
   `observedRatio`; it is not an engine error.
 
