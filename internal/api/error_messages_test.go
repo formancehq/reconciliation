@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -82,6 +84,56 @@ func TestErrorMessagesSpeakTheAPI(t *testing.T) {
 			handleServiceErrors(rec, httptest.NewRequest(http.MethodPost, "/alerts/"+alertID+"/ack", nil), err)
 			require.Contains(t, []int{http.StatusConflict, http.StatusBadRequest}, rec.Code)
 			require.NotEmpty(t, errorMessage(t, rec))
+		})
+	}
+}
+
+// TestAcceptMistakesSayWhatIsWrong: an acceptance the person got wrong
+// answers 400 VALIDATION with what to change, never the message of a unit of
+// work the control ledger refuses, which says to read the service logs and is
+// logged as a bug.
+func TestAcceptMistakesSayWhatIsWrong(t *testing.T) {
+	t.Parallel()
+	soon := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	tooFar := time.Now().Add(91 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	for name, tc := range map[string]struct {
+		periodic bool
+		body     string
+		want     string
+	}{
+		"continuous without expiresAt": {false, `{"note":"lag"}`, "expiresAt"},
+		"continuous beyond 90 days":    {false, `{"note":"lag","expiresAt":"` + tooFar + `"}`, "expiresAt"},
+		"periodic with expiresAt":      {true, `{"note":"lag","expiresAt":"` + soon + `"}`, "expiresAt"},
+		"limit and margin":             {false, `{"note":"lag","limit":"-100","marginBps":10,"expiresAt":"` + soon + `"}`, "limit or a margin"},
+		"margin above 100 %":           {false, `{"note":"lag","marginBps":20000,"expiresAt":"` + soon + `"}`, "margin"},
+		"limit on the other side":      {false, `{"note":"lag","limit":"5","expiresAt":"` + soon + `"}`, "limit"},
+		"limit not an integer":         {false, `{"note":"lag","limit":"-1.5","expiresAt":"` + soon + `"}`, "limit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, _ := memstateRouter(t)
+			rule := parityRule
+			if tc.periodic {
+				rule = strings.Replace(parityRule, `"severity":"high"`, `"severity":"high","periodType":"daily"`, 1)
+			}
+			created := do(t, h, http.MethodPost, "/rules", rule)
+			require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+			var r sharedapi.BaseResponse[ruleResponse]
+			sharedapi.Decode(t, created.Body, &r)
+			require.Equal(t, http.StatusOK, do(t, h, http.MethodPost, "/rules/"+r.Data.ID+"/evaluate", `{}`).Code)
+			var alerts struct {
+				Cursor struct {
+					Data []alertResponse `json:"data"`
+				} `json:"cursor"`
+			}
+			require.NoError(t, json.Unmarshal(do(t, h, http.MethodGet, "/alerts", "").Body.Bytes(), &alerts))
+			require.Len(t, alerts.Cursor.Data, 1)
+
+			rec := do(t, h, http.MethodPost, "/alerts/"+alerts.Cursor.Data[0].ID+"/accept", tc.body)
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			msg := errorMessage(t, rec)
+			require.NotContains(t, msg, "control ledger")
+			require.Contains(t, msg, tc.want)
 		})
 	}
 }

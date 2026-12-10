@@ -20,7 +20,7 @@ const (
 	AlertResolved     AlertStatus = "RESOLVED"
 )
 
-// ResolutionKind discriminates the three closure paths from spec §5.4 / §6.4.
+// ResolutionKind says how an alert closed.
 type ResolutionKind string
 
 const (
@@ -45,6 +45,9 @@ const (
 	// for example after a rule change renamed its sources: the gap did not
 	// pass, it left the result.
 	ResolutionNotReported ResolutionKind = "not_reported"
+	// ResolutionRuleDeleted closes an open or acknowledged alert of a deleted
+	// rule: the deletion sweep resolves it, no evaluation or person does.
+	ResolutionRuleDeleted ResolutionKind = "rule_deleted"
 )
 
 // ActorSource records how an actor identity was obtained, and therefore how far

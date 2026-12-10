@@ -26,7 +26,27 @@ var (
 	// ErrRuleDeleted refuses an action that must not land on an alert of a
 	// deleted rule. It is an invalid transition.
 	ErrRuleDeleted = fmt.Errorf("%w: the alert's rule is deleted", ErrInvalidTransition)
+	// ErrBadRequest means the person asked the action wrongly, whatever the
+	// alert's state: an acceptance without its expiresAt, or with a ceiling
+	// that does not fit the gap. The API answers 400 with the reason.
+	ErrBadRequest = errors.New("alertlife: bad request")
 )
+
+// RequestError is an action the person asked wrongly. It matches
+// ErrBadRequest, and carries the reason in the API's words so the API can
+// answer it as it is. It is not controlstate.ErrInvalid, which the API
+// answers as a bug: the control ledger refusing a unit of work.
+type RequestError struct {
+	Reason string
+}
+
+func (e *RequestError) Error() string { return ErrBadRequest.Error() + ": " + e.Reason }
+
+func (e *RequestError) Unwrap() error { return ErrBadRequest }
+
+func badRequest(format string, args ...any) error {
+	return &RequestError{Reason: fmt.Sprintf(format, args...)}
+}
 
 // TransitionError is an action the alert's status forbids. It matches
 // ErrInvalidTransition, and carries the status and the action so the API can
@@ -175,11 +195,11 @@ type AcceptOptions struct {
 func (o AcceptOptions) CheckExpiry(at time.Time) error {
 	switch {
 	case o.Continuous && o.ExpiresAt == nil:
-		return fmt.Errorf("%w: an acceptance on a continuous rule needs expiresAt", controlstate.ErrInvalid)
+		return badRequest("an acceptance on a continuous rule needs expiresAt")
 	case o.Continuous && (!o.ExpiresAt.After(at) || o.ExpiresAt.Sub(at) > MaxAcceptance):
-		return fmt.Errorf("%w: expiresAt must be ahead, by %s at most", controlstate.ErrInvalid, MaxAcceptance)
+		return badRequest("expiresAt must be in the future, %d days ahead at most", MaxAcceptance/(24*time.Hour))
 	case !o.Continuous && o.ExpiresAt != nil:
-		return fmt.Errorf("%w: an acceptance on a periodic rule ends with the period, expiresAt is refused", controlstate.ErrInvalid)
+		return badRequest("an acceptance on a periodic rule ends with the period: expiresAt is refused")
 	}
 	return nil
 }
@@ -196,15 +216,15 @@ func (o AcceptOptions) Ceiling(accepted string) (string, error) {
 		return "", nil
 	}
 	if o.Limit != "" && o.MarginBps != 0 {
-		return "", fmt.Errorf("%w: give a limit or a margin, not both", controlstate.ErrInvalid)
+		return "", badRequest("give a limit or a margin, not both")
 	}
 	acc, ok := new(big.Int).SetString(accepted, 10)
 	if !ok || acc.Sign() == 0 {
-		return "", fmt.Errorf("%w: the alert has no amount to accept up to", controlstate.ErrInvalid)
+		return "", badRequest("the alert has no amount to accept up to")
 	}
 	if o.MarginBps != 0 {
 		if o.MarginBps < 0 || o.MarginBps > MaxMarginBps {
-			return "", fmt.Errorf("%w: the margin must be between 1 and %d basis points", controlstate.ErrInvalid, MaxMarginBps)
+			return "", badRequest("marginBps must be between 1 and %d", MaxMarginBps)
 		}
 		abs := new(big.Int).Abs(acc)
 		abs.Mul(abs, big.NewInt(MaxMarginBps+o.MarginBps))
@@ -217,11 +237,11 @@ func (o AcceptOptions) Ceiling(accepted string) (string, error) {
 	lim, ok := new(big.Int).SetString(o.Limit, 10)
 	switch {
 	case !ok:
-		return "", fmt.Errorf("%w: limit %q is not an integer in minor units", controlstate.ErrInvalid, o.Limit)
+		return "", badRequest("limit %q is not an integer in minor units", o.Limit)
 	case lim.Sign() != acc.Sign():
-		return "", fmt.Errorf("%w: limit %s is not on the side of the gap %s", controlstate.ErrInvalid, lim, acc)
+		return "", badRequest("limit %s is not on the side of the gap %s", lim, acc)
 	case lim.CmpAbs(acc) < 0:
-		return "", fmt.Errorf("%w: limit %s is below the gap %s, the next run would reopen the alert", controlstate.ErrInvalid, lim, acc)
+		return "", badRequest("limit %s is below the gap %s: the next run would reopen the alert", lim, acc)
 	}
 	return lim.String(), nil
 }
@@ -238,7 +258,7 @@ const (
 func Accept(ctx context.Context, cs controlstate.ControlState, a Action, opts AcceptOptions) (controlstate.Versions, error) {
 	expiresAt := opts.ExpiresAt
 	if a.Note == "" {
-		return nil, fmt.Errorf("%w: an acceptance needs a note", controlstate.ErrInvalid)
+		return nil, badRequest("an acceptance needs a note")
 	}
 	if err := opts.CheckExpiry(a.At); err != nil {
 		return nil, err
@@ -373,7 +393,7 @@ func actOn(ctx context.Context, cs controlstate.ControlState, a Action, transiti
 // closes (rulelife.SnoozeFields); a reopened alert starts unmuted.
 func Snooze(ctx context.Context, cs controlstate.ControlState, a Action, until time.Time) (controlstate.Versions, error) {
 	if !until.After(a.At) {
-		return nil, fmt.Errorf("%w: a snooze must end in the future", controlstate.ErrInvalid)
+		return nil, badRequest("a snooze must end in the future")
 	}
 	return act(ctx, cs, a, "alert.snoozed", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
 		if _, err := liveUnit(e, "snoozed"); err != nil {

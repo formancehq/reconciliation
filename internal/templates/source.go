@@ -56,8 +56,8 @@ func (s SourceSpec) kind() SourceKind {
 }
 
 // validateAs keeps the stable machine field path separate from the label shown
-// to an operator. V1 can therefore say Source A / Source B while still
-// returning paths such as left.asset, and V2 can use a caller-defined label.
+// to an operator: the message names the source by its label, and the field by
+// its path in the spec, such as sources[0].asset.
 func (s SourceSpec) validateAs(field, label string) error {
 	if s.Ledger == "" {
 		return fmt.Errorf("%w: Source %s is missing a ledger (field: %s.ledger)", ErrInvalidSpec, label, field)

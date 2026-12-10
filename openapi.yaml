@@ -1421,6 +1421,17 @@ components:
       required: [data]
       properties:
         data: { $ref: '#/components/schemas/RulePreview' }
+    Actor:
+      type: object
+      required: [source]
+      description: Who performed an alert action, and how far that identity can be trusted.
+      properties:
+        subject: { type: string, description: The subject of the caller's token, when `source` is `token`. }
+        source:
+          type: string
+          enum: [token, declared, anonymous]
+          description: "`token`: the subject of the caller's authenticated token. `anonymous`: authentication is off, no identity is recorded. `declared`: a `by` the request body declared, on actions recorded before requests stopped carrying it."
+        declared: { type: string, description: The `by` the request body declared, when `source` is `declared`. }
     Ack:
       type: object
       required: [by, at]
@@ -1428,17 +1439,19 @@ components:
         by: { type: string }
         at: { type: string, format: date-time }
         note: { type: string }
+        actor: { $ref: '#/components/schemas/Actor' }
     Resolution:
       type: object
       required: [kind, by, at]
       properties:
         kind:
           type: string
-          enum: [auto, fixed_by_booking, accepted_by_business, not_reported]
-          description: "`not_reported` closes an alert the evaluation no longer reports (for example after a rule change): the gap left the result, it did not pass."
+          enum: [auto, fixed_by_booking, accepted_by_business, not_reported, rule_deleted]
+          description: "`not_reported` closes an alert the evaluation no longer reports (for example after a rule change): the gap left the result, it did not pass. `rule_deleted` closes an open or acknowledged alert of a deleted rule."
         by: { type: string }
         at: { type: string, format: date-time }
         note: { type: string }
+        actor: { $ref: '#/components/schemas/Actor' }
         transactionRefs:
           type: array
           items: { type: string }
@@ -1456,6 +1469,7 @@ components:
         by: { type: string }
         at: { type: string, format: date-time }
         note: { type: string }
+        actor: { $ref: '#/components/schemas/Actor' }
     Alert:
       type: object
       required: [id, ruleID, fingerprint, periodID, status, severity, firstSeenAt, lastSeenAt, occurrenceCount, lastEvaluationID, createdAt, updatedAt, version]

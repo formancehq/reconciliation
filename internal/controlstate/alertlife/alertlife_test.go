@@ -264,12 +264,13 @@ func TestAcceptValidatesExpiresAt(t *testing.T) {
 		"periodic with expiresAt":      {false, &soon},
 	} {
 		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: tc.continuous, ExpiresAt: tc.expires})
-		require.ErrorIs(t, err, controlstate.ErrInvalid, name)
+		require.ErrorIs(t, err, alertlife.ErrBadRequest, name)
+		require.NotErrorIs(t, err, controlstate.ErrInvalid, name)
 	}
 	noNote := f.action("a")
 	noNote.Note = ""
 	_, err := alertlife.Accept(t.Context(), f.s, noNote, alertlife.AcceptOptions{Continuous: false, ExpiresAt: nil})
-	require.ErrorIs(t, err, controlstate.ErrInvalid)
+	require.ErrorIs(t, err, alertlife.ErrBadRequest)
 	_, err = alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: false, ExpiresAt: nil})
 	require.NoError(t, err, "a periodic acceptance ends with the period")
 }
@@ -701,7 +702,7 @@ func TestAcceptCeiling(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			f.eval(fail("a", tc.gap))
-			require.ErrorIs(t, accept(t, f, tc.opts), controlstate.ErrInvalid)
+			require.ErrorIs(t, accept(t, f, tc.opts), alertlife.ErrBadRequest)
 			assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus], "nothing written")
 		})
 	}

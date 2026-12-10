@@ -22,6 +22,10 @@ an outbox relay (see [Events](#events)). There is no evaluation resource: each e
 an immutable capture, read from the rule's `/captures` endpoint. OpenAPI lives in
 [openapi.yaml](../../openapi.yaml).
 
+An answer about one rule, alert or preview comes as `{"data": {…}}`; a list comes as
+`{"cursor": {"pageSize", "hasMore", "next", "data": […]}}` (see [Filtering lists](#filtering-lists)). The
+examples below show what is inside `data`.
+
 ---
 
 <a id="v1v2-coexistence"></a>
@@ -36,11 +40,6 @@ Every template uses named sources. The positional V1 kinds — `ledger_invariant
 it evaluates to an ERROR with an `evaluation.failed` meta-alert saying the kind is unavailable. Captures,
 alerts and accepted evidence snapshots keep the shape they were written with. See
 [ADR-004](../prd/adr-004-multi-source-comparisons.md).
-
-V1 validation messages present those inputs as **Source A** and **Source B**, while retaining the
-stable machine path separately—for example, `Source A is missing an asset (field: left.asset)`.
-This is a presentation-only change: request fields, stored specifications, and evidence keys remain
-unchanged.
 
 ---
 
@@ -771,12 +770,16 @@ latest amount is kept as `resolution.acceptedAmount`, and the evidence as
   Give `limit` or `marginBps`, not both; either implies `up_to`. The alert keeps `acceptLimit` and
   `acceptMarginBps`.
 - **`expiresAt`** is required on a `continuous` rule, at most 90 days ahead. A periodic rule
-  refuses it: its acceptance ends with the period. Both errors are `400 VALIDATION`.
+  refuses it: its acceptance ends with the period.
+
+Each of these mistakes answers `400 VALIDATION`, with a message that names it (for example
+`give a limit or a margin, not both`), and nothing is written.
 
 While the acceptance holds, a failing run adds an occurrence and the alert stays accepted. A run
 whose amount is outside it reopens the alert (reason `amount_changed`). A passing run resolves it
 (`auto`). After `expiresAt`, the scheduler's next tick reopens it with the reason
-`acceptance_expired`, whether the rule fails or not. A rule that is deleted returns `404`.
+`acceptance_expired`, whether the rule fails or not. Deleting the rule leaves an accepted alert as it
+is (see [`DELETE /rules/{id}`](#delete-rulesid)).
 
 #### `POST /alerts/{id}/snooze` — mute notifications until a future instant
 

@@ -115,6 +115,8 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 			r.Kind = models.ResolutionNotReported
 		case alertlife.ResolutionAuto:
 			r.Kind = models.ResolutionAuto
+		case rulelife.ResolutionRuleDeleted:
+			r.Kind = models.ResolutionRuleDeleted
 		default:
 			r.Kind = models.ResolutionKind(f[alertlife.FieldResolution])
 		}

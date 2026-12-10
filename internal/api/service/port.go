@@ -161,6 +161,12 @@ func portErr(err error) error {
 		return fmt.Errorf("%w: %w", ErrAlertStillFailing, err)
 	case errors.Is(err, alertlife.ErrNotChecked):
 		return fmt.Errorf("%w: %w", ErrResolutionNotChecked, err)
+	case errors.Is(err, alertlife.ErrBadRequest):
+		// What the person asked wrongly, in the API's words.
+		if re, ok := errors.AsType[*alertlife.RequestError](err); ok {
+			return fmt.Errorf("%w: %s", ErrValidation, re.Reason)
+		}
+		return fmt.Errorf("%w: %w", ErrValidation, err)
 	case errors.Is(err, controlstate.ErrInvalid):
 		return fmt.Errorf("%w: %w", ErrValidation, err)
 	case errors.Is(err, controlstate.ErrUnavailable):
