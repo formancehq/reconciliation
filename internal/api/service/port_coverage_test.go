@@ -42,7 +42,6 @@ func TestPortAlertActionsBindTheActor(t *testing.T) {
 		require.NotNil(t, actor)
 		assert.Equal(t, models.ActorSourceToken, actor.Source)
 		assert.Equal(t, "auth0|alice", actor.Subject)
-		assert.Empty(t, actor.Declared)
 	}
 
 	acked, err := f.svc.AckAlert(ctx, a.ID, &AckAlertRequest{})

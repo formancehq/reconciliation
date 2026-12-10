@@ -41,7 +41,7 @@ It removes the dimension at the wire, deliberately:
 | Read path | Where | How the dimension goes away |
 |---|---|---|
 | `AggregateVolumes` | [client.go](../../internal/ledger/client.go) | sends `CollapseColors: true`; the result loop then keys by `GetAsset()` and adds, so buckets fold twice over |
-| `GetAccount` | [client.go](../../internal/ledger/client.go) | sends `CollapseColors: true` — a point read returns one entry per asset with `color = ""` |
+| `GetAccount`, in tests only | [ledgertest.go](../../internal/ledger/ledgertest/ledgertest.go) | sends `CollapseColors: true` — a point read returns one entry per asset with `color = ""` |
 | `ListAccounts` (streamed) | [resolver.go](../../internal/ledger/resolver.go) | **no collapse flag exists** on `ListAccountsRequest`, so rows arrive per `(asset, color)`; recon reads no balance from them. The stream serves the `account_metadata` source, which reads addresses and metadata only, and `ledger.Account` carries no balance since 2026-12-09 |
 | Control ledger (`Load`, `Gauges`) | [ledgerstate.go](../../internal/controlstate/ledgerstate/ledgerstate.go) | not summed: `entryOf` and `Gauges` read only the uncolored bucket and skip any colored row (§4) |
 

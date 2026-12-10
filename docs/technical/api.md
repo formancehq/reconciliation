@@ -340,7 +340,7 @@ not JSON, or that names a field the rule does not have, returns `400 VALIDATION`
 `body`.
 
 The rule and its sequence (`eval:rule:{id}`) are created in one unit of work
-(`rulelife.CreateWith`), with a `rule.created` record that carries the revision and a snapshot.
+(`rulelife.Create`), with a `rule.created` record that carries the revision and a snapshot.
 
 `periodType` (`continuous` *(default)* · `daily` · `weekly` · `monthly`) sets **how long a reconciliation period is**: it scopes each failing fingerprint into a period, so a March break and an April break are distinct, independently-closable cases and resolving April never rewrites March. `continuous` keeps a single ongoing case per fingerprint (live monitoring). It is not how often the rule runs — that is `schedule`, and the two are independent: an hourly `schedule` with a `monthly` `periodType` is normal. The period type determines the `periodID` an alert is filed under: `monthly` yields `2026-07`. See [alert-period-model.md](./alert-period-model.md).
 
@@ -705,8 +705,7 @@ to the version read; without it, to the alert's current state (see
 **Who acts.** Alert actions name no actor: a body with `by` answers `400 VALIDATION`
 (unknown field, `details` `body`). With auth on, the actor is the token's subject; a token without `sub` falls back to
 its `client_id`, as `client:<id>`, and a token with neither is refused (`400 VALIDATION`). Without
-auth, the action is recorded as `anonymous`, with `actor.source = "anonymous"`. Transitions
-recorded before requests stopped carrying `by` keep `actor.source = "declared"`.
+auth, the action is recorded as `anonymous`, with `actor.source = "anonymous"`.
 
 #### `POST /alerts/{id}/resolve`
 

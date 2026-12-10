@@ -86,7 +86,7 @@ func TestIntegration_ReconChart(t *testing.T) {
 	}
 	gauge := func() map[string]string {
 		t.Helper()
-		acct, err := client.GetAccount(ctx, name, "pool:rule:"+rid)
+		acct, err := ledgertest.GetAccount(ctx, client, name, "pool:rule:"+rid)
 		require.NoError(t, err)
 		out := map[string]string{}
 		for _, v := range acct.GetVolumes() {
@@ -129,7 +129,7 @@ func TestIntegration_ReconChart(t *testing.T) {
 	})
 	assert.Equal(t, map[string]string{"V": "-5", "OPEN": "0", "ACK": "-1", "OCC": "-2"}, gauge())
 
-	acct, err := client.GetAccount(ctx, name, "alert:rule:"+rid+":per:2026-11:fp:9c4e1a7b3f20d5e8")
+	acct, err := ledgertest.GetAccount(ctx, client, name, "alert:rule:"+rid+":per:2026-11:fp:9c4e1a7b3f20d5e8")
 	require.NoError(t, err)
 	md := commonpb.MetadataToMap(acct.GetMetadata())
 	assert.Equal(t, "ack", md["status"], "status is projected for list filters")
@@ -227,7 +227,7 @@ func TestIntegration_ReconRuleDeletion(t *testing.T) {
 	store, client, name := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
 	ctx := t.Context()
 	rid := uuid.NewString()
-	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds", "enabled": "true"}, uuid.NewString())
+	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds", "enabled": "true"}, uuid.NewString(), nil)
 	require.NoError(t, err)
 	_, seq := rulelife.Keys(rid)
 	snap, err := store.Load(ctx, seq)
@@ -263,7 +263,7 @@ func TestIntegration_ReconRuleDeletion(t *testing.T) {
 	_, err = store.List(ctx, ledgerstate.KindAlert, map[string]string{"evidence": "x"})
 	require.ErrorIs(t, err, controlstate.ErrInvalid, "a list filters on projected fields only")
 
-	acct, err := client.GetAccount(ctx, name, "pool:rule:"+rid)
+	acct, err := ledgertest.GetAccount(ctx, client, name, "pool:rule:"+rid)
 	require.NoError(t, err)
 	for _, v := range acct.GetVolumes() {
 		if v.GetAsset() == "OPEN" {
@@ -272,7 +272,7 @@ func TestIntegration_ReconRuleDeletion(t *testing.T) {
 			assert.Zero(t, b.Sign(), "the gauge counts no open alert")
 		}
 	}
-	rule, err := client.GetAccount(ctx, name, "rule:"+rid)
+	rule, err := ledgertest.GetAccount(ctx, client, name, "rule:"+rid)
 	require.NoError(t, err)
 	assert.Equal(t, "deleted", commonpb.MetadataToMap(rule.GetMetadata())["state"], "the rule account stays, marked deleted")
 }
@@ -286,7 +286,7 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 	store, client, name := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
 	ctx := t.Context()
 	rid := uuid.NewString()
-	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString())
+	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString(), nil)
 	require.NoError(t, err)
 	clock := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 	evaluate := func(outcomes []alertlife.Outcome, evalErr error) alertlife.Summary {
@@ -334,7 +334,7 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 	assert.Equal(t, alertlife.MetaEvaluationFailed, open[0].Fields[alertlife.FieldFingerprint])
 	evaluate(nil, nil)
 
-	acct, err := client.GetAccount(ctx, name, "pool:rule:"+rid)
+	acct, err := ledgertest.GetAccount(ctx, client, name, "pool:rule:"+rid)
 	require.NoError(t, err)
 	for _, v := range acct.GetVolumes() {
 		switch v.GetAsset() {
@@ -357,7 +357,7 @@ func TestIntegration_ReconCheckedResolveAndExpiry(t *testing.T) {
 	store, _, _ := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
 	ctx := t.Context()
 	rid := uuid.NewString()
-	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString())
+	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString(), nil)
 	require.NoError(t, err)
 	clock := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 	found := func(outcomes ...alertlife.Outcome) alertlife.Evaluator {
@@ -415,7 +415,7 @@ func TestIntegration_ReconOversizedEvidenceCommits(t *testing.T) {
 	store, _, _ := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
 	ctx := t.Context()
 	rid := uuid.NewString()
-	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString())
+	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString(), nil)
 	require.NoError(t, err)
 	big := `{"residual":"-50","rows":"` + strings.Repeat("x", 40_000) + `"}`
 	var outcomes []alertlife.Outcome
@@ -442,7 +442,7 @@ func TestIntegration_ABusyPeriodFitsOneCommand(t *testing.T) {
 	store, _, _ := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
 	ctx := t.Context()
 	rid := uuid.NewString()
-	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString())
+	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString(), nil)
 	require.NoError(t, err)
 	// Each outcome carries its evidence and 20 labels, as a fan-out rule's do.
 	labels := map[string]string{}

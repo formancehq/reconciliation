@@ -19,6 +19,7 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
+	"github.com/formancehq/reconciliation/internal/controlstate/controlstatetest"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/controlstate/tick"
@@ -39,7 +40,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, s: memstate.New(), rule: uuid.NewString(), clock: t0}
-	_, err := rulelife.Create(t.Context(), f.s, f.rule, map[string]string{"template": "balance_bounds"}, uuid.NewString())
+	_, err := rulelife.Create(t.Context(), f.s, f.rule, map[string]string{"template": "balance_bounds"}, uuid.NewString(), nil)
 	require.NoError(t, err)
 	return f
 }
@@ -436,7 +437,7 @@ func TestTooManyTransitionsOpenAlertCap(t *testing.T) {
 
 func TestARuleThatIsOffOrDeletedIsNotEvaluated(t *testing.T) {
 	f := newFixture(t)
-	_, err := rulelife.SetEnabled(t.Context(), f.s, f.rule, false, controlstate.Absent, f.clock.Format(time.RFC3339), 3)
+	_, err := controlstatetest.SetEnabled(t.Context(), f.s, f.rule, false, controlstate.Absent, f.clock.Format(time.RFC3339))
 	require.NoError(t, err)
 	_, err = alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context) ([]alertlife.Outcome, error) {
 		t.Fatal("the sources of a rule that is off are not read")
@@ -567,7 +568,7 @@ func TestResolveCheckedNeedsAConclusiveEvaluation(t *testing.T) {
 func TestResolveCheckedOnARuleThatIsOffSkipsTheCheck(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
-	_, err := rulelife.SetEnabled(t.Context(), f.s, f.rule, false, controlstate.Absent, f.clock.Format(time.RFC3339), 3)
+	_, err := controlstatetest.SetEnabled(t.Context(), f.s, f.rule, false, controlstate.Absent, f.clock.Format(time.RFC3339))
 	require.NoError(t, err)
 	f.reads = 0
 	_, err = f.checkedResolve(nil, nil)

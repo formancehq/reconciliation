@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/controlstatetest"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 )
@@ -20,7 +21,7 @@ const at = "2026-12-03T10:00:00Z"
 func newRule(t *testing.T, s *memstate.Store) string {
 	t.Helper()
 	id := uuid.NewString()
-	_, err := rulelife.Create(t.Context(), s, id, map[string]string{"template": "balance_bounds"}, uuid.NewString())
+	_, err := rulelife.Create(t.Context(), s, id, map[string]string{"template": "balance_bounds"}, uuid.NewString(), nil)
 	require.NoError(t, err)
 	return id
 }
@@ -70,7 +71,7 @@ func TestDeleteStopsEvaluationsAndIsFinal(t *testing.T) {
 
 	_, err = rulelife.Delete(t.Context(), s, nil, id, controlstate.Absent, at, 3)
 	assert.ErrorIs(t, err, rulelife.ErrNotFound)
-	_, err = rulelife.SetEnabled(t.Context(), s, id, true, controlstate.Absent, at, 3)
+	_, err = controlstatetest.SetEnabled(t.Context(), s, id, true, controlstate.Absent, at)
 	assert.ErrorIs(t, err, rulelife.ErrNotFound, "a deleted rule cannot be turned back on")
 }
 
@@ -90,18 +91,18 @@ func TestChangesCheckIfMatch(t *testing.T) {
 	assert.Equal(t, "x", load(t, s, ruleKey).Fields["name"])
 }
 
-func TestSetEnabled(t *testing.T) {
+func TestTurningARuleOnOrOff(t *testing.T) {
 	s := memstate.New()
 	id := newRule(t, s)
 	_, seqKey := rulelife.Keys(id)
-	vs, err := rulelife.SetEnabled(t.Context(), s, id, true, controlstate.Absent, at, 3)
+	vs, err := controlstatetest.SetEnabled(t.Context(), s, id, true, controlstate.Absent, at)
 	require.NoError(t, err)
 	assert.Nil(t, vs, "the flag it already has writes nothing")
 
-	_, err = rulelife.SetEnabled(t.Context(), s, id, false, controlstate.Absent, at, 3)
+	_, err = controlstatetest.SetEnabled(t.Context(), s, id, false, controlstate.Absent, at)
 	require.NoError(t, err)
 	assert.ErrorIs(t, rulelife.Evaluable(load(t, s, seqKey)), rulelife.ErrDisabled)
-	_, err = rulelife.SetEnabled(t.Context(), s, id, true, controlstate.Absent, at, 3)
+	_, err = controlstatetest.SetEnabled(t.Context(), s, id, true, controlstate.Absent, at)
 	require.NoError(t, err)
 	assert.NoError(t, rulelife.Evaluable(load(t, s, seqKey)))
 }

@@ -1,7 +1,7 @@
 // Package ledgertest holds the Ledger calls only tests make: creating and
 // deleting scratch ledgers, seeding account metadata, committing a batch
-// under a key, walking every transaction of a ledger, and setting the
-// cluster's signing policy.
+// under a key, reading one account, walking every transaction of a ledger,
+// and setting the cluster's signing policy.
 //
 // The service never deletes a ledger, and its runtime token keeps the
 // provisioning scopes (ledger:WriteLedger among them), so these calls stay out
@@ -10,6 +10,7 @@ package ledgertest
 
 import (
 	"context"
+	"fmt"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -26,6 +27,7 @@ type Client interface {
 	ApplyIdempotentReplay(ctx context.Context, key string, requests ...*servicepb.Request) (*servicepb.ApplyResponse, bool, error)
 	CreateLedgerWithMetadata(ctx context.Context, name string, schema []*commonpb.SetMetadataFieldTypeCommand, accountTypes map[string]*commonpb.AccountType, enforcement commonpb.ChartEnforcementMode, metadata map[string]*commonpb.MetadataValue) error
 	ListTransactionsPage(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter, cursor string, size int) ([]*commonpb.Transaction, string, error)
+	Service() servicepb.BucketServiceClient
 }
 
 // CreateLedger creates a ledger with an initial metadata schema, account types
@@ -89,6 +91,22 @@ func ApplyIdempotent(ctx context.Context, c Client, key string, requests ...*ser
 	resp, _, err := c.ApplyIdempotentReplay(ctx, key, requests...)
 
 	return resp, err
+}
+
+// GetAccount reads one account (volumes and metadata) by address, from live
+// state, with its colors collapsed: one volume per asset, as the service's
+// own reads see them.
+func GetAccount(ctx context.Context, c Client, ledgerName, address string) (*commonpb.Account, error) {
+	acct, err := c.Service().GetAccount(ctx, &servicepb.GetAccountRequest{
+		Ledger:         ledgerName,
+		Address:        address,
+		CollapseColors: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("get account %s@%s: %w", address, ledgerName, err)
+	}
+
+	return acct, nil
 }
 
 // ListTransactionsFunc calls fn on every transaction matching filter, newest

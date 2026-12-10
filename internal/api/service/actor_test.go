@@ -21,7 +21,6 @@ func TestResolveActor(t *testing.T) {
 		require.NotNil(t, actor)
 		assert.Equal(t, models.ActorSourceToken, actor.Source)
 		assert.Equal(t, "auth0|alice", actor.Subject)
-		assert.Empty(t, actor.Declared)
 	})
 
 	t.Run("without authentication the actor is anonymous", func(t *testing.T) {
@@ -31,7 +30,6 @@ func TestResolveActor(t *testing.T) {
 		require.NotNil(t, actor)
 		assert.Equal(t, models.ActorSourceAnonymous, actor.Source)
 		assert.Empty(t, actor.Subject)
-		assert.Empty(t, actor.Declared)
 	})
 
 	t.Run("an authenticated token without a subject is a validation error, so 400", func(t *testing.T) {

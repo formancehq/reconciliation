@@ -34,7 +34,6 @@ const (
 	ScopeWriteTransaction = "ledger:WriteTransaction" // create_transaction, with its account metadata
 	ScopeReadAccount      = "ledger:ReadAccount"      // GetAccount, ListAccounts, AggregateVolumes
 	ScopeWriteMetadata    = "ledger:WriteMetadata"    // SetMetadataFieldType, AddAccountType
-	ScopeReadAudit        = "ledger:ReadAudit"        // ListAuditEntries, GetAuditEntry
 	ScopeReadOps          = "ledger:ReadOps"          // GetLog, ListSigningKeys
 	ScopeWriteOps         = "ledger:WriteOps"         // RegisterSigningKey
 	ScopeReadIndexes      = "ledger:ReadIndexes"      // ListIndexes
@@ -44,7 +43,7 @@ const (
 // RuntimeScopes are what the service needs once provisioned: it writes the
 // control ledger only through create_transaction and reads it and the
 // monitored ledgers. It reads no audit entry: the audit API leaves v3.0.0 and
-// comes back with signing (P1, P6), with ReadAudit.
+// comes back with signing (P1, P6), with ledger:ReadAudit.
 var RuntimeScopes = []string{ScopeReadLedger, ScopeReadTransaction, ScopeWriteTransaction, ScopeReadAccount, ScopeReadOps}
 
 // ProvisioningScopes are what startup adds: the control ledger, its chart,

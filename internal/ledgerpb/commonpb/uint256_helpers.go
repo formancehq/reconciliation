@@ -6,16 +6,6 @@ import (
 	"github.com/holiman/uint256"
 )
 
-// NewUint256 creates a new Uint256 proto message from a uint256.Int.
-func NewUint256(v *uint256.Int) *Uint256 {
-	return &Uint256{
-		V0: v[0],
-		V1: v[1],
-		V2: v[2],
-		V3: v[3],
-	}
-}
-
 // NewUint256FromUint64 creates a new Uint256 from a single uint64 value.
 func NewUint256FromUint64(v uint64) *Uint256 {
 	return &Uint256{V0: v}

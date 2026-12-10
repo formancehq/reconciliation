@@ -1,4 +1,6 @@
-// Code copied from formancehq/ledger internal/proto/commonpb/bigint.go at 60ea68347 (protocol 40).
+// Code copied from formancehq/ledger internal/proto/commonpb/bigint.go at 60ea68347 (protocol 40),
+// without the constructors Reconciliation does not call: ParseBigUint,
+// MustBigUintFromDecimal and MustSignedBigIntFromDecimal.
 package commonpb
 
 import (
@@ -32,33 +34,6 @@ func NewBigUint(value *big.Int) (*BigUint, error) {
 	}
 
 	return &BigUint{Magnitude: value.Bytes()}, nil
-}
-
-// ParseBigUint constructs a BigUint from a canonical unsigned decimal string.
-func ParseBigUint(decimal string) (*BigUint, error) {
-	if err := validateCanonicalDecimalString(decimal, false); err != nil {
-		return nil, err
-	}
-	value, ok := new(big.Int).SetString(decimal, 10)
-	if !ok {
-		return nil, fmt.Errorf("invalid integer %q", decimal)
-	}
-
-	return NewBigUint(value)
-}
-
-// MustBigUintFromDecimal constructs a BigUint from a trusted static decimal.
-func MustBigUintFromDecimal(decimal string) *BigUint {
-	value, ok := new(big.Int).SetString(decimal, 10)
-	if !ok {
-		panic(fmt.Sprintf("invalid big uint decimal %q", decimal))
-	}
-	encoded, err := NewBigUint(value)
-	if err != nil {
-		panic(err)
-	}
-
-	return encoded
 }
 
 func (u *BigUint) Validate() error {
@@ -145,16 +120,6 @@ func NewSignedBigInt(value *big.Int) *SignedBigInt {
 	magnitude, _ := NewBigUint(new(big.Int).Abs(value))
 
 	return &SignedBigInt{Negative: value.Sign() < 0, Magnitude: magnitude}
-}
-
-// MustSignedBigIntFromDecimal constructs a BigInt from a trusted static decimal.
-func MustSignedBigIntFromDecimal(decimal string) *SignedBigInt {
-	value, ok := new(big.Int).SetString(decimal, 10)
-	if !ok {
-		panic(fmt.Sprintf("invalid big int decimal %q", decimal))
-	}
-
-	return NewSignedBigInt(value)
 }
 
 func (s *SignedBigInt) Validate() error {

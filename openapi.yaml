@@ -1429,9 +1429,8 @@ components:
         subject: { type: string, description: The subject of the caller's token, when `source` is `token`. }
         source:
           type: string
-          enum: [token, declared, anonymous]
-          description: "`token`: the subject of the caller's authenticated token. `anonymous`: authentication is off, no identity is recorded. `declared`: a `by` the request body declared, on actions recorded before requests stopped carrying it."
-        declared: { type: string, description: The `by` the request body declared, when `source` is `declared`. }
+          enum: [token, anonymous]
+          description: "`token`: the subject of the caller's authenticated token. `anonymous`: authentication is off, no identity is recorded."
     Ack:
       type: object
       required: [by, at]

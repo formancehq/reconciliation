@@ -10,6 +10,7 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
+	"github.com/formancehq/reconciliation/internal/controlstate/controlstatetest"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 )
 
@@ -39,7 +40,7 @@ func TestResolveCheckedWhenTheRuleStopsDuringTheCheck(t *testing.T) {
 			return err
 		},
 		"turned off": func(f *fixture) error {
-			_, err := rulelife.SetEnabled(t.Context(), f.s, f.rule, false, controlstate.Absent, f.clock.Format(time.RFC3339), 3)
+			_, err := controlstatetest.SetEnabled(t.Context(), f.s, f.rule, false, controlstate.Absent, f.clock.Format(time.RFC3339))
 			return err
 		},
 	} {

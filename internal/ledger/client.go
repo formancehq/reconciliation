@@ -580,20 +580,6 @@ func (c *Client) AggregateVolumes(ctx context.Context, ledgerName string, filter
 	return out, nil
 }
 
-// GetAccount retrieves an account (volumes + metadata) by address, from live state.
-func (c *Client) GetAccount(ctx context.Context, ledgerName, address string) (*commonpb.Account, error) {
-	acct, err := c.service.GetAccount(ctx, &servicepb.GetAccountRequest{
-		Ledger:         ledgerName,
-		Address:        address,
-		CollapseColors: true,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("get account %s@%s: %w", address, ledgerName, err)
-	}
-
-	return acct, nil
-}
-
 // volumeBalance is the exact balance (input − output) of one aggregated
 // volume. An absent input or output is zero, as the Ledger encodes it. A
 // malformed one, or a volume without an asset, is an error: read as zero, it

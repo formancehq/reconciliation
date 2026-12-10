@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
+	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 )
@@ -47,7 +48,7 @@ func TestGetAccountRequestsCollapsedLedgerColors(t *testing.T) {
 	service := &colorAwareBucketClient{}
 	client := &Client{service: service}
 
-	account, err := client.GetAccount(context.Background(), "default", "accounts:1")
+	account, err := ledgertest.GetAccount(context.Background(), client, "default", "accounts:1")
 
 	require.NoError(t, err)
 	require.Equal(t, "accounts:1", account.GetAddress())

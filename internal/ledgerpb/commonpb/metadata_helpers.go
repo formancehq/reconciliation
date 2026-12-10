@@ -66,12 +66,3 @@ func metadataValueString(v *MetadataValue) (string, bool) {
 		return "", false
 	}
 }
-
-// MetadataMapFromMap converts a map[string]string to a *MetadataMap (for account_metadata fields).
-func MetadataMapFromMap(m map[string]string) *MetadataMap {
-	if m == nil {
-		return nil
-	}
-
-	return &MetadataMap{Values: MetadataFromMap(m)}
-}

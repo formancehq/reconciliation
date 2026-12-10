@@ -120,16 +120,12 @@ func Evaluable(seq controlstate.Entry) error {
 	return nil
 }
 
-// Create creates a rule and its sequence, both active. A rule is on unless
-// fields set enabled to "false"; the sequence carries the same flag. key is
-// the idempotency key, derived from the request.
-func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fields map[string]string, key string) (controlstate.Versions, error) {
-	return CreateWith(ctx, cs, ruleID, fields, key, nil)
-}
-
-// CreateWith is Create with extra fields on the rule.created activity, such
-// as the rule's revision and a snapshot of it.
-func CreateWith(ctx context.Context, cs controlstate.ControlState, ruleID string, fields map[string]string, key string, activity map[string]string) (controlstate.Versions, error) {
+// Create creates a rule and its sequence, both active. A rule is on
+// unless fields set enabled to "false"; the sequence carries the same flag.
+// key is the idempotency key, derived from the request. activity adds fields
+// to the rule.created record, such as the rule's revision and a snapshot of
+// it; nil adds none.
+func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fields map[string]string, key string, activity map[string]string) (controlstate.Versions, error) {
 	rule, seq := Keys(ruleID)
 	f := maps.Clone(fields)
 	if f == nil {
@@ -165,27 +161,6 @@ func Delete(ctx context.Context, cs controlstate.ControlState, read controlstate
 		rule[FieldDeletedAt] = at
 		seq[FieldState] = StateDeleted
 		seq[FieldEnabled] = "false"
-		return true
-	})
-}
-
-// SetEnabled turns a rule on or off, with the same If-Match and retry rules
-// as Delete. The sequence carries the flag too, so a scheduled tick or an
-// evaluation planned while the rule was on conflicts, re-reads the sequence
-// and stops. Alerts are left as they are: turning a rule off stops new
-// evidence, it does not settle what was found. Setting the flag the rule
-// already has writes nothing and returns no versions.
-func SetEnabled(ctx context.Context, cs controlstate.ControlState, ruleID string, enabled bool, ifMatch controlstate.Version, at string, maxAttempts int) (controlstate.Versions, error) {
-	flag, action := "false", "rule.disabled"
-	if enabled {
-		flag, action = "true", "rule.enabled"
-	}
-	return changeWith(ctx, cs, nil, ruleID, ifMatch, at, maxAttempts, action, nil, func(rule, seq map[string]string) bool {
-		if rule[FieldEnabled] == flag && seq[FieldEnabled] == flag {
-			return false
-		}
-		rule[FieldEnabled] = flag
-		seq[FieldEnabled] = flag
 		return true
 	})
 }

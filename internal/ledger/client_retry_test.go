@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 )
@@ -51,7 +52,7 @@ func TestRetryPolicyAttemptsPerCall(t *testing.T) {
 	client := dialBufconn(t, service)
 
 	start := time.Now()
-	_, err := client.GetAccount(t.Context(), "default", "world")
+	_, err := ledgertest.GetAccount(t.Context(), client, "default", "world")
 	elapsed := time.Since(start)
 
 	require.Equal(t, codes.Unavailable, status.Code(err))

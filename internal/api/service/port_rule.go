@@ -153,7 +153,7 @@ func (s *PortService) CreateRule(ctx context.Context, req *CreateRuleRequest) (*
 	}
 	r.Revision = ruleRevision(r)
 	controlstate.AnnotateClaim(ctx, ClaimRuleField, r.ID.String())
-	versions, err := rulelife.CreateWith(ctx, s.cs, r.ID.String(), ruleFields(r), "rule.create:"+r.ID.String(), map[string]string{
+	versions, err := rulelife.Create(ctx, s.cs, r.ID.String(), ruleFields(r), "rule.create:"+r.ID.String(), map[string]string{
 		"at": stamp(now), "revision": r.Revision, "snapshot": ruleSnapshot(r),
 	})
 	if err != nil {
@@ -301,12 +301,6 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 	next.UpdatedAt = now
 	activity := map[string]string{
 		"revision": next.Revision, "previousRevision": current.Revision, "snapshot": ruleSnapshot(&next),
-	}
-	if current.Enabled != next.Enabled && current.Revision == ruleRevision(&models.Rule{
-		Name: next.Name, TemplateKind: next.TemplateKind, TemplateSpec: next.TemplateSpec, Enabled: current.Enabled,
-		Severity: next.Severity, PeriodType: next.PeriodType, Schedule: next.Schedule, Labels: next.Labels,
-	}) {
-		activity["toggle"] = strconv.FormatBool(next.Enabled)
 	}
 	fields := ruleFields(&next)
 	versions, err := rulelife.Update(ctx, s.cs, snap, id.String(), fields, expected, stamp(now), s.attempts, activity)

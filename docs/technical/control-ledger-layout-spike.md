@@ -118,15 +118,15 @@ Contract scenarios: `DeletedRuleLeavesTheActiveList`, `DeleteRequiresTheVersionR
 
 Before this change, turning a rule off on the new layout had a gap. The sequence did not carry the flag, so a scheduled tick that lost the sequence to the change re-read it, found nothing to stop it, re-planned and committed a capture for a rule that was off. The prototype API also answered `500` to Run now on a rule that is off.
 
-Now `rulelife.SetEnabled` is a rule change like the others:
+Now turning a rule on or off is a rule change like the others:
 
-- **One write, with If-Match.** It sets `enabled` on the rule and on its sequence, claims the sequence (option B), and records `rule.disabled` or `rule.enabled`. The API does not call it: `PATCH /rules/{id}` toggles through `rulelife.Update`, which records `rule.updated` with a `toggle` field (`PatchRule`, `port_rule.go`). Asking for the flag the rule already has writes nothing. A deleted rule cannot be turned on again: `ErrNotFound`.
+- **One write, with If-Match.** `PATCH /rules/{id}` with `enabled` goes through `rulelife.Update` (`PatchRule`, `port_rule.go`). It sets `enabled` on the rule and on its sequence, claims the sequence (option B), and records `rule.updated` with the rule's snapshot, its `enabled` flag included. Asking for the flag the rule already has writes nothing. A deleted rule cannot be turned on again: `ErrNotFound`. Until 2026-12-10 a separate `rulelife.SetEnabled` recorded `rule.disabled` or `rule.enabled`; the API never called it, and the contract scenarios went through it, so they did not cover the path the API takes. It is removed, and the scenarios turn rules on and off through `Update`, as the API does (`controlstatetest.SetEnabled`).
 - **No evaluation while off.** `rulelife.Evaluable(seq)` is the check every evaluation runs on the sequence it loaded: `ErrDisabled` for a rule that is off, `ErrNotFound` for a deleted one. `tick.Commit` returns `RuleDisabled` before reading any source. An evaluation planned while the rule was on conflicts on the sequence, and its re-read finds the rule off.
 - **Run now is refused with `409`.** The API maps `service.ErrRuleDisabled` (`port_eval.go`) to `409 INVALID_TRANSITION` (`internal/api/module.go`) on `POST /rules/{id}/evaluate`, instead of `500`. The console already disables Run now on a rule that is off.
 - **Alerts stay as they are.** Turning a rule off stops new evidence. It does not settle what was found: open alerts stay open and keep counting on the rule's gauge.
 - **Lists.** A rule that is off stays in the default list (`state=active`), where the console shows it as Off. The scheduler lists `state=active` (`ActiveRules`), sweeps expired acceptances for every listed rule, and evaluates only the rules that are on. `state=active` with `enabled=false` lists the rules that are off.
 
-Contract scenarios: `DisabledRuleLeavesTheSchedulerList`, `DisableStopsAScheduledTickInFlight` (the rule is turned off while the tick reads its sources: one read, no capture, `RuleDisabled`), and `SetEnabledRequiresTheVersionRead`, on `memstate` and on Ledger `main`.
+Contract scenarios: `DisabledRuleLeavesTheSchedulerList`, `DisableStopsAScheduledTickInFlight` (the rule is turned off while the tick reads its sources: one read, no capture, `RuleDisabled`), and `TurningARuleOnOrOffRequiresTheVersionRead`, on `memstate` and on Ledger `main`.
 
 ## The alert lifecycle
 
@@ -287,7 +287,7 @@ On 2026-12-01 the service and the console moved to the port. `internal/api/servi
 
 | API | On the port |
 |---|---|
-| `POST /rules` | `rulelife.CreateWith`: the rule and its sequence, one unit of work; `rule.created` carries the revision and a snapshot. |
+| `POST /rules` | `rulelife.Create`: the rule and its sequence, one unit of work; `rule.created` carries the revision and a snapshot. |
 | `PATCH /rules/{id}` | `rulelife.Update`, a rule change (option B) with `If-Match` checked in the write. An edit that changes nothing writes nothing. Turning a rule on or off is an edit like the others. |
 | `DELETE /rules/{id}` | `rulelife.Delete`, then the `CloseAlerts` sweep. |
 | `GET /rules` | One list on `state=active`, then the page's sequences in one `Load` (last evaluation); counts from the gauges in one read (`ledgerstate.Store.Gauges`). |

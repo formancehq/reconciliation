@@ -77,7 +77,7 @@ func TestIntegration_LeastPrivilegeScopes(t *testing.T) {
 	require.NoError(t, store.Provision(ctx))
 
 	rid := uuid.NewString()
-	_, err = rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString())
+	_, err = rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString(), nil)
 	require.NoError(t, err)
 	run := alertlife.Run{RuleID: rid, Period: "continuous", At: time.Now(), Trigger: "manual"}
 	sum, err := alertlife.Evaluate(ctx, store, run, func(context.Context) ([]alertlife.Outcome, error) {

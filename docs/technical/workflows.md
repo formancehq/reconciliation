@@ -43,7 +43,7 @@ sequenceDiagram
         Svc-->>U: 400 VALIDATION
     end
     Svc->>Reg: evaluator.Queries(spec) → validate each query against its ledger
-    Svc->>L: rulelife.CreateWith: rule:{id} + eval:rule:{id} + rule.created record (one unit of work)
+    Svc->>L: rulelife.Create: rule:{id} + eval:rule:{id} + rule.created record (one unit of work)
     L-->>Svc: versions
     Svc-->>U: 201 Created { rule, version } + ETag
 ```
