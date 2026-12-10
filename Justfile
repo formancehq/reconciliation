@@ -63,7 +63,7 @@ generate-ledger-proto:
 # reports 4.5% where the hand-written figure is ~74%. grpcprotocol lives under
 # the same tree but is hand-written, so the filter matches only the `*pb`
 # package names. tools/ holds standalone tools with no Go tests
-# (tools/bench-txlevel; tools/lettering-duckdb is SQL with its own
+# (tools/bench-txlevel, tools/e2e; tools/lettering-duckdb is SQL with its own
 # lettering-duckdb-tests), excluded for the same reason cmd/ is in codecov.yml.
 # codecov.yml applies the equivalent exclusions server-side.
 #

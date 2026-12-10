@@ -48,6 +48,7 @@ Numbered so a review can cite them. Each area's own invariants are in the table 
   - `RECON_LEDGER_AUTH_ADDR` and `RECON_LEDGER_AUTH_DIR` point at a ledger with auth;
   - `RECON_LEDGER_SIGNING_ADDR` points at a plain ledger no other test uses: the signing test registers a key and turns `require_signatures` on, both cluster-wide.
   - `just tests-integration-ephemeral` starts its own Ledgers, plain and signing, pinned by `ledger_it_image`. Point the tests at Ledgers of their own.
+- `tools/e2e` runs the built binary against a plain Ledger and uses the HTTP API as a client would (`tools/e2e/README.md`). CI does not run it. Run it after a change to the API, the scheduler or the event relay.
 - A store concurrency fix comes with a race test: a wrapper store that commits the competing write right before the next commit (`alertlife/race_test.go`).
 
 ## Generated code
