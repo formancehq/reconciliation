@@ -244,7 +244,7 @@ On 2026-12-01 the spike removed CEL, as ADR-006 decided for S5:
 P3, done next:
 - **Header.** The brand stacks in the sidebar instead of spilling over the tab bar. The tab bar keeps its four tabs whole, and the endpoint and health controls wrap below them.
 - **Delete.** In the rules list, Delete moved behind a "…" menu, away from Run now.
-- **Back to the ledger.** Each source card in the rule detail has "Show accounts", which lists the accounts the source selects in its ledger, with live balances in major units.
+- **Back to the ledger.** Each source card in the rule detail had "Show accounts", which listed the accounts the source selects in its ledger, with live balances in major units. It left on 2026-12-04 with the `/ledgers*` routes (`5aa9083b`): a UI reads the data ledgers through the Ledger API, with its user's token.
 - **Rule detail header.** It reads "One alert per day · On demand only".
 - **Alert history.** It says "audit record #…", "evaluation …" and "not notified", no longer "tx", "eval" and "suppressed".
 - **Deep links.** A link such as `#reconcile?view=rules&rule=…` no longer breaks hydration: the hash is read after mount.

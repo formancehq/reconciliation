@@ -157,7 +157,6 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 						[<strong key="tolerated">≈ Within tolerance</strong>, 'At least one non-zero tolerance is allowed; a difference opens a break only outside that band'],
 						[<strong key="asset">Asset badge</strong>, 'The single asset this source declares — or every asset the set holds, which fans the rule out to one result per asset'],
 						[<strong key="tolerance">Tolerance</strong>, 'The allowed deviation for each asset, shown in major units (10.00 USD)'],
-						[<strong key="show-accounts">Show accounts</strong>, 'In rule details, lists the ledger accounts the source selects right now, with their live balances: the quickest way to check a selector, or to see which accounts are behind a break'],
 						[<strong key="mapping-warning">Asset mapping warning</strong>, 'A metadata key represents a different asset from the configured tolerance; review the mapping before relying on the rule'],
 					]}
 				/>
