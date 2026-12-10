@@ -49,10 +49,11 @@ The two server flags are locked by
 [client_color_test.go](../../internal/ledger/client_color_test.go), which feeds an uncolored
 and a `RESERVED` row for the same asset and asserts the single summed total. Every data-ledger
 balance recon reads goes through `AggregateVolumes`, so color handling for data ledgers lives in
-one place, the collapse flag on that call. That is the seam §5 needs, and it already exists. The
-client-side fold `commonpb.BalancesByAsset`
-([account_volumes.go](../../internal/ledgerpb/commonpb/account_volumes.go)) is left with no caller
-outside tests.
+one place, the collapse flag on that call, and one reader, `ledger.volumeBalance`
+([client.go](../../internal/ledger/client.go)), which refuses a value it cannot read. That is the
+seam §5 needs, and it already exists. The client-side folds of streamed rows
+(`commonpb.BalancesByAsset` and its siblings) were removed on 2026-12-09: only tests called them,
+and they read a malformed value as zero.
 
 Above the client, nothing carries a bucket either:
 
@@ -120,9 +121,10 @@ not get re-investigated:
   upstream `ColorKnown` asymmetry, where a Numscript insufficient-funds error omits the `color`
   key while a direct-posting failure carries it, never reaches this logic.
 - The streamed-account path for data ledgers reads no balance, so uncollapsed rows cannot be
-  folded wrongly there. Should it read one again, `BalancesByAsset` **accumulates** per asset
-  rather than assigning: rows arrive sorted by `(asset, color)` ascending, which is exactly the
-  shape that punishes an assigning fold.
+  folded wrongly there. Should it read one again, the fold must **accumulate** per asset rather
+  than assign: rows arrive sorted by `(asset, color)` ascending, which is exactly the shape that
+  punishes an assigning fold. It must also refuse a value it cannot read, as
+  `ledger.volumeBalance` does.
 
 ## 5. What a bucket-aware source would take
 
@@ -130,8 +132,8 @@ not get re-investigated:
 by default; `AggregatedVolume.color` is populated on every entry. Per-bucket totals are
 therefore reachable today, against a shipped ledger, with no new RPC:
 
-1. Stop collapsing on the two aggregate/point calls, and give `BalancesByAsset` a bucket-aware
-   sibling, so both paths key balances by `(asset, color)`.
+1. Stop collapsing on the two aggregate/point calls, so both paths key balances by
+   `(asset, color)`.
 2. Add an optional `color` to the source spec, and thread it into `resolvedV2Source`.
 3. Append a `color:` axis to the fingerprint of the templates that fan out.
 4. Carry the bucket in the evidence, so the operator sees which universe broke.

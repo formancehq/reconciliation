@@ -155,10 +155,6 @@ func TestIntegration_ColorAwareBalances(t *testing.T) {
 	writeColoredBalance(ctx, t, client, ledgerName, account, asset, "RESERVED", 25)
 
 	requireEventualBalance(ctx, t, reader, ledgerName, query, asset, "125")
-
-	protoAccount, err := client.GetAccount(ctx, ledgerName, account)
-	require.NoError(t, err)
-	require.Equal(t, "125", commonpb.BalanceByAsset(protoAccount, asset).String())
 }
 
 // TestIntegration_MetadataOperators proves the extended query DSL end-to-end
