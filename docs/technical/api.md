@@ -425,7 +425,9 @@ Changes `name`, `templateKind`, `templateSpec`, `enabled`, `severity`, `schedule
 `periodType` is not editable: a `PATCH` that sends it returns `400 VALIDATION` (`unknown field`),
 as the body is decoded strictly. The rule as patched is checked as on create:
 a new `templateKind` or `templateSpec`, an empty `name`, an unknown `severity` or a bad `schedule`
-return `400 VALIDATION`. Turning a rule on or off is an edit like the others.
+return `400 VALIDATION`. Turning a rule on or off is an edit like the others. A new `severity` or
+new `labels` reach the rule's alerts when they next open, not the alerts already open (see
+[Alerts](#alerts)).
 
 The edit is a rule change (`rulelife.Update`, option B): it writes the rule and claims the next
 version of its sequence, with a `rule.updated` record that carries the new revision, the previous
@@ -658,6 +660,9 @@ view, open and acknowledged.
   (for a `continuous` rule, its whole life).
 - `evidence` is the latest failure's. Above 4 KiB it is a summary (`evidenceTruncated`,
   `evidenceDigest`, `evidenceBytes`, and the top-level values that fit).
+- `severity` and `labels` are the rule's when the alert opened, or last reopened. A `PATCH` of the
+  rule's severity or labels reaches an alert when it next opens: an alert that stays open keeps
+  them, and the `severity` filter of `GET /alerts` reads them too.
 - An accepted alert reads as `RESOLVED` with `resolution.kind = "accepted_by_business"`.
 - `resolution.kind` is one of `auto` (a run passed), `not_reported` (a run no longer reports the
   fingerprint, for example after a rule change renamed a source), `fixed_by_booking` (a person

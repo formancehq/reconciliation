@@ -1027,7 +1027,7 @@ components:
           type: object
           maxProperties: 32
           additionalProperties: { type: string }
-          description: Every alert of the rule carries them. At most 32 labels, 1024 bytes as JSON.
+          description: Every alert of the rule carries them, as they were when the alert opened or last reopened. At most 32 labels, 1024 bytes as JSON.
         enabled: { type: boolean }
     BalanceEquationRuleRequest:
       allOf:
@@ -1104,7 +1104,7 @@ components:
           type: object
           maxProperties: 32
           additionalProperties: { type: string }
-          description: At most 32 labels, 1024 bytes as JSON.
+          description: At most 32 labels, 1024 bytes as JSON. A new severity or new labels reach the rule's alerts when they next open, not the alerts already open.
 
     RuleCommon:
       type: object
@@ -1481,7 +1481,9 @@ components:
         fingerprint: { type: string }
         periodID: { type: string }
         status: { type: string, enum: [OPEN, ACKNOWLEDGED, RESOLVED] }
-        severity: { $ref: '#/components/schemas/Severity' }
+        severity:
+          allOf: [{ $ref: '#/components/schemas/Severity' }]
+          description: The rule's severity when the alert opened or last reopened. A rule edit reaches the alert when it next opens.
         firstSeenAt: { type: string, format: date-time }
         lastSeenAt: { type: string, format: date-time }
         occurrenceCount: { type: integer, format: int64 }
@@ -1493,6 +1495,7 @@ components:
         labels:
           type: object
           additionalProperties: { type: string }
+          description: The rule's labels when the alert opened or last reopened. A rule edit reaches the alert when it next opens.
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
     AlertResponse:

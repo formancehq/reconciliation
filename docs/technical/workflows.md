@@ -174,7 +174,10 @@ it left the result. Alerts of other periods never move.
   next one. A concurrent transition makes the commit conflict instead of being overwritten.
 - **Occurrences** add `OCC` and set live fields without a new version, so an acknowledgement
   written meanwhile still lands. The live fields carry `episode`, the `openedAt` the occurrence counted
-  on; they belong to the current episode only when it matches (`alertlife.LiveCurrent`). An occurrence also proves that the alert still holds its status
+  on; they belong to the current episode only when it matches (`alertlife.LiveCurrent`). The API reads
+  the evidence and the evaluation from them, but the severity and labels from the alert's fields,
+  written when it opened: a rule edit of its severity or labels reaches an alert when it next opens,
+  and the indexed `severity` filter agrees with what the alert shows. An occurrence also proves that the alert still holds its status
   unit: a resolution or acceptance written while the evaluation read the sources makes the commit
   conflict, and the re-plan reopens the alert.
 - **Records.** Every transition, occurrences included, writes an `activity` record on the alert in
