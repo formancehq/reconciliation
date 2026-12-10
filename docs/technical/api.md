@@ -769,10 +769,14 @@ latest amount is kept as `resolution.acceptedAmount`, and the evidence as
 
 - **`mode`**: `exact` (default) holds for that amount only. `up_to` holds while a later gap keeps
   the same sign and is no larger in absolute value than a ceiling.
-- **The ceiling** is the amount accepted, or `limit` (a signed integer in minor units, on the side
-  of the gap and not below it), or the amount plus `marginBps` basis points (at most 10,000).
-  Give `limit` or `marginBps`, not both; either implies `up_to`. The alert keeps `acceptLimit` and
-  `acceptMarginBps`.
+- **The ceiling** is the amount accepted, or `limit` (a signed integer in the gap's unit, on the
+  side of the gap and not below it), or the amount plus `marginBps` basis points of that amount (at
+  most 10,000). Give `limit` or `marginBps`, not both; either implies `up_to`. The alert keeps
+  `acceptLimit` and `acceptMarginBps`.
+- **The gap's unit** is minor units of the asset, except for `exchange_rate_bounds`, whose gap is
+  `excursionBps`, in basis points: there `acceptedAmount` and `limit` are basis points too. Which
+  evidence value is the gap, and whether it includes the rule's tolerance, is in
+  [templates.md](./templates.md#tolerance-and-acceptance).
 - **`expiresAt`** is required on a `continuous` rule, at most 90 days ahead. A periodic rule
   refuses it: its acceptance ends with the period.
 

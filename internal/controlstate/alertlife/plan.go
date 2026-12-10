@@ -131,8 +131,9 @@ const DefaultMaxOccurrences = 200
 const reserveBytes = CaptureBytes + 2*AlertFieldsBytes + 16<<10
 
 // Outcome is what an evaluation found for one fingerprint. Amount is the
-// signed integer the acceptance window compares, in minor units; empty when
-// the template has none.
+// signed integer the acceptance window compares, in the gap's unit: minor
+// units of the asset, or basis points for exchange_rate_bounds (see
+// templates.GapAmount); empty when the template has none.
 //
 // Extra holds what the caller keeps about a failure, such as its evidence:
 // written to the alert's fields when it opens or reopens, and to its live
@@ -808,7 +809,7 @@ func (p *planner) acceptanceEnds(e controlstate.Entry, o Outcome) string {
 
 // Acceptance is what an acceptance recorded, as the alert stores it.
 type Acceptance struct {
-	Amount    string // the amount accepted, a signed integer in minor units
+	Amount    string // the gap accepted, a signed integer in the gap's unit
 	Mode      string // AcceptExact or AcceptUpTo
 	Limit     string // the ceiling of an up_to acceptance; "" means Amount
 	ExpiresAt string // RFC 3339; "" on a periodic rule

@@ -130,6 +130,44 @@ Reconciliation compares amounts exactly, the way the Ledger keeps them. Checked 
 - **Tolerances are per asset.** `balance_equation` and `source_consensus` take `tolerances`, a map of asset code to a non-negative integer string in minor units of that asset: `{"USD/2": "5"}` tolerates 5 cents. An asset without an entry is checked exactly. There is no default tolerance and no `*` key: one number cannot mean the same amount on assets of different precision or value. With a fixed-asset source, an entry for any other asset is refused, so a mistyped key cannot leave the asset checked exactly. Under a wildcard, each outcome looks up its own asset, and its evidence reports the `tolerance` applied (`"0"` without an entry). The ratio templates keep their basis-point `toleranceBps`.
 - **Specs are decoded strictly.** An unknown field, at the top level or inside a source, is refused at rule creation with `unknown field "<name>"`. The scalar `tolerance` of earlier specs is refused with `tolerance was replaced by tolerances, a map of asset to an integer in minor units`.
 
+## Tolerance and acceptance
+
+Two places say that a gap is fine, on purpose. A template's tolerance is part of the rule: it is
+versioned with the spec and applies to every evaluation, and a gap within it passes. An acceptance
+([api.md](./api.md#post-alertsidaccept--business-acceptance)) is a person's decision on one failing
+alert: it carries a note, ends with `expiresAt` or the period, and never changes the verdict. A
+failing run on an accepted alert still counts as an occurrence.
+
+An acceptance compares the gap that the evidence reports (`templates.GapAmount`). It never reads the
+rule's tolerance:
+
+| Template | Tolerance in the spec | Gap the acceptance compares | Unit of the gap |
+|---|---|---|---|
+| `balance_equation` | `tolerances`: absolute, per asset | `residual`, whole: the tolerated part is included | minor units |
+| `source_consensus` | `tolerances`: absolute, per asset | `spread`, whole, never negative | minor units |
+| `balance_bounds` | none: the bounds are the limit | `excursion` beyond the bound crossed | minor units |
+| `coverage_ratio_bounds` | `ratio`: relative to the target, `toleranceBps` or `{min,max}` | `excursion` of the numerator beyond the band | minor units |
+| `exchange_rate_bounds` | `rate`: relative to the target, `toleranceBps` or `{min,max}` | `excursionBps` beyond the band | basis points of the bound crossed |
+
+So, for a bank account 1,500.00 USD short of books, with 1,000.00 USD allowed:
+
+- `balance_equation` reports `150000`. An acceptance with `marginBps: 1000` sets its ceiling at
+  `165000`.
+- A `balance_bounds` floor at 1,000.00 USD below the books reports `-50000`. The same margin gives
+  `-55000`.
+
+`marginBps` is a share of the gap accepted, not of the balances. `toleranceBps` is a share of the
+target ratio or rate.
+
+**A tolerance relative to volume.** `tolerances` is a fixed amount. To allow a gap that grows with
+volume, such as books and bank within 0.1 %, compare the two sides with `coverage_ratio_bounds`:
+`numeratorTerms` hold the bank, `denominatorTerms` hold the books, and `ratio` is
+`{ "target": "1", "toleranceBps": 10 }`. At ten times the volume and a 0.09 % gap, this rule
+passes, where a `balance_equation` with a tolerance sized for the first volume fails. The
+denominator total must be positive, and every source must report the asset. The gap of a failing
+ratio is still an amount, so an acceptance of it is absolute: the same ratio at ten times the
+volume reports ten times the gap, and reopens the alert (`amount_changed`).
+
 ## Catalog
 
 Every template is aggregate-only and uses the shared named-source shape below.

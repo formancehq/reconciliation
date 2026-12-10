@@ -7,6 +7,8 @@ import "math/big"
 // bound or a coverage ratio bound (on the numerator), and the spread between
 // consensus sources; in basis points, the excursion of an exchange rate
 // outside its band. An acceptance compares gaps of one rule, so of one unit.
+// A residual and a spread are whole, the tolerated part included; an
+// excursion counts only what lies beyond the bound or the band.
 var gapKeys = []string{"residual", "excursion", "spread", "excursionBps"}
 
 // GapAmount returns the signed gap an outcome reports, as an integer string

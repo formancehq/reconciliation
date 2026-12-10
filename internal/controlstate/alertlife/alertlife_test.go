@@ -707,6 +707,14 @@ func TestAcceptCeiling(t *testing.T) {
 			assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus], "nothing written")
 		})
 	}
+	// The gap of an exchange_rate_bounds alert is in basis points, not minor
+	// units: the refusal names the gap's unit, whatever the template.
+	t.Run("a malformed limit is refused in the gap's unit", func(t *testing.T) {
+		_, err := alertlife.AcceptOptions{Limit: "-100.5"}.Ceiling("-50")
+		require.ErrorIs(t, err, alertlife.ErrBadRequest)
+		assert.Contains(t, err.Error(), `limit "-100.5" is not an integer in the gap's unit`)
+		assert.NotContains(t, err.Error(), "minor units")
+	})
 }
 
 // Race on a scheduled tick: an acknowledgement lands while the tick reads the

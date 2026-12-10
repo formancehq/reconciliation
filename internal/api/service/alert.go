@@ -28,8 +28,9 @@ type ResolveAlertRequest struct {
 // a periodic one, whose acceptance ends with the period. Mode is "exact"
 // (default: the acceptance holds for the gap accepted only) or "up_to" (it
 // holds while the gap stays on the same side and within a ceiling). Limit
-// (a signed integer in minor units) or MarginBps (basis points on the gap
-// accepted) set that ceiling, and imply up_to.
+// (a signed integer in the gap's unit: minor units, or basis points for
+// exchange_rate_bounds) or MarginBps (basis points on the gap accepted) set
+// that ceiling, and imply up_to.
 type AcceptAlertRequest struct {
 	Note      string     `json:"note"`
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`

@@ -180,9 +180,10 @@ type AcceptOptions struct {
 	// accepted. Without Limit or MarginBps the ceiling is the amount
 	// accepted. By default the acceptance holds for that exact amount only.
 	UpTo bool
-	// Limit sets the ceiling explicitly, as a signed integer in minor units
-	// of the gap's asset, on the side of the gap and not below it. It implies
-	// UpTo.
+	// Limit sets the ceiling explicitly, as a signed integer in the gap's
+	// unit (minor units of the asset, or basis points for
+	// exchange_rate_bounds), on the side of the gap and not below it. It
+	// implies UpTo.
 	Limit string
 	// MarginBps sets the ceiling as the amount accepted plus a margin, in
 	// basis points (1,000 = 10 %), at most MaxMarginBps. It implies UpTo.
@@ -237,7 +238,7 @@ func (o AcceptOptions) Ceiling(accepted string) (string, error) {
 	lim, ok := new(big.Int).SetString(o.Limit, 10)
 	switch {
 	case !ok:
-		return "", badRequest("limit %q is not an integer in minor units", o.Limit)
+		return "", badRequest("limit %q is not an integer in the gap's unit", o.Limit)
 	case lim.Sign() != acc.Sign():
 		return "", badRequest("limit %s is not on the side of the gap %s", lim, acc)
 	case lim.CmpAbs(acc) < 0:
