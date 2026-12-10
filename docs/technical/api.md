@@ -760,7 +760,7 @@ reference; when several fail, the answer names the first in the request's order.
 `note` is required, and the alert must be open or acknowledged (`409 INVALID_TRANSITION`
 otherwise). An alert whose rule is deleted, before the deletion sweep resolves it, cannot be accepted
 either (`409 INVALID_TRANSITION`, not `404`): an acceptance on a rule no scheduler visits would
-never expire. The alert reads as `RESOLVED` with `resolution.kind = "accepted_by_business"`. The
+never expire. That holds for a deletion that lands while the acceptance is written, too. The alert reads as `RESOLVED` with `resolution.kind = "accepted_by_business"`. The
 latest amount is kept as `resolution.acceptedAmount`, and the evidence as
 `resolution.evidenceSnapshot`.
 

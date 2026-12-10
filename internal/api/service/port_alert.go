@@ -472,7 +472,7 @@ func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *Accept
 		// The alert exists: its rule is deleted, and the deletion sweep
 		// resolves it. An acceptance would never expire, since no scheduler
 		// visits a deleted rule.
-		return nil, fmt.Errorf("%w: accept: rule %s is deleted, its deletion resolves the alert", ErrInvalidTransition, current.RuleID)
+		return nil, acceptOnDeletedRule(current.RuleID)
 	}
 	if err != nil {
 		return nil, err
@@ -488,7 +488,23 @@ func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *Accept
 		Continuous: rule.PeriodType == models.PeriodTypeContinuous || rule.PeriodType == "",
 		ExpiresAt:  req.ExpiresAt, UpTo: req.Mode == alertlife.AcceptUpTo, Limit: req.Limit, MarginBps: req.MarginBps,
 	})
+	// The acceptance expects the rule as it read it: a deletion that landed
+	// meanwhile makes it conflict, or refuses it. Either way the answer is
+	// the one a request that came a moment later gets.
+	if errors.Is(err, alertlife.ErrRuleDeleted) {
+		return nil, acceptOnDeletedRule(current.RuleID)
+	}
+	if errors.Is(err, controlstate.ErrConflict) {
+		if _, _, rerr := s.loadRule(ctx, current.RuleID); errors.Is(rerr, store.ErrNotFound) {
+			return nil, acceptOnDeletedRule(current.RuleID)
+		}
+	}
 	return s.actOn(ctx, e.Key, err)
+}
+
+// acceptOnDeletedRule refuses an acceptance on an alert of a deleted rule.
+func acceptOnDeletedRule(ruleID uuid.UUID) error {
+	return fmt.Errorf("%w: accept: rule %s is deleted, its deletion resolves the alert", ErrInvalidTransition, ruleID)
 }
 
 // SnoozeAlert mutes an alert's notifications until req.Until.

@@ -220,7 +220,9 @@ flowchart LR
 - **An acceptance** records the latest amount. In mode `exact` it holds for that amount; in mode
   `up_to` it holds up to a ceiling (`limit` or `marginBps`). `expiresAt` is required on a
   continuous rule (90 days at most) and refused on a periodic one. An alert of a deleted rule cannot
-  be accepted (`409`): the deletion sweep resolves it.
+  be accepted (`409`): the deletion sweep resolves it. The acceptance expects the rule at the
+  version it read (`alertlife.Accept`), so a deletion that lands between the read and the commit
+  refuses it too; otherwise the sweep, which leaves accepted alerts, would leave it accepted for good.
 - **Expiry** does not wait for a failure. On every tick, the scheduler runs
   `alertlife.ExpireAcceptances` for every rule whose gauge counts an accepted alert: it reopens
   the accepted alerts past their `expiresAt`, reason `acceptance_expired`. The reopened alert keeps

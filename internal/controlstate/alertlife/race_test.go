@@ -132,3 +132,25 @@ func TestExpiryNeverReopensAnAlertOfADeletedRule(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, n, "a deleted rule is never swept")
 }
+
+// An acceptance that read the rule before its deletion conflicts when the
+// deletion lands first, and an acceptance on a deleted rule is refused: the
+// deletion sweep leaves accepted alerts, and no scheduler would expire one.
+func TestAnAcceptanceDoesNotLandAfterItsRuleIsDeleted(t *testing.T) {
+	f := newFixture(t)
+	f.eval(fail("a", "-1"))
+	soon := f.clock.Add(time.Hour)
+	rs := &racingStore{Store: f.s}
+	rs.before = func() {
+		_, err := rulelife.Delete(t.Context(), f.s, nil, f.rule, controlstate.Absent, f.clock.Format(time.RFC3339), 3)
+		require.NoError(t, err)
+	}
+	_, err := alertlife.Accept(t.Context(), rs, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
+	require.ErrorIs(t, err, controlstate.ErrConflict)
+	assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus])
+
+	_, err = alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
+	require.ErrorIs(t, err, alertlife.ErrRuleDeleted)
+	require.ErrorIs(t, err, alertlife.ErrInvalidTransition)
+	assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus])
+}
