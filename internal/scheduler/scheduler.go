@@ -40,15 +40,14 @@ import (
 // control read the ledgers and recorded nothing for that tick, which is the
 // silent-non-execution failure this product exists to catch.
 //
-// It is the only bound on shutdown inside the process. go-libs stops the fx
-// app with context.Background() (pkg/service/app.go, v5.6.1), and fx applies
-// its StopTimeout only in its own Run, so the OnStop context never expires and
-// go-libs' --total-stop-timeout has no effect. Outside the process, Kubernetes
-// kills the pod terminationGracePeriodSeconds after SIGTERM: 30s by default,
-// which the Operator does not change. go-libs' GRACE_PERIOD wait runs before
-// this hook, and the scheduler keeps ticking through it, so GRACE_PERIOD plus
-// this grace plus the other OnStop hooks must fit in those 30s. 10s leaves the
-// other half to them.
+// It sits inside the process's stop budget: go-libs bounds every OnStop hook
+// together by --total-stop-timeout (25s by default, since v5.9.0), and
+// Kubernetes kills the pod terminationGracePeriodSeconds after SIGTERM: 30s by
+// default, which the Operator does not change. go-libs' GRACE_PERIOD wait runs
+// before this hook, and the scheduler keeps ticking through it, so
+// GRACE_PERIOD plus this grace plus the other OnStop hooks share those 25s.
+// 10s fits after a five-second routing grace with room for the rest; a longer
+// GRACE_PERIOD cuts the drain at the budget (the OnStop hook in module.go).
 //
 // It is a shutdown budget, not a bound derived from how long an evaluation may
 // take: there is no evaluation-level wall clock to match. engine.Limits

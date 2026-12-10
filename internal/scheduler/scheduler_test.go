@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
 
 	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
+	libservice "github.com/formancehq/go-libs/v5/pkg/service"
 
 	"github.com/formancehq/reconciliation/internal/api/service"
 	"github.com/formancehq/reconciliation/internal/controlstate/tick"
@@ -430,20 +432,27 @@ func TestRun_DrainsInFlightEvaluationOnCancel(t *testing.T) {
 	}
 }
 
-// Nothing in the process bounds shutdown but the drain grace: go-libs stops
-// the fx app with context.Background() (pkg/service/app.go, v5.6.1), and fx
-// applies StopTimeout only in its own Run, so the OnStop context never
-// expires. What bounds it from outside is Kubernetes, which kills the pod
-// terminationGracePeriodSeconds after SIGTERM: 30 s by default, and the
-// Operator does not change it. The grace leaves half of that to GRACE_PERIOD
-// and the other OnStop hooks, so an evaluation is not killed mid-commit on a
-// rolling deploy.
-func TestShutdownGraceFitsTheKubernetesTerminationGrace(t *testing.T) {
+// Every OnStop hook, GRACE_PERIOD's wait included, shares go-libs'
+// --total-stop-timeout (cmd.TestTheTotalStopTimeoutBoundsShutdown), and
+// Kubernetes kills the pod terminationGracePeriodSeconds after SIGTERM: 30 s
+// by default, and the Operator does not change it. The drain grace must fit
+// in the stop budget after the five-second routing grace go-libs plans for,
+// so an evaluation is not cut mid-commit on a rolling deploy, and the stop
+// budget must end before the kill.
+func TestShutdownGraceFitsTheStopBudget(t *testing.T) {
 	t.Parallel()
 
+	flags := pflag.NewFlagSet("serve", pflag.ContinueOnError)
+	libservice.AddFlags(flags)
+	stopBudget, err := flags.GetDuration(libservice.TotalStopTimeoutFlag)
+	require.NoError(t, err)
+
+	const routingGrace = 5 * time.Second
 	const kubernetesTerminationGrace = 30 * time.Second
-	require.LessOrEqual(t, defaultShutdownGrace, kubernetesTerminationGrace/2,
-		"the drain grace must leave room in the pod's termination grace for GRACE_PERIOD and the other OnStop hooks")
+	require.LessOrEqual(t, routingGrace+defaultShutdownGrace, stopBudget,
+		"the drain grace must fit in --total-stop-timeout after a routing GRACE_PERIOD")
+	require.Less(t, stopBudget, kubernetesTerminationGrace,
+		"the stop budget must end before Kubernetes kills the pod")
 }
 
 // Past the grace, a stuck evaluation stops holding shutdown open.

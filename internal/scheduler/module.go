@@ -65,8 +65,8 @@ func FXModuleFromFlags(cmd *cobra.Command) fx.Option {
 			// the very thing Run's split contexts exist to prevent.
 			//
 			// Run bounds the drain itself (defaultShutdownGrace). The stop
-			// context is watched too, though go-libs passes one with no
-			// deadline today: a caller that sets one still cuts the wait. It
+			// context carries go-libs' --total-stop-timeout, shared with the
+			// other hooks: when it runs out first, the wait ends there. It
 			// never fails shutdown: by this point the loop is stopped either
 			// way, and returning an error would only mask the real cause.
 			OnStop: func(stopCtx context.Context) error {
