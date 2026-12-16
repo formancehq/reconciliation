@@ -84,7 +84,9 @@ euros around zero is `min: "-500"`, `max: "500"`. An account that must never be 
 - **Listing the accounts within the bounds becomes an option of the rule** (follows from D19 and D23). With
   `min: "0"` alone, every positive account is within, and the file would list them all.
 
-The `tolerance` block below predates this decision. The relative part is still open (D15).
+**Decided by the owner on 2026-12-16 (D15): a rule has fixed bounds or a limit in basis points, never both.**
+The limit in basis points is relative to an amount that the customer writes on the account. The service
+refuses a rule with both, or with neither.
 
 ## The spec
 
@@ -99,10 +101,8 @@ The `tolerance` block below predates this decision. The relative part is still o
     ] },
     "asset": "EUR/2"
   },
-  "tolerance": {
-    "absolute": "500",                                   // minor units
-    "relative": { "bps": 10, "of": "reportedAmount" }    // integer metadata key, minor units
-  },
+  "limit": { "min": "-500", "max": "500" },              // minor units
+  // or: "limit": { "bps": 10, "of": "reportedAmount" }  // integer metadata key, minor units
   "contextKeys": ["batchKey", "network", "transferDate"],
   "maxAccountsScanned": 20000
 }
@@ -111,8 +111,8 @@ The `tolerance` block below predates this decision. The relative part is still o
 | Field | Rule |
 |---|---|
 | `accounts` | A `V2NamedSource` of kind `ledger` with one named asset. One rule per asset in the first version: a tolerance in minor units means nothing across currencies. |
-| `tolerance` | At least one of `absolute` and `relative`. An exact check is `"absolute": "0"`, written out. |
-| `tolerance.relative` | `bps` is an integer from 0 to 10,000. `of` names a metadata key on the same account. |
+| `limit` | Either `min` and `max` (at least one of the two, `min <= 0 <= max`), or `bps` and `of`. An exact check is `"min": "0", "max": "0"`, written out. |
+| `limit.bps` | An integer from 0 to 10,000, applied on both sides of zero. `of` names a metadata key on the same account. |
 | `contextKeys` | 0 to 8 metadata keys, copied to the alert's evidence. A value is cut at 128 bytes and marked as cut. A missing key is shown as missing and never changes the verdict. The values are copied to the control ledger, so they must not hold secrets or personal data. |
 | `maxAccountsScanned` | Lowers the engine's budget of 50,000. It cannot raise it. |
 
@@ -155,24 +155,25 @@ book needs one of these:
 
 ### The tolerance
 
-The comparison is exact, with no division and no rounding:
+The comparison is exact, with no division and no rounding. The rule uses one of the two forms (D15):
 
 ```text
-within = |balance| <= absolute
-      or |balance| * 10000 <= |reported| * bps
+fixed bounds:  within = min <= balance <= max
+basis points:  within = |balance| * 10000 <= |reported| * bps
 ```
 
-The limits are inclusive. The account passes when either part accepts it, so the effective tolerance
-is the greater of the two. This is what "10 bps, but never bother me below 5 euros" means. A cap
-("10 bps, and never more than 500 euros") is the opposite combination. It is not in the first
-version (D15).
+The limits are inclusive. The two forms are never combined. A customer who needs both splits the accounts
+between two rules, with a tag in each query. With basis points, a small amount has a small limit: 10 basis
+points of 10 euros is one cent. The documentation of the template must say so.
+
+With basis points:
 
 | Case | Result |
 |---|---|
-| `reported` is zero | The relative part accepts nothing but zero. The absolute part still applies. |
+| `reported` is zero | Only a balance of zero is within. |
 | `reported` is negative | Its absolute value is used, so either sign convention works. |
-| `reported` is missing or not an integer | If the absolute part accepts the balance, the verdict does not depend on the key and the account passes. Otherwise the account fails with `reason: reported_amount_unreadable`. Both cases are counted in `accountsUnreadable`. |
-| `reported` is in major units (`1234.50`) | Not an integer, so the row above applies. An integer in major units cannot be detected. It makes the tolerance 100 times too small for `EUR/2`, so it causes false alerts and never a silent pass. |
+| `reported` is missing or not an integer | A balance of zero is within. Any other balance is above, with `reason: reported_amount_unreadable`. Counted in `accountsUnreadable`. |
+| `reported` is in major units (`1234.50`) | Not an integer, so the row above applies. An integer in major units cannot be detected. It makes the limit 100 times too small for `EUR/2`, so it causes false alerts and never a silent pass. |
 
 With #2779, a missing amount has a new cause. A batch paid by two transfers can touch zero after the
 first one, and lose `reportedAmount` there (`split` in the test). Writing the key in the completing
@@ -189,7 +190,7 @@ of AGENTS.md applies here: the value is never read as zero, and the failure is v
 | `account`, `asset`, `ledger` | identity |
 | `balance` | signed: positive when the bank paid less than reported, in a book like the one above |
 | `residual` | the absolute difference, which acceptances compare |
-| `reported`, `toleranceAbsolute`, `toleranceBps`, `toleranceApplied` | what the verdict used. `toleranceApplied` is rounded down for display only |
+| `min`, `max`, or `reported`, `bps`, `limitApplied` | what the verdict used. `limitApplied` is rounded down for display only |
 | `reason` | `over_tolerance` or `reported_amount_unreadable` |
 | `context` | the `contextKeys` values: batch key, network, transfer date |
 
@@ -708,7 +709,7 @@ proves the Ledger read only. No template code exists.
 | D12 | Amend ADR-004: alerts whose fingerprints come from the data, for this template only. | **Decided by the owner on 2026-12-16: no amendment. One alert per rule with a declared fingerprint, and the accounts in a file in object storage** ([why, and the risks](#the-list-in-a-file)). D13, D14 and D17 were written for one alert per account and are to be reviewed. |
 | D13 | A drained EPHEMERAL account resolves as `auto` or `not_reported`. | `auto`, after a second read of the exact addresses of the alerts that were not returned. A list query, not `GetAccount`, so it holds on both purge behaviors. |
 | D14 | Past the alert cap: keep all or nothing, or let resolutions drain over several runs. | Resolutions drain. Opens stay all or nothing. Without this, more than 200 resolutions block the rule for good. |
-| D15 | Absolute and relative tolerance together: the greater or the smaller. And an unreadable reported amount: fail the account or the run. | The greater. Fail the account. #2779 adds a way to lose the amount, so a run that fails as a whole would fail more often. |
+| D15 | Absolute and relative tolerance together: the greater or the smaller. And an unreadable reported amount: fail the account or the run. | **Decided by the owner on 2026-12-16: never together. A rule has fixed bounds or basis points** ([details](#the-tolerance)). An unreadable amount fails its own account, not the run: proposal, not contested. |
 | D16 | Refuse periodic rules for this template, or allow and document them. | **Decided by the owner on 2026-12-16: allowed, at the customer's choice.** Default `continuous`, effects documented ([Periods](#periods)). |
 | D17 | Repeat occurrences when the amount did not change: keep them, or skip them. | Keep them in the first version, with one call per group of bookings. Skip them if a customer needs a call per booking. |
 | D18 | Evaluate one account only after its booking. | Later, if the full read becomes slow. |
@@ -724,7 +725,7 @@ Questions for the customer, through product:
   the solution to propose. The proposal to the customer includes an event that carries each new account above
   the bounds, with its address, balance and context values, up to a fixed number (50 to start with).
 - Is `reportedAmount` on the account, as an integer in minor units?
-- Does the relative tolerance need a maximum, or a minimum?
+- Is a limit in basis points alone acceptable on small amounts, or do they need a rule of their own with fixed bounds?
 - How many batches are completed per day, and how long do small differences stay open?
 - Are the accounts EPHEMERAL, and may they go below zero?
 - Can a booking reach a batch after it is completed, and can it go to a separate account?
