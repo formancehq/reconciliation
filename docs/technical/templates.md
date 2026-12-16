@@ -69,6 +69,8 @@ carries a `scope` field.
 > model needs an explicit alignment key and missing-row semantics that no shipped rule asks for.
 > The operator-facing consequence is worth stating plainly — **an aggregate break does not say which
 > account drifted.**
+> A design that would bring per-account alerts back for one template, with its own decisions, is in
+> [account-differences.md](./account-differences.md).
 
 **Query selector.** A source's `query` is translated to a ledger account filter by `dataLedgerLeaf` ([resolver.go](../../internal/ledger/resolver.go)). A query with no predicate is never read as no filter: the reader refuses it (`ledgerschema.ErrEmptyQuery`), so a rule stored with one fails its evaluation instead of passing. Leaf keys `address` and `metadata[<key>]` combine with `$and`/`$or`/`$not`:
 - `address` — `$match` only: trailing-`*` prefix, else exact.
@@ -605,6 +607,13 @@ The time-based control, which flags held funds past their deadline, is not in `v
 phase 4, P7). It was removed from the spike on 2026-12-04. Its last version, without CEL, is
 [`stale_holds.go`](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/internal/templates/stale_holds.go) with its design in
 [`stale-holds.md`](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/docs/technical/stale-holds.md), at `f2456dc4`.
+
+The proposed successor is one generic template, `open_items`, for any per-item account still
+holding funds past its deadline, with per-segment limits and business days. Its design, not built,
+is in [open-items.md](./open-items.md).
+
+A second design, also not built, checks the amount left on each account alone, with one alert per
+account: [account-differences.md](./account-differences.md).
 
 ---
 
