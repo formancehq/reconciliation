@@ -9,6 +9,11 @@
 > Ledger remove an EPHEMERAL account's metadata when the account reaches zero
 > ([the two behaviors](./open-items.md#two-purge-behaviors)).
 
+> **D12 decided by the owner on 2026-12-16: one alert per rule, and the accounts in a file outside the
+> control ledger** ([The list in a file](#the-list-in-a-file)). The sections that describe one alert per
+> account (Recommendation items 3 and 4, The alert of one account over time, The alert cap) predate this
+> decision and must be rewritten.
+
 ## The control in one sentence
 
 A book keeps one EPHEMERAL account per card-network settlement batch, with many batches per day.
@@ -397,8 +402,7 @@ not atomic with the capture.
 
 ### The list in a file
 
-Raised by the owner on 2026-12-16, not decided. This is now the recommendation, and it replaces the capped list
-above. Each run writes one file with every account above the bounds: address, balance, context values and
+**Decided by the owner on 2026-12-16** (D12). It replaces the capped list above. Each run writes one file with every account above the bounds: address, balance, context values and
 date of entry. The capture keeps the figures, the largest differences, the file's address and its hash.
 
 - **One mechanism for every volume.** 5,000 and 1,000,000 accounts take the same path. The control ledger
@@ -412,9 +416,26 @@ date of entry. The capture keeps the figures, the largest differences, the file'
 - **After the retention,** the list of a past day is gone. The capture still proves the figures, and the hash
   still proves a copy the customer kept.
 
-What it costs: Reconciliation has no object storage code today, and the storage becomes part of the
-installation (address, credentials, retention). ADR-005 specifies this and is not implemented. Its
-destination, retention and presigned links can be shared by both. The API has to page the list from the file.
+**What exists to reuse.** Checked on 2026-12-16: no branch of this repository writes to object storage.
+
+| Part | State |
+|---|---|
+| Path layout, gzipped NDJSON, retention, presigned links | Specified in ADR-005 and [transaction-level-results.md](./transaction-level-results.md) |
+| Writing and hashing a file | A benchmark, on the local disk: `tools/bench-txlevel/files.go` |
+| Reading | `tools/lettering-duckdb`, and a Results tab on `feat/lettering-results-ui` that reads test data |
+| S3 and Azure drivers | In the Ledger only, `internal/infra/backup` (MIT). An internal package: copied, not imported |
+| Bucket settings for Reconciliation in the Operator | None (Operator `e5154c7f`) |
+
+**Risks, and the proposed answer to each.** None is decided.
+
+| Risk | Proposal |
+|---|---|
+| The storage is down, and the control stops with it. | The run still writes its capture and moves the alert. The capture says that the detail is missing. The next run compares with the last file written. |
+| The file is deleted, then nobody can tell which accounts an accepted alert covered. | An acceptance records the hash and the figures of the file it was made on. The retention is a deployment setting, and the longest audit need of the customer sets it. |
+| The alert means nothing without its file. | The count, the totals and the largest differences stay in the capture and in the event. |
+| The storage layer is built for ADR-005, which is not scheduled. | Build three calls only (put, get, presign), behind a small interface. No manifest: the capture plays that part, since a run has one file. Keep the ADR-005 path layout. |
+| A presigned link gives account addresses and balances to anyone who holds it. | Short-lived links, given after the API has checked the scope. |
+| RFC 0022 says the module has no store of its own. | The file is an optional output: losing it loses no rule, alert or decision. The RFC needs a sentence that says so. |
 
 Proposed order:
 
@@ -646,7 +667,7 @@ proves the Ledger read only. No template code exists.
 | # | Decision | Recommendation |
 |---|---|---|
 | D11 | A separate template, or `scope: per_account` on `balance_bounds`. | **Decided by the owner on 2026-12-16: a separate template, generic, with no customer convention in its spec.** It shares the account read with `open_items`. |
-| D12 | Amend ADR-004: alerts whose fingerprints come from the data, for this template only. | Under discussion since 2026-12-16: [one alert per account, or one alert that lists its accounts](#one-alert-per-account-or-one-alert-that-lists-them). |
+| D12 | Amend ADR-004: alerts whose fingerprints come from the data, for this template only. | **Decided by the owner on 2026-12-16: no amendment. One alert per rule with a declared fingerprint, and the accounts in a file in object storage** ([why, and the risks](#the-list-in-a-file)). D13, D14 and D17 were written for one alert per account and are to be reviewed; D19 excluded a result file and is open again. |
 | D13 | A drained EPHEMERAL account resolves as `auto` or `not_reported`. | `auto`, after a second read of the exact addresses of the alerts that were not returned. A list query, not `GetAccount`, so it holds on both purge behaviors. |
 | D14 | Past the alert cap: keep all or nothing, or let resolutions drain over several runs. | Resolutions drain. Opens stay all or nothing. Without this, more than 200 resolutions block the rule for good. |
 | D15 | Absolute and relative tolerance together: the greater or the smaller. And an unreadable reported amount: fail the account or the run. | The greater. Fail the account. #2779 adds a way to lose the amount, so a run that fails as a whole would fail more often. |
