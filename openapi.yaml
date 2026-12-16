@@ -172,7 +172,7 @@ paths:
                 properties:
                   data: { $ref: '#/components/schemas/Capture' }
         '409':
-          description: The rule is turned off (`INVALID_TRANSITION`). Turn it on to evaluate it. Also `IDEMPOTENCY_KEY_REUSED` when the `Idempotency-Key` was used for another request.
+          description: The rule is turned off (`INVALID_TRANSITION`). Turn it on to evaluate it. `CONFLICT` when the evaluation lost every race to concurrent writes; try again, the answer carries no `ETag`. Also `IDEMPOTENCY_KEY_REUSED` when the `Idempotency-Key` was used for another request.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -207,8 +207,8 @@ paths:
         - name: beforeTransactionID
           in: query
           required: false
-          description: Keep the captures recorded before this control-ledger transaction, excluded. It must exceed `afterTransactionID` plus one.
-          schema: { type: integer, format: int64, minimum: 1 }
+          description: Keep the captures recorded before this control-ledger transaction, excluded. It must exceed `afterTransactionID` plus one, so it is at least 2.
+          schema: { type: integer, format: int64, minimum: 2 }
         - name: order
           in: query
           required: false
@@ -379,7 +379,7 @@ paths:
         '200': { $ref: '#/components/responses/Alert' }
         '409': { $ref: '#/components/responses/AlertConflict' }
         '503':
-          description: The sources could not be read to check the resolution (`UNAVAILABLE`). Nothing was written; try again.
+          description: The resolution could not be checked against the ledgers, or a ledger is unavailable (`UNAVAILABLE`). Try again, unless the message says that the action was recorded and only the read of its result failed.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -448,7 +448,7 @@ components:
       name: pageSize
       in: query
       description: |
-        The maximum number of results to return per page, at most 100. A
+        The maximum number of results to return per page, 15 by default and at most 100. A
         larger value is read as 100, and the page's `pageSize` says so; 0 or a
         value that is not a positive integer answers 400 VALIDATION.
       example: 100
@@ -457,6 +457,7 @@ components:
         format: int64
         minimum: 1
         maximum: 100
+        default: 15
     Cursor:
       name: cursor
       in: query
@@ -486,7 +487,7 @@ components:
         refusal by the current state (`409 INVALID_TRANSITION`, `TRANSACTION_REF_MISMATCH`, or
         `CONFLICT` on a stale `If-Match`) is recorded and replayed word for word, and so is a
         success that had nothing to write, replayed like a write; a request that wrote nothing
-        records no 400, 401, 403, 404 or 5xx answer.
+        records no 400, 401, 404 or 5xx answer.
       schema: { type: string, minLength: 1, maxLength: 256, pattern: '^[\x21-\x7E]+$' }
     IfMatch:
       name: If-Match
@@ -506,12 +507,6 @@ components:
       required: true
       description: The alert ID.
       schema: { type: string, format: uuid }
-    Ledger:
-      name: ledger
-      in: path
-      required: true
-      description: The data ledger name.
-      schema: { type: string }
   responses:
     NoContent:
       description: No content
@@ -541,7 +536,7 @@ components:
       description: OK
       headers:
         ETag:
-          description: The rule's entity tag. Send it back in `If-Match` on a PATCH.
+          description: The rule's entity tag. Send it back in `If-Match` on a PATCH or a DELETE.
           schema: { type: string }
         Idempotent-Replay:
           description: '`true` when the response answers a replay under the same `Idempotency-Key`: the entity as it is now, or the refusal recorded.'
@@ -566,7 +561,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/AlertResponse' }
     AlertConflict:
-      description: The alert changed since the caller read it (`If-Match` no longer matches). The response carries the current `ETag`; the action is not applied. Also `IDEMPOTENCY_KEY_REUSED` when the `Idempotency-Key` was used for another request, and the replay of a recorded refusal (`Idempotent-Replay` set).
+      description: The alert changed since the caller read it (`If-Match` no longer matches). The response carries the current `ETag`; the action is not applied. `INVALID_TRANSITION` when the alert's state forbids the action, and `TRANSACTION_REF_MISMATCH` when a transaction reference does not back a resolution. Also `IDEMPOTENCY_KEY_REUSED` when the `Idempotency-Key` was used for another request, and the replay of a recorded refusal (`Idempotent-Replay` set).
       headers:
         ETag:
           schema: { type: string }
@@ -608,11 +603,15 @@ components:
   schemas:
     ServerInfo:
       type: object
-      required:
-        - version
+      required: [version, debug, name, label, icon, uiUrl]
+      description: The module's version, and what the console shell needs to find and embed its UI.
       properties:
-        version:
-          type: string
+        version: { type: string }
+        debug: { type: boolean }
+        name: { type: string, description: 'Stable module name, `reconciliation`.' }
+        label: { type: string, description: The module's name for people. }
+        icon: { type: string, description: An icon hint. }
+        uiUrl: { type: string, description: The base URL of the module's UI. Empty when none is configured. }
     ErrorResponse:
       type: object
       required:
@@ -646,28 +645,30 @@ components:
       type: object
       description: |
         One row of the alert's append-only event log. Captures every
-        evaluation that touched the alert plus every manual transition
-        (ack / resolve / accept / snooze / unsnooze). `prevStatus` is null
-        only for the inaugural event of an alert. `isReopen` is a derived
-        predicate — true when a FAIL event lands on a previously-RESOLVED alert.
-        `notify` is the notification decision recorded for the row: false marks
-        a transition kept for audit but deliberately not published (a repeated
-        identical fail, or a fail muted by an active snooze).
+        evaluation that changed the alert or counted an occurrence on it, plus
+        every manual transition (ack / resolve / accept / snooze / unsnooze),
+        the expiry of an acceptance and the deletion of the rule. `prevStatus`
+        is absent only on the event that opened the alert. `isReopen` is true
+        when a `fail` event lands on a `RESOLVED` alert.
       required: [id, alertID, type, newStatus, at, isReopen, notify]
       properties:
         id: { type: string, format: uuid }
         alertID: { type: string, format: uuid }
-        evaluationID: { type: string, format: uuid, nullable: true }
+        evaluationID: { type: string, format: uuid, description: The evaluation that caused the event. Absent when none did. }
         type: { type: string, enum: [fail, pass, ack, resolve, accept, snooze, unsnooze] }
-        prevStatus: { type: string, enum: [OPEN, ACKNOWLEDGED, RESOLVED], nullable: true }
+        prevStatus: { type: string, enum: [OPEN, ACKNOWLEDGED, RESOLVED] }
         newStatus: { type: string, enum: [OPEN, ACKNOWLEDGED, RESOLVED] }
         payload:
-          description: Event-type-specific payload (evidence for fail, resolution for resolve/accept, ack object for ack, snooze object for snooze).
+          description: >-
+            The fields recorded with the event, all strings: `action` (such as `alert.reopened`),
+            `fromStatus` and `toStatus` as the control ledger stores them (`open`, `ack`,
+            `accepted`, `resolved`), and, when they apply, `reason` on a reopen, `resolution` on a
+            resolution, and `actor`, `by` and `note` on a person's action.
           type: object
           additionalProperties: true
         at: { type: string, format: date-time }
         isReopen: { type: boolean }
-        notify: { type: boolean, description: "Whether this transition was published to the message bus. false = recorded for audit but suppressed." }
+        notify: { type: boolean, description: Always true. Reconciliation publishes every event of an alert; a consumer mutes repeats and snoozed alerts. }
         transactionID:
           type: integer
           format: int64
@@ -699,7 +700,8 @@ components:
         transactionID: { type: integer, format: int64, description: The control-ledger transaction that recorded it. }
         kind:
           type: string
-          enum: [rule.created, rule.updated, rule.deleted, evaluation.completed, alert.opened, alert.occurred, alert.reopened, alert.acknowledged, alert.resolved, alert.accepted, alert.auto_resolved, alert.snoozed, alert.unsnoozed]
+          enum: [rule.created, rule.updated, rule.deleted, evaluation.completed, alert.opened, alert.occurred, alert.reopened, alert.resolved, alert.auto_resolved]
+          description: The alert transitions are those an evaluation committed. `alert.resolved` is a person's checked resolution. The other changes of an alert are on its events.
         category: { type: string, enum: [rule, evaluation, alert] }
         ruleID: { type: string, format: uuid }
         ruleRevision: { type: string }
@@ -707,6 +709,10 @@ components:
         occurredAt: { type: string, format: date-time }
         recordedAt: { type: string, format: date-time }
         payload:
+          description: >-
+            For a rule change, the rule's `snapshot`, and `previousRevision` on an update. For
+            `evaluation.completed`, the `Capture`. For an alert transition, `alertID`, `prevStatus`,
+            `newStatus`, and a nested `payload` with `fingerprint`, `periodID` and `resolution`.
           type: object
           additionalProperties: true
     RuleActivitiesCursorResponse:
@@ -729,21 +735,17 @@ components:
       type: object
       additionalProperties: true
       description: |
-        A list filter: a tree of operator objects. `$match` tests that a key
-        equals a value. `$gt`, `$gte`, `$lt`, and `$lte` compare a datetime key
-        with an RFC 3339 value. `$and` and `$or` take a list of filters, and
-        `$not` takes one filter. `$match` and each comparison take exactly one
-        key. Each list operation documents its keys. The server returns 400
-        for an unknown key or for an operator that the key does not support.
-      example: { "$and": [ { "$match": { "status": "OPEN" } }, { "$gte": { "lastSeenAt": "2026-06-01T00:00:00Z" } } ] }
+        A list filter: exact matches joined by `$and`. `$match` tests that a key
+        equals a value, and `$and` takes a list of filters. Two different values
+        for one key match nothing. Each list operation documents its keys. The
+        server returns 400 for an unknown key and for any other operator (`$or`,
+        `$not`, `$gt`, `$gte`, `$lt`, `$lte`).
+      example: { "$and": [ { "$match": { "status": "OPEN" } }, { "$match": { "periodID": "2026-03" } } ] }
     TemplateKind:
       type: string
       description: |
         The template catalogue. Every kind uses the named-source model: stable
         source IDs and one declared asset each, or `*` to fan out per asset.
-        The positional V1 kinds (`ledger_invariant`, `account_threshold`,
-        `source_parity`) were retired once `balance_bounds` gave the last of them
-        a target; see the ADR-004 amendment.
       enum: [balance_equation, exchange_rate_bounds, source_consensus, coverage_ratio_bounds, balance_bounds]
     Severity:
       type: string
@@ -761,8 +763,8 @@ components:
           type: string
           example: "*/15 * * * *"
           description: >-
-            A standard five-field cron expression, or @yearly, @monthly,
-            @weekly, @daily or @hourly. @every, and a cron that never fires
+            A standard five-field cron expression, or @yearly, @annually, @monthly,
+            @weekly, @daily, @midnight or @hourly. @every, and a cron that never fires
             such as 0 0 30 2 * (February 30th), answer 400 VALIDATION.
         tz:
           type: string
@@ -780,8 +782,8 @@ components:
       description: >-
         Per-asset tolerances, in minor units of each asset (`USD/2`: 150 is $1.50). The key is an
         asset code, never `*`; an asset without an entry is checked exactly, and there is no
-        default. With a source naming a fixed asset, a key for any other asset is refused. The
-        former scalar `tolerance` is refused with a message naming its replacement.
+        default. With a source naming a fixed asset, a key for any other asset is refused. A scalar
+        `tolerance` is refused, with a message naming this field.
       additionalProperties: { $ref: '#/components/schemas/UnsignedIntegerString' }
     UnsignedIntegerString:
       type: string
@@ -805,8 +807,7 @@ components:
         Ledger asset code including precision, for example `USD/2`.
 
         `*` declares the source as **every asset the account set holds**, and the
-        operation fans out to one outcome per asset — the shape a positional rule with a
-        per-asset tolerance map has always had. Alignment is by exact asset code,
+        operation fans out to one outcome per asset. Alignment is by exact asset code,
         and a spec must be wholly `*` or wholly named: mixing them has no defined
         alignment and is rejected. Not accepted on an `account_metadata` source
         (its key represents one declared asset) or by `exchange_rate_bounds`
@@ -863,11 +864,9 @@ components:
       oneOf:
         - $ref: '#/components/schemas/LedgerNamedSource'
         - $ref: '#/components/schemas/AccountMetadataNamedSource'
-      discriminator:
-        propertyName: kind
-        mapping:
-          ledger: '#/components/schemas/LedgerNamedSource'
-          account_metadata: '#/components/schemas/AccountMetadataNamedSource'
+      description: >-
+        An `account_metadata` source names its `kind`. A `ledger` source may leave it out, so `kind`
+        is not a discriminator.
 
     BalanceEquationTerm:
       type: object
@@ -913,7 +912,7 @@ components:
           type: integer
           format: int32
           minimum: 0
-          maximum: 10000
+          maximum: 9999
       description: Inclusive bounds derived exactly from target plus or minus the basis-point tolerance.
     ExchangeRate:
       oneOf:
@@ -974,7 +973,8 @@ components:
         One asset's inclusive limits, in that asset's minor units. Either side may
         be omitted, which means **unbounded on that side** — not zero. At least
         one must be set. `min == max` is legal and means exact equality. Both are
-        signed: a threshold on a liability or obligation set is negative.
+        signed, with at most 78 digits: a threshold on a liability or obligation set is
+        negative.
       properties:
         min: { $ref: '#/components/schemas/SignedIntegerString' }
         max: { $ref: '#/components/schemas/SignedIntegerString' }
@@ -982,7 +982,7 @@ components:
       type: object
       description: |
         Asserts that one named source's balance stays inside inclusive per-asset
-        limits. It replaced the retired `account_threshold` template.
+        limits.
 
         Its asset universe is **declared, not discovered**: the keys of `bounds`
         are exactly the assets checked. This is the one template that works
@@ -1020,7 +1020,9 @@ components:
       required: [name]
       properties:
         name: { type: string, minLength: 1 }
-        severity: { $ref: '#/components/schemas/Severity' }
+        severity:
+          allOf: [{ $ref: '#/components/schemas/Severity' }]
+          default: medium
         periodType: { $ref: '#/components/schemas/PeriodType' }
         schedule: { $ref: '#/components/schemas/Schedule' }
         labels:
@@ -1028,7 +1030,7 @@ components:
           maxProperties: 32
           additionalProperties: { type: string }
           description: Every alert of the rule carries them, as they were when the alert opened or last reopened. At most 32 labels, 1024 bytes as JSON.
-        enabled: { type: boolean }
+        enabled: { type: boolean, default: true }
     BalanceEquationRuleRequest:
       allOf:
         - $ref: '#/components/schemas/RuleRequestCommon'
@@ -1108,9 +1110,13 @@ components:
 
     RuleCommon:
       type: object
-      required: [id, name, enabled, severity, periodType, createdAt, updatedAt]
+      required: [id, version, name, enabled, severity, periodType, createdAt, updatedAt]
       properties:
         id: { type: string, format: uuid }
+        version:
+          type: string
+          readOnly: true
+          description: The rule's version on the control ledger, an integer, also its `ETag` (quoted). Every edit changes it; an evaluation does not. Send it quoted in `If-Match` on a PATCH or a DELETE.
         revision: { type: string, description: Content-derived identifier of the effective rule configuration. }
         name: { type: string }
         enabled: { type: boolean }
@@ -1201,12 +1207,21 @@ components:
           properties:
             templateKind: { type: string, enum: [coverage_ratio_bounds] }
             templateSpec: { $ref: '#/components/schemas/CoverageRatioBoundsSpec' }
+    BalanceBoundsRule:
+      allOf:
+        - $ref: '#/components/schemas/RuleCommon'
+        - type: object
+          required: [templateKind, templateSpec]
+          properties:
+            templateKind: { type: string, enum: [balance_bounds] }
+            templateSpec: { $ref: '#/components/schemas/BalanceBoundsSpec' }
     Rule:
       oneOf:
         - $ref: '#/components/schemas/BalanceEquationRule'
         - $ref: '#/components/schemas/ExchangeRateBoundsRule'
         - $ref: '#/components/schemas/SourceConsensusRule'
         - $ref: '#/components/schemas/CoverageRatioBoundsRule'
+        - $ref: '#/components/schemas/BalanceBoundsRule'
       discriminator:
         propertyName: templateKind
         mapping:
@@ -1214,6 +1229,7 @@ components:
           exchange_rate_bounds: '#/components/schemas/ExchangeRateBoundsRule'
           source_consensus: '#/components/schemas/SourceConsensusRule'
           coverage_ratio_bounds: '#/components/schemas/CoverageRatioBoundsRule'
+          balance_bounds: '#/components/schemas/BalanceBoundsRule'
     RuleResponse:
       type: object
       required: [data]
@@ -1287,7 +1303,7 @@ components:
         max: { $ref: '#/components/schemas/PositiveDecimalString' }
     ExchangeRateBoundsEvidence:
       type: object
-      description: "`observedRate` is omitted and `undefinedReason` is set only when the base balance is zero."
+      description: "When the rate is undefined, `undefinedReason` is set, and `observedRate` and `excursionBps` are omitted."
       required: [schemaVersion, operation, base, quote, effectiveBounds]
       properties:
         schemaVersion: { type: integer, format: int32, enum: [2] }
@@ -1302,7 +1318,7 @@ components:
         undefinedReason:
           type: string
           enum: [base_balance_zero, base_source_missing, quote_source_missing]
-          description: Why the rate is undefined and the control fails. A source that reports nothing fails the control instead of reading as zero.
+          description: Why the rate is undefined and the control fails. A source that does not hold its asset fails the control instead of reading as zero.
     SourceConsensusEvidence:
       type: object
       required: [schemaVersion, operation, asset, sources, minimumSource, minimumBalance, maximumSource, maximumBalance, spread, tolerance, missingSources]
@@ -1338,7 +1354,7 @@ components:
         total: { $ref: '#/components/schemas/SignedIntegerString' }
     CoverageRatioBoundsEvidence:
       type: object
-      description: "`observedRatio` is omitted and `undefinedReason` is set only when the denominator portfolio totals zero."
+      description: "When the ratio is undefined, `undefinedReason` is set, and `observedRatio` and `excursion` are omitted."
       required: [schemaVersion, operation, asset, numerator, denominator, effectiveBounds]
       properties:
         schemaVersion: { type: integer, format: int32, enum: [2] }
@@ -1359,12 +1375,45 @@ components:
           type: array
           description: The sources that report nothing, when `undefinedReason` is `source_missing`.
           items: { $ref: '#/components/schemas/SourceID' }
+    BalanceBoundsEvidence:
+      type: object
+      required: [schemaVersion, operation, asset, source, effectiveBounds, excursion]
+      properties:
+        schemaVersion: { type: integer, format: int32, enum: [2] }
+        operation: { type: string, enum: [balance_bounds] }
+        asset: { $ref: '#/components/schemas/Asset' }
+        source: { $ref: '#/components/schemas/EvidenceSource' }
+        effectiveBounds: { $ref: '#/components/schemas/BalanceBound' }
+        excursion:
+          allOf: [{ $ref: '#/components/schemas/SignedIntegerString' }]
+          description: The gap, in minor units of the asset; negative below the minimum, positive above the maximum, "0" inside.
+        breachedBound: { type: string, enum: [min, max], description: The bound crossed. Absent when the check passes. }
+    EvidenceSummary:
+      type: object
+      description: >-
+        What is kept of an evidence above its budget: 4 KiB per outcome, 12 KiB per capture. Besides
+        the fields below, it carries the top-level strings, booleans and numbers of the full evidence
+        that fit, such as `operation` and `asset`. The response of an evaluation
+        and a preview carry the full evidence.
+      required: [evidenceTruncated, evidenceDigest, evidenceBytes]
+      properties:
+        evidenceTruncated: { type: boolean, enum: [true] }
+        evidenceDigest: { type: string, pattern: '^sha256:[0-9a-f]{64}$', description: SHA-256 of the full evidence. }
+        evidenceBytes: { type: integer, format: int64, description: 'Size of the full evidence, in bytes.' }
+      additionalProperties: true
+    EvaluationError:
+      type: object
+      description: What an evaluation that ended in an error carries instead of outcomes.
+      required: [error]
+      properties:
+        error: { type: string }
     Evidence:
       oneOf:
         - $ref: '#/components/schemas/BalanceEquationEvidence'
         - $ref: '#/components/schemas/ExchangeRateBoundsEvidence'
         - $ref: '#/components/schemas/SourceConsensusEvidence'
         - $ref: '#/components/schemas/CoverageRatioBoundsEvidence'
+        - $ref: '#/components/schemas/BalanceBoundsEvidence'
       discriminator:
         propertyName: operation
         mapping:
@@ -1372,6 +1421,7 @@ components:
           exchange_rate_bounds: '#/components/schemas/ExchangeRateBoundsEvidence'
           source_consensus: '#/components/schemas/SourceConsensusEvidence'
           coverage_ratio_bounds: '#/components/schemas/CoverageRatioBoundsEvidence'
+          balance_bounds: '#/components/schemas/BalanceBoundsEvidence'
 
     Outcome:
       type: object
@@ -1379,7 +1429,10 @@ components:
       properties:
         fingerprint: { type: string }
         passed: { type: boolean }
-        evidence: { $ref: '#/components/schemas/Evidence' }
+        evidence:
+          oneOf:
+            - $ref: '#/components/schemas/Evidence'
+            - $ref: '#/components/schemas/EvidenceSummary'
 
     EvaluateRuleRequest:
       type: object
@@ -1406,12 +1459,11 @@ components:
       properties:
         result: { type: string, enum: [PASS, FAIL, ERROR] }
         evidence:
-          description: Same format as an evaluation's evidence.
+          description: Same format as a capture's evidence, never summarized.
           oneOf:
             - type: array
               items: { $ref: '#/components/schemas/Outcome' }
-            - type: object
-              additionalProperties: true
+            - $ref: '#/components/schemas/EvaluationError'
         error: { type: string }
         pit: { type: string, format: date-time, description: The instant the preview evaluated at. }
         startedAt: { type: string, format: date-time }
@@ -1426,7 +1478,7 @@ components:
       required: [source]
       description: Who performed an alert action, and how far that identity can be trusted.
       properties:
-        subject: { type: string, description: The subject of the caller's token, when `source` is `token`. }
+        subject: { type: string, description: "The subject of the caller's token, when `source` is `token`." }
         source:
           type: string
           enum: [token, anonymous]
@@ -1454,7 +1506,11 @@ components:
         transactionRefs:
           type: array
           items: { type: string }
-        evidenceSnapshot: { $ref: '#/components/schemas/Evidence' }
+        evidenceSnapshot:
+          description: The evidence the alert was accepted on.
+          oneOf:
+            - $ref: '#/components/schemas/Evidence'
+            - $ref: '#/components/schemas/EvidenceSummary'
         expiresAt: { type: string, format: date-time }
         acceptedAmount: { type: string, description: "The gap accepted, a signed integer in the gap's unit: minor units of the asset, or basis points for `exchange_rate_bounds`." }
         acceptMode: { type: string, enum: [exact, up_to] }
@@ -1462,6 +1518,7 @@ components:
         acceptMarginBps: { type: integer, format: int64 }
     Snooze:
       type: object
+      description: A mute of the alert's notifications. It stays on the alert after `until` passes, until an unsnooze or a transition that closes the alert.
       required: [until, by, at]
       properties:
         until: { type: string, format: date-time }
@@ -1483,12 +1540,16 @@ components:
         status: { type: string, enum: [OPEN, ACKNOWLEDGED, RESOLVED] }
         severity:
           allOf: [{ $ref: '#/components/schemas/Severity' }]
-          description: The rule's severity when the alert opened or last reopened. A rule edit reaches the alert when it next opens.
+          description: The rule's severity when the alert opened or last reopened. A rule edit reaches the alert when it next opens. A reopen on an expired acceptance keeps the alert's severity and labels. A meta-alert is always `high`.
         firstSeenAt: { type: string, format: date-time }
         lastSeenAt: { type: string, format: date-time }
         occurrenceCount: { type: integer, format: int64 }
         lastEvaluationID: { type: string, format: uuid }
-        evidence: { $ref: '#/components/schemas/Evidence' }
+        evidence:
+          description: The latest recorded failure's. Absent on a meta-alert (`evaluation.failed`, `alert.cap`).
+          oneOf:
+            - $ref: '#/components/schemas/Evidence'
+            - $ref: '#/components/schemas/EvidenceSummary'
         ack: { $ref: '#/components/schemas/Ack' }
         resolution: { $ref: '#/components/schemas/Resolution' }
         snooze: { $ref: '#/components/schemas/Snooze' }
@@ -1520,7 +1581,7 @@ components:
               items: { $ref: '#/components/schemas/Alert' }
     Capture:
       type: object
-      required: [transactionID, ruleID, periodID, evaluationID, templateKind, verdict, trigger, capturedAt]
+      required: [transactionID, ruleID, periodID, evaluationID, templateKind, verdict, trigger, capturedAt, transitionCount, notable]
       properties:
         transactionID: { type: integer, format: int64 }
         ruleID: { type: string, format: uuid }
@@ -1528,7 +1589,7 @@ components:
         evaluationID: { type: string, format: uuid }
         templateKind: { $ref: '#/components/schemas/TemplateKind' }
         verdict: { type: string, enum: [pass, fail, error] }
-        trigger: { type: string, enum: [scheduled, manual] }
+        trigger: { type: string, enum: [scheduled, manual, resolve], description: '`resolve` is the check of a resolution.' }
         capturedAt: { type: string, format: date-time }
         ruleRevision: { type: string }
         pit: { type: string, format: date-time }
@@ -1545,11 +1606,12 @@ components:
           type: boolean
           description: True when the evaluation changed the rule's verdict, or opened, reopened or resolved an alert, the evaluations the timeline's `view=changes` keeps.
         evidence:
+          description: One outcome per fingerprint, passes included. An `EvaluationError` when `verdict` is `error`.
           oneOf:
             - type: array
               items: { $ref: '#/components/schemas/Outcome' }
-            - type: object
-              additionalProperties: true
+            - $ref: '#/components/schemas/EvidenceSummary'
+            - $ref: '#/components/schemas/EvaluationError'
     CapturesCursorResponse:
       type: object
       required: [cursor]

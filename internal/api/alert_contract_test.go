@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -19,8 +20,9 @@ import (
 const shippedContract = "../../openapi.yaml"
 
 // schemaChecker checks a JSON answer against the shipped contract's schemas:
-// every field it carries is declared, and every value of an enum is listed. A
-// generated client that validates strictly reads such an answer.
+// every field it carries is declared, every required field is there, and every
+// value of an enum is listed. A generated client that validates strictly reads
+// such an answer.
 type schemaChecker struct {
 	schemas map[string]map[string]any
 }
@@ -38,6 +40,7 @@ func loadSchemas(t *testing.T) schemaChecker {
 	return schemaChecker{schemas: doc.Components.Schemas}
 }
 
+// resolve follows $ref and flattens allOf into one object schema.
 func (c schemaChecker) resolve(t *testing.T, s map[string]any) map[string]any {
 	t.Helper()
 	if ref, ok := s["$ref"].(string); ok {
@@ -46,23 +49,115 @@ func (c schemaChecker) resolve(t *testing.T, s map[string]any) map[string]any {
 		require.True(t, ok, "schema %s is declared", name)
 		return c.resolve(t, resolved)
 	}
-	return s
+	parts, ok := s["allOf"].([]any)
+	if !ok {
+		return s
+	}
+	merged := map[string]any{}
+	props := map[string]any{}
+	var required []any
+	for _, part := range parts {
+		r := c.resolve(t, part.(map[string]any))
+		maps.Copy(merged, r)
+		if p, ok := r["properties"].(map[string]any); ok {
+			maps.Copy(props, p)
+		}
+		if q, ok := r["required"].([]any); ok {
+			required = append(required, q...)
+		}
+	}
+	if len(props) > 0 {
+		merged["properties"], merged["required"] = props, required
+	}
+	return merged
+}
+
+// variant picks the schema of a oneOf that v is: by its discriminator, else
+// the only one whose type, required fields and enums v fits.
+func (c schemaChecker) variant(t *testing.T, path string, s map[string]any, v any) map[string]any {
+	t.Helper()
+	if d, ok := s["discriminator"].(map[string]any); ok {
+		obj, _ := v.(map[string]any)
+		key, _ := obj[d["propertyName"].(string)].(string)
+		ref, ok := d["mapping"].(map[string]any)[key].(string)
+		require.True(t, ok, "%s: the contract maps %q", path, key)
+		return c.resolve(t, map[string]any{"$ref": ref})
+	}
+	var found []map[string]any
+	for _, o := range s["oneOf"].([]any) {
+		if r := c.resolve(t, o.(map[string]any)); c.fits(t, r, v) {
+			found = append(found, r)
+		}
+	}
+	require.Len(t, found, 1, "%s: one variant of the contract fits %v", path, v)
+	if _, nested := found[0]["oneOf"]; nested {
+		return c.variant(t, path, found[0], v)
+	}
+	return found[0]
+}
+
+func (c schemaChecker) fits(t *testing.T, s map[string]any, v any) bool {
+	t.Helper()
+	if options, ok := s["oneOf"].([]any); ok {
+		return slices.ContainsFunc(options, func(o any) bool { return c.fits(t, c.resolve(t, o.(map[string]any)), v) })
+	}
+	obj, isObject := v.(map[string]any)
+	if !isObject {
+		return s["type"] == "array"
+	}
+	required, _ := s["required"].([]any)
+	for _, k := range required {
+		if _, ok := obj[k.(string)]; !ok {
+			return false
+		}
+	}
+	props, _ := s["properties"].(map[string]any)
+	for k, field := range obj {
+		ps, _ := props[k].(map[string]any)
+		if enum, ok := ps["enum"].([]any); ok {
+			if n, isNumber := field.(float64); isNumber {
+				field = int(n)
+			}
+			if !slices.Contains(enum, field) {
+				return false
+			}
+		}
+	}
+	return s["type"] == "object"
 }
 
 func (c schemaChecker) check(t *testing.T, path string, s map[string]any, v any) {
 	t.Helper()
 	s = c.resolve(t, s)
+	if _, ok := s["oneOf"]; ok {
+		switch v.(type) {
+		case map[string]any, []any:
+			s = c.variant(t, path, s, v)
+		default:
+			return // a oneOf of scalar bounds
+		}
+	}
 	if enum, ok := s["enum"].([]any); ok {
+		if n, isNumber := v.(float64); isNumber {
+			v = int(n) // as YAML reads the enum
+		}
 		require.Contains(t, enum, v, "%s: the contract lists the value", path)
 	}
 	switch v := v.(type) {
 	case map[string]any:
+		required, _ := s["required"].([]any)
+		for _, k := range required {
+			require.Contains(t, v, k, "%s: the answer carries the required field", path)
+		}
 		props, ok := s["properties"].(map[string]any)
 		if !ok {
-			return // free-form, or a oneOf this check does not walk
+			return // free-form
 		}
 		for k, field := range v {
 			ps, declared := props[k].(map[string]any)
+			if !declared && s["additionalProperties"] == true {
+				continue
+			}
 			require.True(t, declared, "%s.%s: the contract declares the field", path, k)
 			c.check(t, path+"."+k, ps, field)
 		}
@@ -72,6 +167,75 @@ func (c schemaChecker) check(t *testing.T, path string, s map[string]any, v any)
 				c.check(t, path+"[]", items, item)
 			}
 		}
+	}
+}
+
+// TestAnswersMatchTheShippedContract: the module info, and for each template
+// the rule, its preview, its captures, its timeline and its alert's events,
+// answer only what openapi.yaml declares.
+func TestAnswersMatchTheShippedContract(t *testing.T) {
+	t.Parallel()
+	c := loadSchemas(t)
+
+	const sources = `"sources":[{"id":"sub","ledger":"sub","query":{"$match":{"address":"a"}},"asset":"USD/2"},
+		{"id":"control","label":"Control","ledger":"control","query":{"$match":{"address":"a"}},"asset":"USD/2"}]`
+	specs := map[string]string{
+		"balance_equation":      `{` + sources + `,"terms":[{"source":"sub","coefficient":1},{"source":"control","coefficient":-1}]}`,
+		"source_consensus":      `{` + sources + `}`,
+		"exchange_rate_bounds":  `{` + sources + `,"baseSource":"sub","quoteSource":"control","rate":{"target":"2","toleranceBps":10}}`,
+		"coverage_ratio_bounds": `{` + sources + `,"numeratorTerms":[{"source":"control","coefficient":1}],"denominatorTerms":[{"source":"sub","coefficient":1}],"ratio":{"min":"1","max":"2"}}`,
+		"balance_bounds":        `{"source":{"id":"sub","ledger":"sub","query":{"$match":{"address":"a"}},"asset":"USD/2"},"bounds":{"USD/2":{"min":"1000"}}}`,
+	}
+	kinds, _ := c.schemas["TemplateKind"]["enum"].([]any)
+	require.Len(t, kinds, len(specs), "every template of the contract is checked")
+
+	answer := func(t *testing.T, h http.Handler, method, path, body, schema string, status int) map[string]any {
+		t.Helper()
+		rec := do(t, h, method, path, body)
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		var out map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+		c.check(t, method+" "+schema, map[string]any{"$ref": "#/components/schemas/" + schema}, out)
+		return out
+	}
+	items := func(t *testing.T, list map[string]any) []any {
+		t.Helper()
+		data, _ := list["cursor"].(map[string]any)["data"].([]any)
+		require.NotEmpty(t, data)
+		return data
+	}
+
+	for kind, spec := range specs {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			h, _ := memstateRouter(t)
+			answer(t, h, http.MethodGet, "/_info", "", "ServerInfo", http.StatusOK)
+
+			definition := `"templateKind":"` + kind + `","templateSpec":` + spec
+			preview := answer(t, h, http.MethodPost, "/rules/preview", `{`+definition+`}`, "RulePreviewResponse", http.StatusOK)
+			require.Equal(t, "FAIL", preview["data"].(map[string]any)["result"])
+
+			rule := answer(t, h, http.MethodPost, "/rules", `{"name":"r","labels":{"team":"ops"},`+definition+`}`, "RuleResponse", http.StatusCreated)
+			id, _ := rule["data"].(map[string]any)["id"].(string)
+			require.Equal(t, http.StatusOK, do(t, h, http.MethodPost, "/rules/"+id+"/evaluate", `{}`).Code)
+
+			items(t, answer(t, h, http.MethodGet, "/rules", "", "RulesCursorResponse", http.StatusOK))
+			items(t, answer(t, h, http.MethodGet, "/rules/"+id+"/captures", "", "CapturesCursorResponse", http.StatusOK))
+			items(t, answer(t, h, http.MethodGet, "/rules/"+id+"/timeline", "", "RuleActivitiesCursorResponse", http.StatusOK))
+			alerts := items(t, answer(t, h, http.MethodGet, "/alerts", "", "AlertsCursorResponse", http.StatusOK))
+			alertID, _ := alerts[0].(map[string]any)["id"].(string)
+
+			// A checked resolution that passes is a capture of its own.
+			if kind == "balance_equation" {
+				require.Equal(t, http.StatusOK, do(t, h, http.MethodPatch, "/rules/"+id, `{"templateSpec":{`+sources+
+					`,"terms":[{"source":"sub","coefficient":1},{"source":"control","coefficient":-2}]}}`).Code)
+				require.Equal(t, http.StatusOK, do(t, h, http.MethodPost, "/alerts/"+alertID+"/resolve", `{"note":"booked"}`).Code)
+				captures := items(t, answer(t, h, http.MethodGet, "/rules/"+id+"/captures", "", "CapturesCursorResponse", http.StatusOK))
+				require.Equal(t, "resolve", captures[0].(map[string]any)["trigger"])
+				items(t, answer(t, h, http.MethodGet, "/rules/"+id+"/timeline", "", "RuleActivitiesCursorResponse", http.StatusOK))
+			}
+			items(t, answer(t, h, http.MethodGet, "/alerts/"+alertID+"/events", "", "AlertEventsCursorResponse", http.StatusOK))
+		})
 	}
 }
 

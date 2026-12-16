@@ -655,7 +655,7 @@ view, open and acknowledged.
 
 - `version` is the alert's ETag. An occurrence does not change it.
 - `evidence`, `ack`, `resolution`, `snooze` and `labels` are absent when the alert has none, never
-  `null`. A meta-alert has no `evidence` for `evaluation.failed`: its cause is in the capture.
+  `null`. A meta-alert has no `evidence`: read the capture its `lastEvaluationID` names.
 - `occurrenceCount` counts the failures of this alert across its reopens **within its period**
   (for a `continuous` rule, its whole life). One evaluation records at most 200 occurrences, the
   alerts seen longest ago first; a skipped alert is counted by a later run.
