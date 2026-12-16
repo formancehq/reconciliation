@@ -239,9 +239,9 @@ startup. The defaults are 128 entries per entity, 256 bytes per key, 16 KiB per 
 entity and 1 MiB per command. A command is one batch: the Ledger adds up the metadata of every
 transaction in it (Ledger `main` `f919af17d`, `internal/domain/processing/processor.go:285-288`).
 A limit that the policy leaves at 0 keeps the default. An idempotency retention of 0 means that the
-Ledger never expires a key (Ledger `main` `5df003428`, `misc/proto/common.proto:554`); the adapter
-still reports the default, 24 hours, in its startup log. The adapter
-checks every batch against them before it sends it, so a unit of work that breaks one fails with
+Ledger never expires a key (Ledger `main` `5df003428`, `misc/proto/common.proto:554`), and the
+startup log then says that keys are kept forever. The adapter
+checks every batch against the metadata limits before it sends it, so a unit of work that breaks one fails with
 `ErrInvalid` and keeps its idempotency key free. The planners keep an evaluation's unit of work
 under `controlstate.MaxUnitBytes` (768 KiB) as `UnitOfWork.Bytes` measures it, an upper bound of
 what this adapter writes (`TestUnitBytesBoundTheLedgerBatch`).

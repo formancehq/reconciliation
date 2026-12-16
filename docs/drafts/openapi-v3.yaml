@@ -847,7 +847,7 @@ components:
       schema:
         type: integer
         format: int64
-        minimum: 1
+        minimum: 2
       description: |
         Keeps what was recorded before this control-ledger transaction, excluded. It must exceed
         `afterTransactionID` plus one, or the request answers 400 `VALIDATION`.
@@ -1239,7 +1239,7 @@ components:
         id:
           type: string
           format: uuid
-          description: Stable identifier. Lists order alerts by it.
+          description: Stable identifier.
         version:
           type: integer
           format: int64
@@ -1788,8 +1788,7 @@ components:
       type: object
       description: |
         One event of an alert's log. `prevStatus` is absent on the event that opened the alert.
-        `isReopen` is true when a failure opens a resolved or accepted alert again. `notify` is false
-        for a transition recorded but not published.
+        `isReopen` is true when a failure opens a resolved or accepted alert again.
       required:
       - id
       - alertID
@@ -1841,6 +1840,9 @@ components:
           type: boolean
         notify:
           type: boolean
+          description: |
+            Always true. Reconciliation publishes every event of an alert; a consumer mutes repeats
+            and snoozed alerts.
         transactionID:
           type: integer
           format: int64
@@ -2650,11 +2652,31 @@ components:
           example: UTC
     ServerInfo:
       type: object
+      description: The module's version, and what the console shell needs to find and embed its UI.
       required:
       - version
+      - debug
+      - name
+      - label
+      - icon
+      - uiUrl
       properties:
         version:
           type: string
+        debug:
+          type: boolean
+        name:
+          type: string
+          description: Stable module name, `reconciliation`.
+        label:
+          type: string
+          description: The module's name for people.
+        icon:
+          type: string
+          description: An icon hint.
+        uiUrl:
+          type: string
+          description: The base URL of the module's UI. Empty when none is configured.
     Severity:
       type: string
       enum:

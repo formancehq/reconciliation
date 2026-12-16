@@ -169,7 +169,7 @@ ID, and the message ends with the machine path of the field:
 ```json
 {
   "errorCode": "VALIDATION",
-  "errorMessage": "templates: invalid spec: Source \"obligation\" is missing an asset (field: sources[2].asset)"
+  "errorMessage": "invalid spec: Source \"obligation\" is missing an asset (field: sources[2].asset)"
 }
 ```
 
@@ -971,7 +971,7 @@ A `503` message is generic: retry the request. Four cases have their own message
 - the marker of an `Idempotency-Key` could not be read: retry with the same key.
 
 A `409 CONFLICT` and a `503` never name a control-ledger key or version, nor quote the Ledger: that
-goes to the logs. A `400` on a spec is different: it starts with `templates: invalid spec`, and for a query
+goes to the logs. A `400` on a spec is different: it starts with `invalid spec`, and for a query
 the Ledger refuses it carries the Ledger's message, which says what to fix.
 
 - `409 CONFLICT` names the entity from the path and what to do: `the alert changed since it was

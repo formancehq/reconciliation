@@ -21,9 +21,17 @@ type Limits struct {
 	ValueBytes       uint64
 	EntityBytes      uint64
 	CommandBytes     uint64
-	// IdempotencyTTL is how long the ledger replays a key. A policy that
-	// leaves it at 0 keeps the default, like the other limits.
+	// IdempotencyTTL is how long the ledger replays a key; 0 means that a key
+	// never expires.
 	IdempotencyTTL time.Duration
+}
+
+// IdempotencyRetention is IdempotencyTTL in words, for the startup log.
+func (l Limits) IdempotencyRetention() string {
+	if l.IdempotencyTTL == 0 {
+		return "forever"
+	}
+	return l.IdempotencyTTL.String()
 }
 
 // DefaultLimits are the ledger's defaults, used until Discover reads the
@@ -63,8 +71,10 @@ func (s *Store) Discover(ctx context.Context) (Discovery, error) {
 	return d, nil
 }
 
-// limitsOf reads the cluster policy; a zero field keeps the default, as the
-// ledger does before its policy is committed.
+// limitsOf reads the cluster policy. A metadata limit of 0 keeps the default,
+// as the ledger does before its policy is committed. A retention of 0 is a
+// value of its own: the ledger never expires a key (common.proto,
+// idempotency_ttl_micros).
 func limitsOf(p *commonpb.ClusterPolicy) Limits {
 	l := DefaultLimits
 	if p == nil {
@@ -80,9 +90,7 @@ func limitsOf(p *commonpb.ClusterPolicy) Limits {
 	set(&l.ValueBytes, p.GetMetadataMaxValueBytes())
 	set(&l.EntityBytes, p.GetMetadataMaxEntityBytes())
 	set(&l.CommandBytes, p.GetMetadataMaxCommandBytes())
-	if ttl := p.GetIdempotencyTtlMicros(); ttl > 0 {
-		l.IdempotencyTTL = time.Duration(ttl) * time.Microsecond
-	}
+	l.IdempotencyTTL = time.Duration(p.GetIdempotencyTtlMicros()) * time.Microsecond
 	return l
 }
 

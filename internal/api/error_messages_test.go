@@ -20,7 +20,7 @@ import (
 // internalWords are what the adapters and the lifecycle packages write in
 // their errors: package prefixes, control-ledger keys, Ledger refusal text and
 // internal statuses. None reaches an errorMessage.
-var internalWords = []string{"controlstate:", "alertlife:", "ledgerstate", ":continuous:", "insufficient funds", "an alert ack "}
+var internalWords = []string{"controlstate:", "alertlife:", "templates:", "ledgerstate", ":continuous:", "insufficient funds", "an alert ack "}
 
 func errorMessage(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()
@@ -134,6 +134,27 @@ func TestAcceptMistakesSayWhatIsWrong(t *testing.T) {
 			msg := errorMessage(t, rec)
 			require.NotContains(t, msg, "control ledger")
 			require.Contains(t, msg, tc.want)
+		})
+	}
+}
+
+// TestRuleMistakesNameNoPackage: the 400 of a refused rule says what is wrong
+// with it, without the name of the Go package that found it.
+func TestRuleMistakesNameNoPackage(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ path, body, want string }{
+		"create, invalid spec":  {"/rules", `{"name":"a","severity":"low","templateKind":"balance_equation","templateSpec":{"sources":[]}}`, "invalid spec: sources"},
+		"create, unknown kind":  {"/rules", `{"name":"a","severity":"low","templateKind":"nope","templateSpec":{}}`, "unknown template kind"},
+		"preview, invalid spec": {"/rules/preview", `{"templateKind":"balance_equation","templateSpec":{"sources":[]}}`, "invalid spec: sources"},
+		"preview, unknown kind": {"/rules/preview", `{"templateKind":"nope","templateSpec":{}}`, "unknown template kind"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, _ := memstateRouter(t)
+			rec := do(t, h, http.MethodPost, tc.path, tc.body)
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			message := errorMessage(t, rec)
+			require.True(t, strings.HasPrefix(message, tc.want), message)
 		})
 	}
 }

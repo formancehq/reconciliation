@@ -20,9 +20,9 @@ test("the error lands on every source that reads that ledger, and only those", (
 
 test("the form's summary says which ledger is missing, without the server's wrapping", () => {
   assert.equal(
-    serverValidationSummary('templates: invalid spec: data ledger not found: "ho-dta"'),
+    serverValidationSummary('invalid spec: data ledger not found: "ho-dta"'),
     'Ledger "ho-dta" does not exist.'
   )
-  assert.equal(serverValidationSummary("templates: invalid spec: unindexed metadata key"), "templates: invalid spec: unindexed metadata key")
+  assert.equal(serverValidationSummary("invalid spec: unindexed metadata key"), "invalid spec: unindexed metadata key")
   assert.equal(serverValidationSummary(undefined), undefined)
 })
