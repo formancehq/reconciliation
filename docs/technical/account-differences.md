@@ -426,12 +426,12 @@ date of entry. The capture keeps the figures, the largest differences, the file'
 | S3 and Azure drivers | In the Ledger only, `internal/infra/backup` (MIT). An internal package: copied, not imported |
 | Bucket settings for Reconciliation in the Operator | None (Operator `e5154c7f`) |
 
-**Risks, and the proposed answer to each.** The first is decided, the others are not.
+**Risks, and the proposed answer to each.** The first two are decided, the others are not.
 
 | Risk | Proposal |
 |---|---|
 | The storage is down, and the control stops with it. | **Decided by the owner on 2026-12-16: the control goes on without the detail.** The run still writes its capture and moves the alert, and the event still goes out with the figures. The capture says that the detail is missing. If the previous file cannot be read, the entries and exits are reported as unknown, never as zero. The next run compares with the last file written. ADR-005 differs: there, a refused write stops the job. |
-| The file is deleted, then nobody can tell which accounts an accepted alert covered. | An acceptance records the hash and the figures of the file it was made on. The retention is a deployment setting, and the longest audit need of the customer sets it. |
+| The file is deleted, then nobody can tell which accounts an accepted alert covered. | **Decided by the owner on 2026-12-16:** [an acceptance covers the listed accounts](#what-an-acceptance-covers), so it records the hash and the figures of its file. The retention is a deployment setting, and the longest audit need of the customer sets it. |
 | The alert means nothing without its file. | The count, the totals and the largest differences stay in the capture and in the event. |
 | The storage layer is built for ADR-005, which is not scheduled. | Build three calls only (put, get, presign), behind a small interface. No manifest: the capture plays that part, since a run has one file. Keep the ADR-005 path layout. |
 | A presigned link gives account addresses and balances to anyone who holds it. | Short-lived links, given after the API has checked the scope. |
@@ -443,6 +443,29 @@ Proposed order:
    read live from the data ledger. No list is kept, so the entries and exits are not known.
 2. **Then, the file,** built once for this template and for ADR-005. A rule with no storage configured keeps
    working as in step 1, and says that the list is not kept.
+
+### What an acceptance covers
+
+**Decided by the owner on 2026-12-16 (D22): only the accounts listed when the alert is accepted, each with its
+balance.** A total would hide differences that cancel out, and a ceiling on the rule would hide a new account.
+
+| At the next run | The alert |
+|---|---|
+| Same accounts, same balances | stays accepted |
+| An accepted account is settled, or its difference shrinks on the same side | stays accepted |
+| An account that was not listed is above the bounds | reopens |
+| An accepted account's difference grows, or changes sign | reopens |
+
+An acknowledgement is not concerned: it stays when the list changes, as for every template.
+
+Consequences, to confirm when the spec is rewritten:
+
+- The acceptance records the file's hash, and each run compares its list with that file. If the file cannot
+  be read, the alert reopens: an extra alert is better than a hidden difference.
+- An acceptance needs a file. When the last run has none (no storage configured, or storage down), the
+  service refuses the acceptance and says why. An acknowledgement still works.
+- The acceptance cannot outlive its file. Its expiry is at most the expiry of the file, and at most 90 days
+  on a continuous rule, as today.
 
 ## The capture
 
@@ -681,6 +704,7 @@ proves the Ledger read only. No template code exists.
 | D18 | Evaluate one account only after its booking. | Later, if the full read becomes slow. |
 | D19 | How to show the accounts within the tolerance (options A to E). | A in the first version, D on request. No result file per run. |
 | D20 | When it ships, and in which order with `open_items` (D9). | The shared read layer first, then this template, then `open_items`: this one needs no calendar. The planner changes (D13, D14) come before it. |
+| D22 | What an acceptance covers when the alert lists accounts. | **Decided by the owner on 2026-12-16: the listed accounts only, each with its balance** ([details](#what-an-acceptance-covers)). |
 
 Questions for the customer, through product:
 
