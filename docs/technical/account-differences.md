@@ -273,7 +273,7 @@ date. An item is not an alert. It has no version, no status and no occurrence.
 | Disk per account, entry and exit | about 6.5 KB | about 0.2 KB |
 | 5,000 accounts per day, one node, one year | about 12 GB | about 0.4 GB |
 | Accounts kept in the control ledger | all of them, for life | the items still open |
-| Accounts that can enter in one batch | 200 | about 1,300, or 5,000 and more as compact lists |
+| Accounts that can enter in one batch | 200 | 4,000 on rc.6, 2,000 on main `78fa59de3` (tested, no metadata) |
 | Fingerprints | from the data: ADR-004 is amended | declared: ADR-004 stands |
 
 The light item was measured on 2026-12-16 on a native build of Ledger main `78fa59de3`, with a scratch
@@ -288,11 +288,45 @@ same, about 0.2 KB. The purge of #2779 is then not a condition for this design.
 The same list as transaction metadata took two batches, one in and one out, and about 0.1 KB per account.
 
 **The Ledger limits the keys of one batch.** It refuses a batch that touches more than 4,096 attributes
-(`--max-execution-plan-size`, `EXECUTION_PLAN_TOO_LARGE`). A light item takes three. The planner's two caps
+(`--max-execution-plan-size`, `EXECUTION_PLAN_TOO_LARGE`). A light item with no metadata takes one on rc.6
+and two on main. The planner's two caps
 do not know this limit. With 200 alerts open, an evaluation that opens 200 more is refused on rc.6 and on
 main `78fa59de3`; on main, 150 open and 200 new is already too much. The run then records an error and
 `evaluation.failed` opens, so nothing is silent. The templates of today have too few fingerprints to
 reach it. One alert per account would.
+
+### Light items at volume
+
+The item account needs no metadata. Its address gives the day of entry and the monitored account, such as
+`item:rule:{rule}:day:{day}:acct:{encoded account}`. The Ledger lists by address, so the oldest items come
+first. The current balance is read live. The balance at entry and the context values are in the
+transaction that adds the item.
+
+Measured on 2026-12-16 with a scratch test that is not committed: a stock of 45,000 items, then 30 days
+with 5,000 entries and 5,000 exits each, in batches of 1,000.
+
+| | rc.6 | main before #2779 (`2944e54aa`) | main `78fa59de3` |
+|---|---|---|---|
+| List the 45,000 items, first and last day | 0.46 s, 0.47 s | 0.47 s, 0.49 s | 0.47 s, then **about 17 s per page of 200** |
+| One day of entries, then of exits | about 0.1 s each | about 0.15 s each | about 0.15 s each |
+| Empty the whole list | 0.7 s | 0.9 s | not reached |
+| Disk per item, entry and exit | 0.17 KB, no state left | not measured | not measured |
+
+**The slow read on main blocks this design there, and any read of a ledger that purges many accounts.** It
+was reproduced in three runs out of three, after about 30,000 purges. At that point the store holds 123,000
+tombstones in one level-0 file, and nothing compacts it while no write arrives. #2779 writes two range
+deletions per purged account (`internal/infra/state/account_purge_range.go`), which is the probable cause:
+no profile was taken. A shorter test, with 1,000 live accounts and continuous writes, shows one peak at
+0.4 s per page and recovers.
+
+**Emptying a list.** An exit takes the unit back with no overdraft, so a second exit of the same item is
+refused. A second entry is not: the balance becomes 2. Each batch must therefore claim the rule's
+sequence, as a capture does. A large entry or exit takes several batches, and they are not atomic together.
+After a stop in the middle, the next run compares the list with the read and does what is left.
+
+**The limit is the number of accounts still open, not the number per day.** A run reads at most 50,000
+accounts, tolerated ones included. At 5,000 new differences per day and no write-off, the rule reaches it in
+10 days, and `evaluation.failed` opens.
 
 ## The capture
 
