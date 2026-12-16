@@ -287,3 +287,58 @@ func TestAlertAnswersMatchTheShippedContract(t *testing.T) {
 	require.Equal(t, "rule_deleted", resolution["kind"])
 	require.True(t, slices.Contains([]string{"RESOLVED"}, a["status"].(string)))
 }
+
+// TestARepeatOnAnAcceptedAlertIsNotAReopen: an accepted alert reads as
+// RESOLVED, and a failure its acceptance covers keeps it accepted, so the
+// event is an occurrence. Only the failure that opens it again is a reopen.
+func TestARepeatOnAnAcceptedAlertIsNotAReopen(t *testing.T) {
+	t.Parallel()
+	h, ledgers := memstateRouter(t)
+
+	created := do(t, h, http.MethodPost, "/rules", parityRule)
+	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+	var rule sharedapi.BaseResponse[ruleResponse]
+	sharedapi.Decode(t, created.Body, &rule)
+	evaluate := func() {
+		t.Helper()
+		require.Equal(t, http.StatusOK, do(t, h, http.MethodPost, "/rules/"+rule.Data.ID+"/evaluate", `{}`).Code)
+	}
+	evaluate()
+	var alerts struct {
+		Cursor struct {
+			Data []alertResponse `json:"data"`
+		} `json:"cursor"`
+	}
+	require.NoError(t, json.Unmarshal(do(t, h, http.MethodGet, "/alerts", "").Body.Bytes(), &alerts))
+	require.Len(t, alerts.Cursor.Data, 1)
+	id := alerts.Cursor.Data[0].ID
+	newest := func() alertEventResponse {
+		t.Helper()
+		var events struct {
+			Cursor struct {
+				Data []alertEventResponse `json:"data"`
+			} `json:"cursor"`
+		}
+		require.NoError(t, json.Unmarshal(do(t, h, http.MethodGet, "/alerts/"+id+"/events", "").Body.Bytes(), &events))
+		require.NotEmpty(t, events.Cursor.Data)
+		return events.Cursor.Data[0]
+	}
+
+	expires := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
+	rec := do(t, h, http.MethodPost, "/alerts/"+id+"/accept", `{"note":"known lag","expiresAt":"`+expires+`"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	evaluate()
+	repeat := newest()
+	require.Equal(t, "fail", repeat.Type)
+	require.Equal(t, "RESOLVED", *repeat.PrevStatus)
+	require.Equal(t, "RESOLVED", repeat.NewStatus)
+	require.False(t, repeat.IsReopen, "the acceptance still holds")
+
+	ledgers.set("sub", 500)
+	evaluate()
+	reopen := newest()
+	require.Equal(t, "RESOLVED", *reopen.PrevStatus)
+	require.Equal(t, "OPEN", reopen.NewStatus)
+	require.True(t, reopen.IsReopen, "the gap left the acceptance")
+}

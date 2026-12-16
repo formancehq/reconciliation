@@ -649,7 +649,9 @@ components:
         every manual transition (ack / resolve / accept / snooze / unsnooze),
         the expiry of an acceptance and the deletion of the rule. `prevStatus`
         is absent only on the event that opened the alert. `isReopen` is true
-        when a `fail` event lands on a `RESOLVED` alert.
+        when a `fail` event takes the alert from `RESOLVED` to `OPEN`. A failure
+        that an acceptance covers leaves the alert `RESOLVED`: it is an
+        occurrence.
       required: [id, alertID, type, newStatus, at, isReopen, notify]
       properties:
         id: { type: string, format: uuid }

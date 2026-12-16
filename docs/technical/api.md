@@ -683,7 +683,7 @@ fields as `payload` (for example `reason` on a reopen, `resolution` on a resolve
 
 | `type` | Records |
 |---|---|
-| `fail` | the alert opened, reopened (`isReopen: true`, `payload.reason`), or took an occurrence (`payload.action = "alert.occurred"`) |
+| `fail` | the alert opened, reopened (`isReopen: true`, `payload.reason`), or took an occurrence (`payload.action = "alert.occurred"`). An occurrence on an accepted alert goes from `RESOLVED` to `RESOLVED`, with `isReopen: false` |
 | `pass` | an evaluation or a rule deletion resolved it (`payload.resolution`: `auto`, `not_reported`, `rule_deleted`) |
 | `resolve` | a person resolved it |
 | `ack`, `accept`, `snooze`, `unsnooze` | the action of that name |

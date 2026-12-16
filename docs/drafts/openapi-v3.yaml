@@ -1758,7 +1758,7 @@ components:
       type: object
       description: |
         One event of an alert's log. `prevStatus` is absent on the event that opened the alert.
-        `isReopen` is true when a failure lands on a resolved or accepted alert. `notify` is false
+        `isReopen` is true when a failure opens a resolved or accepted alert again. `notify` is false
         for a transition recorded but not published.
       required:
       - id

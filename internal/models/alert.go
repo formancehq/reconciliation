@@ -178,7 +178,8 @@ type Alert struct {
 }
 
 // AlertEventType discriminates the trigger of an event. Reopen is not a
-// distinct type — a fail event whose PrevStatus is RESOLVED IS a reopen.
+// distinct type: a fail event that takes the alert from RESOLVED to OPEN is one
+// (IsReopen).
 type AlertEventType string
 
 const (
@@ -232,9 +233,10 @@ type AlertEvent struct {
 	TransactionID *uint64 `json:"transactionID,omitempty"`
 }
 
-// IsReopen returns true when this fail event lands on a previously-resolved
-// alert. The helper exists so consumers don't need to remember the convention
-// (fail + prev=RESOLVED) and so the predicate has a single source of truth.
+// IsReopen reports whether this fail event opened a resolved or accepted alert
+// again. An accepted alert reads as RESOLVED, so the previous status alone does
+// not tell: a failure its acceptance covers leaves it RESOLVED, and is an
+// occurrence.
 func (e *AlertEvent) IsReopen() bool {
-	return e.Type == AlertEventFail && e.PrevStatus != nil && *e.PrevStatus == AlertResolved
+	return e.Type == AlertEventFail && e.PrevStatus != nil && *e.PrevStatus == AlertResolved && e.NewStatus == AlertOpen
 }
