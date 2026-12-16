@@ -278,8 +278,14 @@ date. An item is not an alert. It has no version, no status and no occurrence.
 
 The light item was measured on 2026-12-16 on a native build of Ledger main `78fa59de3`, with a scratch
 test that is not committed. 5,000 EPHEMERAL accounts, each with one unit and 0.1 KB of metadata, entered
-and left in batches of 1,000. They leave no current state behind. Up to rc.6 their metadata would stay. The
-same list as transaction metadata took two batches, one in and one out, and about 0.1 KB per account.
+and left in batches of 1,000. They leave no current state behind. Up to rc.6 their metadata would stay.
+
+An item with no metadata is better: it leaves nothing behind on rc.6 either (5,000 accounts, same test,
+rc.6 and main `78fa59de3`). Its address encodes the monitored account in a reversible way, and the
+transaction that opens it carries the balance at entry and the context values. The disk cost is the
+same, about 0.2 KB. The purge of #2779 is then not a condition for this design.
+
+The same list as transaction metadata took two batches, one in and one out, and about 0.1 KB per account.
 
 **The Ledger limits the keys of one batch.** It refuses a batch that touches more than 4,096 attributes
 (`--max-execution-plan-size`, `EXECUTION_PLAN_TOO_LARGE`). A light item takes three. The planner's two caps
