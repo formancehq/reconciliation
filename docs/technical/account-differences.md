@@ -4,6 +4,9 @@
 > `5df003428`. It answers PROD-261 (per-account balance bounds). It shares its account read with
 > [open-items.md](./open-items.md), and its decisions continue that document's numbering:
 > [D11 to D20](#decisions-for-the-owner).
+> Updated on 2026-12-16 for formancehq/ledger#2779 (EN-2036), open and read at `c106548ca`. It makes the
+> Ledger remove an EPHEMERAL account's metadata when the account reaches zero
+> ([the two behaviors](./open-items.md#two-purge-behaviors)).
 
 ## The control in one sentence
 
@@ -54,7 +57,9 @@ dropped per-account fan-out from the catalogue, since no shipped rule asked for 
   over the limit keeps a digest.
 - The planner limits the alert writes of one run (`alert.cap`). It did not exist then.
 - `has asset` limits the read to accounts that still hold funds (Ledger `30a8654e9`, rc.6). v2.5.1
-  would have read every batch ever settled.
+  would have read every batch ever settled. Up to rc.6 this condition is what drops a settled batch,
+  because its `completed` tag is kept. With #2779 the tag goes with the account, and the condition
+  still drops accounts that hold another asset only. The template keeps it in both cases.
 - A customer asks for it, with a case per account and not a sum.
 
 The other reason ADR-004 gives still holds: comparing two ledgers account by account needs an
@@ -149,6 +154,10 @@ version (D15).
 | `reported` is missing or not an integer | If the absolute part accepts the balance, the verdict does not depend on the key and the account passes. Otherwise the account fails with `reason: reported_amount_unreadable`. Both cases are counted in `accountsUnreadable`. |
 | `reported` is in major units (`1234.50`) | Not an integer, so the row above applies. An integer in major units cannot be detected. It makes the tolerance 100 times too small for `EUR/2`, so it causes false alerts and never a silent pass. |
 
+With #2779, a missing amount has a new cause. A batch paid by two transfers can touch zero after the
+first one, and lose `reportedAmount` there (`split` in the test). Writing the key in the completing
+request avoids it (see [What the customer must do](#what-the-customer-must-do)).
+
 An unreadable amount fails its own account and not the whole run. One badly tagged batch must not
 hide the differences of the others, and the alert names the account to fix. This is how invariant 2
 of AGENTS.md applies here: the value is never read as zero, and the failure is visible.
@@ -166,7 +175,8 @@ of AGENTS.md applies here: the value is never read as zero, and the failure is v
 
 This evidence stays under 1 KiB with normal values. An alert event carries the whole alert,
 evidence included, so the batch key, the network and the date reach the customer's webhook with no
-second call.
+second call. With #2779 the alert is also where these values stay after the write-off: the account no
+longer has them.
 
 ## The alert of one account over time
 
@@ -184,11 +194,27 @@ The first row is the normal end of every alert, and today it gets the wrong kind
 means "this left the result", and an auditor cannot tell a written-off difference from a removed
 tag.
 
-**Proposal (D13).** After the read, take the active alerts whose account was not returned and read
-those exact addresses. The number of reads is limited by the number of active alerts. No cell, or a
-zero balance, becomes a passing outcome with a balance of 0, and the alert resolves as `auto`. Funds
-still there become `not_reported`. This second read is later than the first, so a difference that
-was written off in between also resolves correctly.
+**Proposal (D13).** After the read, take the active alerts whose account was not returned, and list
+those exact addresses with one query (`address == A or address == B …`), without the rule's own filter.
+The number of addresses is limited by the number of active alerts. An `or` of 5,000 exact addresses
+answered in about 30 ms on an almost empty local ledger.
+
+It must be a list query and not `GetAccount`. With #2779, `GetAccount` answers `NotFound` for a drained
+account, and a missing ledger can answer `NotFound` too. A list returns no row for a drained account
+and an error for a missing ledger, so a broken read never looks like a settled account.
+
+| Second read | Meaning | Resolution |
+|---|---|---|
+| No row (#2779), or a row with no cell (up to rc.6) | Drained | `auto`, balance 0 |
+| A row with a zero balance | Drained, NORMAL | `auto`, balance 0 |
+| A row with funds | The tag is gone, the query changed, or the account was drained and funded again | `not_reported`, with the balance found |
+
+**An account funded again between the two reads.** It was absent from the first read because it had
+been drained, so closing the alert is right. Only the kind is imprecise: `not_reported` instead of
+`auto`. If the new funds carry the tag, the next run reads them and reopens the same alert if they are
+over the tolerance. If they carry no tag, the account is not selected any more
+(see [Late bookings](#late-bookings-after-completion)). From #2529 on, the account's `insertion_date`
+can tell the two lives apart. That is a later refinement: rc.6 does not return it.
 
 ## The alert cap and a large backlog
 
@@ -352,12 +378,48 @@ The two templates answer different questions about the same accounts.
   a count. A difference accepted in rule 1 stays in rule 3 until it is written off, because an
   acceptance does not move funds.
 
+## Late bookings after completion
+
+A booking can reach a batch that was already completed. What happens depends on the account:
+
+| The completed batch | Up to rc.6 | With #2779 |
+|---|---|---|
+| still has a difference | The balance changes, and the next run checks the new one | same |
+| settled to zero, then receives a booking | The old tag is still there, so the account is checked again | The tag is gone. The new account has no tag, so this rule **does not see it** |
+
+The second case also applies to an account at zero when it is tagged: the tag is removed at once. This is
+a limit of the template. It checks the balance of the accounts its query selects, and a purged account
+selects nothing. Rule 2 of the [combination above](#using-it-with-open_items) catches the case in part:
+the new account is not completed and has no `reportedAt`, so `open_items` reports it as an open item with
+no entry time (D21).
+
+**An alert on each late booking is not a template.** "A transaction reached a completed batch" is an
+event, and a rule checks a state when it runs. The customer's system knows which batches are completed,
+so it can give late items their own account, such as `late:{batchKey}`. That account exists only once a
+late item arrives, so any balance on it is work to do:
+
+- `account_differences` with the query `address: late:*` and `"absolute": "0"` gives one alert per
+  batch. It is a rule of its own: these accounts have no `completed` tag.
+- `balance_bounds` with a minimum and a maximum of 0 checks their total with today's templates. It gives
+  one alert for all, and +100 on one batch hides -100 on another.
+
+The key comes after the fixed word, not before. A rule's `address` filter accepts a prefix or an exact
+address, so `batch:{batchKey}:late` cannot be selected without also selecting the other accounts of
+every batch.
+
+**Keep the lasting "completed" status outside the EPHEMERAL account**: in the customer's system, or on a
+NORMAL account. The tag on the batch account is a selector for this rule. It lasts as long as the
+difference, and with #2779 no longer.
+
 ## What the customer must do
 
 - Tag the account in the same request as the transfer. With two requests, a run between them misses
   the batch until the next run. If the tag comes first, the run opens a false alert on the full
   amount.
-- Write `reportedAmount` as an integer in the asset's minor units, before or with the tag.
+- Write `reportedAmount` and the context keys **in the same request as the tag**. With #2779, a value
+  written before the first funding is removed at once, and a value written earlier is removed if the
+  batch touches zero on the way. `reportedAmount` is an integer in the asset's minor units.
+- Write `reportedAt` in the request that books the reported amount, for the `open_items` rule.
 - Build two Ledger indexes: the `status` metadata key and the account-asset index. Declare
   `transferDate` and `reportedAt` as `datetime` and index them for the `open_items` rules.
   `reportedAmount` and the context keys need no index, since they are read and never filtered.
@@ -382,21 +444,26 @@ Checked on Ledger main `5df003428f207297f2b20b4f97ecbf8330587c3a` (2026-12-16).
 
 `TestIntegration_AccountDifferencesQuery` in
 [internal/ledger/account_differences_it_test.go](../../internal/ledger/account_differences_it_test.go)
-reports 10,000 `EUR/2` per batch, then books the transfer and the tag in one request.
+reports 10,000 `EUR/2` per batch, then books the transfer and the tag in one request. It reads which
+purge behavior the Ledger has from the `exact` batch.
 
-| Batch | Transfer | Matches | Balance |
+| Batch | Booked | Up to rc.6 and main `5df003428` | With #2779 |
 |---|---|---|---|
-| `exact` | 10,000 | no: purged, tag kept | |
-| `under` | 7,500 | yes | 2500 |
-| `over` | 12,500 | yes | -2500 |
-| `waiting` | none, no tag | no | |
-| `exact`, NORMAL account | 10,000 | yes, zero cell kept | 0 |
+| `exact` | 10,000 | no match, tag kept | no match, account gone |
+| `under` | 7,500 | 2500 | same |
+| `over` | 12,500 | -2500 | same |
+| `waiting` | no transfer, no tag | no match | same |
+| `exact`, NORMAL account | 10,000 | matches, 0 | same |
+| `under`, written off, read by exact address | 2,500 | a row with no cell | no row |
+| `exact`, late booking | 300 after completion | **matches** through the old tag, 300 | **no match** |
+| `split` | 10,000, then 2,500 with the tag | -2500, `reportedAmount` kept | -2500, **`reportedAmount` lost** |
 
 `AggregateVolumes` on the same filter returns 0 for `under` and `over` together, which is why the
 rule cannot be an aggregate. Writing off `under` removes it from the next read.
 
-The test passes three times in a row on a native build of Ledger main `5df003428` and on the
-`v3.0.0-rc.6` binary, on 2026-12-16. It proves the Ledger read only. No template code exists.
+On 2026-12-16 the test passes three times in a row on a native build of Ledger main `5df003428`, on the
+`v3.0.0-rc.6` binary, and on a native build of the head of #2779, `c106548ca`, which is not merged. It
+proves the Ledger read only. No template code exists.
 
 ## Decisions for the owner
 
@@ -404,9 +471,9 @@ The test passes three times in a row on a native build of Ledger main `5df003428
 |---|---|---|
 | D11 | A separate template, or `scope: per_account` on `balance_bounds`. | Separate, `account_differences`, sharing the account read with `open_items`. |
 | D12 | Amend ADR-004: alerts whose fingerprints come from the data, for this template only. | Yes. Every other template keeps declared fingerprints. |
-| D13 | A drained EPHEMERAL account resolves as `auto` or `not_reported`. | `auto`, after a second read of the exact addresses of the alerts that were not returned. |
+| D13 | A drained EPHEMERAL account resolves as `auto` or `not_reported`. | `auto`, after a second read of the exact addresses of the alerts that were not returned. A list query, not `GetAccount`, so it holds on both purge behaviors. |
 | D14 | Past the alert cap: keep all or nothing, or let resolutions drain over several runs. | Resolutions drain. Opens stay all or nothing. Without this, more than 200 resolutions block the rule for good. |
-| D15 | Absolute and relative tolerance together: the greater or the smaller. And an unreadable reported amount: fail the account or the run. | The greater. Fail the account. |
+| D15 | Absolute and relative tolerance together: the greater or the smaller. And an unreadable reported amount: fail the account or the run. | The greater. Fail the account. #2779 adds a way to lose the amount, so a run that fails as a whole would fail more often. |
 | D16 | Refuse periodic rules for this template, or allow and document them. | Refuse at creation. |
 | D17 | Repeat occurrences when the amount did not change: keep them, or skip them. | Keep them in the first version, with one call per group of bookings. Skip them if a customer needs a call per booking. |
 | D18 | Evaluate one account only after its booking. | Later, if the full read becomes slow. |
@@ -419,10 +486,13 @@ Questions for the customer, through product:
 - Does the relative tolerance need a maximum, or a minimum?
 - How many batches are completed per day, and how long do small differences stay open?
 - Are the accounts EPHEMERAL, and may they go below zero?
+- Can a booking reach a batch after it is completed, and can it go to a separate account?
 
 ## Not in this design
 
 - Booking anything: write-offs stay with the customer.
+- An alert on a transaction that reaches a completed batch. See
+  [Late bookings](#late-bookings-after-completion) for the pattern that replaces it.
 - Comparing the accounts of two ledgers one by one. That needs an alignment key (ADR-004).
 - Bounds other than zero per account, such as a minimum float for each wallet. An account at zero can
   disappear from the read, so that control needs a declared list of accounts. `balance_bounds` covers

@@ -29,17 +29,28 @@ import (
 //
 //	go test -tags it -run TestIntegration_AccountDifferencesQuery ./internal/ledger/...
 //
-// What it checks:
+// It holds on both purge behaviours of the Ledger, like
+// TestIntegration_OpenItemsQuery: a drained EPHEMERAL account keeps its
+// metadata up to rc.6, and loses it with formancehq/ledger#2779 (EN-2036).
+//
+// What it checks on both:
 //
 //   - a read that starts after the booking returned sees the tag and the
 //     balance at once, with no retry (the Ledger's default linearizable read);
-//   - a batch that settles to zero in the tagging request never matches,
-//     although its tag is kept;
+//   - a batch that settles to zero in the tagging request never matches;
 //   - a positive and a negative difference both match, one by one, while their
 //     aggregate nets to zero;
 //   - a batch that is not completed yet does not match;
-//   - a difference written off later leaves the read at the next query;
+//   - a difference written off later leaves the read at the next query, and a
+//     query on its exact address returns no balance for it;
 //   - a NORMAL batch account settled to zero keeps matching.
+//
+// What differs:
+//
+//   - a booking that reaches a batch after it settled to zero matches up to
+//     rc.6, through the tag that was kept. With #2779 it does not match;
+//   - a batch that touches zero between two transfers keeps its reported
+//     amount up to rc.6, and loses it with #2779.
 func TestIntegration_AccountDifferencesQuery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -50,9 +61,10 @@ func TestIntegration_AccountDifferencesQuery(t *testing.T) {
 	defer func() { _ = client.Close() }()
 
 	const (
-		asset     = "EUR/2"
-		statusKey = "status"
-		completed = "completed"
+		asset       = "EUR/2"
+		statusKey   = "status"
+		completed   = "completed"
+		reportedKey = "reportedAmount"
 	)
 	ledgerName := "recon-it-differences-" + uuid.NewString()
 	defer func() { _ = ledgertest.DeleteLedger(ctx, client, ledgerName) }()
@@ -104,11 +116,19 @@ func TestIntegration_AccountDifferencesQuery(t *testing.T) {
 		queryAccounts(ctx, c, client, ledgerName, filterOf("batch:"), asset)
 	}, 15*time.Second, 50*time.Millisecond, "the two indexes are ready")
 
-	// settle books the reported amount, then the bank transfer and the tag in
-	// one request. The transfer may exceed what was reported, so it is forced.
-	settle := func(address string, reported, transferred uint64) {
+	// report books the amount the network reported, then writes it on the
+	// account as metadata.
+	report := func(address string, amount uint64) {
 		t.Helper()
-		writeBalance(ctx, t, client, ledgerName, address, asset, reported)
+		writeBalance(ctx, t, client, ledgerName, address, asset, amount)
+		require.NoError(t, ledgertest.SaveAccountMetadataValues(ctx, client, ledgerName, address, map[string]*commonpb.MetadataValue{
+			reportedKey: {Type: &commonpb.MetadataValue_IntValue{IntValue: int64(amount)}},
+		}))
+	}
+	// complete books a bank transfer and the tag in one request. The transfer
+	// may exceed what was reported, so it is forced.
+	complete := func(address string, transferred uint64) {
+		t.Helper()
 		_, err := client.Apply(ctx,
 			&servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
 				Ledger: ledgerName,
@@ -121,7 +141,12 @@ func TestIntegration_AccountDifferencesQuery(t *testing.T) {
 			ledgertest.AddMetadataRequest(ledgerName, address, map[string]*commonpb.MetadataValue{
 				statusKey: {Type: &commonpb.MetadataValue_StringValue{StringValue: completed}},
 			}))
-		require.NoError(t, err, "settle %s", address)
+		require.NoError(t, err, "complete %s", address)
+	}
+	settle := func(address string, reported, transferred uint64) {
+		t.Helper()
+		report(address, reported)
+		complete(address, transferred)
 	}
 
 	const exact, under, over, waiting = "batch:exact:incoming", "batch:under:incoming", "batch:over:incoming", "batch:waiting:incoming"
@@ -132,10 +157,15 @@ func TestIntegration_AccountDifferencesQuery(t *testing.T) {
 
 	require.Equal(t, map[string]string{under: "2500", over: "-2500"}, list("batch:"))
 
-	exactAcct, err := ledgertest.GetAccount(ctx, client, ledgerName, exact)
-	require.NoError(t, err)
+	// Which purge this Ledger has: the settled batch keeps its tag, or is gone
+	// as a whole.
+	exactAcct := currentAccount(ctx, t, client, ledgerName, exact)
 	require.Empty(t, exactAcct.GetVolumes())
-	require.Contains(t, exactAcct.GetMetadata(), statusKey, "the tag outlives the purge")
+	purgesMetadata := exactAcct == nil
+	if !purgesMetadata {
+		require.Contains(t, exactAcct.GetMetadata(), statusKey, "the tag outlives the purge")
+	}
+	t.Logf("a drained EPHEMERAL account loses its metadata: %t", purgesMetadata)
 
 	agg, err := client.AggregateVolumes(ctx, ledgerName, filterOf("batch:"))
 	require.NoError(t, err)
@@ -150,6 +180,30 @@ func TestIntegration_AccountDifferencesQuery(t *testing.T) {
 
 	drain(ctx, t, client, ledgerName, under, asset, 2500)
 	require.NotContains(t, list("batch:"), under, "a written-off difference leaves the read")
+
+	// The second read of the design: the exact addresses of the open alerts.
+	// The written-off account is absent or has no balance, never an error.
+	_, reread := queryAccounts(ctx, t, client, ledgerName,
+		schema.FilterAny(schema.FilterAddressExact(under), schema.FilterAddressExact(over)), asset)
+	wantReread := map[string]string{over: "-2500"}
+	if !purgesMetadata {
+		wantReread[under] = "0"
+	}
+	require.Equal(t, wantReread, reread)
+
+	// A late booking on a batch that settled to zero.
+	writeBalance(ctx, t, client, ledgerName, exact, asset, 300)
+	late, matches := list("batch:")[exact]
+	require.Equal(t, !purgesMetadata, matches, "the late booking matches only through a tag that was kept (balance %q)", late)
+
+	// Two transfers: the first brings the batch to zero, the second below it.
+	const split = "batch:split:incoming"
+	report(split, 10000)
+	drain(ctx, t, client, ledgerName, split, asset, 10000)
+	complete(split, 2500)
+	require.Equal(t, "-2500", list("batch:")[split])
+	_, hasReported := currentAccount(ctx, t, client, ledgerName, split).GetMetadata()[reportedKey]
+	require.Equal(t, !purgesMetadata, hasReported, "the reported amount is lost when the batch touches zero")
 
 	settle("normal:exact:incoming", 10000, 10000)
 	require.Equal(t, map[string]string{"normal:exact:incoming": "0"}, list("normal:"),

@@ -4,6 +4,7 @@ package ledger
 
 import (
 	"context"
+	"math"
 	"math/big"
 	"testing"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
@@ -29,17 +32,31 @@ import (
 //
 //	go test -tags it -run TestIntegration_OpenItemsQuery ./internal/ledger/...
 //
-// What it checks:
+// The Ledger has two purge behaviours, and the test holds on both. Up to
+// rc.6 and main 5df003428, a drained EPHEMERAL account loses its volumes and
+// keeps its metadata. With formancehq/ledger#2779 (EN-2036), it loses its
+// metadata too. The test reads which one it runs on, then expects it
+// everywhere.
 //
-//   - a fully released EPHEMERAL item stops matching has asset, although its
-//     metadata, entry time included, is kept;
+// What it checks on both:
+//
+//   - a fully released EPHEMERAL item stops matching has asset;
 //   - a partly released item still holds a cell and matches;
 //   - a NORMAL item drained to zero keeps its cell and still matches, so on a
 //     NORMAL book the zero balance is filtered after the read;
-//   - an item that re-enters after a full release matches again, with the
-//     entry time it had before unless the writer sets it again;
+//   - an item that re-enters with a new entry time is dated by it;
+//   - an open item with no readable entry time never matches the deadline
+//     range, and the complement of the range lists it;
 //   - an item funded and released in the same transaction never matches;
 //   - the aggregate over the same filter is the open total, with no listing.
+//
+// What differs:
+//
+//   - an item that re-enters without a new entry time keeps the old one up to
+//     rc.6, and has none with #2779;
+//   - an entry time written before the item is funded is kept up to rc.6, and
+//     purged at once with #2779;
+//   - without has asset, the released items match up to rc.6 only.
 func TestIntegration_OpenItemsQuery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -101,26 +118,38 @@ func TestIntegration_OpenItemsQuery(t *testing.T) {
 		reentered    = item("clearing", "reentered")  // released, then funded again
 		otherOnly    = item("clearing", "otheronly")  // holds USD/2 only
 		sameTx       = item("clearing", "sametx")     // funded and released in one transaction
+		redated      = item("clearing", "redated")    // released, then funded again with a new entry time
+		undated      = item("clearing", "undated")    // funded, entry time never written
+		datedFirst   = item("clearing", "datedfirst") // entry time written before the funding
+		misdated     = item("clearing", "misdated")   // entry time written as text the Ledger cannot read as a date
 		normalZeroed = item("nrm", "normalzeroed")    // NORMAL, drained to zero
 	)
 
-	for _, addr := range []string{openOld, openRecent, released, partial, reentered, normalZeroed} {
+	for _, addr := range []string{openOld, openRecent, released, partial, reentered, normalZeroed, redated, undated, misdated} {
 		writeBalance(ctx, t, client, ledgerName, addr, asset, 2500)
 	}
+	setEnteredAt(ctx, t, client, ledgerName, datedFirst, enteredKey, old)
+	writeBalance(ctx, t, client, ledgerName, datedFirst, asset, 2500)
 	writeBalance(ctx, t, client, ledgerName, otherOnly, otherAsset, 2500)
 	// The entry time is written while the item is funded, as a booking would
 	// write it with the posting that moves the item into the state.
 	for addr, at := range map[string]time.Time{
 		openOld: old, openRecent: recent, released: old, partial: old,
-		reentered: old, otherOnly: old, normalZeroed: old,
+		reentered: old, otherOnly: old, normalZeroed: old, redated: old,
 	} {
 		setEnteredAt(ctx, t, client, ledgerName, addr, enteredKey, at)
 	}
+	require.NoError(t, ledgertest.SaveAccountMetadataValues(ctx, client, ledgerName, misdated, map[string]*commonpb.MetadataValue{
+		enteredKey: {Type: &commonpb.MetadataValue_StringValue{StringValue: "soon"}},
+	}), "the Ledger accepts an unreadable date")
 	drain(ctx, t, client, ledgerName, released, asset, 2500)
 	drain(ctx, t, client, ledgerName, partial, asset, 1000)
 	drain(ctx, t, client, ledgerName, reentered, asset, 2500)
 	drain(ctx, t, client, ledgerName, normalZeroed, asset, 2500)
 	writeBalance(ctx, t, client, ledgerName, reentered, asset, 700)
+	drain(ctx, t, client, ledgerName, redated, asset, 2500)
+	writeBalance(ctx, t, client, ledgerName, redated, asset, 700)
+	setEnteredAt(ctx, t, client, ledgerName, redated, enteredKey, recent)
 
 	// Funded and released in one transaction, with its entry time in the same
 	// batch: the EPHEMERAL cell is purged in the proposal that creates it.
@@ -140,12 +169,15 @@ func TestIntegration_OpenItemsQuery(t *testing.T) {
 	)
 	require.NoError(t, err, "fund and release %s in one transaction", sameTx)
 
-	// A purged EPHEMERAL item keeps its metadata: the entry time alone cannot
-	// tell an open item from a released one.
-	releasedAcct, err := ledgertest.GetAccount(ctx, client, ledgerName, released)
-	require.NoError(t, err)
+	// Which purge this Ledger has: the released item keeps its entry time, or
+	// is gone as a whole.
+	releasedAcct := currentAccount(ctx, t, client, ledgerName, released)
 	require.Empty(t, releasedAcct.GetVolumes(), "a released EPHEMERAL item has no volume cell left")
-	require.Contains(t, releasedAcct.GetMetadata(), enteredKey, "account metadata is kept after the purge")
+	purgesMetadata := releasedAcct == nil
+	if !purgesMetadata {
+		require.Contains(t, releasedAcct.GetMetadata(), enteredKey, "account metadata is kept after the purge")
+	}
+	t.Logf("a drained EPHEMERAL account loses its metadata: %t", purgesMetadata)
 
 	// A drained NORMAL item keeps its zero cell.
 	normalAcct, err := ledgertest.GetAccount(ctx, client, ledgerName, normalZeroed)
@@ -164,25 +196,59 @@ func TestIntegration_OpenItemsQuery(t *testing.T) {
 	openPastDeadline := schema.FilterAll(schema.FilterAny(byAddress, normalPrefix), pastDeadline, hasAsset)
 	withoutHasAsset := schema.FilterAll(schema.FilterAny(byAddress, normalPrefix), pastDeadline)
 
-	// The read index is eventually consistent with the writes above.
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		got, balances := queryAccounts(ctx, c, client, ledgerName, openPastDeadline, asset)
-		assert.ElementsMatch(c, []string{openOld, partial, reentered, normalZeroed}, got,
-			"open and past the cutoff: open, partly released, re-entered; plus the NORMAL zero cell")
-		assert.Equal(c, "2500", balances[openOld])
-		assert.Equal(c, "1500", balances[partial], "the residual of a partial release stays open")
-		assert.Equal(c, "700", balances[reentered], "a re-entered item matches on its old entry time")
-		assert.Equal(c, "0", balances[normalZeroed], "a NORMAL item matches at zero: filter it after the read")
+	// An open item whose entry time the range cannot read is outside every
+	// range on the key, so the complement of the widest range lists it.
+	anyInt := int64(math.MinInt64)
+	noEntryTime := schema.FilterAll(byAddress, hasAsset,
+		schema.FilterNot(schema.FilterMetadataInt64Range(enteredKey, &anyInt, nil, false, false)))
 
-		without, _ := queryAccounts(ctx, c, client, ledgerName, withoutHasAsset, asset)
-		assert.ElementsMatch(c, []string{openOld, released, partial, reentered, otherOnly, sameTx, normalZeroed}, without,
-			"without has asset, every item ever dated before the cutoff matches")
-	}, 30*time.Second, 250*time.Millisecond)
+	wantLate := map[string]string{openOld: "2500", partial: "1500", normalZeroed: "0"}
+	wantNoEntryTime := map[string]string{undated: "2500", misdated: "2500"}
+	wantWithoutHasAsset := []string{openOld, partial, otherOnly, normalZeroed}
+	if purgesMetadata {
+		wantNoEntryTime[reentered], wantNoEntryTime[datedFirst] = "700", "2500"
+	} else {
+		wantLate[reentered], wantLate[datedFirst] = "700", "2500"
+		wantWithoutHasAsset = append(wantWithoutHasAsset, released, reentered, sameTx, datedFirst)
+	}
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		queryAccounts(ctx, c, client, ledgerName, openPastDeadline, asset)
+	}, 30*time.Second, 50*time.Millisecond, "the two indexes are ready")
+
+	_, late := queryAccounts(ctx, t, client, ledgerName, openPastDeadline, asset)
+	require.Equal(t, wantLate, late, "open and past the cutoff")
+	_, gotNoEntryTime := queryAccounts(ctx, t, client, ledgerName, noEntryTime, asset)
+	require.Equal(t, wantNoEntryTime, gotNoEntryTime, "open, and missing from every deadline range")
+	without, _ := queryAccounts(ctx, t, client, ledgerName, withoutHasAsset, asset)
+	require.ElementsMatch(t, wantWithoutHasAsset, without, "without has asset")
 
 	// The aggregate over the same filter is the open total, with no listing.
+	wantTotal := new(big.Int)
+	for _, balance := range wantLate {
+		n, ok := new(big.Int).SetString(balance, 10)
+		require.True(t, ok)
+		wantTotal.Add(wantTotal, n)
+	}
 	agg, err := client.AggregateVolumes(ctx, ledgerName, openPastDeadline)
 	require.NoError(t, err)
-	require.Equal(t, "4700", agg[asset].String(), "2500 + 1500 + 700 + 0")
+	require.Equal(t, wantTotal.String(), agg[asset].String())
+}
+
+// currentAccount reads one account, or returns nil when the Ledger answers
+// that the address has no current account. A Ledger with
+// formancehq/ledger#2779 answers it for a drained EPHEMERAL account; before,
+// the account comes back with no volumes.
+func currentAccount(ctx context.Context, t *testing.T, c *Client, ledgerName, address string) *commonpb.Account {
+	t.Helper()
+
+	account, err := ledgertest.GetAccount(ctx, c, ledgerName, address)
+	if status.Code(err) == codes.NotFound {
+		return nil
+	}
+	require.NoError(t, err, "read %s", address)
+
+	return account
 }
 
 // queryAccounts lists the accounts a filter matches, with each one's balance

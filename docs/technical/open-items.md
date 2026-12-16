@@ -8,6 +8,8 @@
 > [Decisions for the owner](#decisions-for-the-owner).
 > Its sibling [account-differences.md](./account-differences.md) checks the amount left on each account
 > (PROD-261) and shares the account read of this design.
+> Updated on 2026-12-16 for formancehq/ledger#2779 (EN-2036), open and read at `c106548ca`: see
+> [Two purge behaviors](#two-purge-behaviors).
 
 ## The control in one sentence
 
@@ -29,7 +31,7 @@ Three facts make this possible on Ledger main, and all three are checked below:
 
 1. `has asset EUR/2` lists the accounts that hold a volume cell of `EUR/2` now. An EPHEMERAL item
    account loses its cell when its balance reaches zero, so a released item stops matching with no
-   write at release.
+   write at release. This holds on both [purge behaviors](#two-purge-behaviors).
 2. A `datetime` metadata key is filtered in raw epoch microseconds. Reconciliation computes the
    cutoff from the evaluation clock and the item's limit, and sends it as an integer.
 3. The three conditions combine with `and` in one query.
@@ -52,6 +54,28 @@ What `open_items` adds:
 - business days, through a calendar declared in the spec;
 - bounded evidence that names the oldest items, and a Ledger filter that lists all of them;
 - a layout-free spec: segments are queries, so the template does not parse addresses.
+
+## Two purge behaviors
+
+What the Ledger removes when an EPHEMERAL account reaches zero is about to change. The design holds on
+both behaviors.
+
+| | Up to `v3.0.0-rc.6` and main `5df003428` | With formancehq/ledger#2779 (open, targeted at v3.0) |
+|---|---|---|
+| Removed at zero | The volume cell of each drained asset | When no asset or color has a balance left: the cells, **all the account's metadata** and its index entries |
+| Kept | The metadata, and so the old entry time | Transactions and audit history only |
+| The address is funded again | The old metadata is still there | The account starts with no metadata |
+| Metadata written before the first funding | Kept | Removed at once |
+| `GetAccount` on the drained address | The account, with no volumes | `NotFound` (404) |
+| NORMAL accounts | Keep a zero cell and their metadata | The same |
+
+A chart change that turns a NORMAL type into EPHEMERAL does not clean up existing accounts with #2779.
+Each one is converted by its next write.
+
+One rule for the writer is right on both: **write the clock key in the same request as every posting
+that puts an item into a state**. Writing it earlier loses it with #2779. Not writing it at a re-entry
+leaves a stale date up to rc.6, and no date with #2779. The close happens at the end of a Ledger
+proposal, so an item drained and funded again inside one proposal keeps its old date even with #2779.
 
 ## The spec
 
@@ -141,10 +165,11 @@ For each segment, in the order the spec lists them:
    - The clock value is parsed and the deadline is checked again in Go. The pushdown makes the read
      small. The Go check is the verdict. A disagreement counts in `itemsRejected`, as in
      `stale_holds`.
-   - A missing or unreadable clock value is an error, never a skip (invariant 2).
-5. Accumulate the count, the signed total, the `topK` oldest items, and the `groupBy` totals. The
+5. List the **open items with no readable clock value**, with a second query
+   (see [Items with no entry time](#items-with-no-entry-time)).
+6. Accumulate the count, the signed total, the `topK` oldest items, and the `groupBy` totals. The
    matched accounts are not kept in memory beyond those.
-6. Emit one outcome for the segment.
+7. Emit one outcome for the segment.
 
 The new reads, compared with today's templates:
 
@@ -155,10 +180,44 @@ The new reads, compared with today's templates:
   translation path itself (`ledgerschema`), not through the public query dialect, so a rule's own
   `query` keeps today's grammar. Whether the dialect should accept it too is an open decision.
 
+### Items with no entry time
+
+A range filter does not match an account whose key is missing. It does not match a `datetime` key that
+holds text such as `soon` either, which the Ledger accepts without an error. Such an item holds funds,
+is never late, and no query of step 2 returns it. The rule would pass in silence, against invariant 2 of
+AGENTS.md. It can happen on every version. #2779 makes it more likely, because a re-entry with no new
+date now has no date at all.
+
+The template therefore runs a second query per segment, the complement of the widest range:
+
+```text
+items.query AND segment.query AND has-asset(items.asset)
+  AND NOT (metadata[key] >= <smallest int64>)
+```
+
+With a fallback key, the query adds the same `NOT` for that key. In a healthy book it returns nothing.
+In a broken one it returns open items only, and they count against the same read budget.
+
+**What the run reports (D21).** Four options:
+
+| Option | Result |
+|---|---|
+| Ignore them | A silent pass. Ruled out. |
+| Fail the run | One undated item hides every late item of every segment. |
+| **Fail the segment's outcome** (recommended) | The alert of the segment opens or stays open, with `itemsUndated` next to `itemsOverdue`. The late items are still reported. |
+| A separate outcome per segment | Two alerts to read per segment, for one writer defect. |
+
+An undated item cannot be shown to be on time, so it fails. Its amount is part of `excursion`, so an
+accepted alert reopens when an undated item appears. A rule in `approaching` mode counts undated items
+and does not fail on them: the `overdue` rule owns that problem.
+
+A writer that funds an item in one request and dates it in the next one will see short false alerts.
+That is the reason for the single request above.
+
 ### Outcomes and fingerprints
 
 One outcome per segment: fingerprint `asset:EUR/2|segment:pending`. The outcome fails when the
-segment has at least one late open item.
+segment has at least one open item that is late or has no readable entry time.
 
 - The fingerprint set is the list of segments. It is declared, never discovered, so a book that
   empties does not make outcomes disappear, and a book that fills does not create new ones.
@@ -170,7 +229,7 @@ segment has at least one late open item.
   feed breaks, every live item becomes late at once, and an inbox gets one alert per item. The
   segment aggregate names the problem once, and the evidence names the items.
 
-The acceptance window compares the gap in `excursion`: the late amount in minor units. It is the
+The acceptance window compares the gap in `excursion`: the late and undated amount in minor units. It is the
 same key `balance_bounds` uses, with the same meaning: what lies beyond the bound, here a bound of
 zero late funds. An `exact` acceptance reopens when the late amount changes. An `up_to` acceptance
 holds while the amount stays on the same side and within its ceiling. One item that leaves and
@@ -191,6 +250,7 @@ So the evidence puts every fact an operator needs in top-level scalars, and the 
 | `operation`, `schemaVersion`, `asset`, `segment`, `segmentLabel`, `ledger` | identity |
 | `evaluatedAt`, `cutoff`, `limit`, `calendarDigest` | what "late" meant in this run |
 | `itemsOverdue`, `amountOverdue`, `excursion` | the verdict, and the gap the acceptance compares |
+| `itemsUndated`, `amountUndated`, `firstUndatedAddress` | the open items with no readable entry time |
 | `oldestEnteredAt`, `oldestAddress`, `oldestAmount` | the worst item, kept even when the lists are cut |
 | `itemsScanned`, `itemsZero`, `itemsRejected`, `budget` | the read, as `stale_holds` partitioned it |
 | `ledgerFilter` | the Ledger filter that lists every late item, in the Ledger's text form |
@@ -335,7 +395,8 @@ On a NORMAL book, every drained item keeps a zero cell and matches. The read gro
 ever dated before the cutoff, as with `stale_holds`. `itemsZero` shows that growth in every run.
 Such a book needs one of these, in this order of preference:
 
-1. declare the item accounts EPHEMERAL (a chart change on the customer's side);
+1. declare the item accounts EPHEMERAL (a chart change on the customer's side). Accounts drained before
+   the change keep matching until their next write;
 2. write a marker at release, such as deleting the clock key or setting `metadata[status]`, and
    add it to the segment query;
 3. accept the growth, and watch `itemsZero` against the budget.
@@ -360,10 +421,11 @@ Two related cases:
   money too, in the other direction. It counts in `itemsOverdue`, its negative amount is part of
   the signed `amountOverdue`, and the evidence adds `itemsNegative` so a total that nets to a small
   number does not hide two large items.
-- **Re-entry.** An item that leaves a state and comes back later re-enters an EPHEMERAL account
-  that was purged. The Ledger keeps the account's metadata through the purge, so the old entry time
-  is still there. The writer must write the clock key with every posting into a state. If it does
-  not, the re-entered item looks late from the moment it re-enters (`reentered` in the test).
+- **Re-entry.** An item that leaves a state and comes back later re-enters an EPHEMERAL account that
+  was purged. The writer must write the clock key with every posting into a state. If it does not, the
+  result depends on the Ledger (`reentered` in the test). Up to rc.6 the old entry time is still there,
+  and the item looks late at once: a false alert. With #2779 the item has no entry time, and it is
+  reported as undated.
 
 ## Periods
 
@@ -492,7 +554,11 @@ Each fact was checked on Ledger main `22c7a20477efe90158289020c6e0f63734080078` 
 | The text operand of `has asset` is unquoted: `has asset EUR/2` parses, `has asset "EUR/2"` is a parse error. | `internal/pkg/filterexpr/parser.go:788-812` (`AssetCond`) | Parsed with `filterexpr.Parse` on main |
 | A metadata range takes integer operands only. A `datetime` key is written as a datetime and filtered in raw microseconds. `metadata[k] <= "2026-12-01T00:00:00Z"` is refused: "range operators only support integer values". | `internal/pkg/filterexpr/parser.go:1192-1204` (`parseIntValue`) | Parsed on main. The test filters a `datetime` key with a micros bound |
 | A filtered metadata key must be declared and indexed. | `stale_holds` integration test, 2026-10-02, unchanged | Test declares and indexes `entered_at` |
-| Account metadata is kept when an EPHEMERAL account is purged. | `docs/technical/architecture/subsystems/attributes/account-incarnations-benchmark.md:19` | Test: the released item has no volume and keeps `entered_at` |
+| Up to rc.6 and main `5df003428`, account metadata is kept when an EPHEMERAL account is purged. | `docs/technical/architecture/subsystems/attributes/account-incarnations-benchmark.md:19` | Test: the released item has no volume and keeps `entered_at` |
+| With #2779, an EPHEMERAL account with no non-zero cell left at the end of a proposal is removed with its metadata and index entries. A metadata-only write on one is removed at once. | PR head `c106548ca`: `internal/infra/state/account_incarnations.go` (`adjustIncarnationVolumeCounts`), `docs/technical/architecture/subsystems/attributes/account-lifecycle.md` | Test, on a build of the PR head |
+| With #2779, `GetAccount` answers `NotFound` for an EPHEMERAL address with no current account. A list query returns no row for it, and no error. | PR head `c106548ca`: `internal/application/ctrl/controller_default.go:520-557` | Test, on a build of the PR head |
+| With #2779, a change of account type alone converts no existing account. | PR head `c106548ca`: `account-lifecycle.md`, `TestAccountTypeAdditionDefersConversionUntilNextWrite` | Read |
+| The Ledger accepts text that is not a date under a key declared `datetime`. No integer range matches it, and the `NOT` of the widest range does. | | Test (`misdated`), on main, rc.6 and the PR head |
 | The only account builtin index is `ACCT_BUILTIN_INDEX_ASSET`. There is no balance predicate, and `first_usage`, `insertion_date` and `updated_at` are not filterable. `FieldRef` names a metadata key only. | `misc/proto/common.proto` (`AccountBuiltinIndex`, `FieldRef`) | Read |
 | An account read returns its volumes per `(asset, color)`. | `misc/proto/common.proto` (`Account.volumes`) | Test reads the residuals from `ListAccounts` |
 | `AggregateVolumes` accepts `group_by_prefixes`: one sum per declared prefix, each account in the first prefix it matches. | `misc/proto/bucket.proto:1424` | Read |
@@ -504,32 +570,37 @@ Each fact was checked on Ledger main `22c7a20477efe90158289020c6e0f63734080078` 
 `TestIntegration_OpenItemsQuery` in
 [internal/ledger/open_items_it_test.go](../../internal/ledger/open_items_it_test.go) builds a ledger
 with an EPHEMERAL account type `clearing:{state}:{item}`, a NORMAL type `nrm:{state}:{item}`, a
-`datetime` key `entered_at` with its index, and the account-asset index. It writes eight items of
-2,500 `EUR/2`, then runs the query of this design: address prefix, `entered_at <= now - 24h`, and
-`has asset EUR/2`.
+`datetime` key `entered_at` with its index, and the account-asset index. It runs the deadline query of
+this design (address prefix, `entered_at <= now - 24h`, `has asset EUR/2`) and the query for undated
+items. It reads which purge behavior the Ledger has from the `released` item, then expects that
+behavior everywhere.
 
-| Item | History | Matches | Balance |
+| Item | History | Up to rc.6 and main `5df003428` | With #2779 |
 |---|---|---|---|
-| `openold` | funded, entered 72 h ago | yes | 2500 |
-| `openrecent` | funded, entered 1 h ago | no: before its deadline | |
-| `released` | funded, fully drained | no: purged, metadata kept | |
-| `partial` | 2,500 in, 1,000 out | yes | 1500 |
-| `reentered` | drained, then funded 700 again | yes, on its old entry time | 700 |
-| `otheronly` | holds `USD/2` only | no | |
-| `sametx` | funded and drained in one transaction | no | |
-| `normalzeroed` (NORMAL) | drained to zero | yes, zero cell kept | 0 |
+| `openold` | funded, entered 72 h ago | late, 2500 | same |
+| `openrecent` | funded, entered 1 h ago | on time | same |
+| `released` | funded, fully drained | no match, metadata kept | no match, account gone |
+| `partial` | 2,500 in, 1,000 out | late, 1500 | same |
+| `reentered` | drained, then funded 700, no new date | **late** on its old date, 700 | **undated**, 700 |
+| `redated` | drained, then funded 700 with a new date | on time | same |
+| `undated` | funded, never dated | undated, 2500 | same |
+| `misdated` | funded, dated `soon` | undated, 2500 | same |
+| `datedfirst` | dated 72 h ago, then funded | **late**, 2500 | **undated**, 2500 |
+| `otheronly` | holds `USD/2` only | no match | same |
+| `sametx` | funded and drained in one transaction | no match | same |
+| `normalzeroed` (NORMAL) | drained to zero | matches, zero cell kept, 0 | same |
 
-Without `has asset`, the same query matches seven items: every item dated before the cutoff, the
-released ones included. `AggregateVolumes` on the full filter returns 4,700.
+Without `has asset`, the released items match the deadline query up to rc.6. With #2779 they do not,
+but `otheronly` and `normalzeroed` still do.
 
-First runs on 2026-12-15, `go test -tags it -run TestIntegration_OpenItemsQuery ./internal/ledger/...`
-(passed again on 2026-12-16, on main `5df003428` and on rc.6):
+Runs on 2026-12-16, three times each, all passing:
 
-- native build of Ledger main `22c7a2047`, on ports 38888 and 39000 (18888 and 19000 hold the
-  shared `e5484eac3` Ledger, which predates `30a8654e9`): pass;
-- the `v3.0.0-rc.6` binary (the CI pin) on a fresh data directory, ports 48888 and 49000: pass.
+- a native build of Ledger main `5df003428`;
+- the `v3.0.0-rc.6` binary (the CI pin);
+- a native build of the head of #2779, `c106548ca`. The PR is approved, not merged, and in conflict
+  with main at that date, so the merged code can differ. Run the test again when it ships.
 
-The same run found a protocol drift that this design does not depend on. On main `22c7a2047`,
+A run on 2026-12-15 found a protocol drift that this design does not depend on. On main `22c7a2047`,
 `DiscoveryResponse.server_info` moved from field 2 to field 1 (`6ff777ab0c`, #2734) while
 `grpcprotocol.Version` stays `40`. Reconciliation's vendored rc.6 protos then read an empty
 protocol revision, and `TestIntegration_ProtocolVersionMatchesServer` fails on main. This is the
@@ -548,7 +619,7 @@ Asks that would make the template simpler or cheaper, none blocking:
 
 1. **A filterable incarnation date on accounts.** For an EPHEMERAL state account, the incarnation's
    `inserted_at` is the entry into the state, written by the Ledger. It is new at every re-entry,
-   which fixes the re-entry case with no client write. If accounts could filter on it, the card
+   which fixes the re-entry case with no client write, and no item could be undated. If accounts could filter on it, the card
    clearing book would need no `metadata[time]`, no declared type and no index. Today it is readable, not
    filterable, and only on main after rc.6. It is the write time of the proposal, not a transaction
    date, so a backdated import would show a later entry.
@@ -567,12 +638,13 @@ Asks that would make the template simpler or cheaper, none blocking:
 | D2 | The business-day convention: due by the end of business day `E + N`, or `N` business days at the same time of day. | End of business day `E + N` (T+N settlement). |
 | D3 | Per-state limits: one rule with a segment table, or one rule per state. | One rule per severity level, each with its table. Per-segment severity is later work. |
 | D4 | Groups as evidence only, or as fingerprints with a group cap. | Evidence only. A per-group alert is a declared segment. |
-| D5 | Push `has asset` always (the customer builds the index), or make it optional for ledgers without it. | Always. Rule creation names the missing index, as it does for a metadata key. |
+| D5 | Push `has asset` always (the customer builds the index), or make it optional for ledgers without it. | Always. Rule creation names the missing index, as it does for a metadata key. #2779 does not change this: rc.6 needs it to drop released items, and after #2779 it still drops accounts that hold another asset only. It becomes redundant only for EPHEMERAL accounts with one asset, and the template cannot know that from the query. |
 | D6 | The read path: plumb account volumes into `engine.Account` for this template, and add `has asset` to the query translation only, not to the public query dialect. | Yes to both. The public dialect can follow if a rule needs `has asset` in its own query. |
 | D7 | Grace on a `due` key: the segment limit applies to the fallback only, or a separate `grace` field. | A separate optional `clock.grace`, so `limit` always means "time allowed after entry". |
 | D8 | `ledgerFilter` in the Ledger's text form (a formatter in reconciliation) or its JSON form. | Text form. It is what an operator pastes into the Ledger console. |
 | D9 | When `open_items` ships: phase 4 with `stale_holds` (P7), or earlier for the customer behind PROD-17. | Phase 4, replacing `stale_holds` rather than adding beside it. Ledger rc.6 is enough. |
-| D10 | A Ledger ticket for the filterable incarnation date (ask 1). | Raise it with the Ledger team as a question, comment only, after D9. |
+| D10 | A Ledger ticket for the filterable incarnation date (ask 1). | Raise it with the Ledger team as a question, comment only, after D9. #2779 makes it more useful: the date would replace metadata that the purge removes. |
+| D21 | An open item with no readable entry time: fail its segment, fail the run, or a separate outcome. D11 to D20 are in [account-differences.md](./account-differences.md#decisions-for-the-owner). | Fail the segment's outcome, with its own count (see [Items with no entry time](#items-with-no-entry-time)). |
 
 Questions for the customer, through product: the type and index of `metadata[time]`, whether every
 posting into a state writes it, the calendar (time zone and holidays) behind "business day", and
