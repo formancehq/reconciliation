@@ -278,8 +278,30 @@ account type that already holds accounts, needs a migration plan.
 The chart has no EPHEMERAL account type. An alert keeps its account when it closes: it gives back
 its status unit and keeps its version, its occurrences and its metadata. Ledger
 [EN-2036](https://formance-team.atlassian.net/browse/EN-2036) changes what an EPHEMERAL purge
-removes, so it does not affect the control ledger. The TRANSIENT guard accounts are empty at the
-end of every batch by construction.
+removes (formancehq/ledger#2779, on Ledger main from `6ac1a6178`, after rc.6), so it does not affect the
+control ledger. The TRANSIENT guard accounts are empty at the end of every batch by construction.
+
+Making the alert accounts EPHEMERAL was tried on 2026-12-16, on the rc.6 binary and on a native build of
+Ledger main `78fa59de3`, with a scratch test that is not committed:
+
+- **The type alone changes nothing.** A resolved alert still holds `V` and `OCC`, so it never reaches
+  zero. No other entity does either: `V` counts writes.
+- **Returning those units purges the alert, and the rule then stops.** The alert reads as absent, so the
+  next failure opens it again as version 1. The reference `alert:…:v1` is taken for the life of the
+  ledger, so the batch is refused, and every evaluation fails while that account fails.
+- **The alert leaves the API on main.** It is in no list, and `GetAccount` answers `NotFound`. On rc.6 the
+  metadata stays: the alert is still listed, with version 0 and no fields. Its transactions and their
+  records stay on both, but the API finds an alert, and its events, through its account.
+
+Disk per entity on main `78fa59de3`, one node, after compaction, with about 0.5 KB of evidence. The Raft
+log is not included. The figures are totals divided by 2,000 alerts, 2,000 occurrences or 200 captures:
+
+| Entity | Disk | Of which a purge could free |
+|---|---|---|
+| Alert, opened then resolved | about 6.5 KB | about 1.7 KB (26 %): volumes, metadata, index entries |
+| Repeat occurrence | about 2 KB | nothing: it is history |
+| Capture of a passing run | about 1.6 KB | nothing: a capture is transaction metadata, not an account |
+| Capture of 12 KiB that does not compress | about 36 KB | nothing |
 
 ## Verification
 

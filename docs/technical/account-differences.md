@@ -4,7 +4,8 @@
 > `5df003428`. It answers PROD-261 (per-account balance bounds). It shares its account read with
 > [open-items.md](./open-items.md), and its decisions continue that document's numbering:
 > [D11 to D20](#decisions-for-the-owner).
-> Updated on 2026-12-16 for formancehq/ledger#2779 (EN-2036), open and read at `c106548ca`. It makes the
+> Updated on 2026-12-16 for formancehq/ledger#2779 (EN-2036), read at `c106548ca` and merged into main as `6ac1a6178` the same day
+> (after `v3.0.0-rc.6`). It makes the
 > Ledger remove an EPHEMERAL account's metadata when the account reaches zero
 > ([the two behaviors](./open-items.md#two-purge-behaviors)).
 
@@ -252,6 +253,14 @@ break the "all or nothing" rule of [workflows.md](./workflows.md#6b-the-alert-ca
 That rule exists because a truncated result makes unreported alerts look resolved. Here the planner
 still knows every outcome, and it only delays correct resolutions.
 
+## Storage
+
+No account of the control ledger becomes EPHEMERAL for this template: the alert could not reopen after a
+purge (see [ledger-v3-storage.md](./ledger-v3-storage.md#no-ephemeral-account)). Measured there, an alert
+costs about 6.5 KB to open and resolve, and each repeat occurrence about 2 KB. An alert that stays open
+for one day under an hourly rule therefore costs about 50 KB. The lever on storage is the number of
+occurrences (D17).
+
 ## The capture
 
 The capture counts outcomes, so `outcomes` and `failing` are correct as long as passing accounts
@@ -462,7 +471,8 @@ purge behavior the Ledger has from the `exact` batch.
 rule cannot be an aggregate. Writing off `under` removes it from the next read.
 
 On 2026-12-16 the test passes three times in a row on a native build of Ledger main `5df003428`, on the
-`v3.0.0-rc.6` binary, and on a native build of the head of #2779, `c106548ca`, which is not merged. It
+`v3.0.0-rc.6` binary, and on a native build of #2779 at `c106548ca`. After the merge, it passes three times
+in a row on a native build of main `78fa59de3`, with the results of the #2779 column. It
 proves the Ledger read only. No template code exists.
 
 ## Decisions for the owner

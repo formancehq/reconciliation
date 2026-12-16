@@ -8,7 +8,7 @@
 > [Decisions for the owner](#decisions-for-the-owner).
 > Its sibling [account-differences.md](./account-differences.md) checks the amount left on each account
 > (PROD-261) and shares the account read of this design.
-> Updated on 2026-12-16 for formancehq/ledger#2779 (EN-2036), open and read at `c106548ca`: see
+> Updated on 2026-12-16 for formancehq/ledger#2779 (EN-2036), read at `c106548ca` and merged into main as `6ac1a6178` the same day: see
 > [Two purge behaviors](#two-purge-behaviors).
 
 ## The control in one sentence
@@ -60,7 +60,7 @@ What `open_items` adds:
 What the Ledger removes when an EPHEMERAL account reaches zero is about to change. The design holds on
 both behaviors.
 
-| | Up to `v3.0.0-rc.6` and main `5df003428` | With formancehq/ledger#2779 (open, targeted at v3.0) |
+| | Up to `v3.0.0-rc.6` and main `5df003428` | With formancehq/ledger#2779 (main from `6ac1a6178`) |
 |---|---|---|
 | Removed at zero | The volume cell of each drained asset | When no asset or color has a balance left: the cells, **all the account's metadata** and its index entries |
 | Kept | The metadata, and so the old entry time | Transactions and audit history only |
@@ -597,8 +597,8 @@ Runs on 2026-12-16, three times each, all passing:
 
 - a native build of Ledger main `5df003428`;
 - the `v3.0.0-rc.6` binary (the CI pin);
-- a native build of the head of #2779, `c106548ca`. The PR is approved, not merged, and in conflict
-  with main at that date, so the merged code can differ. Run the test again when it ships.
+- a native build of #2779 at `c106548ca`, before its merge;
+- a native build of main `78fa59de3`, which holds the merged #2779. Same results as the PR build.
 
 A run on 2026-12-15 found a protocol drift that this design does not depend on. On main `22c7a2047`,
 `DiscoveryResponse.server_info` moved from field 2 to field 1 (`6ff777ab0c`, #2734) while
