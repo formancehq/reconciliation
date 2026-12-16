@@ -395,6 +395,34 @@ Delete only: no listing and no expiry. Each value also stays in the log and in t
 growth is the same or worse. A store outside the Ledger adds a second source of truth and a write that is
 not atomic with the capture.
 
+### The list in a file
+
+Raised by the owner on 2026-12-16, not decided. This is now the recommendation, and it replaces the capped list
+above. Each run writes one file with every account above the bounds: address, balance, context values and
+date of entry. The capture keeps the figures, the largest differences, the file's address and its hash.
+
+- **One mechanism for every volume.** 5,000 and 1,000,000 accounts take the same path. The control ledger
+  grows by one capture per run, whatever the number of accounts.
+- **Entries and exits** come from the comparison with the file of the previous run. The date of entry is
+  copied from one file to the next. No replay, no item account.
+- **The disk use is bounded.** Files expire. With 1,000,000 accounts listed each day, 90 days are about
+  2.4 GB.
+- **Write order:** the file, then the capture. A stop in between leaves a file that no capture names. The
+  capture names the file to compare with, so two runs cannot disagree.
+- **After the retention,** the list of a past day is gone. The capture still proves the figures, and the hash
+  still proves a copy the customer kept.
+
+What it costs: Reconciliation has no object storage code today, and the storage becomes part of the
+installation (address, credentials, retention). ADR-005 specifies this and is not implemented. Its
+destination, retention and presigned links can be shared by both. The API has to page the list from the file.
+
+Proposed order:
+
+1. **First, with no storage:** the figures and the largest differences in the capture, and the current list
+   read live from the data ledger. No list is kept, so the entries and exits are not known.
+2. **Then, the file,** built once for this template and for ADR-005. A rule with no storage configured keeps
+   working as in step 1, and says that the list is not kept.
+
 ## The capture
 
 The capture counts outcomes, so `outcomes` and `failing` are correct as long as passing accounts
