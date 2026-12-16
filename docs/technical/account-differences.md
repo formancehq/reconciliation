@@ -554,18 +554,14 @@ each system, can drift apart.
 | D. A live read, `GET /rules/{id}/accounts?result=within`, paged | Same code as the verdict, so the threshold lives in one place. | Reconciliation serves data-ledger accounts again, which the removal of `/ledgers*` on 2026-12-04 ended. The answer is live and can differ from the run. |
 | E. A result file per run | Complete and durable. | Needs the ADR-005 result store (EN-2324). |
 
-**Recommendation (D19): A now, D if the customer asks.** The rule holds the threshold. The customer's
-system reads it with `GET /rules/{id}`, lists the completed accounts on the Ledger and applies the
-formula above, which this page documents for that use. A difference between its count and
-`accountsWithin` shows a drift.
+**Decided by the owner on 2026-12-16 (D19): option E.** The file of each run ([The list in a
+file](#the-list-in-a-file)) also lists the accounts within the tolerance that are not at zero. Each row says
+`within` or `above`. The customer finds the accounts to write off in the file, and the threshold lives in the
+rule only. These accounts open no alert, and they do not count as entries or exits in the event. The capture
+keeps their number and their total. With no storage configured, only these figures are available.
 
 The customer's write-off and the evaluation can run in any order. If the write-off comes first, the
 account is purged and never read. If it comes second, the account passed.
-
-**A result file per run stays out of the first version.** It would prove, account by account, what
-each run saw, with a digest in the signed capture. The alerts already prove each failing account, the
-capture proves the counts, and the Ledger keeps every posting. A request for a per-account proof of
-the passing accounts would be the reason to add it.
 
 ## Using it with `open_items`
 
@@ -695,14 +691,14 @@ proves the Ledger read only. No template code exists.
 | # | Decision | Recommendation |
 |---|---|---|
 | D11 | A separate template, or `scope: per_account` on `balance_bounds`. | **Decided by the owner on 2026-12-16: a separate template, generic, with no customer convention in its spec.** It shares the account read with `open_items`. |
-| D12 | Amend ADR-004: alerts whose fingerprints come from the data, for this template only. | **Decided by the owner on 2026-12-16: no amendment. One alert per rule with a declared fingerprint, and the accounts in a file in object storage** ([why, and the risks](#the-list-in-a-file)). D13, D14 and D17 were written for one alert per account and are to be reviewed; D19 excluded a result file and is open again. |
+| D12 | Amend ADR-004: alerts whose fingerprints come from the data, for this template only. | **Decided by the owner on 2026-12-16: no amendment. One alert per rule with a declared fingerprint, and the accounts in a file in object storage** ([why, and the risks](#the-list-in-a-file)). D13, D14 and D17 were written for one alert per account and are to be reviewed. |
 | D13 | A drained EPHEMERAL account resolves as `auto` or `not_reported`. | `auto`, after a second read of the exact addresses of the alerts that were not returned. A list query, not `GetAccount`, so it holds on both purge behaviors. |
 | D14 | Past the alert cap: keep all or nothing, or let resolutions drain over several runs. | Resolutions drain. Opens stay all or nothing. Without this, more than 200 resolutions block the rule for good. |
 | D15 | Absolute and relative tolerance together: the greater or the smaller. And an unreadable reported amount: fail the account or the run. | The greater. Fail the account. #2779 adds a way to lose the amount, so a run that fails as a whole would fail more often. |
 | D16 | Refuse periodic rules for this template, or allow and document them. | **Decided by the owner on 2026-12-16: allowed, at the customer's choice.** Default `continuous`, effects documented ([Periods](#periods)). |
 | D17 | Repeat occurrences when the amount did not change: keep them, or skip them. | Keep them in the first version, with one call per group of bookings. Skip them if a customer needs a call per booking. |
 | D18 | Evaluate one account only after its booking. | Later, if the full read becomes slow. |
-| D19 | How to show the accounts within the tolerance (options A to E). | A in the first version, D on request. No result file per run. |
+| D19 | How to show the accounts within the tolerance (options A to E). | **Decided by the owner on 2026-12-16: E, in the file of each run**, marked `within` ([details](#showing-the-accounts-within-the-tolerance)). |
 | D20 | When it ships, and in which order with `open_items` (D9). | The shared read layer first, then this template, then `open_items`: this one needs no calendar. The planner changes (D13, D14) come before it. |
 | D22 | What an acceptance covers when the alert lists accounts. | **Decided by the owner on 2026-12-16: the listed accounts only, each with its balance** ([details](#what-an-acceptance-covers)). |
 
