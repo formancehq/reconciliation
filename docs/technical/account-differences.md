@@ -424,8 +424,10 @@ date of entry. The capture keeps the figures, the largest differences, the file'
   grows by one capture per run, whatever the number of accounts.
 - **Entries and exits** come from the comparison with the file of the previous run. The date of entry is
   copied from one file to the next. No replay, no item account.
-- **The disk use is bounded.** Files expire. With 1,000,000 accounts listed each day, 90 days are about
-  2.4 GB.
+- **The disk use is bounded.** Files expire after **13 months by default, a deployment setting (owner,
+  2026-12-16, D24)**: a full year, plus the time of its audit. Estimates for one run per day: about 0.5 GB for
+  45,000 accounts listed each day, about 10 GB for 1,000,000. ADR-005 keeps its own 90 days, so each kind of
+  file has its own path prefix and its own lifecycle rule.
 - **Write order:** the file, then the capture. A stop in between leaves a file that no capture names. The
   capture names the file to compare with, so two runs cannot disagree.
 - **After the retention,** the list of a past day is gone. The capture still proves the figures, and the hash
@@ -446,7 +448,7 @@ date of entry. The capture keeps the figures, the largest differences, the file'
 | Risk | Proposal |
 |---|---|
 | The storage is down, and the control stops with it. | **Decided by the owner on 2026-12-16: the control goes on without the detail.** The run still writes its capture and moves the alert, and the event still goes out with the figures. The capture says that the detail is missing. If the previous file cannot be read, the entries and exits are reported as unknown, never as zero. The next run compares with the last file written. ADR-005 differs: there, a refused write stops the job. |
-| The file is deleted, then nobody can tell which accounts an accepted alert covered. | **Decided by the owner on 2026-12-16:** [an acceptance covers the listed accounts](#what-an-acceptance-covers), so it records the hash and the figures of its file. The retention is a deployment setting, and the longest audit need of the customer sets it. |
+| The file is deleted, then nobody can tell which accounts an accepted alert covered. | **Decided by the owner on 2026-12-16:** [an acceptance covers the listed accounts](#what-an-acceptance-covers), so it records the hash and the figures of its file. The retention is 13 months by default (D24), and a customer with a longer duty raises it. |
 | The alert means nothing without its file. | The count, the totals and the largest differences stay in the capture and in the event. |
 | The storage layer is built for ADR-005, which is not scheduled. | Build three calls only (put, get, presign), behind a small interface. No manifest: the capture plays that part, since a run has one file. Keep the ADR-005 path layout. |
 | A presigned link gives account addresses and balances to anyone who holds it. | Short-lived links, given after the API has checked the scope. |
@@ -716,6 +718,7 @@ proves the Ledger read only. No template code exists.
 | D19 | How to show the accounts within the tolerance (options A to E). | **Decided by the owner on 2026-12-16: E, in the file of each run**, marked `within` ([details](#showing-the-accounts-within-the-tolerance)). |
 | D20 | When it ships, and in which order with `open_items` (D9). | The shared read layer first, then this template, then `open_items`: this one needs no calendar. The planner changes (D13, D14) come before it. |
 | D22 | What an acceptance covers when the alert lists accounts. | **Decided by the owner on 2026-12-16: the listed accounts only, each with its balance** ([details](#what-an-acceptance-covers)). |
+| D24 | How long the files are kept. | **Decided by the owner on 2026-12-16: 13 months by default, a deployment setting**, separate from the 90 days of ADR-005 ([The list in a file](#the-list-in-a-file)). |
 | D23 | The form of the limit on each account. | **Decided by the owner on 2026-12-16: `min` and `max`**, zero always accepted ([details](#the-limit-on-each-account)). |
 
 Questions for the customer, through product:
