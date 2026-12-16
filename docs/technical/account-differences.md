@@ -1,92 +1,63 @@
-# Design: `account_differences`, one tolerance checked on each account alone
+# Design: `account_differences`, a limit checked on each account alone
 
-> Status: ⏳ design, not built. Proposed on 2026-12-16 against spike `d8ce1348` and Ledger main
-> `5df003428`. It answers PROD-261 (per-account balance bounds). It shares its account read with
-> [open-items.md](./open-items.md), and its decisions continue that document's numbering:
-> [D11 to D20](#decisions-for-the-owner).
-> Updated on 2026-12-16 for formancehq/ledger#2779 (EN-2036), read at `c106548ca` and merged into main as `6ac1a6178` the same day
-> (after `v3.0.0-rc.6`). It makes the
-> Ledger remove an EPHEMERAL account's metadata when the account reaches zero
+> Status: ⏳ design, not built. Every decision needed to start step 1 was taken by the owner on 2026-12-16
+> ([list](#decisions-for-the-owner)). It answers PROD-261 (per-account balance bounds). It shares its account
+> read with [open-items.md](./open-items.md), which is postponed, and continues that document's decision
+> numbers.
+>
+> Written against spike `d8ce1348`. Ledger facts were checked on main `5df003428` and, after the merge of
+> formancehq/ledger#2779 (EN-2036), on `78fa59de3` and `4e75c4d7e`. #2779 is not in `v3.0.0-rc.6`. It removes
+> an EPHEMERAL account's metadata when the account reaches zero
 > ([the two behaviors](./open-items.md#two-purge-behaviors)).
-
-> **D12 decided by the owner on 2026-12-16: one alert per rule, and the accounts in a file outside the
-> control ledger** ([The list in a file](#the-list-in-a-file)). The sections that describe one alert per
-> account (Recommendation items 3 and 4, The alert of one account over time, The alert cap) predate this
-> decision and must be rewritten.
 
 ## The control in one sentence
 
-A book keeps one EPHEMERAL account per card-network settlement batch, with many batches per day.
-When the bank transfer of a batch is booked, the same request tags the account `completed`. What
-remains on the account is the difference between what the network reported and what the bank paid.
+**Every selected account is within its limit, each one checked alone.** An account at +2,500 and an account at
+-2,500 are two differences. Their sum, zero, proves nothing.
 
-The control says: **every completed account is at zero, within a tolerance, each one checked
-alone**. A batch at +2,500 and a batch at -2,500 are two alerts. Their sum, zero, proves nothing.
+The first use: a book keeps one EPHEMERAL account per card-network settlement batch. When the bank transfer of
+a batch is booked, the same request tags the account `completed`. What remains is the difference between what
+the network reported and what the bank paid.
 
-A difference within the tolerance is the normal case and opens no alert. The customer's own system
-books it to a differences account. Reconciliation never writes to the monitored ledger.
+The template is generic. The rule's query selects the accounts, and the template knows no customer tag.
 
-## Recommendation
-
-1. Build a **separate template**, `account_differences` (working name), and no `scope` on
-   `balance_bounds`.
-2. Share one account-reading layer with `open_items` (D5 and D6).
-3. Open one alert per account above the tolerance. Record the accounts within it as counts and
-   totals in the capture, not one by one.
-4. Change the planner in three places before shipping: how a drained account resolves, how a large
-   number of resolutions drains, and how the alerts of a period are loaded. Per-account alerts turn
-   all three from edge cases into normal operation.
-
-### Why not `scope: per_account` on `balance_bounds`
-
-| Question | `scope` on `balance_bounds` | Separate template |
+| Use | Query | Limit |
 |---|---|---|
-| Which accounts are checked | The template declares its universe, so that a floor keeps failing on a set with no funds. Per account, the universe is what the query finds. One field would reverse the meaning of the empty case. | One meaning: an account with no balance is settled. |
-| What a bound can say | A minimum of 10,000 passes in silence on a purged account, because the read no longer returns it. The service would have to refuse every bound that excludes zero. | The target is zero. The spec cannot express the trap. |
-| The gap an acceptance compares | `excursion`, the part beyond the bound. A 2,600 difference with a 2,500 tolerance reports 100. | `residual`, the whole difference: 2,600, the amount a person has to explain. |
-| Fields | Basis points of a metadata key and context keys apply to one scope only. | Every field applies. |
-| Fixed at creation | `PATCH /rules/{id}` can change both `templateKind` and `templateSpec` today. No field is immutable, so a fixed `scope` needs new service code. | Same limit as any template: a change of kind resolves the old alerts as not reported. |
-| Catalogue | Brings back the `scope` field that ADR-004 removed. | One more template to document. |
+| A settled batch is at zero, within 5 euros | `batch:*`, tagged `completed` | `min: "-500"`, `max: "500"` |
+| A settled batch is at zero, within 10 basis points of the reported amount | same | `bps: 10`, `of: "reportedAmount"` |
+| A wallet is never negative | `wallet:*` | `min: "0"` |
+| A suspense account never holds more than 10,000 euros | `suspense:*` | `max: "1000000"` |
 
-A mode of `open_items` is not better. Both templates read the same accounts, but they disagree on
-what one problem is. When a feed breaks, 400 late items are one problem, so `open_items` opens one
-alert per segment. Two differences on two batches are two investigations, with two counterparties
-and two amounts, so this template opens one alert per account.
+Reconciliation never writes to the monitored ledger. The customer's own system books the write-offs.
 
-### What changed since `per_account` was parked
+## The design at a glance
 
-v2.5.1 parked the per-account mode (`perAccountParkedMsg`, `internal/templates/source.go`) because a
-broad query stored one evidence object per account and asset, passing ones included. ADR-004 then
-dropped per-account fan-out from the catalogue, since no shipped rule asked for it. Today:
+1. A run reads the selected accounts live, and compares each balance with the limit.
+2. The rule has **one alert** per period. It is open while at least one account is above its limit.
+3. The control ledger keeps the figures, the largest differences and every human decision.
+4. The **full list of accounts goes to a file** in object storage, with its hash in the capture.
 
-- A passing account needs no stored evidence. The capture has a size limit (12 KiB), and a capture
-  over the limit keeps a digest.
-- The planner limits the alert writes of one run (`alert.cap`). It did not exist then.
-- `has asset` limits the read to accounts that still hold funds (Ledger `30a8654e9`, rc.6). v2.5.1
-  would have read every batch ever settled. Up to rc.6 this condition is what drops a settled batch,
-  because its `completed` tag is kept. With #2779 the tag goes with the account, and the condition
-  still drops accounts that hold another asset only. The template keeps it in both cases.
-- A customer asks for it, with a case per account and not a sum.
+| | Step 1: no storage | Step 2: with files |
+|---|---|---|
+| Alert, figures, acknowledgement, snooze | yes | yes |
+| Largest differences, with balance and context values | about 20 | about 20 |
+| Full list at this moment | read live on the data ledger | in the last file |
+| Full list of a past run | no | yes, 13 months by default |
+| Accounts that entered, left or changed | unknown | yes |
+| Accounts within the limit | number and totals | listed, as an option of the rule |
+| Acceptance | refused, with the reason | yes |
+| Work outside the template | none | S3 and Azure storage, settings in the Operator |
 
-The other reason ADR-004 gives still holds: comparing two ledgers account by account needs an
-alignment key and rules for missing rows. This template compares an account with itself, so it needs
-neither. Accepting this design means amending ADR-004 for this template only (D12).
+**In step 1 the customer can find every account with a direct Ledger query.** The capture gives the filter. The
+Ledger returns each selected account that still holds funds, with its balance and metadata. Two limits:
 
-## The limit on each account
+- the Ledger cannot filter on a balance, so the caller compares each balance with the limit;
+- the answer is the state of now. An account written off since the run is no longer in it.
 
-**Decided by the owner on 2026-12-16 (D23): a minimum and a maximum per account, each optional, at least one
-of the two.** They are inclusive, in minor units, with the vocabulary of `balance_bounds`. A tolerance of 5
-euros around zero is `min: "-500"`, `max: "500"`. An account that must never be negative is `min: "0"`.
-
-- **Zero must always be accepted:** `min <= 0 <= max`. An EPHEMERAL account at zero is not in the read, so a
-  rule that requires at least 100 euros on each account would pass on an emptied one. The service refuses
-  such bounds.
-- **Listing the accounts within the bounds becomes an option of the rule** (follows from D19 and D23). With
-  `min: "0"` alone, every positive account is within, and the file would list them all.
-
-**Decided by the owner on 2026-12-16 (D15): a rule has fixed bounds or a limit in basis points, never both.**
-The limit in basis points is relative to an amount that the customer writes on the account. The service
-refuses a rule with both, or with neither.
+**The two steps ship in this order (D20).** Step 1 lets the customer try the rule on their own data, and say
+whether one alert per rule suits them, before the work on storage. It is a trial: on a day with more than about
+20 accounts above the limit, the alert names a part of them only, and the direct query gives the others. A rule with no storage configured keeps working
+as in step 1 after step 2 ships.
 
 ## The spec
 
@@ -104,44 +75,45 @@ refuses a rule with both, or with neither.
   "limit": { "min": "-500", "max": "500" },              // minor units
   // or: "limit": { "bps": 10, "of": "reportedAmount" }  // integer metadata key, minor units
   "contextKeys": ["batchKey", "network", "transferDate"],
+  "listWithin": true,                                    // step 2
   "maxAccountsScanned": 20000
 }
 ```
 
 | Field | Rule |
 |---|---|
-| `accounts` | A `V2NamedSource` of kind `ledger` with one named asset. One rule per asset in the first version: a tolerance in minor units means nothing across currencies. |
-| `limit` | Either `min` and `max` (at least one of the two, `min <= 0 <= max`), or `bps` and `of`. An exact check is `"min": "0", "max": "0"`, written out. |
+| `accounts` | A `V2NamedSource` of kind `ledger` with one named asset. One rule per asset in the first version: a limit in minor units means nothing across currencies. |
+| `limit` | Either `min` and `max` (at least one of the two, `min <= 0 <= max`), or `bps` and `of`. Never both forms (D15). An exact check is `"min": "0", "max": "0"`, written out. |
 | `limit.bps` | An integer from 0 to 10,000, applied on both sides of zero. `of` names a metadata key on the same account. |
-| `contextKeys` | 0 to 8 metadata keys, copied to the alert's evidence. A value is cut at 128 bytes and marked as cut. A missing key is shown as missing and never changes the verdict. The values are copied to the control ledger, so they must not hold secrets or personal data. |
+| `contextKeys` | 0 to 8 metadata keys, copied to the alert and to the file. A value is cut at 128 bytes and marked as cut. A missing key is shown as missing and never changes the verdict. The values leave the data ledger, so they must not hold secrets or personal data. |
+| `listWithin` | Whether the file also lists the accounts within the limit that are not at zero (D19). Off by default: with `min: "0"` alone, every positive wallet is within. |
 | `maxAccountsScanned` | Lowers the engine's budget of 50,000. It cannot raise it. |
 
-The rule's query says when an account is ready to be checked. The template does not know the word
-`completed`: that tag is one customer's convention, and it stays in the query (owner, 2026-12-16).
+**Zero is always accepted.** An EPHEMERAL account at zero is not in the read, so a rule that asks for at least
+100 euros on each account would pass on an emptied one. The service refuses such a limit.
 
 ## Evaluation
 
-1. Build the filter `accounts.query AND has asset EUR/2`. The template always adds `has asset`,
-   through the translation path and not the public query dialect (D5, D6).
-2. List the matched accounts with their volumes and metadata, within the budget. Over the budget,
-   the run fails. It never truncates.
-3. Compare each balance, summed across colors, with the tolerance, in Go.
-4. Give the planner one outcome per account. A failing outcome carries evidence. A passing one
-   carries its fingerprint only.
+1. Build the filter `accounts.query AND has asset EUR/2`. The template always adds `has asset`, through the
+   translation path and not the public query dialect (D5, D6).
+2. List the matched accounts with their volumes and metadata, within the budget. Over the budget, the run
+   fails. It never truncates.
+3. Compare each balance, summed across colors, with the limit, in Go.
+4. Give the planner **one outcome**, with a fingerprint declared by the spec: `accounts:batches|asset:EUR/2`.
+   It fails when at least one account is above its limit. ADR-004 stands.
 
-The fingerprint is `asset:EUR/2|account:batch:b1042:incoming`, the order v2.5.1 used.
+In this document, "above its limit" means outside it, on either side.
 
 ### The Ledger cannot list the offenders
 
-The Ledger has no balance predicate on account queries (EN-1972). The rule therefore reads every
-completed account that still holds funds, then compares. Two consequences:
+The Ledger has no balance predicate on account queries (EN-1972). The run therefore reads every selected
+account that still holds funds, then compares. The read grows with the accounts not yet written off, within
+the limit or not. **The budget of 50,000 accounts is the first limit a large book meets.** With 5,000 new
+differences per day and no write-off, the rule reaches it in 10 days, and `evaluation.failed` opens. A higher
+budget was not measured.
 
-- The read grows with the accounts not yet written off, within the tolerance or not. A customer who
-  books small differences quickly keeps it small. One who never books them reaches the budget, and
-  `evaluation.failed` opens.
-- An alert cannot carry a Ledger filter that lists only the accounts above the threshold, as
-  `open_items` does for late items. The filter in the capture lists every completed account that is
-  still open.
+A query that selects no account passes, with `accountsRead: 0` in the capture. A wrong query looks the same,
+so the preview must show that number.
 
 ### NORMAL accounts
 
@@ -153,18 +125,18 @@ book needs one of these:
 2. a different tag once the account is closed, such as `status: closed`;
 3. a start date in the query, which hides older differences and so is the last choice.
 
-### The tolerance
+### The limit
 
-The comparison is exact, with no division and no rounding. The rule uses one of the two forms (D15):
+The comparison is exact, with no division and no rounding:
 
 ```text
 fixed bounds:  within = min <= balance <= max
 basis points:  within = |balance| * 10000 <= |reported| * bps
 ```
 
-The limits are inclusive. The two forms are never combined. A customer who needs both splits the accounts
-between two rules, with a tag in each query. With basis points, a small amount has a small limit: 10 basis
-points of 10 euros is one cent. The documentation of the template must say so.
+The limits are inclusive. A customer who needs both forms splits the accounts between two rules, with a tag in
+each query. With basis points, a small amount has a small limit: 10 basis points of 10 euros is one cent. The
+documentation of the template must say so.
 
 With basis points:
 
@@ -175,265 +147,131 @@ With basis points:
 | `reported` is missing or not an integer | A balance of zero is within. Any other balance is above, with `reason: reported_amount_unreadable`. Counted in `accountsUnreadable`. |
 | `reported` is in major units (`1234.50`) | Not an integer, so the row above applies. An integer in major units cannot be detected. It makes the limit 100 times too small for `EUR/2`, so it causes false alerts and never a silent pass. |
 
-With #2779, a missing amount has a new cause. A batch paid by two transfers can touch zero after the
-first one, and lose `reportedAmount` there (`split` in the test). Writing the key in the completing
-request avoids it (see [What the customer must do](#what-the-customer-must-do)).
+With #2779, a missing amount has a new cause. A batch paid by two transfers can touch zero after the first
+one, and lose `reportedAmount` there (`split` in the test). Writing the key in the completing request avoids it
+(see [What the customer must do](#what-the-customer-must-do)).
 
-An unreadable amount fails its own account and not the whole run. One badly tagged batch must not
-hide the differences of the others, and the alert names the account to fix. This is how invariant 2
-of AGENTS.md applies here: the value is never read as zero, and the failure is visible.
+An unreadable amount fails its own account and not the whole run. One badly tagged batch must not hide the
+differences of the others, and the list names the account to fix. This is how invariant 2 of AGENTS.md applies
+here: the value is never read as zero, and the failure is visible.
 
-### What the alert carries
+## What the control ledger keeps
+
+### The capture
+
+Each run writes one capture, pass or fail. The figures have a fixed size, about 2 KiB:
 
 | Key | Content |
 |---|---|
-| `account`, `asset`, `ledger` | identity |
-| `balance` | signed: positive when the bank paid less than reported, in a book like the one above |
-| `residual` | the absolute difference, which acceptances compare |
-| `min`, `max`, or `reported`, `bps`, `limitApplied` | what the verdict used. `limitApplied` is rounded down for display only |
-| `reason` | `over_tolerance` or `reported_amount_unreadable` |
-| `context` | the `contextKeys` values: batch key, network, transfer date |
+| `ledgerFilter`, `limit` | the filter that was read, and the limit in force |
+| `accountsRead`, `accountsZero`, `accountsWithin`, `accountsAbove`, `accountsUnreadable` | every account read is in exactly one of zero, within and above. `accountsUnreadable` is a subset |
+| `withinPositive`, `withinNegative`, `abovePositive`, `aboveNegative` | totals by sign, never netted |
+| `entered`, `left`, `changed` | compared with the previous file. **Absent, never zero, when the run could not compare** |
+| `file` | address, hash and expiry of the file, or the reason why there is none |
 
-This evidence stays under 1 KiB with normal values. An alert event carries the whole alert,
-evidence included, so the batch key, the network and the date reach the customer's webhook with no
-second call. With #2779 the alert is also where these values stay after the write-off: the account no
-longer has them.
+The figures are a field of their own, next to the evidence. Past the limit (4 KiB for an outcome, 12 KiB for
+the capture), `TruncateEvidence` reduces a list to its digest and its size. A scratch test showed that a field
+next to it stays.
 
-## The alert of one account over time
+### The alert and its events
 
-| What happens to the account | Wanted result | Today |
+The evidence lists the accounts above the limit, the largest first: address, signed balance, `reason` and
+context values. The template stops at 20 accounts, or before the evidence passes 4 KiB
+(`alertlife.OutcomeEvidenceBytes`): above it, the planner would replace the whole list with a digest. Computed
+on sample rows, 22 accounts fit with three short context values, and 49 with none. Eight values of 128 bytes
+leave room for about 3. `accountsAbove` always gives the real number.
+
+**One event goes out per failing run** (D17), as for every template. It carries the figures and a list of
+accounts:
+
+- in step 1, the largest differences;
+- in step 2, the accounts that entered first, then the largest. This part is a proposal for the customer, not
+  decided.
+
+A consumer that wants to react only to a change reads `entered`, `left` and `changed`. A customer who runs the
+rule after each booking gets one event per call while an account is above its limit.
+
+`POST /rules/{id}/evaluate` and `POST /rules/preview` return every outcome today. For this template they return
+the figures and at most 50 accounts: a response has no evidence limit.
+
+### What each action means
+
+| Action | Effect when the list changes |
+|---|---|
+| Acknowledge | Stays. New accounts are announced by the events. |
+| Snooze | Stays until its date. |
+| Accept | Covers [the listed accounts only](#what-an-acceptance-covers). |
+| No account above its limit | The alert resolves, `auto`. |
+
+Reconciliation has no action on one account: acknowledging or accepting a single account is not possible. If a
+customer needs it, the choice of one alert per rule (D12) has to be reviewed.
+
+## The file of a run
+
+Each run writes one gzipped NDJSON file. One row per account:
+
+| Field | Content |
+|---|---|
+| `account`, `asset`, `balance` | identity and signed balance, in minor units |
+| `state` | `above` or `within` |
+| `reason` | `over_limit` or `reported_amount_unreadable`, on `above` rows |
+| `reported`, `limitApplied` | with basis points only. `limitApplied` is rounded down for display |
+| `enteredAt` | the run that first saw the account above its limit, copied from file to file |
+| `context` | the `contextKeys` values |
+
+- **Any volume takes the same path.** The control ledger grows by one capture per run, whatever the number of
+  accounts.
+- **Entries and exits** come from the comparison with the file of the rule's previous run. An account that is no
+  longer in the list has *left*. The file does not say that it was settled: a purged account and an untagged
+  one look the same.
+- **After a change of the rule's query or limit,** the comparison would show entries and exits that did not
+  happen. The run does not compare, and says why (proposal).
+- **Write order:** the file, then the capture. A stop in between, or a run that loses the race for the rule's
+  sequence, leaves a file that no capture names. It expires like the others.
+- **Retention: 13 months by default, a deployment setting (D24).** It covers a full year and the time of its
+  audit. ADR-005 keeps its own 90 days, so each kind of file has its own path prefix and its own lifecycle
+  rule. After the retention, the capture still proves the figures, and the hash still proves a copy that the
+  customer kept.
+
+Estimated sizes, for one run per day and about 70 bytes per row before compression. Real rows with context
+values are larger:
+
+| Accounts listed each day | One file | 13 months |
 |---|---|---|
-| Written off to zero, EPHEMERAL | `auto`: the problem is fixed | `not_reported` |
-| Written off to zero, NORMAL | `auto` | `auto`: the account is still read, and passes |
-| Comes back within the tolerance | `auto` | `auto`, if passing outcomes reach the planner |
-| `completed` tag removed, funds still there | `not_reported`: the rule stopped looking | `not_reported` |
-| Rule's query edited, funds still there | `not_reported` | `not_reported` |
-| Difference appears again on the same account | The same alert reopens, `failed_again` | same |
-| Difference accepted by a person | Stays accepted within the window, and resolves when the account is drained | same, with the kind issue of the first row |
+| 5,000 | 0.13 MB | 0.05 GB |
+| 45,000 | 1.2 MB | 0.5 GB |
+| 1,000,000 | 26 MB | 10 GB |
 
-The first row is the normal end of every alert, and today it gets the wrong kind. `not_reported`
-means "this left the result", and an auditor cannot tell a written-off difference from a removed
-tag.
+### When the storage is down
 
-**Proposal (D13).** After the read, take the active alerts whose account was not returned, and list
-those exact addresses with one query (`address == A or address == B …`), without the rule's own filter.
-The number of addresses is limited by the number of active alerts. An `or` of 5,000 exact addresses
-answered in about 30 ms on an almost empty local ledger.
+**The control goes on without the detail** (owner, 2026-12-16). The capture is written, the alert moves and the
+event goes out with the figures. The capture says that the detail is missing. If the previous file cannot be
+read, `entered`, `left` and `changed` are absent. The next run compares with the last file written. ADR-005
+differs: there, a refused write stops the job.
 
-It must be a list query and not `GetAccount`. With #2779, `GetAccount` answers `NotFound` for a drained
-account, and a missing ledger can answer `NotFound` too. A list returns no row for a drained account
-and an error for a missing ledger, so a broken read never looks like a settled account.
+### What an acceptance covers
 
-| Second read | Meaning | Resolution |
-|---|---|---|
-| No row (#2779), or a row with no cell (up to rc.6) | Drained | `auto`, balance 0 |
-| A row with a zero balance | Drained, NORMAL | `auto`, balance 0 |
-| A row with funds | The tag is gone, the query changed, or the account was drained and funded again | `not_reported`, with the balance found |
+**Only the accounts listed when the alert is accepted, each with its balance** (D22). A total would hide
+differences that cancel out, and a ceiling on the rule would hide a new account.
 
-**An account funded again between the two reads.** It was absent from the first read because it had
-been drained, so closing the alert is right. Only the kind is imprecise: `not_reported` instead of
-`auto`. If the new funds carry the tag, the next run reads them and reopens the same alert if they are
-over the tolerance. If they carry no tag, the account is not selected any more
-(see [Late bookings](#late-bookings-after-completion)). From #2529 on, the account's `insertion_date`
-can tell the two lives apart. That is a later refinement: rc.6 does not return it.
+| At the next run | The alert |
+|---|---|
+| Same accounts, same balances | stays accepted |
+| An accepted account leaves the list, or its difference shrinks on the same side | stays accepted |
+| An account that was not listed is above its limit | reopens |
+| An accepted account's difference grows, or changes sign | reopens |
 
-## The alert cap and a large backlog
+- The acceptance records the hash and the figures of its file. Each run compares its list with that file. If
+  the file cannot be read, the alert reopens: an extra alert is better than a hidden difference.
+- When the last run has no file, the service refuses the acceptance and says why.
+- The acceptance ends with its file at the latest, and after 90 days at most on a continuous rule, as today.
 
-One run writes at most 200 alert changes, or 712 KiB of metadata, whichever comes first. Over either
-limit, no data alert moves and `alert.cap` opens. Opens and resolutions count the same.
+If new accounts are above the limit every day, an acceptance never lasts. It is made for old, stable
+differences.
 
-The planner's byte limit was measured on 2026-12-16 with a scratch test on `alertlife.Plan`, with
-fingerprints of about 70 characters. The test is not committed.
+### What exists to reuse
 
-| Evidence per alert | Opens that fit, no labels | Opens that fit, 1 KB of rule labels |
-|---|---|---|
-| 600 B | 280 | 201 |
-| 1 KiB | 238 | 178 |
-| 2 KiB | 171 | 138 |
-| 4 KB | 113 | 97 |
-
-Small evidence is therefore a requirement here. Under 1 KiB, the count of 200 is the limit that
-applies unless the rule has large labels.
-
-**More than 200 new differences in one run.** This is a systemic failure: a wrong tag, a wrong
-tolerance, a missing file. One `alert.cap` is better than 200 alerts, and the capture shows the real
-counts. It recovers when the count drops below the limit. At onboarding, an old backlog can be
-legitimate. The customer then writes it off first, or adds a start date to the query, or uses one
-rule per network.
-
-**More than 200 differences resolved in one run.** This case does not recover today. A scratch test
-with a cap of 3 and 5 open alerts ran four times with every account clean: each run was capped and
-no alert resolved. The plan stays the same size on every run. A manual resolution runs the same plan,
-so it is refused too (`503`). A customer who books a month of write-offs in one batch would block the
-rule for good. Today's templates have few fingerprints and do not reach this state. This one can.
-
-**Proposal (D14).** Opens and reopens stay all or nothing. Resolutions fill what is left of the
-limit, and the next runs resolve the rest. The capture records `resolutionsDeferred`. This does not
-break the "all or nothing" rule of [workflows.md](./workflows.md#6b-the-alert-cap--withholding-a-runaway-plan).
-That rule exists because a truncated result makes unreported alerts look resolved. Here the planner
-still knows every outcome, and it only delays correct resolutions.
-
-## Storage
-
-No account of the control ledger becomes EPHEMERAL for this template: the alert could not reopen after a
-purge (see [ledger-v3-storage.md](./ledger-v3-storage.md#no-ephemeral-account)). Measured there, an alert
-costs about 6.5 KB to open and resolve, and each repeat occurrence about 2 KB. An alert that stays open
-for one day under an hourly rule therefore costs about 50 KB. The lever on storage is the number of
-occurrences (D17).
-
-## One alert per account, or one alert that lists them
-
-Open question (D12), raised by the owner on 2026-12-16 for books with thousands of accounts above the
-tolerance per day. The sections above describe one alert per account. The alternative is one alert per
-rule, with one light item per account: its address, the balance at entry, the context values and the
-date. An item is not an alert. It has no version, no status and no occurrence.
-
-| | One alert per account | One alert, light items |
-|---|---|---|
-| Disk per account, entry and exit | about 6.5 KB | about 0.2 KB |
-| 5,000 accounts per day, one node, one year | about 12 GB | about 0.4 GB |
-| Accounts kept in the control ledger | all of them, for life | the items still open |
-| Accounts that can enter in one batch | 200 | 4,000 on rc.6, 2,000 on main `78fa59de3` (tested, no metadata) |
-| Fingerprints | from the data: ADR-004 is amended | declared: ADR-004 stands |
-
-The light item was measured on 2026-12-16 on a native build of Ledger main `78fa59de3`, with a scratch
-test that is not committed. 5,000 EPHEMERAL accounts, each with one unit and 0.1 KB of metadata, entered
-and left in batches of 1,000. They leave no current state behind. Up to rc.6 their metadata would stay.
-
-An item with no metadata is better: it leaves nothing behind on rc.6 either (5,000 accounts, same test,
-rc.6 and main `78fa59de3`). Its address encodes the monitored account in a reversible way, and the
-transaction that opens it carries the balance at entry and the context values. The disk cost is the
-same, about 0.2 KB. The purge of #2779 is then not a condition for this design.
-
-The same list as transaction metadata took two batches, one in and one out, and about 0.1 KB per account.
-
-**The Ledger limits the keys of one batch.** It refuses a batch that touches more than 4,096 attributes
-(`--max-execution-plan-size`, `EXECUTION_PLAN_TOO_LARGE`). A light item with no metadata takes one on rc.6
-and two on main. The planner's two caps
-do not know this limit. With 200 alerts open, an evaluation that opens 200 more is refused on rc.6 and on
-main `78fa59de3`; on main, 150 open and 200 new is already too much. The run then records an error and
-`evaluation.failed` opens, so nothing is silent. The templates of today have too few fingerprints to
-reach it. One alert per account would.
-
-### Light items at volume
-
-The item account needs no metadata. Its address gives the day of entry and the monitored account, such as
-`item:rule:{rule}:day:{day}:acct:{encoded account}`. The Ledger lists by address, so the oldest items come
-first. The current balance is read live. The balance at entry and the context values are in the
-transaction that adds the item.
-
-Measured on 2026-12-16 with a scratch test that is not committed: a stock of 45,000 items, then 30 days
-with 5,000 entries and 5,000 exits each, in batches of 1,000.
-
-| | rc.6 | main before #2779 (`2944e54aa`) | main `78fa59de3` |
-|---|---|---|---|
-| List the 45,000 items, first and last day | 0.46 s, 0.47 s | 0.47 s, 0.49 s | 0.47 s, then **about 17 s per page of 200** |
-| One day of entries, then of exits | about 0.1 s each | about 0.15 s each | about 0.15 s each |
-| Empty the whole list | 0.7 s | 0.9 s | not reached |
-| Disk per item, entry and exit | 0.17 KB, no state left | not measured | not measured |
-
-**The slow read is a Ledger defect, filed as EN-3712.** It is confirmed on Ledger main `4e75c4d7e` and on
-the open formancehq/ledger#2808 (`4caeff428`), which changes when metadata on an unfunded EPHEMERAL account
-is refused, not the purge cost. After about 50,000 purges:
-
-- a page of 200 accounts takes about 4 s instead of about 10 ms, and so does a page of **another ledger**
-  that has no EPHEMERAL account;
-- a batch that creates 1,000 accounts takes about 5 s instead of about 30 ms;
-- time and more writes do not fix it, a manual compaction does.
-
-The cause is the two range deletions per purged account (`internal/infra/state/account_purge_range.go`): a
-scratch build of the same commit without them stays fast after 200,000 purges. A data ledger that purges
-many accounts is affected too, whatever design Reconciliation chooses.
-
-**Emptying a list.** An exit takes the unit back with no overdraft, so a second exit of the same item is
-refused. A second entry is not: the balance becomes 2. Each batch must therefore claim the rule's
-sequence, as a capture does. A large entry or exit takes several batches, and they are not atomic together.
-After a stop in the middle, the next run compares the list with the read and does what is left.
-
-**The limit is the number of accounts still open, not the number per day.** A run reads at most 50,000
-accounts, tolerated ones included. At 5,000 new differences per day and no write-off, the rule reaches it in
-10 days, and `evaluation.failed` opens.
-
-### The list in transactions only
-
-Proposed to the owner on 2026-12-16, not decided. The transactions already hold every entry and exit, so the
-item accounts are not needed. A run writes what changed as lists in transaction metadata: the accounts that
-entered, with balance and context values, and the accounts that left. The current list is the replay of these
-transactions since the alert opened. A run with no change writes no list.
-
-| | EPHEMERAL item accounts | Transactions only |
-|---|---|---|
-| Current list of 45,000 items | 0.47 s | 0.16 s after 30 days, 0.39 s after 90 days (59 MiB read) |
-| Disk per item, entry and exit, rc.6 | 0.17 KB | 0.13 KB |
-| Most items in one atomic batch | 4,000 on rc.6, 2,000 on main | 15,000 (20,000 is refused) |
-| Purges, exposure to EN-3712 | one purge per exit | none |
-| Page or filter on the server | by address | no: Reconciliation replays, then pages |
-| Double entry or exit | exit refused by the Ledger, entry not | neither refused: the rule's sequence orders the runs |
-
-Measured with a scratch test that is not committed, on rc.6 and main `4e75c4d7e` (same times), 5,000
-entries and 5,000 exits per day. The replay read the whole ledger with no filter: the read of one rule
-through the `cs_subject` index was not measured.
-
-- **Limits.** The Ledger takes 64 KiB of metadata per transaction, about 900 items here, and 1 MiB per
-  command. The unit of work stops at 768 KiB, about 11,000 items.
-- **One transaction with many postings** works too: 4,000 postings on rc.6, 2,000 on main. It brings nothing
-  here, because the posting only serves the item account.
-- **Growth.** Both designs keep the same history for life. At 5,000 items per day it is about 0.25 GB per
-  year and per node. The history grows with the changes, not with the list at each run.
-- **Long-lived alerts.** The replay grows with the age of the alert. A full copy of the list from time to
-  time bounds it. At the measured rate this is not needed in the first months.
-- **History of one account.** It needs the replay in this design. With item accounts it needs the `address`
-  transaction index, which the control ledger does not create.
-
-### At 100,000 or 1,000,000 accounts per day
-
-Raised by the owner on 2026-12-16, not decided. The list in transactions does not fit this volume. Estimates
-from the measured size per item, for accounts that enter and leave each day:
-
-| New accounts per day | History kept for life, per node | Batches per run (11,000 items) | Full list as one gzip file |
-|---|---|---|---|
-| 5,000 | 0.24 GB per year | 1 | 0.1 MB |
-| 100,000 | 4.9 GB per year | about 10 | 2.6 MB |
-| 1,000,000 | 49 GB per year | about 90 | 26 MB |
-
-The history cannot be purged, every node and backup carries it, and several batches are not atomic together.
-The proposal bounds what the control ledger keeps:
-
-- **Always in the capture:** the number of accounts above the bounds, the total per asset, and the largest
-  differences.
-- **Up to a cap (10,000 accounts to start with):** the full list, as above, with entries and exits.
-- **Above the cap:** no list. The capture says so explicitly, and the event carries counts only. The current
-  list is read live from the data ledger.
-- **Later, if the full list of a past day is needed above the cap:** one file per run in object storage, with
-  its hash in the capture and a retention. ADR-005 already chooses this for its per-key detail.
-
-Above the cap, entries and exits cannot be told apart, because the previous list is not kept. A run also
-reads 50,000 accounts at most today: this limit comes first, and a higher one was not measured.
-
-**The Ledger's key-value store does not help.** formancehq/ledger#2487 (`f8832e6db`, a draft) has Get, Put and
-Delete only: no listing and no expiry. Each value also stays in the log and in the audit history, so the
-growth is the same or worse. A store outside the Ledger adds a second source of truth and a write that is
-not atomic with the capture.
-
-### The list in a file
-
-**Decided by the owner on 2026-12-16** (D12). It replaces the capped list above. Each run writes one file with every account above the bounds: address, balance, context values and
-date of entry. The capture keeps the figures, the largest differences, the file's address and its hash.
-
-- **One mechanism for every volume.** 5,000 and 1,000,000 accounts take the same path. The control ledger
-  grows by one capture per run, whatever the number of accounts.
-- **Entries and exits** come from the comparison with the file of the previous run. The date of entry is
-  copied from one file to the next. No replay, no item account.
-- **The disk use is bounded.** Files expire after **13 months by default, a deployment setting (owner,
-  2026-12-16, D24)**: a full year, plus the time of its audit. Estimates for one run per day: about 0.5 GB for
-  45,000 accounts listed each day, about 10 GB for 1,000,000. ADR-005 keeps its own 90 days, so each kind of
-  file has its own path prefix and its own lifecycle rule.
-- **Write order:** the file, then the capture. A stop in between leaves a file that no capture names. The
-  capture names the file to compare with, so two runs cannot disagree.
-- **After the retention,** the list of a past day is gone. The capture still proves the figures, and the hash
-  still proves a copy the customer kept.
-
-**What exists to reuse.** Checked on 2026-12-16: no branch of this repository writes to object storage.
+No branch of this repository writes to object storage (checked on 2026-12-16).
 
 | Part | State |
 |---|---|
@@ -443,150 +281,59 @@ date of entry. The capture keeps the figures, the largest differences, the file'
 | S3 and Azure drivers | In the Ledger only, `internal/infra/backup` (MIT). An internal package: copied, not imported |
 | Bucket settings for Reconciliation in the Operator | None (Operator `e5154c7f`) |
 
-**Risks, and the proposed answer to each.** The first two are decided, the others are not.
+### Open points of step 2
 
-| Risk | Proposal |
+Proposals, to settle before step 2 starts:
+
+| Point | Proposal |
 |---|---|
-| The storage is down, and the control stops with it. | **Decided by the owner on 2026-12-16: the control goes on without the detail.** The run still writes its capture and moves the alert, and the event still goes out with the figures. The capture says that the detail is missing. If the previous file cannot be read, the entries and exits are reported as unknown, never as zero. The next run compares with the last file written. ADR-005 differs: there, a refused write stops the job. |
-| The file is deleted, then nobody can tell which accounts an accepted alert covered. | **Decided by the owner on 2026-12-16:** [an acceptance covers the listed accounts](#what-an-acceptance-covers), so it records the hash and the figures of its file. The retention is 13 months by default (D24), and a customer with a longer duty raises it. |
-| The alert means nothing without its file. | The count, the totals and the largest differences stay in the capture and in the event. |
-| The storage layer is built for ADR-005, which is not scheduled. | Build three calls only (put, get, presign), behind a small interface. No manifest: the capture plays that part, since a run has one file. Keep the ADR-005 path layout. |
-| A presigned link gives account addresses and balances to anyone who holds it. | Short-lived links, given after the API has checked the scope. |
-| RFC 0022 says the module has no store of its own. | The file is an optional output: losing it loses no rule, alert or decision. The RFC needs a sentence that says so. |
-
-Proposed order:
-
-1. **First, with no storage:** the figures and the largest differences in the capture, and the current list
-   read live from the data ledger. No list is kept, so the entries and exits are not known.
-2. **Then, the file,** built once for this template and for ADR-005. A rule with no storage configured keeps
-   working as in step 1, and says that the list is not kept.
-
-### What an acceptance covers
-
-**Decided by the owner on 2026-12-16 (D22): only the accounts listed when the alert is accepted, each with its
-balance.** A total would hide differences that cancel out, and a ceiling on the rule would hide a new account.
-
-| At the next run | The alert |
-|---|---|
-| Same accounts, same balances | stays accepted |
-| An accepted account is settled, or its difference shrinks on the same side | stays accepted |
-| An account that was not listed is above the bounds | reopens |
-| An accepted account's difference grows, or changes sign | reopens |
-
-An acknowledgement is not concerned: it stays when the list changes, as for every template.
-
-Consequences, to confirm when the spec is rewritten:
-
-- The acceptance records the file's hash, and each run compares its list with that file. If the file cannot
-  be read, the alert reopens: an extra alert is better than a hidden difference.
-- An acceptance needs a file. When the last run has none (no storage configured, or storage down), the
-  service refuses the acceptance and says why. An acknowledgement still works.
-- The acceptance cannot outlive its file. Its expiry is at most the expiry of the file, and at most 90 days
-  on a continuous rule, as today.
-
-## The capture
-
-The capture counts outcomes, so `outcomes` and `failing` are correct as long as passing accounts
-reach the planner, even with no evidence. The evidence list is not enough to explain a run: past
-12 KiB, `TruncateEvidence` reduces a list to its digest and its size. 60 accounts already reach that
-point in the scratch test.
-
-The template therefore returns a **scan summary** of fixed size, stored as its own field on the
-capture. A field next to the evidence survived the truncation in the same test.
-
-| Key | Content |
-|---|---|
-| `ledgerFilter` | the filter that was read |
-| `tolerance` | the tolerance in force |
-| `accountsRead`, `accountsZero`, `accountsWithin`, `accountsOver`, `accountsUnreadable` | every account read is in exactly one of zero, within and over. `accountsUnreadable` is a subset |
-| `withinPositive`, `withinNegative`, `overPositive`, `overNegative` | totals by sign, never netted |
-| `largest` | the 5 largest differences: account and balance |
-
-It takes about 2 KiB. `accountsWithin` with its totals is the proof that the small differences were
-seen and tolerated, and it is the figure to compare with what the customer's own system booked.
-
-Two responses have no size limit today and must get one: `POST /rules/{id}/evaluate` and
-`POST /rules/preview` return every outcome. For this template they return the scan summary and at
-most 50 failing accounts.
+| The storage layer is also meant for ADR-005, which is not scheduled | Three calls only (put, get, presign), behind a small interface. No manifest: a run has one file, and the capture plays that part. Keep the ADR-005 path layout. |
+| A presigned link gives addresses and balances to anyone who holds it | Short-lived links, given after the API has checked the scope |
+| RFC 0022 says that the module has no store of its own | The file is optional: losing it loses no rule, no alert and no decision. The RFC needs a sentence that says so. |
+| Which destination | ADR-005 proposes the backup destination of the ledger, or a dedicated one |
+| How the API pages a file | Not studied |
 
 ## Running the rule when a batch is tagged
 
 The customer books the transfer, then calls `POST /rules/{id}/evaluate`.
 
-**The read sees the booking.** The Ledger's default read is linearizable, and a read that uses an
-index waits until the index has caught up. The test below reads right after each of 50 bookings,
-with no retry, and finds each one.
+**The read sees the booking.** The Ledger's default read is linearizable, and a read that uses an index waits
+until the index has caught up. The test below reads right after each of 50 bookings, with no retry, and finds
+each one.
 
-**Every call checks the full set.** Checking only the new account would report nothing for the
-others, and the planner would resolve their alerts as `not_reported`. A scoped evaluation is possible
-later. It must tell the planner which alerts are in scope, mark the capture as partial, and leave the
-rule's last verdict alone. The gain is small while the read is a few pages (D18).
+**Every call checks the full set.** Checking only the new account would make the others leave the list. A scoped
+evaluation is possible later, if the full read becomes slow (D18).
 
-**Two calls at the same time.** Both read the rule's sequence, one commits, and the other reads the
-sources again and plans again, up to 5 attempts. No alert opens twice. After 5 lost attempts the call
-returns `409`. The caller must then retry: the run that won may have read before this caller's
-booking.
+**Two calls at the same time.** Both read the rule's sequence, one commits, and the other reads the sources
+again and plans again, up to 5 attempts. After 5 lost attempts the call returns `409`. The caller must then
+retry: the run that won may have read before this caller's booking.
 
-**The cost of a call per booking.** Each failing run writes one occurrence per open alert and emits
-one `UPDATED_ALERT` event for it. With 300 bookings per day and 20 open differences, this is 6,000
-occurrences and 6,000 events per day about facts that did not change. The first version should ask
-for one call per group of bookings, for example per bank statement, plus a schedule as a safety net
-for a lost call. If a customer needs a call per booking, the planner can skip the occurrence when the
-amount did not change (D17).
-
-**Every run loads every alert of the period.** The planner lists the rule's alerts of the period,
-resolved ones included. A continuous rule has one period, so the list only grows: 20 differences per
-day are 7,300 alerts after a year, read on each run. The fix is to load active alerts by status, then
-the failing fingerprints by their key. Both reads follow what is open now. This is required work, not
-a decision.
+**The cost of a call per booking** is one capture, one event and, in step 2, one file. One call per group of
+bookings, for example per bank statement, is enough, with a schedule as a safety net for a lost call.
 
 ## Periods
 
-**Decided by the owner on 2026-12-16 (D16): the customer chooses the rule's `periodType`,** as for every
-template. The default stays `continuous`. The smallest period is a day, as the period types already are.
+The customer chooses the rule's `periodType`, as for every template (D16). The default stays `continuous`. The
+smallest period is a day.
 
 | | `continuous` | `daily`, `weekly`, `monthly` |
 |---|---|---|
-| Alerts | one, as long as at least one account is above the bounds | one per period with a difference |
-| An account that stays above the bounds | in one alert | in the alert of each period |
+| Alerts | one, as long as at least one account is above its limit | one per period with a difference |
+| An account that stays above its limit | in one alert | in the alert of each period |
 | An account settled in a later period | leaves the list | the alert of the earlier period stays open until someone closes it: alerts of other periods never move ([workflows.md](./workflows.md#3-alert-lifecycle)) |
 | Fits | following what is open now | certifying each day, week or month |
 
-The earlier proposal refused periodic rules, because each account had its own alert and the open alerts of
-several periods counted the same difference several times. With one alert per rule (D12), that reason is gone.
-The template's documentation must state the third row.
-
-The schedule stays free too, with one run per day as the suggested value. Each run writes one file.
-
-## Showing the accounts within the tolerance
-
-The customer's system has to find the small differences in order to book them. Two thresholds, one in
-each system, can drift apart.
-
-| Option | For | Against |
-|---|---|---|
-| A. Counts and totals in the capture | Fixed size. Enough to notice a drift. | Does not name the accounts. |
-| B. The full list in the capture | Durable. | 12 KiB holds about 100 accounts. The rest is lost to truncation. |
-| C. The list in the evaluate response | No storage. | Lost with the response, and an idempotent replay cannot return it. Useless for scheduled runs. |
-| D. A live read, `GET /rules/{id}/accounts?result=within`, paged | Same code as the verdict, so the threshold lives in one place. | Reconciliation serves data-ledger accounts again, which the removal of `/ledgers*` on 2026-12-04 ended. The answer is live and can differ from the run. |
-| E. A result file per run | Complete and durable. | Needs the ADR-005 result store (EN-2324). |
-
-**Decided by the owner on 2026-12-16 (D19): option E.** The file of each run ([The list in a
-file](#the-list-in-a-file)) also lists the accounts within the tolerance that are not at zero. Each row says
-`within` or `above`. The customer finds the accounts to write off in the file, and the threshold lives in the
-rule only. These accounts open no alert, and they do not count as entries or exits in the event. The capture
-keeps their number and their total. With no storage configured, only these figures are available.
-
-The customer's write-off and the evaluation can run in any order. If the write-off comes first, the
-account is purged and never read. If it comes second, the account passed.
+The documentation of the template must state the third row. The schedule is free too, with one run per day as
+the suggested value.
 
 ## Using it with `open_items`
 
-The two templates answer different questions about the same accounts.
+`open_items` is postponed (owner, 2026-12-16). Once it exists, the two templates answer different questions
+about the same accounts.
 
 | Question | Rule | Alert |
 |---|---|---|
-| Is the difference too large? | `account_differences`, on completed accounts | one per account |
+| Is the difference too large? | `account_differences`, on completed accounts | one, which lists the accounts |
 | Was the bank transfer never booked? | `open_items`, on accounts not completed, 2 business days after the report | one for all late batches |
 | Was a difference never written off? | `open_items`, on completed accounts, 3 business days after the transfer | one for all late batches |
 
@@ -609,10 +356,10 @@ The two templates answer different questions about the same accounts.
 - Rules 2 and 3 are two rules because `open_items` has one clock per rule, and these deadlines start
   from two dates. An optional clock per segment would join them. It is a small addition to that
   design, and this is the first case that needs it.
-- Rule 3 covers the small differences that rule 1 tolerates. Without it, a customer job that stops
+- Rule 3 covers the small differences that rule 1 lets pass. Without it, a customer job that stops
   writing them off goes unnoticed, except in `accountsWithin`.
-- A large difference still open after 3 business days appears in both rules: once as a case, once in
-  a count. A difference accepted in rule 1 stays in rule 3 until it is written off, because an
+- A large difference still open after 3 business days appears in both rules: once in
+  a list, once in a count. A difference accepted in rule 1 stays in rule 3 until it is written off, because an
   acceptance does not move funds.
 
 ## Late bookings after completion
@@ -635,10 +382,10 @@ event, and a rule checks a state when it runs. The customer's system knows which
 so it can give late items their own account, such as `late:{batchKey}`. That account exists only once a
 late item arrives, so any balance on it is work to do:
 
-- `account_differences` with the query `address: late:*` and `"absolute": "0"` gives one alert per
-  batch. It is a rule of its own: these accounts have no `completed` tag.
+- `account_differences` with the query `address: late:*` and the limits `"min": "0", "max": "0"` lists each
+  batch concerned. It is a rule of its own: these accounts have no `completed` tag.
 - `balance_bounds` with a minimum and a maximum of 0 checks their total with today's templates. It gives
-  one alert for all, and +100 on one batch hides -100 on another.
+  one figure for all, and +100 on one batch hides -100 on another.
 
 The key comes after the fixed word, not before. A rule's `address` filter accepts a prefix or an exact
 address, so `batch:{batchKey}:late` cannot be selected without also selecting the other accounts of
@@ -662,6 +409,42 @@ difference, and with #2779 no longer.
   `reportedAmount` and the context keys need no index, since they are read and never filtered.
 - Allow the account to go below zero, or book the transfer with `force`. Otherwise the Ledger refuses
   a transfer larger than the reported amount, and no difference exists to check.
+
+## What was compared
+
+### A separate template, or a `scope` on `balance_bounds` (D11)
+
+| Question | `scope: per_account` on `balance_bounds` | Separate template |
+|---|---|---|
+| Which accounts are checked | The template declares its universe, so that a floor keeps failing on a set with no funds. Per account, the universe is what the query finds. One field would reverse the meaning of the empty case. | One meaning: an account with no balance is settled. |
+| What the alert holds | One observed value | A list of accounts |
+| Fields | Basis points of a metadata key and context keys apply to one scope only. | Every field applies. |
+| Catalogue | Brings back the `scope` field that ADR-004 removed. | One more template to document. |
+
+### Where the list of accounts lives (D12)
+
+Measured or estimated on 2026-12-16. The scratch tests are not committed. Sizes are for one node.
+
+| Option | For | Why not |
+|---|---|---|
+| One alert per account | An action on each account. This is what PROD-261 asks for. | 6.5 KB per account, kept for life: about 12 GB per year at 5,000 accounts per day. A run moves at most 200 alerts, or 712 KiB of metadata (138 to 171 opens with 2 KiB of evidence each). Past that, nothing moves and `alert.cap` opens, so more than 200 resolutions would block the rule for good. |
+| One EPHEMERAL account per item in the control ledger | The Ledger pages the list. 45,000 items listed in 0.47 s. 0.17 KB per item. | The history stays for life. Entries and exits take several batches (4,000 items at most on rc.6, 2,000 on main). Exposed to EN-3712. |
+| The list in transaction metadata | No item account. The replay of 90 days takes 0.39 s. 0.13 KB per item. Up to about 11,000 items in one unit of work. | The history stays for life: 4.9 GB per year at 100,000 accounts per day, 49 GB at 1,000,000. |
+| A Ledger query checkpoint per run | The whole state of that moment | It covers every ledger of the cluster, at most 10 exist by default, a restore loses them, and the list has to be computed again. |
+| The Ledger's key-value store (formancehq/ledger#2487, a draft, `f8832e6db`) | Values of any shape | No listing and no expiry. Each value stays in the log and in the audit history. |
+| **A file per run** | Any volume, and it expires | **Chosen.** It needs object storage. |
+
+**Two Ledger limits found on the way.**
+
+- **EN-3712.** On main `4e75c4d7e`, after about 50,000 EPHEMERAL purges, a page of 200 accounts takes about 4 s
+  instead of 10 ms, in every ledger of the cluster, and a batch that creates 1,000 accounts takes about 5 s
+  instead of 30 ms. The cause is the two range deletions per purged account: a build without them stays fast
+  after 200,000 purges. Only a manual compaction fixes it. rc.6 is not affected. **A data ledger with many
+  EPHEMERAL batch accounts meets it, whatever the design here.**
+- **4,096 attributes per batch** (`--max-execution-plan-size`, `EXECUTION_PLAN_TOO_LARGE`). The planner's caps do
+  not know this limit. With 200 alerts open, an evaluation that opens 200 more is refused. The run records an
+  error and `evaluation.failed` opens, so nothing is silent. Today's templates have too few fingerprints to
+  reach it.
 
 ## Ledger facts
 
@@ -705,30 +488,31 @@ proves the Ledger read only. No template code exists.
 
 ## Decisions for the owner
 
-| # | Decision | Recommendation |
+All taken on 2026-12-16, except D18.
+
+| # | Question | Decision |
 |---|---|---|
-| D11 | A separate template, or `scope: per_account` on `balance_bounds`. | **Decided by the owner on 2026-12-16: a separate template, generic, with no customer convention in its spec.** It shares the account read with `open_items`. |
-| D12 | Amend ADR-004: alerts whose fingerprints come from the data, for this template only. | **Decided by the owner on 2026-12-16: no amendment. One alert per rule with a declared fingerprint, and the accounts in a file in object storage** ([why, and the risks](#the-list-in-a-file)). |
-| D13 | A drained EPHEMERAL account resolves as `auto` or `not_reported`. | **Without object since D12 (2026-12-16).** No account has an alert of its own. An account that the query no longer returns leaves the list. The file says that it left, not that it was settled: a purged account and an untagged one look the same. |
-| D14 | Past the alert cap: keep all or nothing, or let resolutions drain over several runs. | **Without object since D12 (2026-12-16).** A rule has one alert per period, so a run never reaches the cap. |
-| D15 | Absolute and relative tolerance together: the greater or the smaller. And an unreadable reported amount: fail the account or the run. | **Decided by the owner on 2026-12-16: never together. A rule has fixed bounds or basis points** ([details](#the-tolerance)). An unreadable amount fails its own account, not the run: proposal, not contested. |
-| D16 | Refuse periodic rules for this template, or allow and document them. | **Decided by the owner on 2026-12-16: allowed, at the customer's choice.** Default `continuous`, effects documented ([Periods](#periods)). |
-| D17 | Repeat occurrences when the amount did not change: keep them, or skip them. | **Decided by the owner on 2026-12-16: one event per run** as long as an account is above the bounds, as for every template. The event carries the number of accounts that entered, left and changed, so a consumer can ignore a run with no change. The three numbers are absent, not zero, when the run could not compare. |
-| D18 | Evaluate one account only after its booking. | Later, if the full read becomes slow. |
-| D19 | How to show the accounts within the tolerance (options A to E). | **Decided by the owner on 2026-12-16: E, in the file of each run**, marked `within` ([details](#showing-the-accounts-within-the-tolerance)). |
-| D20 | When it ships, and in which order with `open_items` (D9). | The shared read layer first, then this template, then `open_items`: this one needs no calendar. The planner changes (D13, D14) come before it. |
-| D22 | What an acceptance covers when the alert lists accounts. | **Decided by the owner on 2026-12-16: the listed accounts only, each with its balance** ([details](#what-an-acceptance-covers)). |
-| D24 | How long the files are kept. | **Decided by the owner on 2026-12-16: 13 months by default, a deployment setting**, separate from the 90 days of ADR-005 ([The list in a file](#the-list-in-a-file)). |
-| D23 | The form of the limit on each account. | **Decided by the owner on 2026-12-16: `min` and `max`**, zero always accepted ([details](#the-limit-on-each-account)). |
+| D11 | A separate template, or a `scope` on `balance_bounds` | A separate template, generic, with no customer convention in its spec |
+| D12 | One alert per account, or one that lists the accounts | One alert per rule and period, and the accounts in a file. Confirmed with the initial request in view: it asks for one alert per account, and the owner will propose this solution instead |
+| D13 | How the alert of a drained account resolves | Without object since D12 |
+| D14 | What happens past the alert cap | Without object since D12 |
+| D15 | How fixed bounds and basis points combine | They do not: a rule has one or the other |
+| D16 | Periodic rules | Allowed, at the customer's choice |
+| D17 | Events when nothing changed | One event per failing run, with the number of changes |
+| D18 | Evaluate one account only after its booking | Open. Proposal: later, if the full read becomes slow |
+| D19 | The accounts within the limit | Listed in the file, marked `within`, as an option of the rule |
+| D20 | Delivery | Two steps: no storage first, then the files. `open_items` stays postponed |
+| D22 | What an acceptance covers | The listed accounts only, each with its balance |
+| D23 | The form of the limit | A minimum and a maximum, zero always accepted |
+| D24 | How long the files are kept | 13 months by default, a deployment setting |
 
 Questions for the customer, through product:
 
-- **Is one alert that lists the accounts enough?** PROD-261 asks for one alert per account. The owner confirmed
-  D12 on 2026-12-16 with that difference in view: the initial request is not fixed, and one alert per rule is
-  the solution to propose. The proposal to the customer includes an event that carries each new account above
-  the bounds, with its address, balance and context values, up to a fixed number (50 to start with).
+- Is one alert that lists the accounts enough, with the new accounts in each event? Do they need to acknowledge
+  or accept one account alone?
+- Do they need to know each day which accounts entered and left? If so, step 1 is not enough.
+- Fixed bounds, basis points, or one rule of each? Is a limit of a few cents acceptable on small amounts?
 - Is `reportedAmount` on the account, as an integer in minor units?
-- Is a limit in basis points alone acceptable on small amounts, or do they need a rule of their own with fixed bounds?
 - How many batches are completed per day, and how long do small differences stay open?
 - Are the accounts EPHEMERAL, and may they go below zero?
 - Can a booking reach a batch after it is completed, and can it go to a separate account?
@@ -739,6 +523,6 @@ Questions for the customer, through product:
 - An alert on a transaction that reaches a completed batch. See
   [Late bookings](#late-bookings-after-completion) for the pattern that replaces it.
 - Comparing the accounts of two ledgers one by one. That needs an alignment key (ADR-004).
-- Bounds other than zero per account, such as a minimum float for each wallet. An account at zero can
-  disappear from the read, so that control needs a declared list of accounts. `balance_bounds` covers
-  it today, with one rule per account.
+- A limit that excludes zero, such as a minimum float for each wallet. An account at zero can disappear from
+  the read, so that control needs a declared list of accounts. `balance_bounds` covers it today, with one rule
+  per account.

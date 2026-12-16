@@ -367,7 +367,7 @@ group becomes a fingerprint.
 - The planner caps one run at 200 alert writes (`alertlife.DefaultMaxTransitions`) and at the
   batch's metadata budget, about 712 KiB of `controlstate.MaxUnitBytes` (768 KiB) after its reserve.
   With 2 KiB of evidence per alert, the byte budget binds first, at 138 to 171 opens
-  ([measured](./account-differences.md#the-alert-cap-and-a-large-backlog)). Past the cap, the
+  ([measured](./account-differences.md#where-the-list-of-accounts-lives-d12)). Past the cap, the
   run moves no data alert and opens `alert.cap`. A day when a feed breaks across 300 merchants would
   cap the rule exactly when it matters.
 - The breakdown keeps the useful part: `groups` lists the largest groups with their counts and

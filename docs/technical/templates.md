@@ -69,7 +69,7 @@ carries a `scope` field.
 > model needs an explicit alignment key and missing-row semantics that no shipped rule asks for.
 > The operator-facing consequence is worth stating plainly — **an aggregate break does not say which
 > account drifted.**
-> A design that would bring per-account alerts back for one template, with its own decisions, is in
+> A design that checks each account alone, with one alert per rule that lists the accounts, is in
 > [account-differences.md](./account-differences.md).
 
 **Query selector.** A source's `query` is translated to a ledger account filter by `dataLedgerLeaf` ([resolver.go](../../internal/ledger/resolver.go)). A query with no predicate is never read as no filter: the reader refuses it (`ledgerschema.ErrEmptyQuery`), so a rule stored with one fails its evaluation instead of passing. Leaf keys `address` and `metadata[<key>]` combine with `$and`/`$or`/`$not`:
@@ -613,7 +613,7 @@ holding funds past its deadline, with per-segment limits and business days. Its 
 is in [open-items.md](./open-items.md).
 
 A second design, also not built, checks the amount left on each account alone, with one alert per
-account: [account-differences.md](./account-differences.md).
+rule that lists the accounts: [account-differences.md](./account-differences.md).
 
 ---
 
