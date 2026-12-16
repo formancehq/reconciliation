@@ -502,16 +502,21 @@ a decision.
 
 ## Periods
 
-`periodType: continuous` is the only type that fits. An open difference is a live fact, not a fact
-about a month. With a periodic rule, a difference still open at the end of the period opens a second
-alert in the new one, and the first stays open: alerts of other periods never move
-([workflows.md](./workflows.md#3-alert-lifecycle)). The count of open alerts would then be higher than
-the count of open differences. The service should refuse a periodic rule of this template at creation
-(D16). A rule that runs once a day uses `continuous` with a daily schedule.
+**Decided by the owner on 2026-12-16 (D16): the customer chooses the rule's `periodType`,** as for every
+template. The default stays `continuous`. The smallest period is a day, as the period types already are.
 
-The owner suggests a day as the smallest period for this template (2026-12-16). The proposal is to apply it to
-the schedule: one scheduled run per day at most, with `continuous`. The capture of each run keeps the
-figures of its day. Not decided (D16).
+| | `continuous` | `daily`, `weekly`, `monthly` |
+|---|---|---|
+| Alerts | one, as long as at least one account is above the bounds | one per period with a difference |
+| An account that stays above the bounds | in one alert | in the alert of each period |
+| An account settled in a later period | leaves the list | the alert of the earlier period stays open until someone closes it: alerts of other periods never move ([workflows.md](./workflows.md#3-alert-lifecycle)) |
+| Fits | following what is open now | certifying each day, week or month |
+
+The earlier proposal refused periodic rules, because each account had its own alert and the open alerts of
+several periods counted the same difference several times. With one alert per rule (D12), that reason is gone.
+The template's documentation must state the third row.
+
+The schedule stays free too, with one run per day as the suggested value. Each run writes one file.
 
 ## Showing the accounts within the tolerance
 
@@ -671,7 +676,7 @@ proves the Ledger read only. No template code exists.
 | D13 | A drained EPHEMERAL account resolves as `auto` or `not_reported`. | `auto`, after a second read of the exact addresses of the alerts that were not returned. A list query, not `GetAccount`, so it holds on both purge behaviors. |
 | D14 | Past the alert cap: keep all or nothing, or let resolutions drain over several runs. | Resolutions drain. Opens stay all or nothing. Without this, more than 200 resolutions block the rule for good. |
 | D15 | Absolute and relative tolerance together: the greater or the smaller. And an unreadable reported amount: fail the account or the run. | The greater. Fail the account. #2779 adds a way to lose the amount, so a run that fails as a whole would fail more often. |
-| D16 | Refuse periodic rules for this template, or allow and document them. | Refuse at creation. |
+| D16 | Refuse periodic rules for this template, or allow and document them. | **Decided by the owner on 2026-12-16: allowed, at the customer's choice.** Default `continuous`, effects documented ([Periods](#periods)). |
 | D17 | Repeat occurrences when the amount did not change: keep them, or skip them. | Keep them in the first version, with one call per group of bookings. Skip them if a customer needs a call per booking. |
 | D18 | Evaluate one account only after its booking. | Later, if the full read becomes slow. |
 | D19 | How to show the accounts within the tolerance (options A to E). | A in the first version, D on request. No result file per run. |
