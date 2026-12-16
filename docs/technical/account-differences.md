@@ -719,9 +719,10 @@ proves the Ledger read only. No template code exists.
 
 Questions for the customer, through product:
 
-- **Is one alert that lists the accounts enough?** PROD-261 asks for one alert per account. D12 chose one alert
-  per rule. Proposal, not decided: the event carries each new account above the bounds, with its address,
-  balance and context values, up to a fixed number, so that the customer can open one case per account.
+- **Is one alert that lists the accounts enough?** PROD-261 asks for one alert per account. The owner confirmed
+  D12 on 2026-12-16 with that difference in view: the initial request is not fixed, and one alert per rule is
+  the solution to propose. The proposal to the customer includes an event that carries each new account above
+  the bounds, with its address, balance and context values, up to a fixed number (50 to start with).
 - Is `reportedAmount` on the account, as an integer in minor units?
 - Does the relative tolerance need a maximum, or a minimum?
 - How many batches are completed per day, and how long do small differences stay open?
