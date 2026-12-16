@@ -72,6 +72,20 @@ The other reason ADR-004 gives still holds: comparing two ledgers account by acc
 alignment key and rules for missing rows. This template compares an account with itself, so it needs
 neither. Accepting this design means amending ADR-004 for this template only (D12).
 
+## The limit on each account
+
+**Decided by the owner on 2026-12-16 (D23): a minimum and a maximum per account, each optional, at least one
+of the two.** They are inclusive, in minor units, with the vocabulary of `balance_bounds`. A tolerance of 5
+euros around zero is `min: "-500"`, `max: "500"`. An account that must never be negative is `min: "0"`.
+
+- **Zero must always be accepted:** `min <= 0 <= max`. An EPHEMERAL account at zero is not in the read, so a
+  rule that requires at least 100 euros on each account would pass on an emptied one. The service refuses
+  such bounds.
+- **Listing the accounts within the bounds becomes an option of the rule** (follows from D19 and D23). With
+  `min: "0"` alone, every positive account is within, and the file would list them all.
+
+The `tolerance` block below predates this decision. The relative part is still open (D15).
+
 ## The spec
 
 ```jsonc
@@ -701,9 +715,13 @@ proves the Ledger read only. No template code exists.
 | D19 | How to show the accounts within the tolerance (options A to E). | **Decided by the owner on 2026-12-16: E, in the file of each run**, marked `within` ([details](#showing-the-accounts-within-the-tolerance)). |
 | D20 | When it ships, and in which order with `open_items` (D9). | The shared read layer first, then this template, then `open_items`: this one needs no calendar. The planner changes (D13, D14) come before it. |
 | D22 | What an acceptance covers when the alert lists accounts. | **Decided by the owner on 2026-12-16: the listed accounts only, each with its balance** ([details](#what-an-acceptance-covers)). |
+| D23 | The form of the limit on each account. | **Decided by the owner on 2026-12-16: `min` and `max`**, zero always accepted ([details](#the-limit-on-each-account)). |
 
 Questions for the customer, through product:
 
+- **Is one alert that lists the accounts enough?** PROD-261 asks for one alert per account. D12 chose one alert
+  per rule. Proposal, not decided: the event carries each new account above the bounds, with its address,
+  balance and context values, up to a fixed number, so that the customer can open one case per account.
 - Is `reportedAmount` on the account, as an integer in minor units?
 - Does the relative tolerance need a maximum, or a minimum?
 - How many batches are completed per day, and how long do small differences stay open?
