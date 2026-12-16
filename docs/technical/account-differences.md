@@ -365,6 +365,36 @@ through the `cs_subject` index was not measured.
 - **History of one account.** It needs the replay in this design. With item accounts it needs the `address`
   transaction index, which the control ledger does not create.
 
+### At 100,000 or 1,000,000 accounts per day
+
+Raised by the owner on 2026-12-16, not decided. The list in transactions does not fit this volume. Estimates
+from the measured size per item, for accounts that enter and leave each day:
+
+| New accounts per day | History kept for life, per node | Batches per run (11,000 items) | Full list as one gzip file |
+|---|---|---|---|
+| 5,000 | 0.24 GB per year | 1 | 0.1 MB |
+| 100,000 | 4.9 GB per year | about 10 | 2.6 MB |
+| 1,000,000 | 49 GB per year | about 90 | 26 MB |
+
+The history cannot be purged, every node and backup carries it, and several batches are not atomic together.
+The proposal bounds what the control ledger keeps:
+
+- **Always in the capture:** the number of accounts above the bounds, the total per asset, and the largest
+  differences.
+- **Up to a cap (10,000 accounts to start with):** the full list, as above, with entries and exits.
+- **Above the cap:** no list. The capture says so explicitly, and the event carries counts only. The current
+  list is read live from the data ledger.
+- **Later, if the full list of a past day is needed above the cap:** one file per run in object storage, with
+  its hash in the capture and a retention. ADR-005 already chooses this for its per-key detail.
+
+Above the cap, entries and exits cannot be told apart, because the previous list is not kept. A run also
+reads 50,000 accounts at most today: this limit comes first, and a higher one was not measured.
+
+**The Ledger's key-value store does not help.** formancehq/ledger#2487 (`f8832e6db`, a draft) has Get, Put and
+Delete only: no listing and no expiry. Each value also stays in the log and in the audit history, so the
+growth is the same or worse. A store outside the Ledger adds a second source of truth and a write that is
+not atomic with the capture.
+
 ## The capture
 
 The capture counts outcomes, so `outcomes` and `failing` are correct as long as passing accounts
@@ -429,6 +459,10 @@ alert in the new one, and the first stays open: alerts of other periods never mo
 ([workflows.md](./workflows.md#3-alert-lifecycle)). The count of open alerts would then be higher than
 the count of open differences. The service should refuse a periodic rule of this template at creation
 (D16). A rule that runs once a day uses `continuous` with a daily schedule.
+
+The owner suggests a day as the smallest period for this template (2026-12-16). The proposal is to apply it to
+the schedule: one scheduled run per day at most, with `continuous`. The capture of each run keeps the
+figures of its day. Not decided (D16).
 
 ## Showing the accounts within the tolerance
 
