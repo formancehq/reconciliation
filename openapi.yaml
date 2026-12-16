@@ -1176,7 +1176,10 @@ components:
         accepted:
           type: integer
           format: int64
-          description: Alerts currently ACCEPTED for this rule, across every period.
+          description: >-
+            Alerts whose acceptance still holds, across every period. They can reopen, so they stay
+            counted. Their `status` is `RESOLVED`: to find them, list the `RESOLVED` alerts and keep
+            those whose `resolution.kind` is `accepted_by_business`.
     BalanceEquationRule:
       allOf:
         - $ref: '#/components/schemas/RuleCommon'

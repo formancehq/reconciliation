@@ -1308,12 +1308,13 @@ components:
       type: object
       readOnly: true
       description: |
-        A rule's live alert counts, served on the rule list only. Resolved and accepted alerts are
-        counted in neither figure. Absent on single-rule reads, where `/alerts` answers the question:
+        A rule's live alert counts, served on the rule list only. A resolved alert is in no figure.
+        Absent on single-rule reads, where `/alerts` answers the question:
         absent means not asked, never zero.
       required:
       - open
       - acknowledged
+      - accepted
       properties:
         open:
           type: integer
@@ -1323,6 +1324,13 @@ components:
           type: integer
           format: int64
           description: Alerts currently ACKNOWLEDGED for this rule, across every period.
+        accepted:
+          type: integer
+          format: int64
+          description: |
+            Alerts whose acceptance still holds, across every period. They can reopen, so they stay
+            counted. Their `status` is `RESOLVED`: to find them, list the `RESOLVED` alerts and keep
+            those whose `resolution.kind` is `accepted_by_business`.
     AlertResponse:
       type: object
       required:
