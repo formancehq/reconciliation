@@ -30,6 +30,15 @@ import (
 type balances struct {
 	mu sync.Mutex
 	by map[string]*big.Int // ledger → USD/2 balance
+	// assets, when set, gives every ledger its balance in each of them
+	// instead of USD/2.
+	assets []string
+}
+
+func (b *balances) setAssets(assets []string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.assets = assets
 }
 
 func (b *balances) set(ledger string, v int64) {
@@ -41,7 +50,14 @@ func (b *balances) set(ledger string, v int64) {
 func (b *balances) AggregateBalance(_ context.Context, ledger string, _ json.RawMessage) (map[string]*big.Int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return map[string]*big.Int{"USD/2": new(big.Int).Set(b.by[ledger])}, nil
+	if len(b.assets) == 0 {
+		return map[string]*big.Int{"USD/2": new(big.Int).Set(b.by[ledger])}, nil
+	}
+	out := make(map[string]*big.Int, len(b.assets))
+	for _, asset := range b.assets {
+		out[asset] = new(big.Int).Set(b.by[ledger])
+	}
+	return out, nil
 }
 
 func (b *balances) ListAccounts(context.Context, string, json.RawMessage, int) ([]engine.Account, error) {

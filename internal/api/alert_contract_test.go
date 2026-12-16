@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"os"
@@ -341,4 +342,57 @@ func TestARepeatOnAnAcceptedAlertIsNotAReopen(t *testing.T) {
 	require.Equal(t, "RESOLVED", *reopen.PrevStatus)
 	require.Equal(t, "OPEN", reopen.NewStatus)
 	require.True(t, reopen.IsReopen, "the gap left the acceptance")
+}
+
+// TestACappedEvaluationSaysByHowMuch: the alert.cap meta-alert carries what
+// the evaluation planned and the bounds, and a later capped run updates them.
+func TestACappedEvaluationSaysByHowMuch(t *testing.T) {
+	t.Parallel()
+	contract := loadSchemas(t)
+	h, ledgers := memstateRouter(t)
+	currencies := func(n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf("C%c%c/2", 'A'+i/26, 'A'+i%26)
+		}
+		return out
+	}
+
+	created := do(t, h, http.MethodPost, "/rules", strings.ReplaceAll(parityRule, `"asset":"USD/2"`, `"asset":"*"`))
+	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+	var rule sharedapi.BaseResponse[ruleResponse]
+	sharedapi.Decode(t, created.Body, &rule)
+	evaluate := func() {
+		t.Helper()
+		rec := do(t, h, http.MethodPost, "/rules/"+rule.Data.ID+"/evaluate", `{}`)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	}
+	alerts := func() []any {
+		t.Helper()
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(do(t, h, http.MethodGet, "/alerts", "").Body.Bytes(), &body))
+		contract.check(t, "GET AlertsCursorResponse", contract.schemas["AlertsCursorResponse"], body)
+		return body["cursor"].(map[string]any)["data"].([]any)
+	}
+
+	for _, planned := range []int{201, 230} { // the second is an occurrence
+		ledgers.setAssets(currencies(planned))
+		evaluate()
+		found := alerts()
+		require.Len(t, found, 1, "no data alert opened")
+		alert := found[0].(map[string]any)
+		require.Equal(t, "alert.cap", alert["fingerprint"])
+		limits, ok := alert["cap"].(map[string]any)
+		require.True(t, ok, "the alert says what was planned: %v", alert)
+		require.InDelta(t, planned, limits["plannedTransitions"], 0)
+		require.InDelta(t, 200, limits["maxTransitions"], 0)
+		require.Positive(t, limits["plannedBytes"])
+		require.InDelta(t, 712<<10, limits["maxBytes"], 0, "the bound that applies, not the whole batch")
+	}
+
+	ledgers.setAssets(currencies(1))
+	evaluate()
+	found := alerts()
+	require.Len(t, found, 1)
+	require.NotContains(t, found[0], "cap", "a data alert has none")
 }

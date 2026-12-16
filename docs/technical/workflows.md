@@ -332,8 +332,9 @@ bound of what the Ledger adapter writes, against `controlstate.MaxUnitBytes` (76
 it keeps 56 KiB for the capture, the sequence and the meta-alerts. If the writes exceed
 `MaxTransitions` (`alertlife.DefaultMaxTransitions`, 200; 0 means the default) or that byte budget,
 it moves **no** data alert and opens one `alert.cap` meta-alert with the planned count and size and
-both bounds in its stored fields, which the API does not return. The `maxBytes` it stores is the whole 768 KiB, so a plan is capped from 712 KiB. A later
-run that fits resolves it.
+both bounds, which the API returns as the alert's `cap`. Its `maxBytes` is the part of the budget
+left to the alert writes, 712 KiB. A repeat updates the four figures, and a later run that fits
+resolves the alert.
 
 Three properties are load-bearing:
 

@@ -599,6 +599,15 @@ be read or evaluated) and `alert.cap` (an evaluation planned too many alert tran
 [workflows.md §6b](./workflows.md#6b-the-alert-cap--withholding-a-runaway-plan)). The next
 successful run resolves them. They are listed with the data alerts.
 
+An `alert.cap` alert carries `cap`, the figures of the last capped evaluation:
+
+```json
+"cap": { "plannedTransitions": 230, "maxTransitions": 200, "plannedBytes": 148200, "maxBytes": 729088 }
+```
+
+The evaluation passed the bound that its planned figure exceeds: here, 230 alerts to open, reopen
+or resolve, for 200 allowed.
+
 #### `GET /alerts` — list
 
 Without a `status` key, the list is the active view: the open alerts, then the acknowledged

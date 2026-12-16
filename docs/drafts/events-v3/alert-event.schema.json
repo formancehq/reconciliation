@@ -88,6 +88,17 @@
         }
       }
     },
+    "AlertCap": {
+      "type": "object",
+      "description": "On an alert.cap meta-alert only: what the last capped evaluation planned, and the bounds.",
+      "required": ["plannedTransitions", "maxTransitions", "plannedBytes", "maxBytes"],
+      "properties": {
+        "plannedTransitions": { "type": "integer", "minimum": 0 },
+        "maxTransitions": { "type": "integer", "minimum": 0 },
+        "plannedBytes": { "type": "integer", "minimum": 0 },
+        "maxBytes": { "type": "integer", "minimum": 0 }
+      }
+    },
     "Alert": {
       "type": "object",
       "required": ["id", "ruleID", "fingerprint", "periodID", "status", "severity", "firstSeenAt", "lastSeenAt", "occurrenceCount", "lastEvaluationID", "createdAt", "updatedAt"],
@@ -106,6 +117,7 @@
           "type": "object",
           "description": "The latest outcome evidence, as in the Evidence schema of the contract. Above 4 KiB it is a summary: evidenceTruncated, evidenceDigest (sha256:...), evidenceBytes, and the top-level scalar fields that fit."
         },
+        "cap": { "$ref": "#/$defs/AlertCap" },
         "ack": { "$ref": "#/$defs/Ack" },
         "resolution": { "$ref": "#/$defs/Resolution" },
         "snooze": { "$ref": "#/$defs/Snooze" },

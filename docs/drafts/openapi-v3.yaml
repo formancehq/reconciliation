@@ -1191,6 +1191,34 @@ components:
       properties:
         note:
           type: string
+    AlertCap:
+      type: object
+      readOnly: true
+      description: |
+        On an `alert.cap` meta-alert only: what the last capped evaluation planned, and the bounds.
+        An evaluation above either bound moves no other alert of the rule.
+      required:
+      - plannedTransitions
+      - maxTransitions
+      - plannedBytes
+      - maxBytes
+      properties:
+        plannedTransitions:
+          type: integer
+          format: int64
+          description: |
+            Alerts the evaluation would have opened, reopened or resolved. Repeats of an open alert
+            do not count.
+        maxTransitions:
+          type: integer
+          format: int64
+        plannedBytes:
+          type: integer
+          format: int64
+          description: Size of these alert writes, in bytes.
+        maxBytes:
+          type: integer
+          format: int64
     Alert:
       type: object
       required:
@@ -1258,6 +1286,8 @@ components:
           anyOf:
           - $ref: '#/components/schemas/Evidence'
           - $ref: '#/components/schemas/EvidenceSummary'
+        cap:
+          $ref: '#/components/schemas/AlertCap'
         ack:
           $ref: '#/components/schemas/Ack'
         resolution:

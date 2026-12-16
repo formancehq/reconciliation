@@ -55,8 +55,9 @@ func (d *decoder) actor(key string) *models.Actor {
 	return a
 }
 
-func (d *decoder) int(key string) int64 {
-	raw := d.f[key]
+func (d *decoder) int(key string) int64 { return d.number(key, d.f[key]) }
+
+func (d *decoder) number(key, raw string) int64 {
 	if raw == "" {
 		return 0
 	}
