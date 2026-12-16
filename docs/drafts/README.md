@@ -62,7 +62,7 @@ The branch `spike/control-ledger-layout` serves the contract on the control ledg
 | Target contract | What the spike does |
 |---|---|
 | `X-Request-ID` on every response | Not sent |
-| `Idempotency-Key` with `Idempotent-Replay` | Served on the eight writes since 2026-12-07, with the marker transaction of RFC 0022 `895cd22`. The marker rides on the request's first commit and stores no response: a replay answers the success status with the entity as it is now; a recorded refusal replays word for word. See `../technical/control-ledger-layout-spike.md`, Idempotency-Key. Markers are kept for the life of the control ledger, beyond 24 hours |
+| `Idempotency-Key` with `Idempotent-Replay` | Served on the eight writes since 2026-12-07, with the marker transaction of RFC 0022 `895cd22`. The marker rides on the request's first commit and stores no response: a replay answers the success status with the entity as it is now; a recorded refusal replays word for word. See [ledger-v3-storage.md](../technical/ledger-v3-storage.md#idempotency-key-markers). Markers are kept for the life of the control ledger, beyond 24 hours |
 | `version` an integer, `ETag` `"3"` | `version` a string, `ETag` `"3"` |
 | 401 `UNAUTHENTICATED` and 403 `PERMISSION_DENIED`, with the error body | A bare 401 with no body, from the go-libs auth middleware, for a missing or invalid token and for a missing scope alike; no 403 |
 | `GET /alerts` defaults to `OPEN` and `ACKNOWLEDGED` | Every status unless the query filters on `status` |

@@ -1,14 +1,8 @@
 # Color of money — what reconciliation sees
 
-> **Updated 2026-12-02.** Sections 1, 2, 3, 5 and 6 are about data-ledger reads and hold for the
-> v3 store. Section 4 now describes the v3 control store (`internal/controlstate/ledgerstate`). The
-> prototype store it described before (`internal/ledgerstore`) was removed from this branch on
-> 2026-12-01 and stays on `feat/reconciliation-ledger-v3`.
-
-> Ledger v3 segregates balances by `(account, asset, color)`. Every number this module
-> reads is the **sum across those buckets**, by construction. This records what that
-> costs, what it demonstrably does not cost, and what a bucket-aware source would take —
-> because the answer to the last one is mostly not an upstream change.
+Ledger v3 segregates balances by `(account, asset, color)`. Every number Reconciliation reads is the
+**sum across those buckets**. This page records what that costs, what it does not cost, and what a
+source aware of buckets would take.
 
 Verified against the ledger at `0b4676d97` (color landed in `59f7ce86c`,
 `feat!: color of money — segregated balances per (account, asset, color)`) and the
@@ -42,7 +36,7 @@ It removes the dimension at the wire, deliberately:
 |---|---|---|
 | `AggregateVolumes` | [client.go](../../internal/ledger/client.go) | sends `CollapseColors: true`; the result loop then keys by `GetAsset()` and adds, so buckets fold twice over |
 | `GetAccount`, in tests only | [ledgertest.go](../../internal/ledger/ledgertest/ledgertest.go) | sends `CollapseColors: true` — a point read returns one entry per asset with `color = ""` |
-| `ListAccounts` (streamed) | [resolver.go](../../internal/ledger/resolver.go) | **no collapse flag exists** on `ListAccountsRequest`, so rows arrive per `(asset, color)`; recon reads no balance from them. The stream serves the `account_metadata` source, which reads addresses and metadata only, and `ledger.Account` carries no balance since 2026-12-09 |
+| `ListAccounts` (streamed) | [resolver.go](../../internal/ledger/resolver.go) | **no collapse flag exists** on `ListAccountsRequest`, so rows arrive per `(asset, color)`; recon reads no balance from them. The stream serves the `account_metadata` source, which reads addresses and metadata only, and `ledger.Account` carries no balance |
 | Control ledger (`Load`, `Gauges`) | [ledgerstate.go](../../internal/controlstate/ledgerstate/ledgerstate.go) | not summed: `entryOf` and `Gauges` read only the uncolored bucket and skip any colored row (§4) |
 
 The two server flags are locked by
@@ -51,9 +45,7 @@ and a `RESERVED` row for the same asset and asserts the single summed total. Eve
 balance recon reads goes through `AggregateVolumes`, so color handling for data ledgers lives in
 one place, the collapse flag on that call, and one reader, `ledger.volumeBalance`
 ([client.go](../../internal/ledger/client.go)), which refuses a value it cannot read. That is the
-seam §5 needs, and it already exists. The client-side folds of streamed rows
-(`commonpb.BalancesByAsset` and its siblings) were removed on 2026-12-09: only tests called them,
-and they read a malformed value as zero.
+seam §5 needs.
 
 Above the client, nothing carries a bucket either:
 
@@ -81,8 +73,8 @@ bucket is short and the operating bucket is long by the same amount.
 **Offsetting buckets satisfy a zero-tolerance equation.** `balance_equation` with
 `tolerance: "0"` is the natural way to write a control total. Because each `(asset, color)`
 is its own conservation universe, a colored surplus nets against an uncolored deficit and
-the control reports green. Note this compounds with the cross-ledger skew documented for
-[EN-1480](https://formance-team.atlassian.net/browse/EN-1480): tolerance absorbs timing,
+the control reports green. This compounds with the skew between separate reads of two ledgers
+([workflows.md](./workflows.md#7-read-consistency--live-reads--tolerance)): tolerance absorbs timing,
 collapse absorbs misallocation, and a rule that reads as exact is neither.
 
 Both are **silent false passes**, which is the failure mode worth caring about — unlike the
@@ -137,7 +129,7 @@ therefore reachable today, against a shipped ledger, with no new RPC:
 2. Add an optional `color` to the source spec, and thread it into `resolvedV2Source`.
 3. Append a `color:` axis to the fingerprint of the templates that fan out.
 4. Carry the bucket in the evidence, so the operator sees which universe broke.
-5. Generalise the `asset: "*"` fan-out from per-asset to per-bucket.
+5. Generalize the `asset: "*"` fan-out from per-asset to per-bucket.
 
 The genuine upstream gap is **selection**: there is no way to ask for "every account holding
 `GRANTS`", because `QueryFilter` has no color arm and color is not an account property. In
@@ -172,11 +164,7 @@ churn** on upgrade.
 
 ## 7. Follow-ups
 
-- **Say it in the catalogue.** [templates.md §Named source](./templates.md#named-source) now
-  states that a source balance is the sum across buckets. That is the release-relevant half:
-  a rule author must not build a safeguarding control on a number that does not mean what the
-  field name suggests.
-- **A ticket for color-scoped sources**, scoped as §5 + §6 — recon-side work, with the
-  account-selection gap noted as upstream and probably not needed.
+- **Color-scoped sources**, scoped as §5 and §6. The work is in Reconciliation; the
+  account-selection gap is upstream and probably not needed.
 - **Revisit if a design partner adopts color.** Nothing here is release-blocking while no
   book in production uses buckets; all of it is the day one does.

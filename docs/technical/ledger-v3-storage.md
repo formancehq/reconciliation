@@ -1,17 +1,15 @@
 # Ledger v3 storage model
 
 This page lists the accounts, assets, programs, metadata and queries that Reconciliation uses on
-its control ledger. It describes the code on `spike/control-ledger-layout`. Why the layout looks
-like this, and what it costs, is in [control-ledger-layout-spike.md](./control-ledger-layout-spike.md)
-and RFC 0022. How the pieces fit together is in [architecture.md](./architecture.md).
+its control ledger. Why the layout looks like this is in RFC 0022, and its measurements are in the
+[spike record](./control-ledger-layout-spike.md#benchmark). How the pieces fit together is in
+[architecture.md](./architecture.md).
 
 Reconciliation has no database of its own. It uses:
 
 - one **control ledger** for its rules, evaluations, alerts and their history. Reconciliation
   creates it and names it with `--ledger-control-v3-name` (default `recon-control`);
 - the **data ledgers** it reconciles. It reads them live and never writes to them.
-
-The prototype's `--ledger-control-name` flag was removed on 2026-12-02.
 
 ```mermaid
 flowchart LR
@@ -137,6 +135,34 @@ Ledger's own error and stays `500`. A failed `Gauges` read is classified like th
 **Invalid units.** `UnitOfWork.Validate` refuses, with `ErrInvalid`, a unit that holds a bump on a
 key it also writes: the adapters would order the hold and the write differently.
 
+### Idempotency-Key markers
+
+The API's `Idempotency-Key` header ([api.md](./api.md#idempotency-key)) is stored as a claim marker on
+the control ledger (`controlstate/claim.go`, `ledgerstate/claim.go`).
+
+- **The marker rides on the first commit.** `controlstate.Claiming` wraps the service's store, and the
+  first unit of work a request commits carries the marker (`UnitOfWork.Claim`). It is the first
+  transaction of the batch: reference `idem:{h}`, one unit of `CSR` from the subject's gauge back to
+  itself, with the request's fingerprint and operation in its metadata. The marker exists if and only
+  if the write landed, and it never changes afterwards. It carries no record kind, so `Records` and
+  `Feed` skip it.
+- **The fingerprint** hashes the operation, the path parameters, the query, `If-Match` and the body. A
+  JSON body counts by its content, so key order and spacing do not matter.
+- **No response is stored for a write.** A replay reads what the request acted on as it is now. For
+  what the path does not name, the service annotates the marker before its commit
+  (`controlstate.AnnotateClaim`): the ID of a created rule, or the evaluation ID of a manual run.
+- **A request that wrote nothing** records a marker of its own when its answer is final. For a final
+  refusal, the marker keeps the status, the body and the `ETag`. A refusal whose body is above 4 KiB
+  is not recorded.
+- **Concurrent requests** with one key both run. The one that commits second is refused on the
+  marker (`ErrClaimed`, from `TRANSACTION_REFERENCE_CONFLICT` and its `existingTransactionId`),
+  having written nothing, and answers as a replay of the first. The marker comes before the entity
+  writes, so a replay that is also stale is refused on the marker.
+- **Bounds.** A claim holds at most 16 fields of at most 4 KiB, and 32 KiB in total, which is under
+  the Ledger's metadata limits. `Claim.validate` refuses more before anything is sent.
+- **Retention.** A reference is unique for the life of the control ledger, so a key replays for as
+  long as that ledger lives.
+
 ### Stored programs
 
 The programs are in `ledgerstate/scripts.go`, pinned at version `1.0.0`. A version is immutable in
@@ -195,7 +221,7 @@ The account metadata indexes are `template`, `enabled`, `state`, `id`, `status`,
 | `notable` | yes | `true` on the records a rule's timeline keeps in its `changes` view, also in `cs_record_fields`: every rule change, and a capture whose verdict differs from the previous one or that moved an alert other than by an occurrence. On an alert's account, every transition record, which the alert's events keep in their `changes` view; an occurrence carries none. Absent otherwise. Projected for every record kind, so `Records` filters on it without a kind |
 
 No transaction carries its rule ID: no read filters transactions on it, so neither the value nor
-an index for it is kept (2026-12-09). An alert keeps its rule on its account, under the `rule`
+an index for it is kept. An alert keeps its rule on its account, under the `rule`
 account index the alert list filters on.
 
 A capture is a record of kind `capture` on `eval:rule:{rule}`. A failed evaluation's capture
@@ -261,7 +287,9 @@ every asset of every account, resolved history included.
    ledger metadata `reconciliation.control = rfc0022/v1`, in one command. It then reads the ledger
    back and accepts it only when it is live, normal, `STRICT` and carries that marker. A ledger
    without the marker is refused with `ErrNotOwned`, and nothing is written to it. A marker with
-   another value names another layout version and needs a migration.
+   another value names another layout version and needs a migration. Reconciliation never marks a
+   ledger it did not create. The marker protects against a wrong name; it does not stop another
+   service from writing to the control ledger.
 4. **`Provision`**: adds the account types the ledger lacks, declares the indexed metadata fields
    as strings, creates the missing indexes, and in `stored` mode saves the programs. Each step reads
    first, so a restart writes nothing new. It is idempotent. Besides the metadata indexes, it
@@ -276,9 +304,8 @@ account type that already holds accounts, needs a migration plan.
 ## No EPHEMERAL account
 
 The chart has no EPHEMERAL account type. An alert keeps its account when it closes: it gives back
-its status unit and keeps its version, its occurrences and its metadata. Ledger
-[EN-2036](https://formance-team.atlassian.net/browse/EN-2036) changes what an EPHEMERAL purge
-removes, so it does not affect the control ledger. The TRANSIENT guard accounts are empty at the
+its status unit and keeps its version, its occurrences and its metadata. What the Ledger removes when
+it purges an EPHEMERAL account therefore does not affect the control ledger. The TRANSIENT guard accounts are empty at the
 end of every batch by construction.
 
 ## Verification
@@ -292,11 +319,3 @@ end of every batch by construction.
   `TestIntegration_ProtocolVersionMatchesServer` fails when the vendored protocol does not match the
   server.
 - `TestCheckOwner` and `TestIntegration_ClaimControlLedger` cover ownership.
-
-## The prototype store
-
-Until 2026-12-01 this branch also had a prototype store (`internal/ledgerstore`). It used a
-different chart: `alert:item:` accounts, EPHEMERAL `alert:st:{open|ack}:` markers, three pools per
-rule, `capture:` and `activity:` accounts, chart enforcement `AUDIT`, and the control ledger
-`reconciliation`. It was removed from this branch. It stays, frozen, on
-`feat/reconciliation-ledger-v3`.

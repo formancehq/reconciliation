@@ -116,7 +116,7 @@ sequenceDiagram
   each outcome's evidence, passes included. It lists up to 50 alert transitions
   (`transitionCount` gives the total). An outcome's evidence above 4 KiB is kept as a summary
   (`evidenceTruncated`, `evidenceDigest`, `evidenceBytes`). A capture stays under 12 KiB: its
-  evidence is summarised first, then it lists fewer transitions (`transitionsListed`).
+  evidence is summarized first, then it lists fewer transitions (`transitionsListed`).
 - **Scheduled runs.** `tick.Commit` commits the capture of a cron instant at most once, whatever
   the number of schedulers: the sequence keeps `lastTick`, and a tick already captured writes
   nothing. The cron instant only names the tick: the capture is dated by its read time. The
@@ -257,7 +257,7 @@ consumer concern (the Webhooks module, a future digest).
 | | What Reconciliation records | Who suppresses |
 |---|---|---|
 | **Repeat** (a failure on an alert that is already open) | an `OCC` bump with the latest evidence, and an `alert.occurred` record → `UPDATED_ALERT` | the consumer (for example, deduplicate on unchanged evidence) |
-| **Snooze** | `snooze` fields (until, by, at, note) on the alert, and an `alert.snoozed` / `alert.unsnoozed` record | the consumer (honour `snooze.until`) |
+| **Snooze** | `snooze` fields (until, by, at, note) on the alert, and an `alert.snoozed` / `alert.unsnoozed` record | the consumer (honor `snooze.until`) |
 
 ```mermaid
 flowchart LR
@@ -339,16 +339,16 @@ Three properties are load-bearing:
 - **All or nothing, never a subset.** Applying part of a plan would leave the skipped outcomes out
   of this evaluation, and an alert the evaluation does not report is resolved as `not_reported`:
   a truncated plan would resolve alerts *because* there were too many problems to report.
-- **Occurrences do not count.** Until 2026-12-03 they did, so a period with more open alerts than
-  the cap stayed capped for good: every run counted an occurrence per alert, and nothing opened or
-  resolved in it again. Occurrences now have their own bound, `MaxOccurrences`
+- **Occurrences do not count.** If they did, a period with more open alerts than the cap would stay
+  capped for good: every run counts an occurrence per alert, so nothing would open or resolve in it
+  again. Occurrences have their own bound, `MaxOccurrences`
   (`alertlife.DefaultMaxOccurrences`, 200): past it, the alerts seen longest ago get theirs, the
   others wait for a later run, and the capture records `occurrencesSkipped`. The occurrences also
   take only what is left of the byte budget once the writes are planned: past it they wait in the
   same way. A skipped alert is not held during that run, so a resolution written meanwhile lands,
-  and the next failing run reopens it. Until 2026-12-09 the budget did not exist: the Ledger
-  refused a busy period's batch (`METADATA_LIMIT_EXCEEDED`) on every run, so every run recorded
-  `evaluation.failed` and nothing moved in the period (`TestIntegration_ABusyPeriodFitsOneCommand`).
+  and the next failing run reopens it. Without the byte budget, the Ledger would refuse a busy
+  period's batch (`METADATA_LIMIT_EXCEEDED`) on every run, and nothing would move in the period
+  (`TestIntegration_ABusyPeriodFitsOneCommand`).
 - **The evaluation is unaffected.** The capture is written with its real verdict (`fail`, not
   `error`), its evidence and `capped=true`.
 
@@ -377,11 +377,12 @@ per-asset `tolerances`, and continuous monitoring corrects itself on the next ti
 only picks the reconciliation period and stamps the capture. It is the read time, never a
 caller's choice.
 
-There is no closing run in `v3.0.0`: a period is attested by its last capture before the cut-off,
-which records its read time. A monthly close read at a query checkpoint is planned for phase 4
-(see [control-ledger-layout-spike.md](./control-ledger-layout-spike.md#closing-a-period-decision-of-2026-12-01)).
-A certifiable atomic multi-ledger read is a future ledger primitive
-([EN-1480](https://formance-team.atlassian.net/browse/EN-1480)).
+A period is attested by its last capture before the cut-off, which records its read time: "read at
+T", not "as of the cut-off". There is no closing run. Reads are live, so a run just before the
+cut-off would still leave the last minutes uncovered, and the Ledger cannot read balances at a date:
+`AggregateVolumes` reads live or at a query checkpoint (Ledger `main` `5df003428`,
+`misc/proto/bucket.proto:1414-1430`). A transaction dated before the cut-off but committed after the
+last capture is not in that capture.
 
 ---
 
@@ -424,27 +425,3 @@ key are the event ID stored with the transition, so delivery is at least once an
 deduplicates on the UUID. An event whose alert cannot be read into the API model is skipped and
 reported; it does not block later events. The relay runs on the replica that runs the scheduler, and only with a
 broker configured. Details: [api.md](./api.md#alert-events-on-the-broker).
-
----
-
-## 9. Transaction-level (lettering) reconciliation (⏳ planned) — one asynchronous job
-
-```mermaid
-flowchart LR
-    Cut["Cut per ledger at the business cut-off<br/>transaction id T"] --> Flow["Flow: ListTransactions (T_prev, T]<br/>∧ key present (PSP: payment_ref or a psp.movementKeys field;<br/>product: payment_ref or business_ref)<br/>K id ranges per side (default 8) · a first run seeds its open items from backfillFrom (product side psp.grace earlier)"]
-    Cut --> Stock["Stock: live ListAccounts of open holds<br/>rewound with the unfiltered ListTransactions (T, head_tx]<br/>(a first run: on to T_prev, for its starting stock and funds accounts)"]
-    Flow --> Join["Join on the PSP payment reference<br/>+ carried and looked-up references<br/>+ continuity, funds book and open-items identities"]
-    Stock --> Join
-    Join --> Art["flow / carried / stock / breaks .ndjson.gz<br/>→ product ledger's backup storage, recon prefix, 90 days<br/>(incomplete run: no data file)"]
-    Art --> Cap["Capture on _recon<br/>(verdict, T per ledger, the manifest's SHA-256) — Ed25519"]
-    Cap --> Man["Manifest, written last (files' SHA-256)<br/>the run exists once it is written<br/>(incomplete run: reduced manifest)"]
-    Man --> Alert["Alert per (rule, fingerprint, period), rebuilt each tick while the period is open<br/>structured evidence: the period's day list (verdict, counts, net, gross, link), its latest entry as headline<br/>+ the latest day's statement, books and funds book as JSON<br/>opens on an open break (never on the net alone) · breaks paged from the API"]
-```
-
-No query checkpoint is taken: the cut is a transaction id per ledger, which no later write moves,
-and the rewind makes a live listing exact at the cut. A catch-up from a past day runs the daily
-algorithm for every day since, after one rewind that records each day's open book. Aggregate
-templates keep reading live (§7). Full design, booking conventions and measurements: [transaction-level-reconciliation.md](./transaction-level-reconciliation.md); the
-result files and how to read them: [transaction-level-results.md](./transaction-level-results.md),
-whose §5 defines [the alert's evidence](./transaction-level-results.md#the-alerts-evidence);
-decision record: [ADR-005](../prd/adr-005-transaction-level-reconciliation.md).

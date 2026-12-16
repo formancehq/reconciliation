@@ -4,9 +4,7 @@ Templates are the public rule surface. They are typed Go, with no expression lan
 (see [ADR-006](../prd/adr-006-templates-without-cel.md)). Each template is a typed spec, a
 validator, and an end-to-end evaluator that produces one `Outcome` per fingerprint axis.
 
-> Status: five templates, all ✅ implemented, all on the named-source model. The three positional V1
-> templates were retired — see the note under Catalog. `stale_holds` was removed on 2026-12-04 and
-> comes back with phase 4 (P7) — see [`stale_holds`, phase 4](#stale_holds-phase-4).
+The catalog holds five templates. All of them use the named-source model described below.
 
 ---
 
@@ -35,22 +33,21 @@ Golden cases in [testdata/golden](../../internal/templates/testdata/golden) desc
 verdicts independently of the code, and [golden_test.go](../../internal/templates/golden_test.go)
 runs them against the templates.
 
-Balance reads are centralised in a shared **Source** primitive ([source.go](../../internal/templates/source.go)): a ledger account-set descriptor (`ledger` + `query`) that knows how to resolve to per-asset balances. Every shipped template composes its sources through it, so there is one code path for "read a balance source".
+Balance reads are centralized in a shared **Source** primitive ([source.go](../../internal/templates/source.go)): a ledger account-set descriptor (`ledger` + `query`) that knows how to resolve to per-asset balances. Every template composes its sources through it, so there is one code path for "read a balance source".
 
 Every template uses **named aggregate sources**. Every source has a
 stable `id` and one declared `asset`; operations refer to IDs rather than positional left/right
-fields. The V2 shape and arithmetic are fixed by
+fields. The shape and the arithmetic are fixed by
 [ADR-004](../prd/adr-004-multi-source-comparisons.md).
 
 **Checking every asset.** A source may declare `asset: "*"` instead of a named denomination, and the
-operation fans out to one outcome per asset — the shape a V1 rule with a per-asset tolerance map has
-always had, and what makes a multi-asset V1 rule expressible as a *single* V2 rule rather than one
-per asset. Alignment is by exact asset code; a spec must be wholly `*` or wholly named, since a mixed
+operation fans out to one outcome per asset, so one rule covers every asset of its sources.
+Alignment is by exact asset code; a spec must be wholly `*` or wholly named, since a mixed
 one has no defined alignment. Available on `balance_equation`, `source_consensus` and
 `coverage_ratio_bounds`; rejected on `account_metadata` sources (the key represents one declared
 asset), and by `exchange_rate_bounds` (a rate names its pair).
 
-> ⚠️ **A discovered universe can lose an asset.** Under `*` the universe is the assets the sources
+> **A discovered universe can lose an asset.** Under `*` the universe is the assets the sources
 > *hold*. An asset whose volume drains to zero can be evicted by the ledger, leave the union, and take
 > its outcome with it — and an active alert whose fingerprint an evaluation stops emitting is
 > auto-resolved by the disappearance sweep. For an equality check that is usually harmless (nothing on
@@ -62,13 +59,9 @@ matched account set. A query matching a single account is the degenerate case, s
 and "set of accounts" differ only in the query, never in the read. There is no second scope: no spec
 carries a `scope` field.
 
-> **Per-account fan-out was retired, not parked.** It existed only as `account_threshold`'s
-> `mode: "per_account"` and `source_parity`'s `scope: "per_account"` and went with those templates —
-> a deliberate decision, recorded in the
-> [ADR-004 amendment](../prd/adr-004-multi-source-comparisons.md): reviving it in the named-source
-> model needs an explicit alignment key and missing-row semantics that no shipped rule asks for.
-> The operator-facing consequence is worth stating plainly — **an aggregate break does not say which
-> account drifted.**
+> **No per-account fan-out.** An aggregate break does not say which account drifted. A per-account
+> scope would need an explicit alignment key and a rule for missing rows; the decision is in the
+> [ADR-004 amendment](../prd/adr-004-multi-source-comparisons.md).
 
 **Query selector.** A source's `query` is translated to a ledger account filter by `dataLedgerLeaf` ([resolver.go](../../internal/ledger/resolver.go)). A query with no predicate is never read as no filter: the reader refuses it (`ledgerschema.ErrEmptyQuery`), so a rule stored with one fails its evaluation instead of passing. Leaf keys `address` and `metadata[<key>]` combine with `$and`/`$or`/`$not`:
 - `address` — `$match` only: trailing-`*` prefix, else exact.
@@ -77,13 +70,6 @@ carries a `scope` field.
 A `metadata[<key>]` filter needs the target ledger to have declared that key's type **and** built its accounts index; the ledger enforces this at query time. So rule create validates every query against its ledger up front (`Reader.ValidateQuery`, dry-run probe) — a query on an unindexed / type-incompatible key (Ledger reason `INDEX_NOT_FOUND`), or a condition the target refuses (`FILTER_COMPILATION_ERROR`), is rejected as `400 VALIDATION` naming the key, rather than left to ERROR at evaluation. A ledger that does not exist or was deleted (`LEDGER_NOT_FOUND`, `LEDGER_DELETED`, or a bare `NotFound`, which is what the Ledger answers an account read on a missing ledger) is a `400` too. The probe's refusal is classified by its `ErrorInfo` reason only: any other refusal, one without a reason included (a Ledger behind the protocol gate), is not the rule's fault and answers `500`. `address`-only queries need no index.
 
 ---
-
-> The catalogue's first three entries — `ledger_invariant`, `account_threshold` and `source_parity` —
-> were **retired** once `balance_bounds` gave the last of them a target. Their positional shapes are
-> gone; every rule they expressed has an equivalent below (a signed `balance_equation` for the first
-> two, `balance_bounds` for the third), and the one capability retirement dropped, per-account
-> fan-out, is recorded in the [ADR-004 amendment](../prd/adr-004-multi-source-comparisons.md).
-
 
 ## Alert cap
 
@@ -111,7 +97,7 @@ alert and in the capture. The summary holds:
   Nested values are dropped.
 
 The amount an alert compares is read from the full evidence first, so a summary never changes a
-verdict. A capture stays within 12 KiB (`alertlife.CaptureBytes`): its evidence is summarised first,
+verdict. A capture stays within 12 KiB (`alertlife.CaptureBytes`): its evidence is summarized first,
 then the transitions it lists are cut from the end. `transitionCount` still counts them all, and
 each transition is also an activity record of its alert. The code is in
 [evidence.go](../../internal/controlstate/alertlife/evidence.go).
@@ -128,7 +114,7 @@ Reconciliation compares amounts exactly, the way the Ledger keeps them. Checked 
 - **A malformed amount stops the evaluation.** An aggregated volume whose input or output is not a canonical big integer, or which has no asset, makes the read fail (`ERROR`, meta-alert `evaluation.failed`). It is never read as zero.
 - **Metadata sources** (`account_metadata`) sum integer metadata values that the source declares to be minor units of its asset. A missing or non-integer value is an error, not zero.
 - **Tolerances are per asset.** `balance_equation` and `source_consensus` take `tolerances`, a map of asset code to a non-negative integer string in minor units of that asset: `{"USD/2": "5"}` tolerates 5 cents. An asset without an entry is checked exactly. There is no default tolerance and no `*` key: one number cannot mean the same amount on assets of different precision or value. With a fixed-asset source, an entry for any other asset is refused, so a mistyped key cannot leave the asset checked exactly. Under a wildcard, each outcome looks up its own asset, and its evidence reports the `tolerance` applied (`"0"` without an entry). The ratio templates keep their basis-point `toleranceBps`.
-- **Specs are decoded strictly.** An unknown field, at the top level or inside a source, is refused at rule creation with `unknown field "<name>"`. The scalar `tolerance` of earlier specs is refused with `tolerance was replaced by tolerances, a map of asset to an integer in minor units`.
+- **Specs are decoded strictly.** An unknown field, at the top level or inside a source, is refused at rule creation with `unknown field "<name>"`. A scalar `tolerance` is refused with `tolerance was replaced by tolerances, a map of asset to an integer in minor units`.
 
 ## Tolerance and acceptance
 
@@ -192,10 +178,10 @@ Every template is aggregate-only and uses the shared named-source shape below.
 | `kind` | Optional; defaults to `ledger`. Supported values are `ledger` and `account_metadata`. |
 | `ledger` | Required ledger name. |
 | `query` | Required, with at least one predicate; validated against the ledger before persistence. An empty query (`{}`, `""`) is refused as missing: it would read the whole ledger, whose balances sum to zero in double entry, so the rule would pass without checking anything. |
-| `asset` | Required valid asset code. One V2 source produces one declared asset amount, summed across every Ledger color bucket (see below). |
+| `asset` | Required valid asset code. One source produces one declared asset amount, summed across every Ledger color bucket (see below). |
 | `metadataKey` | Required only for `account_metadata`; the matched accounts' integer values are summed. |
 
-Each V2 spec accepts at most 32 sources and at least two unless the template is stricter;
+Each spec accepts at most 32 sources and at least two unless the template is stricter;
 `exchange_rate_bounds` requires exactly two. A ledger source whose declared asset is absent resolves to
 `balance: "0"` and `present: false`. A missing or non-integer metadata value is an evaluation
 `ERROR`, not a silent zero. Sources are aggregate-only — there is no per-account scope (see
@@ -205,7 +191,7 @@ Each V2 spec accepts at most 32 sources and at least two unless the template is 
 > `(account, asset, color)`, and a source declares an asset, never a bucket — so `asset: "USD/2"`
 > resolves to the total of the uncolored bucket and every colored one. Two consequences worth
 > knowing before writing a rule: a control over one segregated bucket (safeguarded client money,
-> say) is **not expressible today**, and because each `(asset, color)` is its own conservation
+> say) is **not expressible**, and because each `(asset, color)` is its own conservation
 > universe, an equation without tolerances is satisfied by a surplus in one bucket offsetting a
 > deficit in another. Neither shows up as an `ERROR` — they pass. See
 > [color-of-money.md](./color-of-money.md) for the read paths, what it does not affect, and what a
@@ -433,17 +419,11 @@ rounded display value.
 When the base balance is zero, evidence omits `observedRate` and adds
 `"undefinedReason": "base_balance_zero"`.
 
-V2 evidence is deliberately separate from V1: it carries `schemaVersion: 2`, an operation
-discriminator, and named sources; it never emits `leftSource`, `leftBalance`, `rightSource`, or
-`rightBalance`.
-
-V2 templates use exact `big.Int` / `big.Rat` arithmetic; no binary floating point is used.
-
----
+Evidence carries `schemaVersion: 2`, an `operation` discriminator and named sources.
 
 **Missing sources and limits.** A base or quote source that reports nothing for its asset fails the control (`undefinedReason: base_source_missing` or `quote_source_missing`) instead of reading as zero. Bounds are strictly positive, and `toleranceBps` is at most 9999: a tolerance of 100 % would make the minimum 0, so a missing quote would pass. Two short positions (both balances negative) keep the rate of their absolute values; a negative rate is below any band.
 
-**Gap.** The evidence carries `excursionBps`: how far the observed rate is outside the band, in basis points of the bound it crossed, rounded away from zero; negative below the band, positive above, `"0"` inside. A base balance of zero leaves the rate undefined (`undefinedReason: base_balance_zero`) and reports no gap. An alert's acceptance compares this value (spike `control-ledger-layout`, golden cases in `testdata/golden/exchange_rate_bounds.json`).
+**Gap.** The evidence carries `excursionBps`: how far the observed rate is outside the band, in basis points of the bound it crossed, rounded away from zero; negative below the band, positive above, `"0"` inside. A base balance of zero leaves the rate undefined (`undefinedReason: base_balance_zero`) and reports no gap. An alert's acceptance compares this value (golden cases in `testdata/golden/exchange_rate_bounds.json`).
 
 ### 3. `source_consensus`
 
@@ -541,10 +521,8 @@ fixed residual tolerance.
 
 ### 5. `balance_bounds`
 
-Asserts that one named source's balance stays inside inclusive per-asset limits, in minor units. The
-V2 form of the retired `account_threshold`'s aggregate mode, and the template that makes the V1
-catalogue *migratable* rather than merely re-implementable — an equation between sources cannot
-express a bound on a single balance.
+Asserts that one named source's balance stays inside inclusive per-asset limits, in minor units. An
+equation between sources cannot express a bound on a single balance.
 
 ```json
 {
@@ -563,7 +541,7 @@ express a bound on a single balance.
 }
 ```
 
-**Its asset universe is declared, not discovered — and that is the point.** Every other V2 template
+**Its asset universe is declared, not discovered — and that is the point.** Every other template
 builds its universe from the assets its sources hold. A bounds rule cannot: a floor of 100 000 USD on
 a set that has drained to nothing must keep failing, and a zero-volume asset is absent from that
 union — so the outcome would disappear and the disappearance sweep would auto-resolve the one alert
@@ -581,15 +559,12 @@ that matters. The keys of `bounds` are therefore exactly the assets checked, wil
   must be set. `min == max` is legal and means exact equality.
 - Bounds are **signed** base-10 integer strings: a threshold on a liability or obligation set is
   negative (`{"min": "-500000", "max": "0"}`).
-- Bounds keys must be valid asset codes, and `*` is rejected as a key — a bound is denominated. (V1
-  validated neither, so an `account_threshold` rule keyed `"usd"` reads zero forever and always
-  passes; migrating it surfaces the typo as a `400`.)
+- Bounds keys must be valid asset codes, and `*` is rejected as a key — a bound is denominated. A
+  mistyped key such as `"usd"` is a `400`: accepted, it would read zero forever and always pass.
 - At most 256 assets. This bounds the *spec*, not the alert stream. The alert cap does that (see
   [Alert cap](#alert-cap)).
 
-**Fingerprint** — `asset:<asset>`, byte-identical to `account_threshold`'s aggregate fingerprint, so a
-migrated rule keeps its dedup key and alert granularity. Outcomes are emitted in lexicographic asset
-order.
+**Fingerprint** — `asset:<asset>`. Outcomes are emitted in lexicographic asset order.
 
 Evidence carries `asset`, the shared `source` object (`id`, `kind`, `asset`, `balance`, `present`),
 `effectiveBounds` (only the sides the spec declared — an unbounded side is an absent key, never a
@@ -599,34 +574,25 @@ ceiling, `"0"` inside), and `breachedBound` (`min`/`max`, **present only on a fa
 It remains separate from `balance_equation` because that is the *equality* statement across sources
 and this is the *range* statement on one balance.
 
-### `stale_holds`, phase 4
-
-The time-based control, which flags held funds past their deadline, is not in `v3.0.0` (RFC 0022:
-phase 4, P7). It was removed from the spike on 2026-12-04. Its last version, without CEL, is
-[`stale_holds.go`](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/internal/templates/stale_holds.go) with its design in
-[`stale-holds.md`](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/docs/technical/stale-holds.md), at `f2456dc4`.
-
 ---
 
-## Carve-outs (❌ not implemented)
+## What the catalog does not cover
 
-The following templates are part of the spec roadmap but require work that isn't shipped yet:
+No template checks the age of a hold, the inactivity of an account, a posting rate or an account's
+metadata, and none compares account by account or transaction by transaction. The designs are kept
+apart from this page:
 
-| Template | Needed work |
-|---|---|
-| `account_inactivity`            | A postings source, plus the last activity of each account compared with the evaluation clock |
-| `posting_rate`                  | A posting count per source |
-| `metadata_invariant`            | A check that every account of a source carries a given metadata key |
-| `cross_account_ratio`           | Per-account iteration + multi-source comparison |
-| `lettering_match` ⏳ *(working name)* | Not an engine change: a cut per ledger at the business cut-off, a flow join on an indexed transaction key read with filtered `ListTransactions`, stock ageing of open holds rewound to the cut, an async job, and object storage for the detail — see [transaction-level-reconciliation.md](./transaction-level-reconciliation.md) and [ADR-005](../prd/adr-005-transaction-level-reconciliation.md). Supplies the alignment key and missing-row semantics whose absence retired per-account fan-out. |
-
-See [PRD §6.2](../prd/README.md#62-v11-fast-follow-catalog) for the V1.1 catalog plan.
+- the time-based control on holds (`stale_holds`) is in the
+  [release plan](./v3-slice-plan.md#documents-and-slices);
+- transaction-level reconciliation is in
+  [ADR-005](../prd/adr-005-transaction-level-reconciliation.md);
+- the other candidates are in the [drafts](../drafts/README.md#v11-carve-outs).
 
 ---
 
 ## Adding a new template
 
-Each template is ~150 LOC + ~80 LOC of tests. The minimal contract:
+A template implements this contract:
 
 ```go
 type MyTemplate struct{}

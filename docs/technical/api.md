@@ -1,10 +1,9 @@
 # API Reference
 
 Reconciliation exposes one API surface: `/rules` and `/alerts`, on the auth scopes
-(`reconciliation:read`, `reconciliation:write`) and the `ErrorResponse` shape described below.
-The audit routes (`/audit`) and the ledger introspection routes (`/ledgers`) left `v3.0.0` on
-2026-12-04: the audit API comes back with signing (P1, P6), and a UI reads the data ledgers through
-the Ledger API with the user's own token.
+(`reconciliation:read`, `reconciliation:write`) and the `ErrorResponse` shape described below. It
+serves no audit route and no route on the data ledgers: a UI reads those through the Ledger API,
+with the user's own token.
 
 The scope follows the HTTP method: a `GET` needs `reconciliation:read` or `reconciliation:write`,
 any other method needs `reconciliation:write`, `POST /rules/preview` included although it writes
@@ -31,21 +30,20 @@ examples below show what is inside `data`.
 <a id="v1v2-coexistence"></a>
 ## One contract
 
-There were once two contracts: a positional one served unprefixed, and the named-source one under
-`/v2`. V1 is retired, and the prefix and the `contractVersion` stamp went with it (2026-12-04):
-`/rules` and `/alerts` are the only routes, and no resource carries a contract version.
+`/rules` and `/alerts` are the only routes, with no version prefix, and no resource carries a
+contract version. Every template uses named sources.
 
-Every template uses named sources. The positional V1 kinds — `ledger_invariant`,
-`account_threshold`, `source_parity` — are retired, and a persisted rule naming one is not rewritten:
-it evaluates to an ERROR with an `evaluation.failed` meta-alert saying the kind is unavailable. Captures,
-alerts and accepted evidence snapshots keep the shape they were written with. See
+A persisted rule that names a template kind this build does not have is not rewritten: it evaluates
+to an ERROR, with an `evaluation.failed` meta-alert that says the kind is unavailable. This covers the
+positional kinds `ledger_invariant`, `account_threshold` and `source_parity`. Captures, alerts and
+accepted evidence snapshots keep the shape they were written with. See
 [ADR-004](../prd/adr-004-multi-source-comparisons.md).
 
 ---
 
-## V2 multi-source controls
+## Creating a rule, by template
 
-Every template uses named sources. The examples below show each kind; the fields every rule
+The examples below show each multi-source kind; the fields every rule
 shares (severity, period type, schedule) are in [Rules](#rules).
 
 ### Create a balance equation
@@ -80,8 +78,8 @@ absolute residual, and the tolerance applied to that asset.
 **Tolerances.** `balance_equation` and `source_consensus` take `tolerances`, a map from an asset
 code to an integer in that asset's minor units (`{"USD/2": "100"}` is $1.00). An asset without an
 entry is checked exactly, and there is no default (RFC 0022). The key is never `*`; with a source
-naming a fixed asset, a key for any other asset is refused. The former scalar `tolerance` is
-refused with a message naming its replacement.
+naming a fixed asset, a key for any other asset is refused. A scalar `tolerance` is refused with a
+message that names `tolerances`.
 
 **Strict bodies.** Every request body and template spec refuses a field it does not know
 (`400`), so a misspelled or retired field fails instead of being ignored. A body above 1 MiB is
@@ -163,9 +161,9 @@ tolerance of its asset. Evidence names the minimum and maximum sources and lists
 Every source is assigned exactly once to a signed portfolio. Evidence preserves both totals, every
 contribution, and the exact reduced ratio. A zero denominator is a typed failed outcome.
 
-### V2 validation errors
+### Validation errors
 
-Invalid specs return the existing `400 VALIDATION` envelope. Human wording uses the source label or
+Invalid specs return the `400 VALIDATION` envelope. Human wording uses the source label or
 ID and retains a machine path in the detail:
 
 ```json
@@ -221,7 +219,7 @@ Send it back in `If-Match` on `PATCH /rules/{id}`, `DELETE /rules/{id}` and the 
   (`""`, `W/""`), such as a client's lost `ETag`, match no version: they answer `409 CONFLICT`
   with the current `ETag`, like any stale tag (RFC 9110, section 13.1.1). A `PATCH` without `If-Match` still expects the
   version it was built on, so a concurrent change answers `409` and is never overwritten.
-- `If-Match` stays optional on the alert actions too, by choice (2026-12-09). Without it, an
+- `If-Match` stays optional on the alert actions too, by choice. Without it, an
   action applies to the alert as the service reads it at that moment: it still expects that
   version, so a concurrent write answers `409`, and the alert's status still has to allow the
   action (`409 INVALID_TRANSITION`). What it does not check is that the alert is still the one
@@ -255,8 +253,7 @@ scoped by caller (the token subject) and operation; the request it guards is its
   written nothing, and answers as a replay of the first.
 - Keys are kept as long as the control ledger, at least the 24 hours the contract promises.
 
-How it is stored: [control-ledger-layout-spike.md](./control-ledger-layout-spike.md),
-Idempotency-Key.
+How it is stored is in [ledger-v3-storage.md](./ledger-v3-storage.md#idempotency-key-markers).
 
 ### Filtering lists
 
@@ -464,7 +461,7 @@ its alerts stay readable.
 
 The request has no body field. There is no `at` parameter (RFC 0022): the sources are read
 **live** (ADR-003), so the evaluation is dated by the service's clock, which is its read time, and
-belongs to that time's period. A body that names a field, such as the former `at`, returns
+belongs to that time's period. A body that names a field, `at` included, returns
 `400 VALIDATION` with `details` `body`. Each source is one internally consistent aggregate, and the
 template's per-asset `tolerances` absorb the skew between ledgers.
 
@@ -494,8 +491,7 @@ The evaluation commits its capture and every alert transition in one unit of wor
 `evidence` lists every passing and failing fingerprint with the values used for its verdict.
 `transactionID` is the control-ledger transaction of the capture. `startedAt` and `capturedAt` are
 when the read of the sources started and ended (`readStartedAt`, `readEndedAt` on the record), so
-their difference is the read's duration; `pit` is the run's time, which names the period. A capture
-written before 2026-12-02 has only its run time in both. A failure to read or evaluate the
+their difference is the read's duration; `pit` is the run's time, which names the period. A failure to read or evaluate the
 sources is not an HTTP error: the verdict is `error`, the capture records `error` and
 `failedStage`, and the `evaluation.failed` meta-alert opens. `verdict` is the outcome; the
 capture has no separate `result`. `transitionCount` is how many alert transitions the evaluation
@@ -604,8 +600,8 @@ successful run resolves them. They are listed with the data alerts.
 
 Without a `status` key, the list is the active view: the open alerts, then the acknowledged
 ones. Within a status, the order is the control ledger's: by rule, then period, then
-fingerprint, not by time; sort by `lastSeenAt` on the client (a server-side sort waits for the
-ledger to order lists by a field, EN-1351). A page may run from the open alerts into the
+fingerprint, not by time; sort by `lastSeenAt` on the client, since the Ledger does not order a list
+by a field. A page may run from the open alerts into the
 acknowledged ones. Filter the list with the `query` parameter (see
 [Filtering lists](#filtering-lists)). The alert keys are:
 
@@ -796,7 +792,7 @@ is (see [`DELETE /rules/{id}`](#delete-rulesid)).
 ```
 
 Records a mute until `until`, which must be in the future (`400 VALIDATION` otherwise). The alert
-keeps its status, keeps failing and **keeps counting against period-green**. A consumer honours the
+keeps its status, keeps failing and **keeps counting against period-green**. A consumer honors the
 window: Reconciliation still publishes the alert's events (see [Events](#events)). Re-snoozing
 overwrites the window. Only an open or acknowledged alert can be snoozed: a resolved or accepted
 one returns `409 INVALID_TRANSITION`.
@@ -854,8 +850,8 @@ the configuration it ran.
 
 Reconciliation publishes each alert transition on the Stack broker through an outbox relay
 (`service.EventRelay`, [port_events.go](../../internal/api/service/port_events.go)). It does not
-use the Ledger events sink. Why is in
-[control-ledger-layout-spike.md](./control-ledger-layout-spike.md#alert-events).
+use the Ledger events sink, for the reasons in
+[architecture.md](./architecture.md#why-not-the-ledger-events-sink).
 
 - **Topic** `reconciliation`, app `reconciliation`, payload version `v3`.
 - **The relay** reads the control ledger's record feed after its cursor (`relay:events`, an entity
@@ -911,7 +907,7 @@ without `isReopen`). `payload` holds the raw record, whose statuses are the stor
 ```
 
 Order an alert's events by `alertVersion`; the event ID is for identity only. An occurrence does
-not change the version. Reconciliation does not suppress repeats or honour snoozes when it
+not change the version. Reconciliation does not suppress repeats or honor snoozes when it
 publishes: a consumer does, from the `UPDATED_ALERT` events and the alert's `snooze` (see
 [notification-suppression.md](../archive/notification-suppression.md)).
 

@@ -1,13 +1,14 @@
 # Cron scheduler
 
-> Runs rule evaluations automatically on a schedule: the counterpart to the
-> on-demand `POST /rules/{id}/evaluate`.
+The scheduler evaluates rules automatically, at the times each rule declares. It is the counterpart
+of the on-demand `POST /rules/{id}/evaluate`.
 
 ## What it does
 
 A rule can declare a **cron schedule** (`schedule.kind = "cron"`, with a cron
 `expr` and optional `tz`). The `expr` has five fields, or is one of the
-calendar descriptors `@yearly`, `@monthly`, `@weekly`, `@daily` and `@hourly`.
+calendar descriptors `@yearly` (or `@annually`), `@monthly`, `@weekly`, `@daily`
+(or `@midnight`) and `@hourly`.
 `@every` is refused: it is a fixed delay with no floor but the second, so
 `@every 1s` would wake the scheduler and write a capture every second. The
 validation and the scheduler read the expression with one parser,
@@ -44,13 +45,12 @@ first firing can still run up to one interval late. On each wake:
    This runs for rules that are off too, never for a deleted rule: each write
    expects the rule's version, so a deletion during the sweep stops it. A rule
    with no accepted alert costs no sweep.
-3. A rule whose stored schedule does not decode, or whose creation date or last
-   captured tick does not read back, is reported in the logs on every tick and
-   is not evaluated: a start read as year 1 would be a window of two thousand
+3. A rule that is on, and whose stored schedule does not decode or whose
+   creation date or last captured tick does not read back, is reported in the
+   logs on every wake and is not evaluated: a start read as year 1 would be a window of two thousand
    years.
 4. For a rule that is on, it checks whether its cron expression came due in the
-   window (`dueAt`). A cron that never fires, stored before the check above,
-   is never due. The window starts at the rule's last captured tick, else
+   window (`dueAt`). A stored cron that never fires is never due. The window starts at the rule's last captured tick, else
    at its creation, when that is earlier than the previous tick. So a scheduler
    that was down runs the latest missed firing once (RFC 0022, Failover).
    Missed firings collapse into the latest, which `latestFiring` finds by
@@ -68,7 +68,7 @@ list of rules, the expiry sweep, the rule's reload and the reads themselves
 come first, the Ledger reads are live, and a transient failure retries. A rule
 due at `0 0 * * *` therefore reads just after midnight and its capture belongs
 to the day that starts. A read at the exact cut-off needs a Ledger query
-checkpoint (phase 4).
+checkpoint.
 
 Each rule runs in its own goroutine. A failure is logged and never stops the
 loop. A failure that another attempt would not change is recorded under the
@@ -77,9 +77,10 @@ use (a fingerprint reported twice, an amount that is not an integer), or a
 result the control ledger refuses for good, such as one past its metadata
 limits (`failedStage=commit`, through `tick.Commit`'s fallback). Each of them
 commits an `ERROR` capture for the tick and raises the `evaluation.failed`
-meta-alert, so the next interval does not run the same tick again. Only a
+meta-alert, so the next wake does not run the same tick again. Only a
 transient failure (the control ledger unavailable, the sequence kept moving)
-writes nothing; the tick is then tried again on the next interval.
+writes nothing. The next wake then tries the tick again, unless a newer firing
+has come due: only the latest one runs.
 
 **Timezone:** the rule's `schedule.tz` when set, else **UTC** (never the host's
 local zone).
@@ -110,8 +111,8 @@ evaluation on the rule's sequence and the cron instant (`lastTick`):
 - two replicas that run the same tick both read the sources, one capture
   commits, and the other gets a conflict, re-reads the sequence, finds its tick
   and stops, with no error;
-- a replica that wakes up after a newer tick was captured stops before reading
-  anything.
+- a replica that wakes up after a newer tick was captured reads the rule's
+  sequence and stops before it reads the sources.
 
 So one capture lands per tick, whatever the number of schedulers. A scheduler
 Lease (RFC 0022, Unresolved Question 8) would only save the duplicate reads;
@@ -125,26 +126,26 @@ The wake on the instant: `TestNextWake`, `TestRun_WakesAtTheCronInstant` and
 `TestRun_SleepsTheRestWhenTheTimerFiresEarly`.
 
 Run the scheduler, and so the event relay, on one replica anyway: every other
-replica would publish the same events again. Webhooks deduplicates them on the
-message UUID, but it is N times the messages.
+replica would publish the same events again
+([Event delivery](./architecture.md#event-delivery)).
 
-## Shutdown: evaluations drain, they are not cancelled
+## Shutdown: evaluations drain, they are not canceled
 
-An evaluation is one unit of work on the control ledger, so a cancelled
+An evaluation is one unit of work on the control ledger, so a canceled
 evaluation leaves no partial state: either its capture and transitions commit
-together, or nothing does. Cancelling one still costs a run: the control read
+together, or nothing does. Canceling one still costs a run: the control read
 the ledgers and recorded nothing for that tick, which is the silent
 non-execution this product exists to catch, and it would land on every rolling
 deploy.
 
 So the scheduler keeps two contexts apart:
 
-- the **loop** context, cancelled on stop, which stops *starting* new work;
+- the **loop** context, canceled on stop, which stops *starting* new work;
 - the **work** context, detached (`context.WithoutCancel`), so an evaluation
   already in flight runs to completion.
 
 `Run` returns only once the in-flight evaluations drain, bounded by
-`defaultShutdownGrace` (10 s). Past the grace the work context *is* cancelled,
+`defaultShutdownGrace` (10 s). Past the grace the work context *is* canceled,
 with an error logged; an unbounded wait would hang shutdown, and the process is
 going down regardless.
 
@@ -153,22 +154,22 @@ then the loop is stopped either way.
 
 **Why 10 s: the grace fits in the stop budget.** go-libs bounds every `OnStop`
 hook together by `--total-stop-timeout`, 25 s by default
-(`TestTheTotalStopTimeoutBoundsShutdown` in `cmd`; up to go-libs v5.6.1 the
-flag had no effect, since v5.9.0 it does). Kubernetes kills the pod
+(`TestTheTotalStopTimeoutBoundsShutdown` in `cmd`). Kubernetes kills the pod
 `terminationGracePeriodSeconds` after `SIGTERM`, 30 s by default, which the
 Operator does not change. go-libs' `GRACE_PERIOD` wait (unset by default; the
 Operator sets it only when configured) runs before the scheduler's hook, and
 the scheduler keeps ticking through it. So `GRACE_PERIOD`, the 10 s drain and
 the other `OnStop` hooks share the 25 s: a five-second routing grace and the
 drain fit (`TestShutdownGraceFitsTheStopBudget`), and a longer `GRACE_PERIOD`
-cuts the drain when the budget runs out; the hook logs it.An evaluation killed
+cuts the drain when the budget runs out; the hook logs it. An evaluation killed
 past that loses its tick, not its state: its commit is all or nothing.
 
 The grace is a *shutdown* budget, not a bound on how long an evaluation may run.
 The templates do not apply `engine.Limits.MaxWallClock`: they compute in Go and
-read through `resolvers.Ledger` on the caller's context. An evaluation is
-therefore untimed end to end, which is worth fixing separately.
+read through `resolvers.Ledger` on the caller's context.
 
-> A tick fans out one goroutine per rule with no concurrency limit, so N rules
-> sharing a midnight cron start N evaluations at once. Bounding that is tracked
-> separately.
+## Current limits
+
+- An evaluation has no time bound end to end.
+- A tick starts one goroutine per rule with no concurrency limit, so N rules that share a midnight
+  cron start N evaluations at once.
