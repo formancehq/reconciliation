@@ -312,12 +312,18 @@ with 5,000 entries and 5,000 exits each, in batches of 1,000.
 | Empty the whole list | 0.7 s | 0.9 s | not reached |
 | Disk per item, entry and exit | 0.17 KB, no state left | not measured | not measured |
 
-**The slow read on main blocks this design there, and any read of a ledger that purges many accounts.** It
-was reproduced in three runs out of three, after about 30,000 purges. At that point the store holds 123,000
-tombstones in one level-0 file, and nothing compacts it while no write arrives. #2779 writes two range
-deletions per purged account (`internal/infra/state/account_purge_range.go`), which is the probable cause:
-no profile was taken. A shorter test, with 1,000 live accounts and continuous writes, shows one peak at
-0.4 s per page and recovers.
+**The slow read is a Ledger defect, filed as EN-3712.** It is confirmed on Ledger main `4e75c4d7e` and on
+the open formancehq/ledger#2808 (`4caeff428`), which changes when metadata on an unfunded EPHEMERAL account
+is refused, not the purge cost. After about 50,000 purges:
+
+- a page of 200 accounts takes about 4 s instead of about 10 ms, and so does a page of **another ledger**
+  that has no EPHEMERAL account;
+- a batch that creates 1,000 accounts takes about 5 s instead of about 30 ms;
+- time and more writes do not fix it, a manual compaction does.
+
+The cause is the two range deletions per purged account (`internal/infra/state/account_purge_range.go`): a
+scratch build of the same commit without them stays fast after 200,000 purges. A data ledger that purges
+many accounts is affected too, whatever design Reconciliation chooses.
 
 **Emptying a list.** An exit takes the unit back with no overdraft, so a second exit of the same item is
 refused. A second entry is not: the balance becomes 2. Each batch must therefore claim the rule's
@@ -327,6 +333,37 @@ After a stop in the middle, the next run compares the list with the read and doe
 **The limit is the number of accounts still open, not the number per day.** A run reads at most 50,000
 accounts, tolerated ones included. At 5,000 new differences per day and no write-off, the rule reaches it in
 10 days, and `evaluation.failed` opens.
+
+### The list in transactions only
+
+Proposed to the owner on 2026-12-16, not decided. The transactions already hold every entry and exit, so the
+item accounts are not needed. A run writes what changed as lists in transaction metadata: the accounts that
+entered, with balance and context values, and the accounts that left. The current list is the replay of these
+transactions since the alert opened. A run with no change writes no list.
+
+| | EPHEMERAL item accounts | Transactions only |
+|---|---|---|
+| Current list of 45,000 items | 0.47 s | 0.16 s after 30 days, 0.39 s after 90 days (59 MiB read) |
+| Disk per item, entry and exit, rc.6 | 0.17 KB | 0.13 KB |
+| Most items in one atomic batch | 4,000 on rc.6, 2,000 on main | 15,000 (20,000 is refused) |
+| Purges, exposure to EN-3712 | one purge per exit | none |
+| Page or filter on the server | by address | no: Reconciliation replays, then pages |
+| Double entry or exit | exit refused by the Ledger, entry not | neither refused: the rule's sequence orders the runs |
+
+Measured with a scratch test that is not committed, on rc.6 and main `4e75c4d7e` (same times), 5,000
+entries and 5,000 exits per day. The replay read the whole ledger with no filter: the read of one rule
+through the `cs_subject` index was not measured.
+
+- **Limits.** The Ledger takes 64 KiB of metadata per transaction, about 900 items here, and 1 MiB per
+  command. The unit of work stops at 768 KiB, about 11,000 items.
+- **One transaction with many postings** works too: 4,000 postings on rc.6, 2,000 on main. It brings nothing
+  here, because the posting only serves the item account.
+- **Growth.** Both designs keep the same history for life. At 5,000 items per day it is about 0.25 GB per
+  year and per node. The history grows with the changes, not with the list at each run.
+- **Long-lived alerts.** The replay grows with the age of the alert. A full copy of the list from time to
+  time bounds it. At the measured rate this is not needed in the first months.
+- **History of one account.** It needs the replay in this design. With item accounts it needs the `address`
+  transaction index, which the control ledger does not create.
 
 ## The capture
 
