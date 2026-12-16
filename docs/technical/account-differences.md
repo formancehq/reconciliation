@@ -98,7 +98,7 @@ neither. Accepting this design means amending ADR-004 for this template only (D1
 | `maxAccountsScanned` | Lowers the engine's budget of 50,000. It cannot raise it. |
 
 The rule's query says when an account is ready to be checked. The template does not know the word
-`completed`.
+`completed`: that tag is one customer's convention, and it stays in the query (owner, 2026-12-16).
 
 ## Evaluation
 
@@ -260,6 +260,33 @@ purge (see [ledger-v3-storage.md](./ledger-v3-storage.md#no-ephemeral-account)).
 costs about 6.5 KB to open and resolve, and each repeat occurrence about 2 KB. An alert that stays open
 for one day under an hourly rule therefore costs about 50 KB. The lever on storage is the number of
 occurrences (D17).
+
+## One alert per account, or one alert that lists them
+
+Open question (D12), raised by the owner on 2026-12-16 for books with thousands of accounts above the
+tolerance per day. The sections above describe one alert per account. The alternative is one alert per
+rule, with one light item per account: its address, the balance at entry, the context values and the
+date. An item is not an alert. It has no version, no status and no occurrence.
+
+| | One alert per account | One alert, light items |
+|---|---|---|
+| Disk per account, entry and exit | about 6.5 KB | about 0.2 KB |
+| 5,000 accounts per day, one node, one year | about 12 GB | about 0.4 GB |
+| Accounts kept in the control ledger | all of them, for life | the items still open |
+| Accounts that can enter in one batch | 200 | about 1,300, or 5,000 and more as compact lists |
+| Fingerprints | from the data: ADR-004 is amended | declared: ADR-004 stands |
+
+The light item was measured on 2026-12-16 on a native build of Ledger main `78fa59de3`, with a scratch
+test that is not committed. 5,000 EPHEMERAL accounts, each with one unit and 0.1 KB of metadata, entered
+and left in batches of 1,000. They leave no current state behind. Up to rc.6 their metadata would stay. The
+same list as transaction metadata took two batches, one in and one out, and about 0.1 KB per account.
+
+**The Ledger limits the keys of one batch.** It refuses a batch that touches more than 4,096 attributes
+(`--max-execution-plan-size`, `EXECUTION_PLAN_TOO_LARGE`). A light item takes three. The planner's two caps
+do not know this limit. With 200 alerts open, an evaluation that opens 200 more is refused on rc.6 and on
+main `78fa59de3`; on main, 150 open and 200 new is already too much. The run then records an error and
+`evaluation.failed` opens, so nothing is silent. The templates of today have too few fingerprints to
+reach it. One alert per account would.
 
 ## The capture
 
@@ -479,8 +506,8 @@ proves the Ledger read only. No template code exists.
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D11 | A separate template, or `scope: per_account` on `balance_bounds`. | Separate, `account_differences`, sharing the account read with `open_items`. |
-| D12 | Amend ADR-004: alerts whose fingerprints come from the data, for this template only. | Yes. Every other template keeps declared fingerprints. |
+| D11 | A separate template, or `scope: per_account` on `balance_bounds`. | **Decided by the owner on 2026-12-16: a separate template, generic, with no customer convention in its spec.** It shares the account read with `open_items`. |
+| D12 | Amend ADR-004: alerts whose fingerprints come from the data, for this template only. | Under discussion since 2026-12-16: [one alert per account, or one alert that lists its accounts](#one-alert-per-account-or-one-alert-that-lists-them). |
 | D13 | A drained EPHEMERAL account resolves as `auto` or `not_reported`. | `auto`, after a second read of the exact addresses of the alerts that were not returned. A list query, not `GetAccount`, so it holds on both purge behaviors. |
 | D14 | Past the alert cap: keep all or nothing, or let resolutions drain over several runs. | Resolutions drain. Opens stay all or nothing. Without this, more than 200 resolutions block the rule for good. |
 | D15 | Absolute and relative tolerance together: the greater or the smaller. And an unreadable reported amount: fail the account or the run. | The greater. Fail the account. #2779 adds a way to lose the amount, so a run that fails as a whole would fail more often. |
