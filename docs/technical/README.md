@@ -49,6 +49,7 @@ Non-authoritative. No code in this service does what these pages describe.
 
 | Document | Content |
 |---|---|
+| [color-scoped-sources.md](./color-scoped-sources.md) | Sources that select one Ledger color bucket |
 | [transaction-level-reconciliation.md](./transaction-level-reconciliation.md) | Transaction-level (lettering) reconciliation: mechanism and measurements. Decisions are in [ADR-005](../prd/adr-005-transaction-level-reconciliation.md) |
 | [transaction-level-results.md](./transaction-level-results.md) | The result files of that design, format `lettering/1` |
 | [lettering-duckdb.md](./lettering-duckdb.md) | `tools/lettering-duckdb`, an internal tool that checks and queries those files on generated data |

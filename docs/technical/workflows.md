@@ -8,8 +8,7 @@ Each diagram shows one flow. All state lives on the control ledger (`--ledger-co
 default `recon-control`), one account per entity; the layout, versions, status units and gauges are
 in [architecture.md](./architecture.md#the-control-ledger-data-model). The ledgers being reconciled
 are read **live** (no query checkpoints), and each evaluation writes an immutable **capture**
-(see [ADR-003](../prd/adr-003-checkpoint-anchor-and-crosscheck.md), which supersedes the checkpoint
-model of [ADR-002](../archive/adr-002-pit-consistency.md)).
+(see [ADR-003](../prd/adr-003-checkpoint-anchor-and-crosscheck.md)).
 
 The service is `PortService` ([internal/api/service](../../internal/api/service/port.go)). The
 lifecycle itself is in three packages under `internal/controlstate`:
@@ -96,10 +95,9 @@ sequenceDiagram
 
 **Notes**
 
-- **Live reads, no checkpoint** (ADR-003). Each source is one `AggregateVolumes`, an internally
-  consistent server-side snapshot, so a **single-ledger** rule is skew-free. **Cross-ledger** rules
-  read each source separately; the template's per-asset `tolerances` absorb the skew. Typed templates use
-  **`big.Int` / `big.Rat` math**, without binary floating point.
+- **Live reads, no checkpoint** (ADR-003). Sources are read one after the other, so a rule with
+  several sources has a read skew: see [§7](#7-read-consistency--live-reads--tolerance). Typed
+  templates use **`big.Int` / `big.Rat` math**, without binary floating point.
 - **The period.** `PortService.run` derives the period from the rule's period type and the
   evaluation instant (`rule.PeriodType.PeriodID(at)`). That instant is the service's clock, which
   is the read time; a caller cannot set it (no `at` parameter, RFC 0022). Only that period's alerts move. See
@@ -110,8 +108,9 @@ sequenceDiagram
   where the capture exists and the alerts did not move, or the reverse.
 - **Conflicts re-plan.** Every transition except an occurrence expects the alert's version. If the
   rule, its sequence or an alert moved meanwhile, the commit conflicts, and the evaluation loads,
-  reads the sources and plans again (5 attempts). The idempotency key carries the evaluation ID,
-  time and trigger, so a re-plan never reuses a rejected key.
+  reads the sources and plans again (5 attempts). The idempotency key hashes the versions
+  read, so a re-plan never reuses a rejected key. It also hashes the evaluation ID, time and trigger,
+  so two evaluations never share one.
 - **The capture** is a record on the sequence: verdict, trigger, rule revision, PIT, period, and
   each outcome's evidence, passes included. It lists up to 50 alert transitions
   (`transitionCount` gives the total). An outcome's evidence above 4 KiB is kept as a summary
@@ -121,9 +120,10 @@ sequenceDiagram
   the number of schedulers: the sequence keeps `lastTick`, and a tick already captured writes
   nothing. The cron instant only names the tick: the capture is dated by its read time. The
   scheduler wakes at the cron instant, so the read follows it by the time of the reads, not by up
-  to a poll interval. Missed firings collapse into the latest. See [scheduler.md](./scheduler.md).
+  to a poll interval. The first firing of a rule just created, changed or turned on can still be up
+  to one interval late. Missed firings collapse into the latest. See [scheduler.md](./scheduler.md).
 - **Errors.** A read or evaluation failure moves no data alert. The capture records the error and
-  its `failedStage` (`read` or `evaluate`), and the `evaluation.failed` meta-alert opens (§6).
+  its `failedStage` (`read`, `evaluate` or `commit`), and the `evaluation.failed` meta-alert opens (§6).
 - **The cap.** A plan with more alert transitions than the cap moves no data alert and opens the
   `alert.cap` meta-alert (§6b).
 
@@ -213,7 +213,8 @@ flowchart LR
 | `POST /accept` | `accepted_by_business` | operator | **required** | — | frozen at acceptance |
 
 - **A manual resolution on a continuous rule** is checked: `alertlife.ResolveCheckedRun` runs an
-  evaluation first. If the gap is still there, nothing is written (`409`). Otherwise the capture of
+  evaluation first. If the gap is still there, nothing is written (`409`). If that evaluation fails
+  or is capped, nothing is written either (`503`). Otherwise the capture of
   that evaluation and the resolution land in one unit of work. A periodic rule, a rule that is off,
   a deleted rule and the meta-alerts are resolved without the check (`alertlife.Resolve`), and so is
   a rule turned off or deleted while the check runs: its commit conflicts, and the retry finds it
@@ -237,9 +238,9 @@ flowchart LR
   then its `ack` alerts, through the `status` and `rule` indexes, so it never reads a resolved or
   accepted alert. Accepted alerts stay accepted. Before the sweep, the `DELETE` reads the rule's
   gauge `pool:rule:{id}`: when it counts no open and no acknowledged alert, there is nothing to sweep,
-  so a repeated `DELETE` reads no alert. A gauge the store cannot read fails the `DELETE`; a rule
-  whose gauge was never written has no active alert. A sweep cut short answers `503`; a second
-  `DELETE` finishes it, and so does the next startup (`PortService.Recover`), which finds the rule
+  so a repeated `DELETE` reads no alert. A rule whose gauge was never
+  written has no active alert. The rule is already deleted when the sweep starts, so a gauge that
+  cannot be read and a sweep cut short both answer `503`; a second `DELETE` finishes the sweep, and so does the next startup (`PortService.Recover`), which finds the rule
   through its gauge.
 
 The *current* closure is on the alert's account; every earlier closure across reopens is in the
@@ -256,7 +257,7 @@ consumer concern (the Webhooks module, a future digest).
 
 | | What Reconciliation records | Who suppresses |
 |---|---|---|
-| **Repeat** (a failure on an alert that is already open) | an `OCC` bump with the latest evidence, and an `alert.occurred` record → `UPDATED_ALERT` | the consumer (for example, deduplicate on unchanged evidence) |
+| **Repeat** (a failure on an alert that is open, acknowledged or accepted) | an `OCC` bump with the latest evidence, and an `alert.occurred` record → `UPDATED_ALERT` | the consumer (for example, deduplicate on unchanged evidence) |
 | **Snooze** | `snooze` fields (until, by, at, note) on the alert, and an `alert.snoozed` / `alert.unsnoozed` record | the consumer (honor `snooze.until`) |
 
 ```mermaid
@@ -295,10 +296,10 @@ A read or template failure (resolver timeout, accounts budget exceeded, a templa
 does not have) is not a *financial* break. It opens the meta-alert `evaluation.failed` instead of
 moving a data alert. The meta-alert is an alert like the others: fingerprint `evaluation.failed`,
 period `meta`, severity `high`, and in its fields the error, cut to 1 KiB (`alertlife.ErrorBytes`),
-and `failedStage`: `read` when a ledger read failed, `evaluate` otherwise. A repeat failure is an
-occurrence. The
-evaluation returns `ERROR` and its capture records the error, in the same unit of work. The next
-successful run resolves the meta-alert (`auto`).
+and `failedStage`: `read` when a ledger read failed, `commit` when the control ledger refused the
+plan for good, `evaluate` otherwise. A repeat failure is an occurrence. The evaluation returns the
+verdict `error` and its capture records the error, in the same unit of work. The next run that
+completes, whatever its verdict, resolves the meta-alert (`auto`).
 
 Each rule has two meta-alerts, both in the period `meta`: `evaluation.failed` and `alert.cap`
 (§6b). Being outside any reconciliation period, they never count against a period's status, and
@@ -318,21 +319,21 @@ flowchart TB
 ```
 
 A fan-out rule — one whose sources declare asset `*`, so it emits an outcome per asset — turns
-matched assets into alerts. The engine's accounts budget caps how much of the *ledger* one
-evaluation may read (50 000); it says nothing about how many alerts that read becomes. A rule that
+matched assets into alerts, and only this cap bounds how many. A rule that
 finds hundreds of new breaks at once is reporting one systemic failure; opening hundreds of tickets
 buries it. One unit of work also has to fit in one ledger batch.
 
 So the planner counts the alert writes of a plan: every open, reopen and resolution, and the
 metadata they carry. A unit of work commits as one Ledger batch, and the Ledger refuses a batch
 above 1 MiB of metadata by default, counted over the whole batch (Ledger `main` `f919af17d`,
-`internal/domain/processing/processor.go:285-288`): 200 opens with 4 KiB of evidence and a few
-labels each already carry 1.18 MB. The planner measures a plan with `UnitOfWork.Bytes`, an upper
+`internal/domain/processing/processor.go:285-288`): 200 opens with 4 KiB of evidence and 20
+labels each carry 1.18 MB. The planner measures a plan with `UnitOfWork.Bytes`, an upper
 bound of what the Ledger adapter writes, against `controlstate.MaxUnitBytes` (768 KiB), of which
 it keeps 56 KiB for the capture, the sequence and the meta-alerts. If the writes exceed
 `MaxTransitions` (`alertlife.DefaultMaxTransitions`, 200; 0 means the default) or that byte budget,
 it moves **no** data alert and opens one `alert.cap` meta-alert with the planned count and size and
-both bounds. A later run that fits resolves it.
+both bounds. The `maxBytes` it reports is the whole 768 KiB, so a plan is capped from 712 KiB. A later
+run that fits resolves it.
 
 Three properties are load-bearing:
 
@@ -355,8 +356,8 @@ Three properties are load-bearing:
 A manual resolution whose checking evaluation plans more than the cap is refused (`503`): nothing
 is written.
 
-The accounts budget (`MaxAccountsScanned`) bounds a rule's *read*; this cap bounds the alert writes of
-one evaluation. The two are independent layers.
+The accounts budget (`MaxAccountsScanned`, 50 000) is another bound: it counts the accounts listed for
+`account_metadata` sources. An aggregate lists none, so the budget never limits a rule on asset `*`.
 
 ---
 
@@ -364,18 +365,23 @@ one evaluation. The two are independent layers.
 
 ```mermaid
 flowchart LR
-    Tick[Evaluate @ T] --> Read["Each source →<br/>AggregateVolumes (live, per source)"]
+    Tick[Evaluate @ T] --> Read["Each source, one after the other →<br/>AggregateVolumes or ListAccounts (live)"]
     Read --> Math["Exact big.Int / big.Rat<br/>arithmetic"]
     Math --> Cap["Capture on the rule's sequence<br/>(with every alert transition)"]
 ```
 
-Reconciliation reads its data ledgers **live** — there are **no query checkpoints** (ADR-003,
-superseding the ADR-002 checkpoint anchor). Each source is one `AggregateVolumes`, an internally
-consistent server-side snapshot, so a **single-ledger** rule is skew-free. **Cross-ledger** rules
-read each source separately; the transient skew between the reads is absorbed by the template's
-per-asset `tolerances`, and continuous monitoring corrects itself on the next tick. The evaluation instant
-only picks the reconciliation period and stamps the capture. It is the read time, never a
-caller's choice.
+Reconciliation reads its data ledgers **live**: there are **no query checkpoints** (ADR-003).
+
+- A `ledger` source is one `AggregateVolumes`, an internally consistent server-side snapshot.
+- An `account_metadata` source is a `ListAccounts` read page by page, with no common snapshot across
+  its pages.
+- Sources are read one after the other, on the same ledger too. Only a rule with one `ledger` source
+  is therefore free of skew.
+
+A rule absorbs the skew between its reads with the tolerance of its template
+([templates.md](./templates.md#tolerance-and-acceptance)), and a transient break resolves on the next
+run. The evaluation instant only picks the reconciliation period and stamps the capture. It is the
+service's clock when the run starts, never a caller's choice.
 
 A period is attested by its last capture before the cut-off, which records its read time: "read at
 T", not "as of the cut-off". There is no closing run. Reads are live, so a run just before the
@@ -405,23 +411,7 @@ describe:
 Records are found through the indexed transaction metadata `cs_subject` and `cs_record_kind`, so a
 read never scans the ledger's global log.
 
-**Delivery** is an outbox relay, not the Ledger events sink
-([architecture.md](./architecture.md#event-delivery)). `service.EventRelay` reads the control
-ledger's record feed after its cursor `relay:events`, publishes each alert transition on the topic
-`reconciliation`, then moves the cursor:
-
-| Record | Event |
-|---|---|
-| `alert.opened` | `OPENED_ALERT` |
-| `alert.occurred` | `UPDATED_ALERT` |
-| `alert.reopened` | `REOPENED_ALERT` |
-| `alert.acknowledged` | `ACKNOWLEDGED_ALERT` |
-| `alert.resolved` | `RESOLVED_ALERT` |
-| `alert.accepted` | `ACCEPTED_ALERT` |
-| `alert.snoozed`, `alert.unsnoozed` | `SNOOZED_ALERT`, `UNSNOOZED_ALERT` |
-
-The payload (version `v3`) is `{alert, alertVersion, event}`. The message UUID and its idempotency
-key are the event ID stored with the transition, so delivery is at least once and a consumer
-deduplicates on the UUID. An event whose alert cannot be read into the API model is skipped and
-reported; it does not block later events. The relay runs on the replica that runs the scheduler, and only with a
-broker configured. Details: [api.md](./api.md#alert-events-on-the-broker).
+**Delivery** is an outbox relay that reads these records and publishes each alert transition on the
+broker. The event types, the payload and the guarantees are in
+[api.md](./api.md#alert-events-on-the-broker); the mechanism is in
+[architecture.md](./architecture.md#event-delivery).

@@ -34,7 +34,7 @@ examples below show what is inside `data`.
 contract version. Every template uses named sources.
 
 A persisted rule that names a template kind this build does not have is not rewritten: it evaluates
-to an ERROR, with an `evaluation.failed` meta-alert that says the kind is unavailable. This covers the
+to an ERROR whose capture says in `error` that the kind is unavailable, and the `evaluation.failed` meta-alert opens. This covers the
 positional kinds `ledger_invariant`, `account_threshold` and `source_parity`. Captures, alerts and
 accepted evidence snapshots keep the shape they were written with. See
 [ADR-004](../prd/adr-004-multi-source-comparisons.md).
@@ -164,20 +164,18 @@ contribution, and the exact reduced ratio. A zero denominator is a typed failed 
 ### Validation errors
 
 Invalid specs return the `400 VALIDATION` envelope. Human wording uses the source label or
-ID and retains a machine path in the detail:
+ID, and the message ends with the machine path of the field:
 
 ```json
 {
   "errorCode": "VALIDATION",
-  "errorMessage": "templates: invalid spec",
-  "details": "Source \"obligation\" is missing an asset (field: sources[2].asset)"
+  "errorMessage": "templates: invalid spec: Source \"obligation\" is missing an asset (field: sources[2].asset)"
 }
 ```
 
 All source queries are validated before persistence, on create, on `PATCH` and on preview. One
 empty, invalid or unindexed query, or a source on a data ledger that does not exist, rejects the entire
-rule with `400 VALIDATION`, and the message names the ledger. An empty query (`{}`, `""`) would read
-the whole ledger, whose balances sum to zero, so it counts as missing. A Ledger that stays unavailable
+rule with `400 VALIDATION`, and the message names the ledger. A Ledger that stays unavailable
 through the client's retries answers `503 UNAVAILABLE`, which can be retried; any other read
 failure is `500 INTERNAL`. The Ledger's refusal is classified by its `ErrorInfo` reason, never by its
 gRPC code alone: `INDEX_NOT_FOUND` and `FILTER_COMPILATION_ERROR` blame the query, `LEDGER_NOT_FOUND`
@@ -188,8 +186,9 @@ protocol gate) is a `500 INTERNAL`.
 See [templates.md](./templates.md#catalog) for the complete specs, arithmetic,
 fingerprints, and evidence.
 
-`GET /rules/{id}/captures` returns a cursor envelope with the evidence object preserved unchanged. Alert evidence and `resolution.evidenceSnapshot` preserve
-that same object.
+Captures, alerts and `resolution.evidenceSnapshot` carry the evidence object as the template wrote
+it, or its summary when it is too large to store (see
+[templates.md](./templates.md#evidence-size)).
 
 ---
 
@@ -213,7 +212,8 @@ Send it back in `If-Match` on `PATCH /rules/{id}`, `DELETE /rules/{id}` and the 
 
 - Only the service checks `If-Match`, inside the write: the handlers do not check it first. A stale
   tag, or a write that lost a race to a concurrent one, answers `409 CONFLICT` with the current
-  `ETag`, so the caller can reload and retry.
+  `ETag`, so the caller can reload and retry. A `409 CONFLICT` from `POST /rules/{id}/evaluate`
+  carries no `ETag`.
 - A weak tag (`W/"3"`) and a bare one (`3`) are accepted like `"3"`.
 - `If-Match: *` (a bare star) or no header skips the check. A quoted `"*"` and an empty tag
   (`""`, `W/""`), such as a client's lost `ETag`, match no version: they answer `409 CONFLICT`
@@ -247,7 +247,7 @@ scoped by caller (the token subject) and operation; the request it guards is its
 - A request that wrote nothing keeps its answer only when it is final: a success with nothing to
   change (a `PATCH` equal to the rule, an unsnooze of an alert not snoozed), replayed like a
   write, or `409 INVALID_TRANSITION`, `TRANSACTION_REF_MISMATCH` or `CONFLICT` on a stale
-  `If-Match`, replayed word for word, with its `ETag`. Its 400, 401, 403, 404, 5xx answers, and
+  `If-Match`, replayed word for word, with its `ETag`. Its 400, 401, 404, 5xx answers, and
   a `409 CONFLICT` without `If-Match` (a lost race), keep nothing: a retry runs again.
 - Two requests with one key at once run once: the second is refused at its first write, having
   written nothing, and answers as a replay of the first.
@@ -293,9 +293,9 @@ memory to that result. Either way the match is exact.
 `GET /rules` reads every match, then sorts and pages in memory. The captures, alerts, rule
 timeline and alert events lists page on the control ledger instead: a request reads one ledger
 page, never the whole history, and `next` carries the ledger's own cursor. These lists page
-forward only, so their `previous` is always empty. The `next` cursor carries the filter, so later
+forward only, so they never return `previous`; `next` is absent on the last page. The `next` cursor carries the filter, so later
 pages stay filtered. When you pass `cursor`, the server ignores `query`, `pageSize`, and the body;
-a cursor the ledger cannot read returns `400 VALIDATION`. `pageSize` is at most 100: a larger
+a cursor the ledger cannot read returns `400 VALIDATION`. `pageSize` is 15 by default and at most 100: a larger
 value reads as 100, and the page's `pageSize` says so, as in go-libs and the Ledger. `0`, or a
 value that is not a positive integer, returns `400 VALIDATION`.
 
@@ -305,12 +305,12 @@ value that is not a positive integer, returns `400 VALIDATION`.
 
 ```json
 {
-  "name": "buildr-trust-integrity",
+  "name": "trust-account-integrity",
   "templateKind": "balance_equation",
   "templateSpec": {
     "sources": [
-      { "id": "held",       "ledger": "buildr", "query": { "$match": { "metadata[trust]": "held" } },       "asset": "USD/2" },
-      { "id": "obligation", "ledger": "buildr", "query": { "$match": { "metadata[trust]": "obligation" } }, "asset": "USD/2" }
+      { "id": "held",       "ledger": "main", "query": { "$match": { "metadata[trust]": "held" } },       "asset": "USD/2" },
+      { "id": "obligation", "ledger": "main", "query": { "$match": { "metadata[trust]": "obligation" } }, "asset": "USD/2" }
     ],
     "terms": [
       { "source": "held",       "coefficient":  1 },
@@ -379,9 +379,9 @@ most recent evaluation, read from the rule's sequence:
 
 | Field | Meaning |
 |---|---|
-| `lastEvaluatedAt` | When the rule last completed an evaluation (its last capture). |
+| `lastEvaluatedAt` | The time of the rule's last evaluation: the `pit` of its last capture. |
 | `lastVerdict` | `pass` · `fail` · `error` — `error` means the sources could not be read or evaluated (resolver timeout, budget exceeded), not a data break. |
-| `lastEvaluationID` | That evaluation's ID. Its capture (`evaluationID`) and the alerts it opened or moved (`lastEvaluationID`) carry the same one, so a client links a rule's last run to its alerts without reading a capture. Absent on a rule last evaluated before the field was recorded, until its next run. |
+| `lastEvaluationID` | That evaluation's ID. Its capture (`evaluationID`) and the alerts it opened or moved (`lastEvaluationID`) carry the same one, so a client links a rule's last run to its alerts without reading a capture. |
 
 **All three are absent until the rule has run at least once.** A rule with no `lastEvaluatedAt` has never
 been evaluated, which is *not* the same as a rule that evaluated and passed — a consumer that renders
@@ -488,7 +488,9 @@ The evaluation commits its capture and every alert transition in one unit of wor
 }
 ```
 
-`evidence` lists every passing and failing fingerprint with the values used for its verdict.
+`evidence` lists every passing and failing fingerprint with the values used for its verdict. The
+response carries it whole, even where the stored capture keeps a summary; on an error it is
+`{"error": "…"}`.
 `transactionID` is the control-ledger transaction of the capture. `startedAt` and `capturedAt` are
 when the read of the sources started and ended (`readStartedAt`, `readEndedAt` on the record), so
 their difference is the read's duration; `pit` is the run's time, which names the period. A failure to read or evaluate the
@@ -523,7 +525,7 @@ range of transaction IDs needs no index and has no window cap, unlike the timeli
 - a client syncs incrementally with `afterTransactionID` set to the last `transactionID` it read
   and `order=asc`.
 
-`beforeTransactionID` must exceed `afterTransactionID` plus one (so at least 1), or the request
+`beforeTransactionID` must exceed `afterTransactionID` plus one (so at least 2), or the request
 answers `400 VALIDATION`; `afterTransactionID=0` keeps every capture, since no capture is the
 ledger's first transaction. The cursor carries every filter and the order, and its range is
 checked like the query's. A deleted rule's captures stay
@@ -532,7 +534,7 @@ readable.
 ```json
 {
   "cursor": {
-    "pageSize": 15, "hasMore": false, "previous": "", "next": "",
+    "pageSize": 15, "hasMore": false,
     "data": [
       {
         "transactionID":   4213,
@@ -557,14 +559,13 @@ readable.
 }
 ```
 
-`transactionID` is the control-ledger transaction of the capture. An outcome's evidence above
-4 KiB is kept as a summary: `evidenceTruncated`, `evidenceDigest` (SHA-256 of the full evidence),
-`evidenceBytes`, and the top-level values that fit. A capture of an `ERROR` evaluation carries
+An outcome's evidence above 4 KiB, and the evidence of a capture above 12 KiB, is a summary (see
+[templates.md](./templates.md#evidence-size)). A capture of an `ERROR` evaluation carries
 `error`, cut to 1 KiB (`alertlife.ErrorBytes`), and `failedStage`: `read` when a ledger read
 failed, `commit` when the control ledger refused the result for good (for example past its
 metadata limits; the result is then replaced by the capture of the refusal), `evaluate` otherwise,
-including outcomes the planner cannot use. The `evaluation.failed` meta-alert records the same two
-fields.
+including outcomes the planner cannot use. The `evaluation.failed` meta-alert does not return these
+two fields: read the capture whose `evaluationID` is the alert's `lastEvaluationID`.
 
 #### `GET /rules/{id}/timeline` — rule history
 
@@ -584,7 +585,9 @@ Filters, all applied on the control ledger and carried by the cursor:
 | `periodID`, `verdict` | The evaluations of one period, with one verdict (`pass`, `fail`, `error`). Either one implies `category=evaluation`; with `category=rule` it answers `400` |
 | `startTime`, `endTime` | What was recorded in [`startTime`, `endTime`), RFC 3339, on the control ledger's commit time. `endTime` must follow `startTime`, and needs it. A window spans 31 days at most (`api.MaxTimelineWindow`); without `endTime` it runs to the first page's time, which the cursor keeps, so `startTime` is at most 31 days old and every page reads the same window. A wider window answers `400`, and so does a cursor whose filters fail these checks: the Ledger reads the whole window of the control ledger, every rule's records included |
 
-An unknown value answers `400 VALIDATION`. Actions people take on an alert are on the alert's
+An unknown value answers `400 VALIDATION`. The timeline holds only the alert transitions committed
+with a capture, a checked resolution included. Every other change of an alert (an acknowledgment, an
+acceptance, a snooze, a resolution without a check, an expired acceptance, a deletion sweep) is on the alert's
 [events](#get-alertsidevents--append-only-timeline), not here.
 
 ### Alerts
@@ -642,7 +645,6 @@ view, open and acknowledged.
   "lastEvaluationID": "0193…",
   "evidence":         { … },
   "ack":              { "by": "…", "at": "…", "note": "…", "actor": { … } },
-  "resolution":       null,
   "snooze":           { "until": "…", "by": "…", "at": "…", "note": "…" },
   "labels":           { "team": "treasury" },
   "createdAt":        "…",
@@ -652,18 +654,23 @@ view, open and acknowledged.
 ```
 
 - `version` is the alert's ETag. An occurrence does not change it.
+- `evidence`, `ack`, `resolution`, `snooze` and `labels` are absent when the alert has none, never
+  `null`. A meta-alert has no `evidence` for `evaluation.failed`: its cause is in the capture.
 - `occurrenceCount` counts the failures of this alert across its reopens **within its period**
-  (for a `continuous` rule, its whole life).
-- `evidence` is the latest failure's. Above 4 KiB it is a summary (`evidenceTruncated`,
-  `evidenceDigest`, `evidenceBytes`, and the top-level values that fit).
+  (for a `continuous` rule, its whole life). One evaluation records at most 200 occurrences, the
+  alerts seen longest ago first; a skipped alert is counted by a later run.
+- `evidence` is the latest recorded failure's, or its summary above 4 KiB.
 - `severity` and `labels` are the rule's when the alert opened, or last reopened. A `PATCH` of the
   rule's severity or labels reaches an alert when it next opens: an alert that stays open keeps
-  them, and the `severity` filter of `GET /alerts` reads them too.
+  them, and the `severity` filter of `GET /alerts` reads them too. A reopen on
+  `acceptance_expired` keeps the alert's previous values, since no evaluation ran. A meta-alert is
+  always `high`.
 - An accepted alert reads as `RESOLVED` with `resolution.kind = "accepted_by_business"`.
 - `resolution.kind` is one of `auto` (a run passed), `not_reported` (a run no longer reports the
   fingerprint, for example after a rule change renamed a source), `fixed_by_booking` (a person
   resolved it), `accepted_by_business`, or `rule_deleted`.
-- `snooze` is present only while the alert is snoozed.
+- `snooze` stays on the alert after `until` passes, until an unsnooze or a transition that closes the
+  alert: compare `until` with the current time to know whether the alert is muted.
 
 #### `GET /alerts/{id}/events` — append-only timeline
 
@@ -765,10 +772,10 @@ latest amount is kept as `resolution.acceptedAmount`, and the evidence as
 
 - **`mode`**: `exact` (default) holds for that amount only. `up_to` holds while a later gap keeps
   the same sign and is no larger in absolute value than a ceiling.
-- **The ceiling** is the amount accepted, or `limit` (a signed integer in the gap's unit, on the
+- **The ceiling** is the amount accepted, or `limit` (a string holding a signed integer in the gap's unit, on the
   side of the gap and not below it), or the amount plus `marginBps` basis points of that amount (at
   most 10,000). Give `limit` or `marginBps`, not both; either implies `up_to`. The alert keeps
-  `acceptLimit` and `acceptMarginBps`.
+  `resolution.acceptLimit` and `resolution.acceptMarginBps`.
 - **The gap's unit** is minor units of the asset, except for `exchange_rate_bounds`, whose gap is
   `excursionBps`, in basis points: there `acceptedAmount` and `limit` are basis points too. Which
   evidence value is the gap, and whether it includes the rule's tolerance, is in
@@ -804,8 +811,9 @@ acceptance, and the deletion sweep. A reopened alert is never muted by an old sn
 
 The body may be absent, or `{}`.
 
-Clears an active snooze before its window ends. Unsnoozing an alert that is not snoozed returns it
-unchanged, writes nothing and publishes no event.
+Clears the alert's snooze. A snooze whose `until` has passed is still on the alert, so clearing it
+writes and publishes too. Unsnoozing an alert with no `snooze` returns it unchanged, writes nothing
+and publishes no event.
 
 ---
 
@@ -837,7 +845,7 @@ Every item uses a common envelope:
 |---|---|---|
 | `rule` | `rule.created`, `rule.updated`, `rule.deleted` | `snapshot` of the rule, `previousRevision` on an update |
 | `evaluation` | `evaluation.completed` | the capture |
-| `alert` | `alert.opened`, `alert.occurred`, `alert.reopened`, `alert.auto_resolved`, `alert.resolved` | `alertID`, `prevStatus`, `newStatus`, `fingerprint`, `periodID`, `resolution` on a resolution |
+| `alert` | `alert.opened`, `alert.occurred`, `alert.reopened`, `alert.auto_resolved`, `alert.resolved` | `alertID`, `prevStatus`, `newStatus`, and a nested `payload` with `fingerprint`, `periodID` and `resolution` (empty when the transition is not a resolution) |
 
 `transactionID` is the control-ledger transaction of the record. The alert items of one evaluation
 share its `correlationID` and `transactionID`. A resolution that lands with a capture is
@@ -854,13 +862,13 @@ use the Ledger events sink, for the reasons in
 [architecture.md](./architecture.md#why-not-the-ledger-events-sink).
 
 - **Topic** `reconciliation`, app `reconciliation`, payload version `v3`.
-- **The relay** reads the control ledger's record feed after its cursor (`relay:events`, an entity
-  of the control ledger), publishes each alert transition, then moves the cursor. A commit nudges
-  it, and it also polls every 2 seconds.
+- **The relay** reads the control ledger's records and publishes each alert transition. How it
+  works is in [architecture.md](./architecture.md#event-delivery).
 - **Identity.** Each transition stores a UUIDv7 event ID when it is written. The message UUID and
   the idempotency key are that ID, so a re-send keeps it, even after a restore.
 - **A bad record.** An event whose alert cannot be read into the API model is skipped and
-  reported in the logs. It does not block the events after it.
+  reported in the logs. It does not block the events after it. `GET /alerts` leaves out an
+  alert with no valid `id`, without a log.
 - **At least once.** A broker failure, or a crash between publish and cursor, publishes the same
   events again with the same IDs. Webhooks deduplicates on the message UUID.
 - **After a restore of the control ledger.** The records, their event IDs and the relay's cursor
@@ -906,8 +914,9 @@ without `isReopen`). `payload` holds the raw record, whose statuses are the stor
 }
 ```
 
-Order an alert's events by `alertVersion`; the event ID is for identity only. An occurrence does
-not change the version. Reconciliation does not suppress repeats or honor snoozes when it
+Order an alert's events by `event.transactionID`; the event ID is for identity only. `alertVersion`
+is the version when the event was published, not when it happened: two events published together
+carry the same one, and an occurrence does not change it. Reconciliation does not suppress repeats or honor snoozes when it
 publishes: a consumer does, from the `UPDATED_ALERT` events and the alert's `snooze` (see
 [notification-suppression.md](../archive/notification-suppression.md)).
 
@@ -944,12 +953,17 @@ them, `alertlife.FitAlert` keeps every alert write under 14 KiB: past it, the ev
 was accepted on, then its current evidence, become their summary (`evidenceTruncated`,
 `evidenceDigest`); the captures keep them whole.
 
-A `503` message is generic too: retry the request. Two cases have their own message. An action
-that was recorded but whose result could not be read back says so: reload the alert, do not repeat
-the action. A rule deleted whose alert sweep did not finish says so: send the `DELETE` again.
+A `503` message is generic: retry the request. Four cases have their own message:
 
-An `errorMessage` speaks the API, never the control ledger: no package name, no control-ledger
-key or version, no Ledger refusal text. Those go to the logs, as for a `503`.
+- an action was recorded but its result could not be read back: reload the alert, do not repeat the
+  action;
+- a rule is deleted but its alert sweep did not finish: send the `DELETE` again;
+- a resolution could not be checked against the ledgers: retry it;
+- the marker of an `Idempotency-Key` could not be read: retry with the same key.
+
+A `409 CONFLICT` and a `503` never name a control-ledger key or version, nor quote the Ledger: that
+goes to the logs. A `400` on a spec is different: it starts with `templates: invalid spec`, and for a query
+the Ledger refuses it carries the Ledger's message, which says what to fix.
 
 - `409 CONFLICT` names the entity from the path and what to do: `the alert changed since it was
   read: read it again, then retry with its current ETag` (the last words only when the request
@@ -968,6 +982,6 @@ Every list endpoint rejects a query parameter that it does not read. The server 
 `unknown query parameter "status": this endpoint reads only cursor, pageSize, and query`. A
 malformed query string, such as `status=%ZZ` or a `;` separator, also returns `400 VALIDATION`.
 
-An evaluation that plans more alert transitions than the cap (200) succeeds normally (`200`) but
-moves no data alert and opens the `alert.cap` meta-alert instead — see
+An evaluation whose plan exceeds the alert cap still answers `200`, but moves no data alert and opens
+the `alert.cap` meta-alert instead. What the cap counts is in
 [workflows.md §6b](./workflows.md#6b-the-alert-cap--withholding-a-runaway-plan).

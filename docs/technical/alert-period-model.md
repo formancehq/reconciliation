@@ -26,7 +26,8 @@ Three properties follow from the identity:
 
 - The period is a field of its own, not part of the fingerprint. A client can still group alerts by
   fingerprint across periods.
-- A new period opens a **new alert**, with a new ID. Alerts of past periods never move.
+- A new period opens a **new alert**, with a new ID. An evaluation never moves the alerts of another
+  period. A person's action, the expiry of an acceptance or the rule's deletion still can.
 - A reopen in place happens within a period only. The period bounds flapping, so there is no separate
   reopen timer.
 
@@ -71,9 +72,10 @@ the period and stamps the capture. A caller cannot choose it:
 `POST /rules/{id}/evaluate` has no `at` parameter (RFC 0022). A scheduled run keeps the
 cron instant it came due at only as the tick's name (`lastTick`); its capture
 belongs to the period of its read time, even when a late tick runs after a
-cut-off.
+cut-off. A re-plan after a conflict reads the sources again and keeps `at` and the
+period; the capture's `readStartedAt` and `readEndedAt` give the actual read.
 
-The planner (`alertlife.Plan`) loads only the rule's alerts **of that period** and
+`alertlife.Load` reads the rule's alerts **of that period** only, and `alertlife.Plan`
 plans against them:
 
 - **Identity.** The alert's key is `(rule, period, fingerprint)`, so its account is
@@ -85,7 +87,7 @@ plans against them:
   `failed_again`). A failure in a *new* period opens a fresh alert.
 - **Resolution is scoped to the period.** A passing fingerprint, or one the
   evaluation no longer reports (`not_reported`), closes its case for *this* period
-  only; alerts of other periods never move. This is the anti-"cook the books"
+  only; an evaluation never moves the alerts of other periods. This is the anti-"cook the books"
   guarantee: running April green leaves March's open case exactly as it was.
 
 <a id="3-engine-health-alerts-stay-continuous"></a>
@@ -96,11 +98,13 @@ reconcile" — so they are filed in the reserved period `meta`, whatever the rul
 period type:
 
 - `evaluation.failed`: the sources could not be read or evaluated (resolver
-  timeout, budget exceeded, unknown template kind).
+  timeout, budget exceeded, unknown template kind), or the control ledger refused
+  the result for good.
 - `alert.cap`: an evaluation planned more alert writes than the cap, or more
-  metadata than one Ledger batch carries, so no data alert moved.
+  metadata than the planner's byte budget, so no data alert moved.
 
-The next successful run resolves them. Being outside every reconciliation period,
+The next run that completes resolves `evaluation.failed`, whatever its verdict. The
+next run under the cap resolves `alert.cap`. Being outside every reconciliation period,
 they never count against a period's status. No evaluation can use the period
 `meta`: the planner refuses it.
 
@@ -108,8 +112,12 @@ they never count against a period's status. No evaluation can use the period
 
 A period is **green** when it has no active alert, open or acknowledged. Read it with one
 `GET /alerts` filtered on `periodID`: without a `status` key, the list is the active view (the filter
-is in [api.md](./api.md#get-alerts--list)). The rules list's `alerts` tally does not answer the
+is in [api.md](./api.md#get-alerts--list)). Add `ruleID` for one rule. The rules list's `alerts` tally does not answer the
 question, since it counts every period of the rule.
+
+Green does not prove that a check ran: a period that was never evaluated, or whose runs all failed or
+were capped, has no active alert either. Read the period's last capture
+(`GET /rules/{id}/captures` filtered on `periodID`) and the rule's alerts in `meta`.
 
 Resolved and accepted alerts do not count against a period, and they stay on record with the
 resolution that closed them. A period that went green stays auditable.

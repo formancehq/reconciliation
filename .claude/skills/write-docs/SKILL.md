@@ -54,6 +54,7 @@ Done when you can name the file or the test behind every claim in scope: the one
 - **The reason next to the rule.** Give the failure the rule prevents, as a condition: "If occurrences counted, a busy period would stay capped for good."
 - **Limits as facts.** Say what the service does not do and what the reader gets instead. Roadmap and ticket keys stay in the release records and in Jira. A link to an RFC or an ADR is welcome when it gives the reason for a rule.
 - **Real names.** Write the symbol, the flag, the route or the test as the code spells it, and one term per concept across pages.
+- **Anonymous cases.** Describe a customer, prospect or partner by their role and need: "a design partner", "a platform that holds customer funds". In examples, name ledgers, rules and sources by function (`main`, `psp`, `treasury`). This holds for every kind of page, for `openapi.yaml`, and for test fixtures: the repository and its history outlive the relationship. A vendor the product integrates with, such as a PSP, keeps its name.
 - **Failure order as it runs.** For durability and recovery, give the order of the writes and what remains after a failure at each point.
 - **Goal first in an index.** An index page routes with an "I want to..." table. The facts stay in the pages it links to.
 
@@ -73,7 +74,8 @@ Before and after:
 
    It fails on a broken local link or anchor, and on a date, a ticket key or a status emoji in a current-behavior page. Its `review` lines point at words that often carry history: read each one in context, and rewrite it if it tells a story. It knows a few words only, so look for history yourself too ("stored before this check").
 2. If you renamed or removed a heading, search the code and the frontend for the old name. The checker reads Markdown only.
-3. Read the diff once as a new engineer. Every fact you removed is either false, or present in its owner.
-4. Follow "Definition of done" in `AGENTS.md`. For a Markdown-only change, its test and lint items have nothing to check: report them as not run.
+3. Read every proper noun and every example value in the diff (ledger names, rule names, quotes). Each one is a product, a vendor, a technology or a function. If you cannot tell whether a name is a customer's, ask the user. The checker cannot do this: a list of names to reject would itself publish them.
+4. Read the diff once as a new engineer. Every fact you removed is either false, or present in its owner.
+5. Follow "Definition of done" in `AGENTS.md`. For a Markdown-only change, its test and lint items have nothing to check: report them as not run.
 
 Done when the checker passes and the report to the user names the drift you corrected, the pages you changed, and any check you did not run.

@@ -79,7 +79,7 @@ export function MetaFilterBuilder({ ledger, rules, setRules, combinator, setComb
               </Select>
             ) : (
               <>
-                <Input className="w-56" value={r.key} onChange={(e) => update(i, { key: e.target.value })} placeholder="metadata key (e.g. ledger.mews.com/account-type)" />
+                <Input className="w-56" value={r.key} onChange={(e) => update(i, { key: e.target.value })} placeholder="metadata key (e.g. account_type)" />
                 <Select value={r.kind} onValueChange={(v) => onPickKind(i, v as MetaValueKind)}>
                   <SelectTrigger className="w-24"><SelectValue /></SelectTrigger>
                   <SelectContent>

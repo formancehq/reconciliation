@@ -27,7 +27,7 @@ Every template:
 1. **Validates** the spec in Go at rule-create and rule-patch time. Failures return `ErrInvalidSpec` (→ HTTP 400).
 2. **Scouts** the asset universe at evaluation time (queries resolvers).
 3. **Evaluates** with exact typed arithmetic.
-4. **Returns `[]Outcome`** — one per asset, with fingerprint, pass/fail, and evidence.
+4. **Returns `[]Outcome`** — one per asset, or one per source pair for `exchange_rate_bounds`, with fingerprint, pass/fail, and evidence.
 
 Golden cases in [testdata/golden](../../internal/templates/testdata/golden) describe the expected
 verdicts independently of the code, and [golden_test.go](../../internal/templates/golden_test.go)
@@ -44,13 +44,14 @@ fields. The shape and the arithmetic are fixed by
 operation fans out to one outcome per asset, so one rule covers every asset of its sources.
 Alignment is by exact asset code; a spec must be wholly `*` or wholly named, since a mixed
 one has no defined alignment. Available on `balance_equation`, `source_consensus` and
-`coverage_ratio_bounds`; rejected on `account_metadata` sources (the key represents one declared
-asset), and by `exchange_rate_bounds` (a rate names its pair).
+`coverage_ratio_bounds`; accepted by `balance_bounds`, which still checks
+only the assets its `bounds` name. Rejected on `account_metadata` sources (the key represents one
+declared asset), and by `exchange_rate_bounds` (a rate names its pair).
 
 > **A discovered universe can lose an asset.** Under `*` the universe is the assets the sources
 > *hold*. An asset whose volume drains to zero can be evicted by the ledger, leave the union, and take
 > its outcome with it — and an active alert whose fingerprint an evaluation stops emitting is
-> auto-resolved by the disappearance sweep. For an equality check that is usually harmless (nothing on
+> resolved as `not_reported`. For an equality check that is usually harmless (nothing on
 > either side means the equation holds). For a **minimum** it is backwards, which is exactly why
 > `balance_bounds` declares its universe instead of discovering it.
 
@@ -67,22 +68,15 @@ carries a `scope` field.
 - `address` — `$match` only: trailing-`*` prefix, else exact.
 - `metadata[<key>]` — `$match` (string / bool / integer equality), `$gt`/`$gte`/`$lt`/`$lte` (numeric or datetime-micros comparison), `$exists` (bool). `$like`/`$in` are not supported. A number is an integer in the `int64` range, written in digits: it reaches the Ledger exactly, never through a float, so `9007199254740993` filters on itself and not on `2^53`. A fraction (`1.5`, `2.0`), an exponent (`1e3`) or a value past `int64` is refused.
 
-A `metadata[<key>]` filter needs the target ledger to have declared that key's type **and** built its accounts index; the ledger enforces this at query time. So rule create validates every query against its ledger up front (`Reader.ValidateQuery`, dry-run probe) — a query on an unindexed / type-incompatible key (Ledger reason `INDEX_NOT_FOUND`), or a condition the target refuses (`FILTER_COMPILATION_ERROR`), is rejected as `400 VALIDATION` naming the key, rather than left to ERROR at evaluation. A ledger that does not exist or was deleted (`LEDGER_NOT_FOUND`, `LEDGER_DELETED`, or a bare `NotFound`, which is what the Ledger answers an account read on a missing ledger) is a `400` too. The probe's refusal is classified by its `ErrorInfo` reason only: any other refusal, one without a reason included (a Ledger behind the protocol gate), is not the rule's fault and answers `500`. `address`-only queries need no index.
+A `metadata[<key>]` filter needs the target ledger to have declared that key's type **and** built its accounts index; the ledger enforces this at query time. So create, `PATCH` and preview validate every query against its ledger up front (`Reader.ValidateQuery`, dry-run probe) — a query on an unindexed / type-incompatible key (Ledger reason `INDEX_NOT_FOUND`), or a condition the target refuses (`FILTER_COMPILATION_ERROR`), is rejected as `400 VALIDATION` naming the key, rather than left to ERROR at evaluation. A ledger that does not exist or was deleted (`LEDGER_NOT_FOUND`, `LEDGER_DELETED`, or a bare `NotFound`, which is what the Ledger answers an account read on a missing ledger) is a `400` too. A ledger that cannot be reached answers `503`. The refusal is classified by its `ErrorInfo` reason: any other refusal, one without a reason included (a Ledger behind the protocol gate), is not the rule's fault and answers `500`. `address`-only queries need no index.
 
 ---
 
 ## Alert cap
 
-One evaluation plans at most 200 alert writes (`alertlife.DefaultMaxTransitions`): each open,
-reopen and resolve. Those writes must also fit one Ledger batch: the planner measures them against
-a byte budget (`controlstate.MaxUnitBytes`, 768 KiB, under the Ledger's 1 MiB of metadata per
-command). Above either bound the evaluation moves no data alert: the plan is withheld, the capture
-is still recorded, and the meta-alert `alert.cap` opens, or takes an occurrence, with
-`plannedTransitions`, `maxTransitions`, `plannedBytes` and `maxBytes` in its evidence. The next
-evaluation under the cap resolves it. Occurrences do not count towards the cap: at most 200 are
-recorded (`alertlife.DefaultMaxOccurrences`), within what is left of the byte budget, and the
-others wait for a later run (`occurrencesSkipped` on the capture). A manual resolve that re-checks
-the rule fails instead when that check is capped. See
+An evaluation that plans more than 200 alert writes, or more metadata than its byte budget, moves no
+data alert and opens the meta-alert `alert.cap`. A template that fans out over many assets can reach
+it. The bounds and the reasons are in
 [workflows.md §6b](./workflows.md#6b-the-alert-cap--withholding-a-runaway-plan).
 
 ## Evidence size
@@ -97,9 +91,19 @@ alert and in the capture. The summary holds:
   Nested values are dropped.
 
 The amount an alert compares is read from the full evidence first, so a summary never changes a
-verdict. A capture stays within 12 KiB (`alertlife.CaptureBytes`): its evidence is summarized first,
-then the transitions it lists are cut from the end. `transitionCount` still counts them all, and
-each transition is also an activity record of its alert. The code is in
+verdict.
+
+Two more bounds apply:
+
+- **A capture** lists at most 50 transitions (`alertlife.MaxCapturedTransitions`) and stays within
+  12 KiB (`alertlife.CaptureBytes`). Above that, its evidence is summarized first. It is a list with
+  one entry per outcome, so this summary keeps only the digest and the size. Then the transitions it
+  lists are cut from the end. `transitionCount` still counts them all, and each transition is also an
+  activity record of its alert.
+- **An alert** stays within 14 KiB (`alertlife.AlertFieldsBytes`). Above that, the evidence it was
+  accepted on, then its current evidence, become a summary of at most 1 KiB (`alertlife.FitAlert`).
+
+The code is in
 [evidence.go](../../internal/controlstate/alertlife/evidence.go).
 
 ## Assets and precision
@@ -112,7 +116,7 @@ Reconciliation compares amounts exactly, the way the Ledger keeps them. Checked 
 - **No rescaling.** Reconciliation never asks the Ledger to merge precisions (`use_max_precision` stays off): a rule declares the precision it reconciles.
 - **Colors are summed.** A Ledger color is a sub-bucket of the same asset. Reconciliation asks for `collapse_colors`, so an account's balance in `USD/2` includes all its colors.
 - **A malformed amount stops the evaluation.** An aggregated volume whose input or output is not a canonical big integer, or which has no asset, makes the read fail (`ERROR`, meta-alert `evaluation.failed`). It is never read as zero.
-- **Metadata sources** (`account_metadata`) sum integer metadata values that the source declares to be minor units of its asset. A missing or non-integer value is an error, not zero.
+- **Metadata sources** (`account_metadata`) sum integer metadata values that the source declares to be minor units of its asset. A missing or non-integer value on a matched account is an error, not zero. A source that matches no account reads `"0"` with `present: false`, like an absent asset.
 - **Tolerances are per asset.** `balance_equation` and `source_consensus` take `tolerances`, a map of asset code to a non-negative integer string in minor units of that asset: `{"USD/2": "5"}` tolerates 5 cents. An asset without an entry is checked exactly. There is no default tolerance and no `*` key: one number cannot mean the same amount on assets of different precision or value. With a fixed-asset source, an entry for any other asset is refused, so a mistyped key cannot leave the asset checked exactly. Under a wildcard, each outcome looks up its own asset, and its evidence reports the `tolerance` applied (`"0"` without an entry). The ratio templates keep their basis-point `toleranceBps`.
 - **Specs are decoded strictly.** An unknown field, at the top level or inside a source, is refused at rule creation with `unknown field "<name>"`. A scalar `tolerance` is refused with `tolerance was replaced by tolerances, a map of asset to an integer in minor units`.
 
@@ -178,13 +182,14 @@ Every template is aggregate-only and uses the shared named-source shape below.
 | `kind` | Optional; defaults to `ledger`. Supported values are `ledger` and `account_metadata`. |
 | `ledger` | Required ledger name. |
 | `query` | Required, with at least one predicate; validated against the ledger before persistence. An empty query (`{}`, `""`) is refused as missing: it would read the whole ledger, whose balances sum to zero in double entry, so the rule would pass without checking anything. |
-| `asset` | Required valid asset code. One source produces one declared asset amount, summed across every Ledger color bucket (see below). |
+| `asset` | Required: a valid asset code, or `*` on a `ledger` source. With a code, one source produces one declared asset amount, summed across every Ledger color bucket (see below). |
 | `metadataKey` | Required only for `account_metadata`; the matched accounts' integer values are summed. |
 
-Each spec accepts at most 32 sources and at least two unless the template is stricter;
-`exchange_rate_bounds` requires exactly two. A ledger source whose declared asset is absent resolves to
-`balance: "0"` and `present: false`. A missing or non-integer metadata value is an evaluation
-`ERROR`, not a silent zero. Sources are aggregate-only — there is no per-account scope (see
+A spec with `sources` accepts 2 to 32 of them; `exchange_rate_bounds` requires exactly two, and
+`balance_bounds` takes a single `source`. A ledger source whose declared asset is absent, or an
+`account_metadata` source that matches no account, resolves to `balance: "0"` and `present: false`. On
+a matched account, a missing or non-integer metadata value is an evaluation `ERROR`, not a silent
+zero. Sources are aggregate-only — there is no per-account scope (see
 [How templates work](#how-templates-work)).
 
 > **A source balance is the sum across Ledger color buckets.** Ledger v3 segregates balances by
@@ -194,8 +199,8 @@ Each spec accepts at most 32 sources and at least two unless the template is str
 > say) is **not expressible**, and because each `(asset, color)` is its own conservation
 > universe, an equation without tolerances is satisfied by a surplus in one bucket offsetting a
 > deficit in another. Neither shows up as an `ERROR` — they pass. See
-> [color-of-money.md](./color-of-money.md) for the read paths, what it does not affect, and what a
-> bucket-aware source would take.
+> [color-of-money.md](./color-of-money.md) for the read paths, what it does not affect, and [color-scoped-sources.md](./color-scoped-sources.md)
+> for the design of a bucket-aware source.
 
 ### 1. `balance_equation`
 
@@ -243,13 +248,13 @@ The following rule expresses `receivable + cash = obligation`:
 **Validation**
 
 - Every source is referenced exactly once by `terms`; unknown, duplicate, or unused source IDs are rejected.
-- `coefficient` is a non-zero signed integer.
+- `coefficient` is a non-zero signed 64-bit integer.
 - All sources declare the same asset.
 - `tolerances` is optional. Each key is a valid asset code, never `*`, and is the declared asset unless the
   sources are wildcards; each value is a non-negative base-10 integer string of at most 78 digits, in that
   asset's minor units. At most 256 entries. An asset without an entry is checked exactly.
 - Validation details identify the source for people and retain a machine path, for example:
-  `Source "obligation" requires an asset (field: sources[2].asset)`.
+  `Source "obligation" is missing an asset (field: sources[2].asset)`.
 
 **Fingerprint** — `asset:<asset>`
 
@@ -412,18 +417,19 @@ rounded display value.
   "effectiveBounds": {
     "min": "1.09725",
     "max": "1.10275"
-  }
+  },
+  "excursionBps": "0"
 }
 ```
 
-When the base balance is zero, evidence omits `observedRate` and adds
-`"undefinedReason": "base_balance_zero"`.
+When `undefinedReason` is set (`base_balance_zero`, `base_source_missing` or `quote_source_missing`),
+the evidence has no `observedRate` and no `excursionBps`.
 
 Evidence carries `schemaVersion: 2`, an `operation` discriminator and named sources.
 
 **Missing sources and limits.** A base or quote source that reports nothing for its asset fails the control (`undefinedReason: base_source_missing` or `quote_source_missing`) instead of reading as zero. Bounds are strictly positive, and `toleranceBps` is at most 9999: a tolerance of 100 % would make the minimum 0, so a missing quote would pass. Two short positions (both balances negative) keep the rate of their absolute values; a negative rate is below any band.
 
-**Gap.** The evidence carries `excursionBps`: how far the observed rate is outside the band, in basis points of the bound it crossed, rounded away from zero; negative below the band, positive above, `"0"` inside. A base balance of zero leaves the rate undefined (`undefinedReason: base_balance_zero`) and reports no gap. An alert's acceptance compares this value (golden cases in `testdata/golden/exchange_rate_bounds.json`).
+**Gap.** The evidence carries `excursionBps`: how far the observed rate is outside the band, in basis points of the bound it crossed, rounded away from zero; negative below the band, positive above, `"0"` inside. An undefined rate reports no gap. An alert's acceptance compares this value (golden cases in `testdata/golden/exchange_rate_bounds.json`).
 
 ### 3. `source_consensus`
 
@@ -496,7 +502,7 @@ For example, liquid cash plus eligible securities can be compared with customer 
 
 - Every source declares the same asset and is assigned exactly once across `numeratorTerms` and
   `denominatorTerms`; unused, duplicated, and unknown IDs are rejected.
-- Both portfolios contain at least one term. Coefficients are non-zero signed integers.
+- Both portfolios contain at least one term. Coefficients are non-zero signed 64-bit integers.
 - `ratio` accepts the same exact `{min,max}` or `{target,toleranceBps}` shapes as
   `exchange_rate_bounds`; bounds are inclusive and no binary floating point is used.
 - A source that reports nothing for the asset appears in the evidence with `present: false` and
@@ -517,7 +523,7 @@ fixed residual tolerance.
 
 **Missing sources and limits.** A source of either portfolio that reports nothing for the asset fails the control (`undefinedReason: source_missing`, with `missingSources`): read as zero, a missing liability or a missing encumbered reserve would raise the ratio and could make the rule pass. A negative denominator total fails as `denominator_total_negative`: coverage of a negative amount has no meaning. Bounds are strictly positive, and `toleranceBps` is at most 9999.
 
-**Gap.** The evidence carries `excursion`: how far the numerator total is from the value that puts the ratio on the bound it crossed, in minor units of the asset, rounded away from zero so that moving the numerator by it reaches the crossed bound; negative below the minimum (short of coverage), positive above the maximum, `"0"` inside. In a band narrower than one unit of the numerator, no integer numerator fits, and the move can overshoot the other bound. A denominator of zero leaves the ratio undefined (`undefinedReason: denominator_total_zero`) and reports no gap. An alert's acceptance compares this value (golden cases in `testdata/golden/coverage_ratio_bounds.json`).
+**Gap.** The evidence carries `excursion`: how far the numerator total is from the value that puts the ratio on the bound it crossed, in minor units of the asset, rounded away from zero so that moving the numerator by it reaches the crossed bound; negative below the minimum (short of coverage), positive above the maximum, `"0"` inside. In a band narrower than one unit of the numerator, no integer numerator fits, and the move can overshoot the other bound. An undefined ratio (any `undefinedReason`) has no `observedRatio` and reports no gap. An alert's acceptance compares this value (golden cases in `testdata/golden/coverage_ratio_bounds.json`).
 
 ### 5. `balance_bounds`
 
@@ -541,11 +547,11 @@ equation between sources cannot express a bound on a single balance.
 }
 ```
 
-**Its asset universe is declared, not discovered — and that is the point.** Every other template
-builds its universe from the assets its sources hold. A bounds rule cannot: a floor of 100 000 USD on
-a set that has drained to nothing must keep failing, and a zero-volume asset is absent from that
-union — so the outcome would disappear and the disappearance sweep would auto-resolve the one alert
-that matters. The keys of `bounds` are therefore exactly the assets checked, wildcard or not:
+**Its asset universe is declared, not discovered — and that is the point.** Under `*`, the
+other templates build their universe from the assets their sources hold. A bounds rule cannot: a floor
+of 1,000.00 USD on a set that has drained to nothing must keep failing, and a drained asset can be
+absent from that union — so the outcome would disappear, and the one alert that matters would resolve
+as `not_reported`. The keys of `bounds` are therefore exactly the assets checked, wildcard or not:
 
 - An asset **named in `bounds` that the source does not hold** is checked as an explicit zero, with
   `source.present: false`. This is the drained-floor case, and it is load-bearing.
@@ -557,10 +563,11 @@ that matters. The keys of `bounds` are therefore exactly the assets checked, wil
 
 - Either side of a bound may be omitted, meaning **unbounded on that side — not zero**; at least one
   must be set. `min == max` is legal and means exact equality.
-- Bounds are **signed** base-10 integer strings: a threshold on a liability or obligation set is
+- Bounds are **signed** base-10 integer strings of at most 78 digits: a threshold on a liability or obligation set is
   negative (`{"min": "-500000", "max": "0"}`).
 - Bounds keys must be valid asset codes, and `*` is rejected as a key — a bound is denominated. A
-  mistyped key such as `"usd"` is a `400`: accepted, it would read zero forever and always pass.
+  mistyped key such as `"usd"` is a `400`: accepted, it would read zero
+  forever, and pass whenever zero is within the bound.
 - At most 256 assets. This bounds the *spec*, not the alert stream. The alert cap does that (see
   [Alert cap](#alert-cap)).
 
@@ -605,7 +612,7 @@ func (*MyTemplate) Validate(spec json.RawMessage) error {
 
 func (*MyTemplate) Queries(spec json.RawMessage) ([]SourceSpec, error) {
     // Return the (ledger, query) sources the spec reads, so the service can
-    // validate each query against its ledger at rule-create time.
+    // validate each query against its ledger before a rule is saved.
 }
 
 func (*MyTemplate) Evaluate(ctx, spec, eng, resolvers, in) ([]Outcome, error) {
@@ -617,4 +624,4 @@ func (*MyTemplate) Evaluate(ctx, spec, eng, resolvers, in) ([]Outcome, error) {
 
 Register it in `templates.DefaultRegistry()` ([internal/templates/template.go](../../internal/templates/template.go)) and add its `TemplateKind` constant in [internal/models/rule.go](../../internal/models/rule.go).
 
-The test pattern is well-established: [harness_test.go](../../internal/templates/harness_test.go) holds the shared fakes and the `mustJSON` helper, and any per-template file — [balance_equation_test.go](../../internal/templates/balance_equation_test.go), say — shows the round-trip shape (validation table tests, exact-arithmetic cases, fingerprint and evidence assertions). [queries_test.go](../../internal/templates/queries_test.go) exercises `Queries()` for every registered template, so a new one is covered there the moment it is registered.
+The test pattern is well-established: [harness_test.go](../../internal/templates/harness_test.go) holds the shared fakes and the `mustJSON` helper, and any per-template file — [balance_equation_test.go](../../internal/templates/balance_equation_test.go), say — shows the round-trip shape (validation table tests, exact-arithmetic cases, fingerprint and evidence assertions). [queries_test.go](../../internal/templates/queries_test.go) exercises `Queries()` for every registered template, and fails until you add a case for the new one to `queriesCases`.

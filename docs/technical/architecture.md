@@ -31,10 +31,11 @@ internal/
 ├── ledgerpb/         Generated Ledger v3 gRPC protos, only those called: common, bucket, raft_cmd, audit,
 │                     signature (`just sync-ledger-proto`; see proto/ledger/README.md)
 │                     and grpcprotocol, the protocol revision declared on every RPC
-├── ledger/           Ledger v3 gRPC client: transactions, accounts, logs, audit, request signing; live Reader
+├── ledger/           Ledger v3 gRPC client: signed batches, provisioning, accounts, transactions,
+│                     aggregates; live Reader
 │   └── ledgertest/        The Ledger calls only tests make (scratch ledgers, seeded metadata)
 ├── ledgerauth/       Ed25519 request signing and TLS; refuses an insecure transport by default
-├── ledgerschema/     The activity metadata keys the audit labels read, and the query translator
+├── ledgerschema/     The record metadata keys, the query filter builders and the query translator
 ├── ledgerresolver/   Adapter: ledger.Reader (live) → engine.LedgerResolver
 ├── engine/           Shared evaluation dependencies: resolvers, limits, asset helpers
 ├── templates/        The template catalog, evaluated in Go
@@ -82,11 +83,11 @@ flowchart TB
 ## Typed financial evaluation
 
 Templates are typed Go ([ADR-006](../prd/adr-006-templates-without-cel.md)). At **rule creation**
-and **rule change** the template validates its spec in Go. Each template evaluates over a single
-live read per source (ADR-003). Nothing parses, stores or evaluates an expression. The `Engine`
+and **rule change** the template validates its spec in Go. An evaluation reads each source once, live
+(ADR-003). Nothing parses, stores or evaluates an expression. The `Engine`
 carries the resolvers and the limits: `MaxAccountsScanned` caps how many accounts one evaluation
-may fetch, and `MaxWallClock` is the intended bound of one evaluation, which the caller applies
-through its context.
+may list for its `account_metadata` sources. `MaxWallClock` is declared, and nothing applies it: an
+evaluation has no time limit of its own.
 
 The templates use exact `big.Int` / `big.Rat` arithmetic on integers in minor units.
 `balance_equation` evaluates a signed integer-coefficient sum; `source_consensus` evaluates the
@@ -95,9 +96,8 @@ asset precisions; and `coverage_ratio_bounds` compares two signed portfolio tota
 ledger values or decimal bounds to binary floating point. The catalog is in
 [templates.md](./templates.md).
 
-Resolvers (ADR-003): reconciliation is strictly **ledger to ledger**. A ledger source reads
-**live**: a single `AggregateVolumes` is an internally consistent snapshot, and cross-ledger skew is
-absorbed by the template's per-asset `tolerances`.
+Resolvers (ADR-003): reconciliation is strictly **ledger to ledger**, and every read is **live** (see
+[Reads](#reads-live-then-a-capture)).
 
 Ledger v3 segregates balances by `(account, asset, color)`. Source contracts remain asset-based:
 aggregate reads request `collapse_colors`, and account reads sum all returned color rows for the
@@ -124,7 +124,7 @@ external and read-only to it. The layout is one account per entity (RFC 0022):
 | Account | Role |
 |---|---|
 | `rule:{id}` | The rule: its version, its configuration as metadata, `state` (`active` or `deleted`) |
-| `eval:rule:{id}` | The rule's sequence: the last evaluation and `lastTick`. A rule change claims it too (option B) |
+| `eval:rule:{id}` | The rule's sequence: the last evaluation, `lastTick`, and the rule's `state` and `enabled`, which every evaluation checks here. A rule change claims it too (option B) |
 | `alert:rule:{id}:per:{period}:fp:{fp}` | One alert: version, status unit, occurrence count, evidence and resolution as metadata |
 | `pool:rule:{id}` | The rule's gauge: every unit posted to the rule's entities comes from it, so its balances count them |
 | `relay:events`, `pool:relay` | The event relay's cursor and its gauge |
@@ -140,17 +140,19 @@ external and read-only to it. The layout is one account per entity (RFC 0022):
 - **Status.** An alert holds one unit of `OPEN`, `ACK` or `ACCEPTED`; a transition moves it. A
   resolved alert holds none. Giving back a unit the alert does not hold fails the whole batch.
 - **Occurrences.** An occurrence posts `OCC` and sets live metadata without a new version, so it
-  does not conflict with a concurrent acknowledgement. The live metadata names its episode (the
-  `openedAt` it counted on). It also proves that the alert still holds
-  its status unit (the occurrence guard).
+  never makes a person's action conflict. The live metadata names its episode (the `openedAt` it
+  counted on). The occurrence also proves that the alert still holds the status unit the evaluation
+  read (the occurrence guard): if an acknowledgement, a resolution or an acceptance lands first, the
+  evaluation conflicts and re-plans.
 - **Gauges.** `−balance(pool:rule:{id}, OPEN)` counts the rule's open alerts, and so on for each
   status: the rules list reads its counts in one call.
-- **Records.** A capture, a rule change and each alert transition are records (`[CSR 1]`, indexed
-  transaction metadata `cs_subject`). They ride on their subject's write when there is one, so
-  state and history commit together.
+- **Records.** A capture, a rule change and each alert transition are records, found by the
+  indexed transaction metadata `cs_subject`. A record rides on its subject's write or bump when there
+  is one, so state and history commit together. Otherwise it has a transaction of its own, which
+  posts `[CSR 1]`.
 - **Units of work.** An evaluation commits its capture and every alert transition in one batch.
-  Its idempotency key carries the intent (evaluation ID, time and trigger), so a retransmit is
-  deduplicated and a concurrent writer loses on the version reference instead.
+  Its idempotency key hashes the versions read and the intent (evaluation ID, time and trigger), so a
+  retransmit is deduplicated and a concurrent writer loses on the version reference instead.
 
 The programs (`cs_write`, `cs_bump`, `cs_bump_hold`, `cs_guard`, `cs_record`) are stored Numscript,
 in [`ledgerstate/scripts.go`](../../internal/controlstate/ledgerstate/scripts.go); the chart is in
@@ -164,20 +166,16 @@ refused, and nothing is written to it.
 
 ## Reads: live, then a capture
 
-An evaluation reads its data ledgers **live** (ADR-003): each source is one `AggregateVolumes`, an
-internally consistent server-side snapshot, so a single-ledger rule is skew-free. Cross-ledger rules
-read each source separately; the template's per-asset `tolerances` absorb the skew. The Ledger has no
-atomic multi-ledger read of live balances.
-
-Every evaluation is recorded as an **immutable capture** on the rule's sequence: verdict, trigger,
-rule revision, PIT and each outcome's evidence, passes included. Evidence above 4 KiB per outcome
-is kept as a summary (`evidenceTruncated`, `evidenceDigest`, `evidenceBytes` and the top-level
-values that fit). How a period is attested is in
+An evaluation reads its data ledgers **live** (ADR-003), one source after the other. The Ledger has no
+atomic multi-ledger read of live balances. What each read guarantees, where the skew comes from and
+how a period is attested are in
 [workflows.md](./workflows.md#7-read-consistency--live-reads--tolerance).
 
-N sources are N separate live reads, so a multi-source equation widens the read-skew window;
-its tolerances must reflect acceptable ingestion skew. The capture freezes every source value used by
-the verdict, so the decision stays reproducible after the ledgers move on.
+Every evaluation is recorded as an **immutable capture** on the rule's sequence: verdict, trigger,
+rule revision, PIT and each outcome's evidence, passes included. The evidence holds the source values
+of the verdict, so the decision can be checked after the ledgers move on. Above the
+[evidence budget](./templates.md#evidence-size), the capture keeps a summary and the digest of the full
+evidence instead.
 
 ---
 
@@ -186,10 +184,9 @@ the verdict, so the decision stays reproducible after the ledgers move on.
 Alert events are published by Reconciliation's own relay, not by the Ledger events sink.
 `service.EventRelay` reads the control ledger's record feed after the cursor `relay:events`,
 publishes each alert transition on the topic `reconciliation` through go-libs messaging, then moves
-the cursor. The types are `OPENED_ALERT`, `UPDATED_ALERT` (an occurrence), `ACKNOWLEDGED_ALERT`,
-`RESOLVED_ALERT`, `ACCEPTED_ALERT`, `REOPENED_ALERT`, `SNOOZED_ALERT` and `UNSNOOZED_ALERT`, payload
-version `v3`. The message ID is the event's UUIDv7, stored with the transition, so it survives a
-restore. Delivery is at least once; Webhooks deduplicates on the message UUID.
+the cursor. A commit nudges it, and it also polls every 2 seconds. The message ID is the event's UUIDv7, stored with the transition, so it survives a
+restore. The event types, the payload and the delivery guarantees are in
+[api.md](./api.md#alert-events-on-the-broker).
 
 The relay runs on the replica that runs the scheduler, and only with a broker configured.
 

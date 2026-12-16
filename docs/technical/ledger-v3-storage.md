@@ -46,7 +46,7 @@ key `{kind, id}` maps to an address:
 |---|---|---|---|---|
 | `gauge` | `pool:rule:{rule}` | NORMAL | none | The overdraft source of every posting of the rule |
 | `rule` | `rule:{rule}` | NORMAL | `{rule, <ruleId>}` | The rule: version and configuration |
-| `eval` | `eval:rule:{rule}` | NORMAL | `{eval, <ruleId>}` | The rule's sequence: last evaluation (`lastVerdict`, `lastCaptureAt`, `lastEvaluationID`), `lastTick`; captures and rule activity are recorded on it |
+| `eval` | `eval:rule:{rule}` | NORMAL | `{eval, <ruleId>}` | The rule's sequence: last evaluation (`lastVerdict`, `lastCaptureAt`, `lastEvaluationID`), `lastTick`, and `state` and `enabled`, copied from the rule and checked by every evaluation; captures and rule activity are recorded on it |
 | `alert` | `alert:rule:{rule}:per:{period}:fp:{fp}` | NORMAL | `{alert, <ruleId>:<period>:<fpHash>}` | One alert: version, status unit, occurrences, fields |
 | `relay` | `relay:{name}` | NORMAL | `{relay, <name>}` | A cursor of the event relay (`relay:events`) |
 | `relay-gauge` | `pool:relay` | NORMAL | none | The overdraft source of the relay cursors |
@@ -79,8 +79,8 @@ Every asset has precision zero. A unit counts something; it is never money.
 | `OPEN` | an alert transition | The alert is open | Open alerts of the rule |
 | `ACK` | an alert transition | The alert is acknowledged | Acknowledged alerts |
 | `ACCEPTED` | an alert transition | The alert is accepted | Accepted alerts |
-| `OCC` | an occurrence (a bump) | Failing runs of this alert | Occurrences of the rule |
-| `CSR` | a record on a transaction of its own | Nothing: it posts from the gauge to the gauge | None (the posting nets to zero) |
+| `OCC` | an open, a reopen on a failure, an occurrence (a bump) | Failing runs of this alert | Occurrences of the rule |
+| `CSR` | a record on a transaction of its own, or an `Idempotency-Key` marker | Nothing: it posts from the gauge to the gauge | None (the posting nets to zero) |
 
 An alert holds one unit of `OPEN`, `ACK` or `ACCEPTED`. A resolved alert holds none. A transition
 gives back the unit it leaves and takes the unit it enters, so giving back a unit the alert does not
@@ -100,7 +100,7 @@ writes (`Put`), bumps and records. Either every transaction commits or none does
 
 | Part | Transaction | Reference |
 |---|---|---|
-| Write | Posts `[V 1]` from the gauge to the entity, moves status units, sets the account metadata | `<kind>:<id>:v<n+1>` |
+| Write | Posts `[V 1]` from the gauge to the entity, moves status units, counts `OCC` on an open or a reopen on a failure, sets the account metadata | `<kind>:<id>:v<n+1>` |
 | Precondition without a write | Proves that `V` still equals the version read (program `cs_guard`) | none |
 | Bump | Adds `OCC` and sets `live.*` metadata, without a new version | `<idempotency key>:<n>` |
 | Bump with a hold | Same, and first proves that the alert still holds its status unit | `<idempotency key>:<n>` |
@@ -130,7 +130,8 @@ whatever its reason, since the Ledger sends every reason of its unavailable kind
 reset, may have landed: it is `ErrUnavailable`, and a retry with the same key replays a landed
 batch. A read (`mapReadError`) classifies the same transport failure as `ErrUnavailable`, so the
 API answers `503` for it whether it cuts a read or a commit; an `Internal` that carries a reason is the
-Ledger's own error and stays `500`. A failed `Gauges` read is classified like the other reads.
+Ledger's own error and stays `500`, except the reasons listed in `unavailableReasons`, such as
+`STORAGE_OPERATION_FAILED`. A failed `Gauges` read is classified like the other reads.
 
 **Invalid units.** `UnitOfWork.Validate` refuses, with `ErrInvalid`, a unit that holds a bump on a
 key it also writes: the adapters would order the hold and the write differently.
@@ -174,7 +175,7 @@ the Ledger: changing a program means changing the version.
 | `cs_bump` | Adds up to two counters (`OCC`) from the gauge |
 | `cs_bump_hold` | Moves one status unit to `guard:a` and back, then adds the counters |
 | `cs_guard` | Proves that `V` equals the expected version, without changing it |
-| `cs_record` | Posts `[CSR 1]` from the gauge to itself, to carry a record's metadata |
+| `cs_record` | Posts `[CSR 1]` from the gauge to itself, to carry the metadata of a record or a marker |
 
 `--control-scripts` chooses how the adapter sends them:
 
@@ -200,7 +201,7 @@ an inline script in every mode.
 Live fields belong to the current episode only when their `episode` equals the alert's `openedAt`
 (`alertlife.LiveCurrent`). A reopen writes fresh fields and leaves the old live fields, which then
 no longer count. Comparing times instead would be wrong when an evaluation's instant is earlier than
-a reopen committed before it.
+a reopen committed before it; live fields with no `episode` fall back to that comparison.
 
 The projected fields (`Recon.Projected`) are the fields lists filter on:
 
@@ -219,13 +220,15 @@ The account metadata indexes are `template`, `enabled`, `state`, `id`, `status`,
 | `cs_record_fields` | no | The record's fields, as one JSON value |
 | `period`, `verdict` | yes | A capture's period and verdict, also in `cs_record_fields`, projected so the captures list filters on the ledger (`Recon.RecordProjected`) |
 | `notable` | yes | `true` on the records a rule's timeline keeps in its `changes` view, also in `cs_record_fields`: every rule change, and a capture whose verdict differs from the previous one or that moved an alert other than by an occurrence. On an alert's account, every transition record, which the alert's events keep in their `changes` view; an occurrence carries none. Absent otherwise. Projected for every record kind, so `Records` filters on it without a kind |
+| `cs_claim.<field>` | no | The fields of an `Idempotency-Key` marker |
 
-No transaction carries its rule ID: no read filters transactions on it, so neither the value nor
+No transaction carries its rule ID under a key of its own: no read filters transactions on it, so neither the value nor
 an index for it is kept. An alert keeps its rule on its account, under the `rule`
 account index the alert list filters on.
 
 A capture is a record of kind `capture` on `eval:rule:{rule}`. A failed evaluation's capture
-carries `error`, cut to 1 KiB (`alertlife.ErrorBytes`), and `failedStage` (`read` or `evaluate`);
+carries `error`, cut to 1 KiB (`alertlife.ErrorBytes`), and `failedStage` (`read`, `evaluate`, or
+`commit` when the control ledger refused the plan for good);
 the `evaluation.failed` meta-alert keeps the same two fields. A rule change is a record of kind
 `activity` on the same account. An alert transition is a record of kind `activity` on the alert.
 
@@ -235,7 +238,9 @@ The Ledger enforces metadata limits per command. `Discover` reads them from the 
 startup. The defaults are 128 entries per entity, 256 bytes per key, 16 KiB per value, 64 KiB per
 entity and 1 MiB per command. A command is one batch: the Ledger adds up the metadata of every
 transaction in it (Ledger `main` `f919af17d`, `internal/domain/processing/processor.go:285-288`).
-A policy that leaves a limit, or the idempotency retention, at 0 keeps the default. The adapter
+A limit that the policy leaves at 0 keeps the default. An idempotency retention of 0 means that the
+Ledger never expires a key (Ledger `main` `5df003428`, `misc/proto/common.proto:554`); the adapter
+still reports the default, 24 hours, in its startup log. The adapter
 checks every batch against them before it sends it, so a unit of work that breaks one fails with
 `ErrInvalid` and keeps its idempotency key free. The planners keep an evaluation's unit of work
 under `controlstate.MaxUnitBytes` (768 KiB) as `UnitOfWork.Bytes` measures it, an upper bound of
@@ -251,7 +256,7 @@ and a capture stays within 12 KiB (see [templates.md](./templates.md#evidence-si
 | `Load(keys...)` | One `ListAccounts` on an `or` of exact addresses. A missing entity has version 0 |
 | `List(kind, match)` | `ListAccounts` on the kind's prefix and an exact match per projected field, every page |
 | `ListPage(kind, match, cursor, limit)` | One `ListAccounts` page, in address order (100 by default). The API's alert list reads one per status it crosses |
-| `Records(subject, query, cursor, limit)` | One `ListTransactions` page on `cs_subject`, `cs_record_kind` when the query names a kind, an exact match per projected record field, a range on the transaction timestamp when the query has a time bound, and a range on the transaction ID when it has a sequence bound (no index needed), newest first or, with `reverse`, oldest first. The API's captures, timelines and alert events read one such page per request |
+| `Records(subject, query, cursor, limit)` | One `ListTransactions` page on `cs_subject`, `cs_record_kind` (equal to the kind, or present when the query names none), an exact match per projected record field, a range on the transaction timestamp when the query has a time bound, and a range on the transaction ID when it has a sequence bound (no index needed), newest first or, with `reverse`, oldest first. The API's captures, timelines and alert events read one such page per request |
 | `Feed(after, limit)` | `ListTransactions` on transactions above an ID that carry `cs_record_kind`, oldest first. The event relay reads it |
 | `Gauges(keys...)` | One `ListAccounts` on an `or` of exact gauge addresses. Returns each negative balance, negated |
 
@@ -280,7 +285,9 @@ every asset of every account, resolved history included.
 2. **Signing key**: signing is optional (RFC 0022, M1). Startup reads the cluster's signing
    policy (`GetSigningConfig`, scope `ledger:ReadOps`). With a seed (`AUDIT_SIGNING_KEY_SEED`,
    `--audit-signing-key-seed` or `--audit-signing-key-seed-file`) it registers the audit signing
-   key with the Ledger and signs every write. Without one, writes are unsigned, and startup fails
+   key with the Ledger, when the Ledger does not have it, and signs every write. The Ledger takes this
+   registration only while it has no key at all: on a cluster that has others, the platform registers
+   the key first, or startup fails. Without one, writes are unsigned, and startup fails
    when the cluster requires signatures. `--audit-signing-key-ephemeral` signs with a key
    generated at boot, for development only.
 3. **`Claim`**: creates the control ledger when absent, with the chart in `STRICT` mode and the
@@ -291,8 +298,9 @@ every asset of every account, resolved history included.
    ledger it did not create. The marker protects against a wrong name; it does not stop another
    service from writing to the control ledger.
 4. **`Provision`**: adds the account types the ledger lacks, declares the indexed metadata fields
-   as strings, creates the missing indexes, and in `stored` mode saves the programs. Each step reads
-   first, so a restart writes nothing new. It is idempotent. Besides the metadata indexes, it
+   as strings, creates the missing indexes, and in `stored` mode saves the programs. The first
+   three read first. The programs are sent at each start, and the Ledger refuses a version it already
+   has. A restart therefore changes nothing. Besides the metadata indexes, it
    creates two builtin transaction indexes: `TX_BUILTIN_INDEX_REFERENCE`, for the
    `Idempotency-Key` lookup, and `TX_BUILTIN_INDEX_TIMESTAMP`, for a timeline between two dates.
    An index created on an existing ledger backfills; until it is ready, a read through it answers
