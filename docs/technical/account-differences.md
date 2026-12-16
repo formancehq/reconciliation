@@ -426,11 +426,11 @@ date of entry. The capture keeps the figures, the largest differences, the file'
 | S3 and Azure drivers | In the Ledger only, `internal/infra/backup` (MIT). An internal package: copied, not imported |
 | Bucket settings for Reconciliation in the Operator | None (Operator `e5154c7f`) |
 
-**Risks, and the proposed answer to each.** None is decided.
+**Risks, and the proposed answer to each.** The first is decided, the others are not.
 
 | Risk | Proposal |
 |---|---|
-| The storage is down, and the control stops with it. | The run still writes its capture and moves the alert. The capture says that the detail is missing. The next run compares with the last file written. |
+| The storage is down, and the control stops with it. | **Decided by the owner on 2026-12-16: the control goes on without the detail.** The run still writes its capture and moves the alert, and the event still goes out with the figures. The capture says that the detail is missing. If the previous file cannot be read, the entries and exits are reported as unknown, never as zero. The next run compares with the last file written. ADR-005 differs: there, a refused write stops the job. |
 | The file is deleted, then nobody can tell which accounts an accepted alert covered. | An acceptance records the hash and the figures of the file it was made on. The retention is a deployment setting, and the longest audit need of the customer sets it. |
 | The alert means nothing without its file. | The count, the totals and the largest differences stay in the capture and in the event. |
 | The storage layer is built for ADR-005, which is not scheduled. | Build three calls only (put, get, presign), behind a small interface. No manifest: the capture plays that part, since a run has one file. Keep the ADR-005 path layout. |
