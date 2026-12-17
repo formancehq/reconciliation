@@ -156,6 +156,31 @@ An unreadable amount fails its own account and not the whole run. One badly tagg
 differences of the others, `accountsUnreadable` counts it, and the list names the account to fix. This is how invariant 2 of AGENTS.md applies
 here: the value is never read as zero, and the failure is visible.
 
+### Why only two forms of limit
+
+**The limit keeps two forms, fixed bounds and basis points (D27, owner, 2026-12-17).** With any query and any
+metadata key in `of`, they already cover more than the first use:
+
+| Need | Covered |
+|---|---|
+| A settled batch at zero, within an amount or a share of the reported amount | yes |
+| A floor or a ceiling, the same for every account | yes, `min` or `max` |
+| A ceiling of its own for each account, such as a `creditLimit` metadata key | yes, with `bps: 10000`, but on both sides of zero |
+| A balance equal to an expected amount written on the account, such as a bank statement balance | **no** |
+| A fixed and a relative limit together | no, set aside by D15 |
+
+**The expected amount is the one useful gap.** It would be a third form of `limit`, so adding it later changes
+no existing rule. Two reasons to wait:
+
+- no customer is known to ask for it;
+- an EPHEMERAL account at zero is not in the read. If 100 euros were expected on it, the difference would go
+  unseen. This form needs an answer to that first.
+
+An expression language would cover every case. It was removed from the templates on purpose: such a rule is
+harder to check and to explain.
+
+**Reopen D27 when** a customer needs to compare each account with an expected amount.
+
 ## What the control ledger keeps
 
 ### The capture
@@ -670,7 +695,7 @@ proves the Ledger read only. No template code exists.
 
 ## Decisions for the owner
 
-All taken on 2026-12-16, except D25 and D26 (2026-12-17) and D18 (open).
+All taken on 2026-12-16, except D25 to D27 (2026-12-17) and D18 (open).
 
 | # | Question | Decision |
 |---|---|---|
@@ -689,6 +714,7 @@ All taken on 2026-12-16, except D25 and D26 (2026-12-17) and D18 (open).
 | D24 | How long the files are kept | 13 months by default, a deployment setting |
 | D25 | The list in a file, in Postgres or in a monthly results ledger | The file first, one per evaluation, downloaded through the API (2026-12-17). Postgres only if filtering or following an account across runs is a confirmed need ([why](#compared-with-postgres-and-the-file)) |
 | D26 | What the alert and its event say about the accounts | Figures only, no account named (2026-12-17). The list is in the file of the evaluation. It replaces the list of about 20 accounts of the first design |
+| D27 | A more generic limit | Not now (2026-12-17). Fixed bounds and basis points only. An expected amount per account can be added later ([why](#why-only-two-forms-of-limit)) |
 
 Questions for the customer, through product:
 
