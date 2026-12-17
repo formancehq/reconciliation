@@ -34,13 +34,14 @@ Reconciliation never writes to the monitored ledger. The customer's own system b
 
 1. A run reads the selected accounts live, and compares each balance with the limit.
 2. The rule has **one alert** per period. It is open while at least one account is above its limit.
-3. The control ledger keeps the figures, the largest differences and every human decision.
+3. The control ledger keeps the figures and every human decision. **The alert and its event name no account** (D26).
 4. The **full list of accounts goes to a file** in object storage, with its hash in the capture.
 
 | | Step 1: no storage | Step 2: with files |
 |---|---|---|
 | Alert, figures, acknowledgement, snooze | yes | yes |
-| Largest differences, with balance and context values | about 20 | about 20 |
+| Accounts named in the alert, its event or the capture | none | none |
+| Accounts in the answer of an evaluation or a preview | at most 50, not stored | at most 50, not stored |
 | Full list at this moment | read live on the data ledger | in the last file |
 | Full list of a past run | no | yes, 13 months by default |
 | Accounts that entered, left or changed | unknown | yes |
@@ -55,9 +56,9 @@ Ledger returns each selected account that still holds funds, with its balance an
 - the answer is the state of now. An account written off since the run is no longer in it.
 
 **The two steps ship in this order (D20).** Step 1 lets the customer try the rule on their own data, and say
-whether one alert per rule suits them, before the work on storage. It is a trial: on a day with more than about
-20 accounts above the limit, the alert names a part of them only, and the direct query gives the others. A rule with no storage configured keeps working
-as in step 1 after step 2 ships.
+whether one alert per rule suits them, before the work on storage. It is a trial: the alert says how many
+accounts are above the limit and for how much, and the direct query says which ones. A rule with no storage
+configured keeps working as in step 1 after step 2 ships.
 
 ## The spec
 
@@ -85,7 +86,7 @@ as in step 1 after step 2 ships.
 | `accounts` | A `V2NamedSource` of kind `ledger` with one named asset. One rule per asset in the first version: a limit in minor units means nothing across currencies. |
 | `limit` | Either `min` and `max` (at least one of the two, `min <= 0 <= max`), or `bps` and `of`. Never both forms (D15). An exact check is `"min": "0", "max": "0"`, written out. |
 | `limit.bps` | An integer from 0 to 10,000, applied on both sides of zero. `of` names a metadata key on the same account. |
-| `contextKeys` | 0 to 8 metadata keys, copied to the alert and to the file. A value is cut at 128 bytes and marked as cut. A missing key is shown as missing and never changes the verdict. The values leave the data ledger, so they must not hold secrets or personal data. |
+| `contextKeys` | 0 to 8 metadata keys, copied to the file and to the answer of an evaluation, never to the alert. A value is cut at 128 bytes and marked as cut. A missing key is shown as missing and never changes the verdict. The values leave the data ledger, so they must not hold secrets or personal data. |
 | `listWithin` | Whether the file also lists the accounts within the limit that are not at zero (D19). Off by default: with `min: "0"` alone, every positive wallet is within. |
 | `maxAccountsScanned` | Lowers the engine's budget of 50,000. It cannot raise it. |
 
@@ -152,7 +153,7 @@ one, and lose `reportedAmount` there (`split` in the test). Writing the key in t
 (see [What the customer must do](#what-the-customer-must-do)).
 
 An unreadable amount fails its own account and not the whole run. One badly tagged batch must not hide the
-differences of the others, and the list names the account to fix. This is how invariant 2 of AGENTS.md applies
+differences of the others, `accountsUnreadable` counts it, and the list names the account to fix. This is how invariant 2 of AGENTS.md applies
 here: the value is never read as zero, and the failure is visible.
 
 ## What the control ledger keeps
@@ -169,24 +170,24 @@ Each run writes one capture, pass or fail. The figures have a fixed size, about 
 | `entered`, `left`, `changed` | compared with the previous file. **Absent, never zero, when the run could not compare** |
 | `file` | address, hash and expiry of the file, or the reason why there is none |
 
-The figures are a field of their own, next to the evidence. Past the limit (4 KiB for an outcome, 12 KiB for
-the capture), `TruncateEvidence` reduces a list to its digest and its size. A scratch test showed that a field
-next to it stays.
+The figures have a fixed size, so they stay under the evidence limits of the control ledger (4 KiB for an
+outcome, 12 KiB for the capture).
 
 ### The alert and its events
 
-The evidence lists the accounts above the limit, the largest first: address, signed balance, `reason` and
-context values. The template stops at 20 accounts, or before the evidence passes 4 KiB
-(`alertlife.OutcomeEvidenceBytes`): above it, the planner would replace the whole list with a digest. Computed
-on sample rows, 22 accounts fit with three short context values, and 49 with none. Eight values of 128 bytes
-leave room for about 3. `accountsAbove` always gives the real number.
+**The alert and its event carry the figures only, and no account** (D26, owner, 2026-12-17): the number of
+accounts above the limit, the totals by sign, the limit and the rule. The exact list has one place, the file of
+the evaluation. What this brings:
 
-**One event goes out per failing run** (D17), as for every template. It carries the figures and a list of
-accounts:
+- no partial list that a reader could take for the full one;
+- no address and no context value in a notification, or in the control ledger, which keeps its history for life;
+- no limit on the number or the length of the context values, beyond their own.
 
-- in step 1, the largest differences;
-- in step 2, the accounts that entered first, then the largest. This part is a proposal for the customer, not
-  decided.
+The cost: the person who receives the alert has to open the evaluation to know which accounts to look at. In
+step 1 they query the data ledger instead.
+
+**One event goes out per failing run** (D17), as for every template. In step 2 it also carries `entered`,
+`left` and `changed`, as numbers.
 
 A consumer that wants to react only to a change reads `entered`, `left` and `changed`. A customer who runs the
 rule after each booking gets one event per call while an account is above its limit.
@@ -198,7 +199,7 @@ the figures and at most 50 accounts: a response has no evidence limit.
 
 | Action | Effect when the list changes |
 |---|---|
-| Acknowledge | Stays. New accounts are announced by the events. |
+| Acknowledge | Stays. In step 2 the events give the number of new accounts. |
 | Snooze | Stays until its date. |
 | Accept | Covers [the listed accounts only](#what-an-acceptance-covers). |
 | No account above its limit | The alert resolves, `auto`. |
@@ -490,7 +491,7 @@ about the same accounts.
 
 | Question | Rule | Alert |
 |---|---|---|
-| Is the difference too large? | `account_differences`, on completed accounts | one, which lists the accounts |
+| Is the difference too large? | `account_differences`, on completed accounts | one, with the number of accounts and the totals |
 | Was the bank transfer never booked? | `open_items`, on accounts not completed, 2 business days after the report | one for all late batches |
 | Was a difference never written off? | `open_items`, on completed accounts, 3 business days after the transfer | one for all late batches |
 
@@ -574,7 +575,7 @@ difference, and with #2779 no longer.
 | Question | `scope: per_account` on `balance_bounds` | Separate template |
 |---|---|---|
 | Which accounts are checked | The template declares its universe, so that a floor keeps failing on a set with no funds. Per account, the universe is what the query finds. One field would reverse the meaning of the empty case. | One meaning: an account with no balance is settled. |
-| What the alert holds | One observed value | A list of accounts |
+| What a run reports | One observed value | A number of accounts, totals, and a list in a file |
 | Fields | Basis points of a metadata key and context keys apply to one scope only. | Every field applies. |
 | Catalogue | Brings back the `scope` field that ADR-004 removed. | One more template to document. |
 
@@ -646,7 +647,7 @@ proves the Ledger read only. No template code exists.
 
 ## Decisions for the owner
 
-All taken on 2026-12-16, except D25 (2026-12-17) and D18 (open).
+All taken on 2026-12-16, except D25 and D26 (2026-12-17) and D18 (open).
 
 | # | Question | Decision |
 |---|---|---|
@@ -664,10 +665,11 @@ All taken on 2026-12-16, except D25 (2026-12-17) and D18 (open).
 | D23 | The form of the limit | A minimum and a maximum, zero always accepted |
 | D24 | How long the files are kept | 13 months by default, a deployment setting |
 | D25 | The list in a file, in Postgres or in a monthly results ledger | The file first, one per evaluation, downloaded through the API (2026-12-17). Postgres only if filtering or following an account across runs is a confirmed need ([why](#compared-with-postgres-and-the-file)) |
+| D26 | What the alert and its event say about the accounts | Figures only, no account named (2026-12-17). The list is in the file of the evaluation. It replaces the list of about 20 accounts of the first design |
 
 Questions for the customer, through product:
 
-- Is one alert that lists the accounts enough, with the new accounts in each event? Do they need to acknowledge
+- Is one alert per rule enough, with the number of accounts and the totals but no account named? Do they need to acknowledge
   or accept one account alone?
 - Is it enough to download the list of one evaluation, or do they need to filter it in the console and follow one
   account across runs? The second answer reopens D25.
