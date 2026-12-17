@@ -565,8 +565,20 @@ difference, and with #2779 no longer.
 - Build two Ledger indexes: the `status` metadata key and the account-asset index. Declare
   `transferDate` and `reportedAt` as `datetime` and index them for the `open_items` rules.
   `reportedAmount` and the context keys need no index, since they are read and never filtered.
-- Allow the account to go below zero, or book the transfer with `force`. Otherwise the Ledger refuses
-  a transfer larger than the reported amount, and no difference exists to check.
+- Allow the batch account to go below zero. Otherwise the Ledger refuses a transfer larger than the reported
+  amount, and no difference exists to check. **Use a Numscript overdraft on that source, not `force`:**
+
+  ```numscript
+  send [EUR/2 12500] (
+    source = @batch:b42 allowing unbounded overdraft
+    destination = @bank
+  )
+  ```
+
+  `force` belongs to the transaction, not to an account: it skips the balance check of every source in it. An
+  account type has no overdraft setting. The overdraft applies to one source, and the others stay checked.
+  `allowing overdraft up to [EUR/2 500]` adds a ceiling, but then a larger difference is refused and never
+  reaches this control.
 
 ## What was compared
 
@@ -616,6 +628,8 @@ Checked on Ledger main `5df003428f207297f2b20b4f97ecbf8330587c3a` (2026-12-16).
 | A read through an index waits for the index to cover the applied state. An index still being built answers `INDEX_BUILDING`. | `docs/technical/architecture/subsystems/indexer/indexer.md:487-505`, `internal/query/aligned_snapshot.go` (`AlignmentOwed`) | Read, and the same test |
 | A transaction and a metadata write commit together in one `Apply`. | `CreateTransactionPayload`, `servicepb.Request` | Test |
 | `force` lets a posting drive its source below zero. | `CreateTransactionPayload.force` (field 7) | Test: -2,500 |
+| `force` skips the balance check of every source of the transaction. In a Numscript with a fallback source, the first source pays all. | `internal/domain/processing/processor_transaction.go` (`producePostings`), `numscript/vm.go` (`GetBalance`) on main `9a9b2ed25` | Scratch test on 2026-12-17, not committed, on rc.6 and main `4e75c4d7e`: a regular account holding 50 goes to -30 |
+| A Numscript overdraft on one source leaves the others checked. | `AccountType` has no overdraft field (`misc/proto/common.proto`) | Same test: the whole transaction is refused when a regular source is short |
 | `has asset` matches negative balances. | as in open-items.md | Test |
 | Account queries have no balance predicate. | `misc/proto/common.proto` (`QueryFilter`) | Read |
 
