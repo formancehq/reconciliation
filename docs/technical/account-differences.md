@@ -3,7 +3,8 @@
 > Status: step 1 is built (2026-12-17); [templates.md](./templates.md#6-account_differences) describes what the
 > code does. Step 2, the file, is not built, and its [open points](#open-points-of-step-2) are not settled.
 > Every decision needed to start step 1 was taken by the owner on 2026-12-16
-> ([list](#decisions-for-the-owner)). It answers PROD-261 (per-account balance bounds). It shares its account
+> ([list](#decisions-for-the-owner)). **One alert per account is a second mode of the rule, decided on
+> 2026-12-17 and not built yet** ([why](#one-alert-per-account)). It comes before step 2. It answers PROD-261 (per-account balance bounds). It shares its account
 > read with [open-items.md](./open-items.md), which is next, after `account_differences`, and continues that document's decision
 > numbers.
 >
@@ -261,7 +262,32 @@ the figures and at most 50 accounts: a response has no evidence limit.
 | No account above its limit | The alert resolves, `auto`. |
 
 Reconciliation has no action on one account: acknowledging or accepting a single account is not possible. If a
-customer needs it, the choice of one alert per rule (D12) has to be reviewed.
+customer needs it, the rule uses [one alert per account](#one-alert-per-account).
+
+### One alert per account
+
+> Not built. D12 was revised on 2026-12-17.
+
+A customer who acknowledges, corrects and justifies each account needs an audit trail for each one. With
+hundreds of batches a day, a single alert would also stay open for good. The rule therefore chooses
+(`alertPer`):
+
+| | `rule`, the default | `account` |
+|---|---|---|
+| Alerts | One per period, for the whole set | One per account above its limit |
+| Accounts named in the alert and its event | None (D26) | The account, its balance, the reported amount, the limit applied and the `contextKeys` |
+| Acceptance | Needs [the file of the run](#what-an-acceptance-covers) | Needs no file: it compares the difference of that account |
+| More than 200 accounts change in one run | Nothing special | No account's alert moves and `alert.cap` opens (D14) |
+
+A change of `alertPer` on an existing rule closes the alerts of the old mode as `not_reported` at the next run,
+and opens those of the new one.
+
+Three points are not settled: the alert of an account that is drained (D13), the resolutions above the cap
+(D14), and the events when a balance did not change (D17).
+
+An evaluation loads every alert of the rule in its period, resolved ones included. With one alert per account
+on a continuous rule, that read grows for good. The mode needs to load the active alerts, and the alerts of the
+failing accounts by their key.
 
 ## The file of a run
 
@@ -728,17 +754,18 @@ proves the Ledger read only. No template code exists.
 
 ## Decisions for the owner
 
-All taken on 2026-12-16, except D25 to D28 (2026-12-17) and D18 (open).
+All taken on 2026-12-16, except D25 to D30 (2026-12-17), and D13, D14, D17 and D18, which are open in whole or in
+part.
 
 | # | Question | Decision |
 |---|---|---|
 | D11 | A separate template, or a `scope` on `balance_bounds` | A separate template, generic, with no customer convention in its spec |
-| D12 | One alert per account, or one that lists the accounts | One alert per rule and period, and the accounts in a file. Confirmed with the initial request in view: it asks for one alert per account, and the owner will propose this solution instead |
-| D13 | How the alert of a drained account resolves | Without object since D12 |
-| D14 | What happens past the alert cap | Without object since D12 |
+| D12 | One alert per account, or one that lists the accounts | Both, at the choice of the rule (revised 2026-12-17). The first decision was one alert per rule only; a customer then needed an audit trail for each account |
+| D13 | How the alert of a drained account resolves, in `account` mode | Open again since D12 was revised |
+| D14 | What happens past the alert cap, in `account` mode | Open again since D12 was revised |
 | D15 | How fixed bounds and basis points combine | They do not: a rule has one or the other |
 | D16 | Periodic rules | Allowed, at the customer's choice |
-| D17 | Events when nothing changed | One event per failing run, with the number of changes |
+| D17 | Events when nothing changed | In `rule` mode, one event per failing run, with the number of changes. In `account` mode, open |
 | D18 | Evaluate one account only after its booking | Open. Proposal: later, if the full read becomes slow |
 | D19 | The accounts within the limit | Listed in the file, marked `within`, as an option of the rule |
 | D20 | Delivery | Two steps: no storage first, then the files. `open_items` is next, after `account_differences` (owner, 2026-12-17) |
@@ -746,10 +773,11 @@ All taken on 2026-12-16, except D25 to D28 (2026-12-17) and D18 (open).
 | D23 | The form of the limit | A minimum and a maximum, zero always accepted |
 | D24 | How long the files are kept | 13 months by default, a deployment setting |
 | D25 | The list in a file, in Postgres or in a monthly results ledger | The file first, one per evaluation, downloaded through the API (2026-12-17). Postgres only if filtering or following an account across runs is a confirmed need ([why](#compared-with-postgres-and-the-file)) |
-| D26 | What the alert and its event say about the accounts | Figures only, no account named (2026-12-17). The list is in the file of the evaluation. It replaces the list of about 20 accounts of the first design |
+| D26 | What the alert and its event say about the accounts | In `rule` mode, figures only, no account named (2026-12-17). The list is in the file of the evaluation. It replaces the list of about 20 accounts of the first design |
 | D27 | A more generic limit | Not now (2026-12-17). Fixed bounds and basis points only. An expected amount per account can be added later ([why](#why-only-two-forms-of-limit)) |
 | D28 | Where the reported amount comes from, with basis points | A metadata key, or the total credited to the account, at the customer's choice (2026-12-17, [details](#the-reported-amount-metadata-or-the-total-credited)) |
 | D29 | Where the files are stored | A destination dedicated to Reconciliation, with its own credentials (2026-12-17). It is optional: with none, a run writes no file. Reconciliation gets no access to the backups of the ledger, and its retention is set apart from theirs. ADR-005 (decision 33) takes the backup destination by default; that default can be added later |
+| D30 | The name of the option and its default | `alertPer`, `rule` or `account`; `rule` by default (2026-12-17) |
 
 Questions for the customer, through product:
 
