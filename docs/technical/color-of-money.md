@@ -36,15 +36,15 @@ It removes the dimension at the wire, deliberately:
 |---|---|---|
 | `AggregateVolumes` | [client.go](../../internal/ledger/client.go) | sends `CollapseColors: true`; the result loop then keys by `GetAsset()` and adds, so buckets fold twice over |
 | `GetAccount`, in tests only | [ledgertest.go](../../internal/ledger/ledgertest/ledgertest.go) | sends `CollapseColors: true` — a point read returns one entry per asset with `color = ""` |
-| `ListAccounts` (streamed) | [resolver.go](../../internal/ledger/resolver.go) | **no collapse flag exists** on `ListAccountsRequest`, so rows arrive per `(asset, color)`; recon reads no balance from them. The stream serves the `account_metadata` source, which reads addresses and metadata only, and `ledger.Account` carries no balance |
+| `ListAccounts` (streamed) | [resolver.go](../../internal/ledger/resolver.go) | **no collapse flag exists** on `ListAccountsRequest`, so rows arrive per `(asset, color)`. The `account_metadata` source reads addresses and metadata only, and `ledger.Account` carries no balance. `account_differences` reads the volumes: `holdingOf` ([holdings.go](../../internal/ledger/holdings.go)) adds every row of the asset, whatever its color (`TestListHoldings`) |
 | Control ledger (`Load`, `Gauges`) | [ledgerstate.go](../../internal/controlstate/ledgerstate/ledgerstate.go) | not summed: `entryOf` and `Gauges` read only the uncolored bucket and skip any colored row (§4) |
 
 The two server flags are locked by
 [client_color_test.go](../../internal/ledger/client_color_test.go), which feeds an uncolored
-and a `RESERVED` row for the same asset and asserts the single summed total. Every data-ledger
-balance recon reads goes through `AggregateVolumes`, so color handling for data ledgers lives in
-one place, the collapse flag on that call, and one reader, `ledger.volumeBalance`
-([client.go](../../internal/ledger/client.go)), which refuses a value it cannot read.
+and a `RESERVED` row for the same asset and asserts the single summed total. Every source
+balance goes through `AggregateVolumes`, and the balance of each account of `account_differences`
+through `holdingOf`. Both refuse a value they cannot read (`ledger.volumeBalance` in
+[client.go](../../internal/ledger/client.go) for the first).
 
 Above the client, nothing carries a bucket either:
 
@@ -52,7 +52,7 @@ Above the client, nothing carries a bucket either:
   (`dataLedgerLeaf` in [resolver.go](../../internal/ledger/resolver.go)). There is no third.
 - **A source** is `(id, kind, ledger, query, asset[, metadataKey])`
   ([v2_source.go](../../internal/templates/v2_source.go)). One source, one declared asset amount.
-- **A fingerprint** carries `asset` on four of the five templates, and
+- **A fingerprint** carries `asset` on five of the six templates, and
   `baseSource`/`quoteSource` on `exchange_rate_bounds`
   ([helpers.go](../../internal/templates/helpers.go)). No bucket axis exists.
 - **The `asset: "*"` fan-out** discovers its universe from the asset keys of the aggregate

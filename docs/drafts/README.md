@@ -69,6 +69,7 @@ The branch `spike/control-ledger-layout` serves the contract on the control ledg
 | The rules list in the ledger's native order | The same order, newest first, but the list is read whole and paged in memory, with offset cursors |
 | `resolution.transactionRefs` as `{ledger, transactionID \| reference}` | Strings `ledger#id` or `ledger@reference` |
 | Evidence `schemaVersion` `3` | `2` |
+| Six template kinds, `stale_holds` included | `stale_holds` is not served. `account_differences` is, with the accounts it lists in the answers of an evaluation and a preview: the target contract does not have it yet |
 | `POST /rules/preview` answers `verdict` (`pass`, `fail`, `error`), `failedStage`, `startedAt` and `endedAt`, like a capture | Answers `result` (`PASS`, `FAIL`, `ERROR`), `pit`, `startedAt` and `endedAt` |
 
 Archived on 2026-10-08: the [ledger-native storage RFC](../archive/rfc-ledger-native-storage.md) and the [migration dev log](../archive/ledger-v3-migration-log.md). See [archive](../archive/README.md).

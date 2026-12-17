@@ -225,7 +225,8 @@ flowchart LR
   `up_to` it holds up to a ceiling (`limit` or `marginBps`), in the gap's unit (see
   [templates.md](./templates.md#tolerance-and-acceptance)). `expiresAt` is required on a
   continuous rule (90 days at most) and refused on a periodic one. An alert of a deleted rule cannot
-  be accepted (`409`): the deletion sweep resolves it. The acceptance expects the rule at the
+  be accepted (`409`): the deletion sweep resolves it. Nor can the alert of an `account_differences` rule,
+  which has no list of accounts to accept ([templates.md](./templates.md#tolerance-and-acceptance)). The acceptance expects the rule at the
   version it read (`alertlife.Accept`), so a deletion that lands between the read and the commit
   refuses it too; otherwise the sweep, which leaves accepted alerts, would leave it accepted for good.
 - **Expiry** does not wait for a failure. On every tick, the scheduler runs
@@ -376,6 +377,8 @@ Reconciliation reads its data ledgers **live**: there are **no query checkpoints
 - A `ledger` source is one `AggregateVolumes`, an internally consistent server-side snapshot.
 - An `account_metadata` source is a `ListAccounts` read page by page, with no common snapshot across
   its pages.
+- The `accounts` of an `account_differences` rule are a `ListAccounts` read page by page too. Each account
+  is checked alone, so the skew between pages moves no verdict.
 - Sources are read one after the other, on the same ledger too. Only a rule with one `ledger` source
   is therefore free of skew.
 

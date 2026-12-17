@@ -22,20 +22,17 @@ const (
 	TriggerManual    = "manual"
 )
 
-// marshalOutcomes encodes the evidence persisted on the evaluation row.
-//
-// The caller supplies the bounded roster selected by alertTransitionPlan: every
-// failing outcome plus only passing outcomes that document an automatic alert
-// resolution. Persisting the full passing roster remains intentionally avoided:
-// a wide rule can produce thousands of fingerprints on every evaluation.
-//
-// The per-entry `passed` field distinguishes break evidence from successful
-// resolution evidence without changing the existing response shape.
+// marshalOutcomes encodes every outcome of a run for the answer of an
+// evaluation or a preview, in the shape of a capture's evidence. It has no size
+// limit. What is stored is encoded apart, from Outcome.Evidence alone, so the
+// listed accounts reach the caller and nothing else.
 func marshalOutcomes(outcomes []templates.Outcome) (json.RawMessage, error) {
 	type encoded struct {
 		Fingerprint string         `json:"fingerprint"`
 		Passed      bool           `json:"passed"`
 		Evidence    map[string]any `json:"evidence,omitempty"`
+
+		Accounts []templates.AccountDifference `json:"accounts,omitempty"`
 	}
 	enc := make([]encoded, 0, len(outcomes))
 	for _, o := range outcomes {
@@ -43,6 +40,7 @@ func marshalOutcomes(outcomes []templates.Outcome) (json.RawMessage, error) {
 			Fingerprint: o.Fingerprint,
 			Passed:      o.Passed,
 			Evidence:    o.Evidence,
+			Accounts:    o.Accounts,
 		})
 	}
 	if len(enc) == 0 {

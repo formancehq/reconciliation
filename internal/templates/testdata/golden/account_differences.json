@@ -1,0 +1,1565 @@
+{
+  "template": "account_differences",
+  "about": "Golden cases for account_differences: template inputs, the accounts read with what was credited to and debited from each, and the expected figures of the single outcome. Amounts are integer strings in minor units of the asset. Every account read is in exactly one of zero, within and above; totals are kept by sign and never netted. 'invalid' means the spec must be rejected at rule creation. 'evaluationError' means evaluation must fail as a whole.",
+  "cases": [
+    {
+      "name": "opposite_differences_never_cancel",
+      "description": "Two accounts at +2,500 and -2,500 are two differences. Their sum, zero, proves nothing.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "min": "-500",
+          "max": "500"
+        }
+      },
+      "reads": {
+        "batches": {
+          "accounts": [
+            {
+              "address": "batch:a",
+              "input": "1000000",
+              "output": "997500",
+              "metadata": {
+                "status": "completed"
+              }
+            },
+            {
+              "address": "batch:b",
+              "input": "1000000",
+              "output": "1002500",
+              "metadata": {
+                "status": "completed"
+              }
+            }
+          ]
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "accounts:batches|asset:EUR/2",
+          "passed": false,
+          "accountsRead": 2,
+          "accountsZero": 0,
+          "accountsWithin": 0,
+          "accountsAbove": 2,
+          "accountsUnreadable": 0,
+          "withinPositive": "0",
+          "withinNegative": "0",
+          "abovePositive": "2500",
+          "aboveNegative": "-2500",
+          "limit": {
+            "min": "-500",
+            "max": "500"
+          }
+        }
+      ]
+    },
+    {
+      "name": "limits_are_inclusive",
+      "description": "A balance equal to a bound is within, one unit more is above.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "min": "-500",
+          "max": "500"
+        }
+      },
+      "reads": {
+        "batches": {
+          "accounts": [
+            {
+              "address": "batch:a",
+              "input": "500",
+              "output": "0",
+              "metadata": {
+                "status": "completed"
+              }
+            },
+            {
+              "address": "batch:b",
+              "input": "0",
+              "output": "500",
+              "metadata": {
+                "status": "completed"
+              }
+            },
+            {
+              "address": "batch:c",
+              "input": "501",
+              "output": "0",
+              "metadata": {
+                "status": "completed"
+              }
+            },
+            {
+              "address": "batch:d",
+              "input": "0",
+              "output": "501",
+              "metadata": {
+                "status": "completed"
+              }
+            }
+          ]
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "accounts:batches|asset:EUR/2",
+          "passed": false,
+          "accountsRead": 4,
+          "accountsZero": 0,
+          "accountsWithin": 2,
+          "accountsAbove": 2,
+          "accountsUnreadable": 0,
+          "withinPositive": "500",
+          "withinNegative": "-500",
+          "abovePositive": "501",
+          "aboveNegative": "-501"
+        }
+      ]
+    },
+    {
+      "name": "zero_is_within_an_exact_limit",
+      "description": "An exact check is written out as min 0 and max 0. An account at zero that keeps its cell counts as zero, not as within.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "min": "0",
+          "max": "0"
+        }
+      },
+      "reads": {
+        "batches": {
+          "accounts": [
+            {
+              "address": "batch:a",
+              "input": "100",
+              "output": "100",
+              "metadata": {
+                "status": "completed"
+              }
+            },
+            {
+              "address": "batch:b",
+              "input": "0",
+              "output": "0",
+              "metadata": {
+                "status": "completed"
+              }
+            }
+          ]
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "accounts:batches|asset:EUR/2",
+          "passed": true,
+          "accountsRead": 2,
+          "accountsZero": 2,
+          "accountsWithin": 0,
+          "accountsAbove": 0,
+          "accountsUnreadable": 0,
+          "withinPositive": "0",
+          "withinNegative": "0",
+          "abovePositive": "0",
+          "aboveNegative": "0"
+        }
+      ]
+    },
+    {
+      "name": "floor_only",
+      "description": "With min alone the other side is unbounded.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "min": "0"
+        }
+      },
+      "reads": {
+        "batches": {
+          "accounts": [
+            {
+              "address": "batch:a",
+              "input": "1000000000000",
+              "output": "0",
+              "metadata": {
+                "status": "completed"
+              }
+            },
+            {
+              "address": "batch:b",
+              "input": "0",
+              "output": "1",
+              "metadata": {
+                "status": "completed"
+              }
+            }
+          ]
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "accounts:batches|asset:EUR/2",
+          "passed": false,
+          "accountsRead": 2,
+          "accountsZero": 0,
+          "accountsWithin": 1,
+          "accountsAbove": 1,
+          "accountsUnreadable": 0,
+          "withinPositive": "1000000000000",
+          "withinNegative": "0",
+          "abovePositive": "0",
+          "aboveNegative": "-1"
+        }
+      ]
+    },
+    {
+      "name": "no_account_passes",
+      "description": "A query that selects no account passes, with accountsRead 0 to show it.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "min": "-500",
+          "max": "500"
+        }
+      },
+      "reads": {
+        "batches": {
+          "accounts": []
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "accounts:batches|asset:EUR/2",
+          "passed": true,
+          "accountsRead": 0,
+          "accountsZero": 0,
+          "accountsWithin": 0,
+          "accountsAbove": 0,
+          "accountsUnreadable": 0,
+          "withinPositive": "0",
+          "withinNegative": "0",
+          "abovePositive": "0",
+          "aboveNegative": "0"
+        }
+      ]
+    },
+    {
+      "name": "bps_exact_edge",
+      "description": "10 basis points of 1,000,000 is 1,000: within at 1,000, above at 1,001, on both sides.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "bps": 10,
+          "of": "reportedAmount"
+        }
+      },
+      "reads": {
+        "batches": {
+          "accounts": [
+            {
+              "address": "batch:a",
+              "input": "1000",
+              "output": "0",
+              "metadata": {
+                "status": "completed",
+                "reportedAmount": "1000000"
+              }
+            },
+            {
+              "address": "batch:b",
+              "input": "0",
+              "output": "1000",
+              "metadata": {
+                "status": "completed",
+                "reportedAmount": "1000000"
+              }
+            },
+            {
+              "address": "batch:c",
+              "input": "1001",
+              "output": "0",
+              "metadata": {
+                "status": "completed",
+                "reportedAmount": "1000000"
+              }
+            },
+            {
+              "address": "batch:d",
+              "input": "0",
+              "output": "1001",
+              "metadata": {
+                "status": "completed",
+                "reportedAmount": "1000000"
+              }
+            }
+          ]
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "accounts:batches|asset:EUR/2",
+          "passed": false,
+          "accountsRead": 4,
+          "accountsZero": 0,
+          "accountsWithin": 2,
+          "accountsAbove": 2,
+          "accountsUnreadable": 0,
+          "withinPositive": "1000",
+          "withinNegative": "-1000",
+          "abovePositive": "1001",
+          "aboveNegative": "-1001",
+          "limit": {
+            "bps": 10,
+            "of": "reportedAmount"
+          }
+        }
+      ]
+    },
+    {
+      "name": "bps_is_not_rounded",
+      "description": "10 basis points of 1,999 is 1.999: a balance of 2 is above.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "bps": 10,
+          "of": "reportedAmount"
+        }
+      },
+      "reads": {
+        "batches": {
+          "accounts": [
+            {
+              "address": "batch:a",
+              "input": "1",
+              "output": "0",
+              "metadata": {
+                "status": "completed",
+                "reportedAmount": "1999"
+              }
+            },
+            {
+              "address": "batch:b",
+              "input": "2",
+              "output": "0",
+              "metadata": {
+                "status": "completed",
+                "reportedAmount": "1999"
+              }
+            }
+          ]
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "accounts:batches|asset:EUR/2",
+          "passed": false,
+          "accountsRead": 2,
+          "accountsZero": 0,
+          "accountsWithin": 1,
+          "accountsAbove": 1,
+          "accountsUnreadable": 0,
+          "withinPositive": "1",
+          "withinNegative": "0",
+          "abovePositive": "2",
+          "aboveNegative": "0"
+        }
+      ]
+    },
+    {
+      "name": "bps_of_a_negative_amount",
+      "description": "The absolute value of the reported amount is used.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "bps": 10,
+          "of": "reportedAmount"
+        }
+      },
+      "reads": {
+        "batches": {
+          "accounts": [
+            {
+              "address": "batch:a",
+              "input": "1000",
+              "output": "0",
+              "metadata": {
+                "status": "completed",
+                "reportedAmount": "-1000000"
+              }
+            }
+          ]
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "accounts:batches|asset:EUR/2",
+          "passed": true,
+          "accountsRead": 1,
+          "accountsZero": 0,
+          "accountsWithin": 1,
+          "accountsAbove": 0,
+          "accountsUnreadable": 0,
+          "withinPositive": "1000",
+          "withinNegative": "0",
+          "abovePositive": "0",
+          "aboveNegative": "0"
+        }
+      ]
+    },
+    {
+      "name": "bps_of_zero",
+      "description": "A reported amount of zero leaves only a balance of zero within.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "bps": 10,
+          "of": "reportedAmount"
+        }
+      },
+      "reads": {
+        "batches": {
+          "accounts": [
+            {
+              "address": "batch:a",
+              "input": "1",
+              "output": "0",
+              "metadata": {
+                "status": "completed",
+                "reportedAmount": "0"
+              }
+            },
+            {
+              "address": "batch:b",
+              "input": "5",
+              "output": "5",
+              "metadata": {
+                "status": "completed",
+                "reportedAmount": "0"
+              }
+            }
+          ]
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "accounts:batches|asset:EUR/2",
+          "passed": false,
+          "accountsRead": 2,
+          "accountsZero": 1,
+          "accountsWithin": 0,
+          "accountsAbove": 1,
+          "accountsUnreadable": 0,
+          "withinPositive": "0",
+          "withinNegative": "0",
+          "abovePositive": "1",
+          "aboveNegative": "0"
+        }
+      ]
+    },
+    {
+      "name": "unreadable_amount_fails_its_account_only",
+      "description": "A missing amount, or one that is not an integer, fails its own account, unless the account is at zero. The others are still checked.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "bps": 10,
+          "of": "reportedAmount"
+        }
+      },
+      "reads": {
+        "batches": {
+          "accounts": [
+            {
+              "address": "batch:a",
+              "input": "5",
+              "output": "0",
+              "metadata": {
+                "status": "completed"
+              }
+            },
+            {
+              "address": "batch:b",
+              "input": "0",
+              "output": "5",
+              "metadata": {
+                "status": "completed",
+                "reportedAmount": "1234.50"
+              }
+            },
+            {
+              "address": "batch:c",
+              "input": "7",
+              "output": "7",
+              "metadata": {
+                "status": "completed"
+              }
+            },
+            {
+              "address": "batch:d",
+              "input": "5",
+              "output": "0",
+              "metadata": {
+                "status": "completed",
+                "reportedAmount": "1000000"
+              }
+            },
+            {
+              "address": "batch:e",
+              "input": "3",
+              "output": "0",
+              "metadata": {
+                "status": "completed",
+                "reportedAmount": ""
+              }
+            }
+          ]
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "accounts:batches|asset:EUR/2",
+          "passed": false,
+          "accountsRead": 5,
+          "accountsZero": 1,
+          "accountsWithin": 1,
+          "accountsAbove": 3,
+          "accountsUnreadable": 3,
+          "withinPositive": "5",
+          "withinNegative": "0",
+          "abovePositive": "8",
+          "aboveNegative": "-5"
+        }
+      ]
+    },
+    {
+      "name": "bps_of_the_total_credited",
+      "description": "The share of the total credited to the account needs no metadata.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "bps": 10,
+          "ofVolume": "input"
+        }
+      },
+      "reads": {
+        "batches": {
+          "accounts": [
+            {
+              "address": "batch:a",
+              "input": "1000000",
+              "output": "999000",
+              "metadata": {
+                "status": "completed"
+              }
+            },
+            {
+              "address": "batch:b",
+              "input": "1000000",
+              "output": "998999",
+              "metadata": {
+                "status": "completed"
+              }
+            },
+            {
+              "address": "batch:c",
+              "input": "0",
+              "output": "2500",
+              "metadata": {
+                "status": "completed"
+              }
+            }
+          ]
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "accounts:batches|asset:EUR/2",
+          "passed": false,
+          "accountsRead": 3,
+          "accountsZero": 0,
+          "accountsWithin": 1,
+          "accountsAbove": 2,
+          "accountsUnreadable": 0,
+          "withinPositive": "1000",
+          "withinNegative": "0",
+          "abovePositive": "1001",
+          "aboveNegative": "-2500",
+          "limit": {
+            "bps": 10,
+            "ofVolume": "input"
+          }
+        }
+      ]
+    },
+    {
+      "name": "bps_of_the_total_debited",
+      "description": "The share of the total debited is for the opposite flow.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "bps": 10,
+          "ofVolume": "output"
+        }
+      },
+      "reads": {
+        "batches": {
+          "accounts": [
+            {
+              "address": "batch:a",
+              "input": "999000",
+              "output": "1000000",
+              "metadata": {
+                "status": "completed"
+              }
+            },
+            {
+              "address": "batch:b",
+              "input": "1",
+              "output": "0",
+              "metadata": {
+                "status": "completed"
+              }
+            }
+          ]
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "accounts:batches|asset:EUR/2",
+          "passed": false,
+          "accountsRead": 2,
+          "accountsZero": 0,
+          "accountsWithin": 1,
+          "accountsAbove": 1,
+          "accountsUnreadable": 0,
+          "withinPositive": "0",
+          "withinNegative": "-1000",
+          "abovePositive": "1",
+          "aboveNegative": "0"
+        }
+      ]
+    },
+    {
+      "name": "amounts_past_64_bits",
+      "description": "Amounts are exact whatever their size.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "bps": 1,
+          "ofVolume": "input"
+        }
+      },
+      "reads": {
+        "batches": {
+          "accounts": [
+            {
+              "address": "batch:a",
+              "input": "10000000000000000000000000000000000000000",
+              "output": "9999000000000000000000000000000000000000",
+              "metadata": {
+                "status": "completed"
+              }
+            },
+            {
+              "address": "batch:b",
+              "input": "10000000000000000000000000000000000000000",
+              "output": "9998999999999999999999999999999999999999",
+              "metadata": {
+                "status": "completed"
+              }
+            }
+          ]
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "accounts:batches|asset:EUR/2",
+          "passed": false,
+          "accountsRead": 2,
+          "accountsZero": 0,
+          "accountsWithin": 1,
+          "accountsAbove": 1,
+          "accountsUnreadable": 0,
+          "withinPositive": "1000000000000000000000000000000000000",
+          "withinNegative": "0",
+          "abovePositive": "1000000000000000000000000000000000001",
+          "aboveNegative": "0"
+        }
+      ]
+    },
+    {
+      "name": "over_the_accounts_budget",
+      "description": "More accounts than maxAccountsScanned is an error, never a shorter list.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "min": "-500",
+          "max": "500"
+        },
+        "maxAccountsScanned": 1
+      },
+      "reads": {
+        "batches": {
+          "accounts": [
+            {
+              "address": "batch:a",
+              "input": "1",
+              "output": "0",
+              "metadata": {
+                "status": "completed"
+              }
+            },
+            {
+              "address": "batch:b",
+              "input": "1",
+              "output": "0",
+              "metadata": {
+                "status": "completed"
+              }
+            }
+          ]
+        }
+      },
+      "evaluationError": true
+    },
+    {
+      "name": "no_limit",
+      "description": "A limit is required.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {}
+      },
+      "invalid": true
+    },
+    {
+      "name": "two_forms_of_limit",
+      "description": "Fixed bounds and basis points are never combined.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "max": "500",
+          "bps": 10,
+          "of": "reportedAmount"
+        }
+      },
+      "invalid": true
+    },
+    {
+      "name": "limit_refuses_zero_below",
+      "description": "A positive min would pass on an emptied account, which the read does not return.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "min": "1"
+        }
+      },
+      "invalid": true
+    },
+    {
+      "name": "limit_refuses_zero_above",
+      "description": "A negative max would pass on an emptied account too.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "max": "-1"
+        }
+      },
+      "invalid": true
+    },
+    {
+      "name": "limit_not_an_integer",
+      "description": "Bounds are integers in minor units.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "max": "5.00"
+        }
+      },
+      "invalid": true
+    },
+    {
+      "name": "bps_without_an_amount",
+      "description": "Basis points need an amount.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "bps": 10
+        }
+      },
+      "invalid": true
+    },
+    {
+      "name": "bps_of_two_amounts",
+      "description": "Basis points of a metadata key and of a volume are never combined.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "bps": 10,
+          "of": "reportedAmount",
+          "ofVolume": "input"
+        }
+      },
+      "invalid": true
+    },
+    {
+      "name": "amount_without_bps",
+      "description": "An amount without basis points is not a limit.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "of": "reportedAmount"
+        }
+      },
+      "invalid": true
+    },
+    {
+      "name": "bps_over_the_whole",
+      "description": "Basis points stop at 10,000.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "bps": 10001,
+          "of": "reportedAmount"
+        }
+      },
+      "invalid": true
+    },
+    {
+      "name": "bps_negative",
+      "description": "Basis points start at zero.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "bps": -1,
+          "of": "reportedAmount"
+        }
+      },
+      "invalid": true
+    },
+    {
+      "name": "bps_not_an_integer",
+      "description": "Basis points are an integer.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "bps": 0.5,
+          "of": "reportedAmount"
+        }
+      },
+      "invalid": true
+    },
+    {
+      "name": "unknown_volume",
+      "description": "ofVolume is input or output.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "bps": 10,
+          "ofVolume": "balance"
+        }
+      },
+      "invalid": true
+    },
+    {
+      "name": "every_asset",
+      "description": "A limit in minor units means nothing across currencies.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "*"
+        },
+        "limit": {
+          "min": "-500",
+          "max": "500"
+        }
+      },
+      "invalid": true
+    },
+    {
+      "name": "metadata_source",
+      "description": "The balance of each account is checked, not a metadata value.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2",
+          "kind": "account_metadata",
+          "metadataKey": "k"
+        },
+        "limit": {
+          "min": "-500",
+          "max": "500"
+        }
+      },
+      "invalid": true
+    },
+    {
+      "name": "too_many_context_keys",
+      "description": "At most 8 context keys.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "min": "-500",
+          "max": "500"
+        },
+        "contextKeys": [
+          "a",
+          "b",
+          "c",
+          "d",
+          "e",
+          "f",
+          "g",
+          "h",
+          "i"
+        ]
+      },
+      "invalid": true
+    },
+    {
+      "name": "context_key_twice",
+      "description": "A context key is named once.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "min": "-500",
+          "max": "500"
+        },
+        "contextKeys": [
+          "a",
+          "a"
+        ]
+      },
+      "invalid": true
+    },
+    {
+      "name": "context_key_empty",
+      "description": "A context key is never empty.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "min": "-500",
+          "max": "500"
+        },
+        "contextKeys": [
+          ""
+        ]
+      },
+      "invalid": true
+    },
+    {
+      "name": "budget_of_zero",
+      "description": "The budget is at least one account.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "min": "-500",
+          "max": "500"
+        },
+        "maxAccountsScanned": 0
+      },
+      "invalid": true
+    },
+    {
+      "name": "budget_over_the_engine",
+      "description": "maxAccountsScanned lowers the engine's budget, and cannot raise it.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$and": [
+              {
+                "$match": {
+                  "address": "batch:*"
+                }
+              },
+              {
+                "$match": {
+                  "metadata[status]": "completed"
+                }
+              }
+            ]
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "min": "-500",
+          "max": "500"
+        },
+        "maxAccountsScanned": 50001
+      },
+      "invalid": true
+    }
+  ]
+}

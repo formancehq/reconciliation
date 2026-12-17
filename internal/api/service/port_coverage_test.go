@@ -14,6 +14,7 @@ import (
 	"github.com/formancehq/go-libs/v5/pkg/query"
 	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
 
+	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/formancehq/reconciliation/internal/templates"
@@ -440,4 +441,35 @@ func TestPortCaptureRecordsItsReadTimes(t *testing.T) {
 	require.Len(t, caps.Data, 1)
 	assert.Equal(t, ev.StartedAt, caps.Data[0].StartedAt)
 	assert.Equal(t, ev.CapturedAt, caps.Data[0].CapturedAt)
+}
+
+// The alert of an account_differences rule cannot be accepted, whatever the
+// rule's period; its evaluation.failed alert, which is about the rule, can.
+func TestPortAccountDifferencesAcceptance(t *testing.T) {
+	f := newPortFixture(t)
+	create := func(period models.PeriodType) *models.Rule {
+		t.Helper()
+		rule, err := f.svc.CreateRule(t.Context(), &CreateRuleRequest{
+			Name: "batches", TemplateKind: models.TemplateAccountDifferences, PeriodType: period,
+			TemplateSpec: json.RawMessage(`{"accounts":{"id":"batches","ledger":"books","query":{"$match":{"address":"batch:*"}},"asset":"EUR/2"},"limit":{"max":"0"}}`),
+		})
+		require.NoError(t, err)
+		return rule
+	}
+
+	// The fixture's ledger fails this read, so the run opens the meta-alert.
+	failed := f.evaluate(create(models.PeriodTypeDaily).ID)
+	assert.Equal(t, models.Verdict("error"), failed.Verdict)
+	assert.Equal(t, "read", failed.FailedStage)
+	_, err := f.svc.AcceptAlert(t.Context(), f.onlyAlert(failed.RuleID).ID, &AcceptAlertRequest{Note: "ledger down"})
+	require.NoError(t, err)
+
+	f.l.holdings = []engine.Holding{{Address: "batch:a", Input: big.NewInt(1), Output: new(big.Int)}}
+	for _, period := range []models.PeriodType{models.PeriodTypeContinuous, models.PeriodTypeDaily} {
+		rule := create(period)
+		f.evaluate(rule.ID)
+		_, err := f.svc.AcceptAlert(t.Context(), f.onlyAlert(rule.ID).ID, &AcceptAlertRequest{Note: "known"})
+		require.ErrorIs(t, err, ErrInvalidTransition, period)
+		require.ErrorContains(t, err, "no stored list of accounts", period)
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math/big"
 	"net/http"
 	"os"
 	"slices"
@@ -15,6 +16,8 @@ import (
 	"gopkg.in/yaml.v3"
 
 	sharedapi "github.com/formancehq/go-libs/v5/pkg/transport/api"
+
+	"github.com/formancehq/reconciliation/internal/engine"
 )
 
 // shippedContract is the contract the release publishes (releases.yml).
@@ -74,7 +77,7 @@ func (c schemaChecker) resolve(t *testing.T, s map[string]any) map[string]any {
 }
 
 // variant picks the schema of a oneOf that v is: by its discriminator, else
-// the only one whose type, required fields and enums v fits.
+// the only one whose type, fields and enums v fits.
 func (c schemaChecker) variant(t *testing.T, path string, s map[string]any, v any) map[string]any {
 	t.Helper()
 	if d, ok := s["discriminator"].(map[string]any); ok {
@@ -114,7 +117,10 @@ func (c schemaChecker) fits(t *testing.T, s map[string]any, v any) bool {
 	}
 	props, _ := s["properties"].(map[string]any)
 	for k, field := range obj {
-		ps, _ := props[k].(map[string]any)
+		ps, declared := props[k].(map[string]any)
+		if !declared && s["additionalProperties"] == false {
+			return false
+		}
 		if enum, ok := ps["enum"].([]any); ok {
 			if n, isNumber := field.(float64); isNumber {
 				field = int(n)
@@ -186,6 +192,7 @@ func TestAnswersMatchTheShippedContract(t *testing.T) {
 		"exchange_rate_bounds":  `{` + sources + `,"baseSource":"sub","quoteSource":"control","rate":{"target":"2","toleranceBps":10}}`,
 		"coverage_ratio_bounds": `{` + sources + `,"numeratorTerms":[{"source":"control","coefficient":1}],"denominatorTerms":[{"source":"sub","coefficient":1}],"ratio":{"min":"1","max":"2"}}`,
 		"balance_bounds":        `{"source":{"id":"sub","ledger":"sub","query":{"$match":{"address":"a"}},"asset":"USD/2"},"bounds":{"USD/2":{"min":"1000"}}}`,
+		"account_differences":   `{"accounts":{"id":"batches","ledger":"sub","query":{"$match":{"address":"batch:*"}},"asset":"USD/2"},"limit":{"bps":10,"of":"reported"},"contextKeys":["network","day"],"listWithin":true,"maxAccountsScanned":100}`,
 	}
 	kinds, _ := c.schemas["TemplateKind"]["enum"].([]any)
 	require.Len(t, kinds, len(specs), "every template of the contract is checked")
@@ -209,7 +216,11 @@ func TestAnswersMatchTheShippedContract(t *testing.T) {
 	for kind, spec := range specs {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
-			h, _ := memstateRouter(t)
+			h, l := memstateRouter(t)
+			l.hold(
+				engine.Holding{Address: "batch:a", Input: big.NewInt(100), Output: big.NewInt(30), Metadata: map[string]string{"reported": "100", "network": strings.Repeat("x", 200)}},
+				engine.Holding{Address: "batch:b", Input: new(big.Int), Output: big.NewInt(70)},
+			)
 			answer(t, h, http.MethodGet, "/_info", "", "ServerInfo", http.StatusOK)
 
 			definition := `"templateKind":"` + kind + `","templateSpec":` + spec

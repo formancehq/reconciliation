@@ -4,7 +4,7 @@ Templates are the public rule surface. They are typed Go, with no expression lan
 (see [ADR-006](../prd/adr-006-templates-without-cel.md)). Each template is a typed spec, a
 validator, and an end-to-end evaluator that produces one `Outcome` per fingerprint axis.
 
-The catalog holds five templates. All of them use the named-source model described below.
+The catalog holds six templates. All of them use the named-source model described below.
 
 ---
 
@@ -27,7 +27,7 @@ Every template:
 1. **Validates** the spec in Go at rule-create and rule-patch time. Failures return `ErrInvalidSpec` (→ HTTP 400).
 2. **Scouts** the asset universe at evaluation time (queries resolvers).
 3. **Evaluates** with exact typed arithmetic.
-4. **Returns `[]Outcome`** — one per asset, or one per source pair for `exchange_rate_bounds`, with fingerprint, pass/fail, and evidence.
+4. **Returns `[]Outcome`** — one per asset, one per source pair for `exchange_rate_bounds`, or one for the whole account set for `account_differences`, with fingerprint, pass/fail, and evidence.
 
 Golden cases in [testdata/golden](../../internal/templates/testdata/golden) describe the expected
 verdicts independently of the code, and [golden_test.go](../../internal/templates/golden_test.go)
@@ -35,7 +35,7 @@ runs them against the templates.
 
 Balance reads are centralized in a shared **Source** primitive ([source.go](../../internal/templates/source.go)): a ledger account-set descriptor (`ledger` + `query`) that knows how to resolve to per-asset balances. Every template composes its sources through it, so there is one code path for "read a balance source".
 
-Every template uses **named aggregate sources**. Every source has a
+Every template uses **named sources**. Every source has a
 stable `id` and one declared `asset`; operations refer to IDs rather than positional left/right
 fields. The shape and the arithmetic are fixed by
 [ADR-004](../prd/adr-004-multi-source-comparisons.md).
@@ -46,7 +46,8 @@ Alignment is by exact asset code; a spec must be wholly `*` or wholly named, sin
 one has no defined alignment. Available on `balance_equation`, `source_consensus` and
 `coverage_ratio_bounds`; accepted by `balance_bounds`, which still checks
 only the assets its `bounds` name. Rejected on `account_metadata` sources (the key represents one
-declared asset), and by `exchange_rate_bounds` (a rate names its pair).
+declared asset), by `exchange_rate_bounds` (a rate names its pair), and by `account_differences` (a
+limit in minor units means nothing across currencies).
 
 > **A discovered universe can lose an asset.** Under `*` the universe is the assets the sources
 > *hold*. An asset whose volume drains to zero can be evicted by the ledger, leave the union, and take
@@ -55,20 +56,22 @@ declared asset), and by `exchange_rate_bounds` (a rate names its pair).
 > either side means the equation holds). For a **minimum** it is backwards, which is exactly why
 > `balance_bounds` declares its universe instead of discovering it.
 
-**One scope: aggregate.** A ledger source resolves to one balance per asset — the sum over the
-matched account set. A query matching a single account is the degenerate case, so "single account"
+**One scope: aggregate.** In every template but `account_differences`, a ledger source resolves to one
+balance per asset — the sum over the matched account set. A query matching a single account is the degenerate case, so "single account"
 and "set of accounts" differ only in the query, never in the read. There is no second scope: no spec
 carries a `scope` field.
 
-> **No per-account fan-out.** An aggregate break does not say which account drifted. A per-account
-> scope would need an explicit alignment key and a rule for missing rows; the decision is in the
+> **No per-account fan-out.** An aggregate break does not say which account drifted, and two opposite
+> differences cancel out in it. [`account_differences`](#6-account_differences) checks each account of
+> one source alone, and still gives one outcome for the set. Comparing two sources account by account
+> would need an explicit alignment key and a rule for missing rows; the decision is in the
 > [ADR-004 amendment](../prd/adr-004-multi-source-comparisons.md).
 
 **Query selector.** A source's `query` is translated to a ledger account filter by `dataLedgerLeaf` ([resolver.go](../../internal/ledger/resolver.go)). A query with no predicate is never read as no filter: the reader refuses it (`ledgerschema.ErrEmptyQuery`), so a rule stored with one fails its evaluation instead of passing. Leaf keys `address` and `metadata[<key>]` combine with `$and`/`$or`/`$not`:
 - `address` — `$match` only: trailing-`*` prefix, else exact.
 - `metadata[<key>]` — `$match` (string / bool / integer equality), `$gt`/`$gte`/`$lt`/`$lte` (numeric or datetime-micros comparison), `$exists` (bool). `$like`/`$in` are not supported. A number is an integer in the `int64` range, written in digits: it reaches the Ledger exactly, never through a float, so `9007199254740993` filters on itself and not on `2^53`. A fraction (`1.5`, `2.0`), an exponent (`1e3`) or a value past `int64` is refused.
 
-A `metadata[<key>]` filter needs the target ledger to have declared that key's type **and** built its accounts index; the ledger enforces this at query time. So create, `PATCH` and preview validate every query against its ledger up front (`Reader.ValidateQuery`, dry-run probe) — a query on an unindexed / type-incompatible key (Ledger reason `INDEX_NOT_FOUND`), or a condition the target refuses (`FILTER_COMPILATION_ERROR`), is rejected as `400 VALIDATION` naming the key, rather than left to ERROR at evaluation. A ledger that does not exist or was deleted (`LEDGER_NOT_FOUND`, `LEDGER_DELETED`, or a bare `NotFound`, which is what the Ledger answers an account read on a missing ledger) is a `400` too. A ledger that cannot be reached answers `503`. The refusal is classified by its `ErrorInfo` reason: any other refusal, one without a reason included (a Ledger behind the protocol gate), is not the rule's fault and answers `500`. `address`-only queries need no index.
+A `metadata[<key>]` filter needs the target ledger to have declared that key's type **and** built its accounts index; the ledger enforces this at query time. So create, `PATCH` and preview validate every query against its ledger up front (`Reader.ValidateQuery`, dry-run probe) — a query on an unindexed / type-incompatible key (Ledger reason `INDEX_NOT_FOUND`), or a condition the target refuses (`FILTER_COMPILATION_ERROR`), is rejected as `400 VALIDATION` naming the key, rather than left to ERROR at evaluation. A ledger that does not exist or was deleted (`LEDGER_NOT_FOUND`, `LEDGER_DELETED`, or a bare `NotFound`, which is what the Ledger answers an account read on a missing ledger) is a `400` too. A ledger that cannot be reached answers `503`. The refusal is classified by its `ErrorInfo` reason: any other refusal, one without a reason included (a Ledger behind the protocol gate), is not the rule's fault and answers `500`. `address`-only queries need no index, except in `account_differences`, whose read also needs the ledger's account-asset index (`Reader.ValidateHoldingsQuery` probes it).
 
 ---
 
@@ -138,6 +141,12 @@ rule's tolerance:
 | `balance_bounds` | none: the bounds are the limit | `excursion` beyond the bound crossed | minor units |
 | `coverage_ratio_bounds` | `ratio`: relative to the target, `toleranceBps` or `{min,max}` | `excursion` of the numerator beyond the band | minor units |
 | `exchange_rate_bounds` | `rate`: relative to the target, `toleranceBps` or `{min,max}` | `excursionBps` beyond the band | basis points of the bound crossed |
+| `account_differences` | none: `limit` applies to each account | none: its alert cannot be accepted | — |
+
+An alert of an `account_differences` rule reports no single gap. A total would hide differences that
+cancel out, so an acceptance has to cover named accounts with their balances, and no list of accounts
+is stored. The service refuses it (`409 INVALID_TRANSITION`). Acknowledge and snooze work as on any
+alert, and so does the acceptance of the rule's `evaluation.failed` alert.
 
 So, for a bank account 1,500.00 USD short of books, with 1,000.00 USD allowed:
 
@@ -160,7 +169,7 @@ volume reports ten times the gap, and reopens the alert (`amount_changed`).
 
 ## Catalog
 
-Every template is aggregate-only and uses the shared named-source shape below.
+Every template uses the shared named-source shape below.
 
 ### Named source
 
@@ -185,11 +194,11 @@ Every template is aggregate-only and uses the shared named-source shape below.
 | `asset` | Required: a valid asset code, or `*` on a `ledger` source. With a code, one source produces one declared asset amount, summed across every Ledger color bucket (see below). |
 | `metadataKey` | Required only for `account_metadata`; the matched accounts' integer values are summed. |
 
-A spec with `sources` accepts 2 to 32 of them; `exchange_rate_bounds` requires exactly two, and
-`balance_bounds` takes a single `source`. A ledger source whose declared asset is absent, or an
+A spec with `sources` accepts 2 to 32 of them; `exchange_rate_bounds` requires exactly two,
+`balance_bounds` takes a single `source`, and `account_differences` a single `accounts`. A ledger source whose declared asset is absent, or an
 `account_metadata` source that matches no account, resolves to `balance: "0"` and `present: false`. On
 a matched account, a missing or non-integer metadata value is an evaluation `ERROR`, not a silent
-zero. Sources are aggregate-only — there is no per-account scope (see
+zero. Only `account_differences` looks at the accounts of a source one by one (see
 [How templates work](#how-templates-work)).
 
 > **A source balance is the sum across Ledger color buckets.** Ledger v3 segregates balances by
@@ -581,18 +590,136 @@ ceiling, `"0"` inside), and `breachedBound` (`min`/`max`, **present only on a fa
 It remains separate from `balance_equation` because that is the *equality* statement across sources
 and this is the *range* statement on one balance.
 
+### 6. `account_differences`
+
+Asserts that every account of one set is within its limit, **each one checked alone**. An account at
++2,500 and an account at -2,500 are two differences. Their sum, zero, proves nothing, so the totals are
+kept by sign and never netted. On this page, "above its limit" means outside it, on either side.
+
+```json
+{
+  "accounts": {
+    "id": "batches",
+    "ledger": "settlement",
+    "query": { "$and": [
+      { "$match": { "address": "batch:*" } },
+      { "$match": { "metadata[status]": "completed" } }
+    ] },
+    "asset": "EUR/2"
+  },
+  "limit": { "min": "-500", "max": "500" },
+  "contextKeys": ["network", "transferDate"],
+  "maxAccountsScanned": 20000
+}
+```
+
+`limit` has exactly one of two forms:
+
+| Form | An account is within its limit when |
+|---|---|
+| `{"min": "-500", "max": "500"}`, either side optional | `min <= balance <= max` |
+| `{"bps": 10, "of": "reportedAmount"}` or `{"bps": 10, "ofVolume": "input"}` | `abs(balance) * 10000 <= abs(amount) * bps` |
+
+The comparison is exact, with no division and no rounding, and both limits are inclusive. The amount of
+the second form is read on the same account:
+
+- `of` names a metadata key that holds an integer in minor units of the asset;
+- `ofVolume` takes the total credited to the account (`input`) or debited from it (`output`).
+
+With basis points, a small amount has a small limit: 10 basis points of 10 euros is one cent.
+
+**Validation**
+
+- `accounts` is a `ledger` source with one named asset. `*` and `account_metadata` are refused.
+- `min` is zero or less and `max` is zero or more. The read skips an account that holds nothing, so a
+  limit that refuses zero would pass on an emptied account.
+- `bps` is an integer from 0 to 10,000, with exactly one of `of` and `ofVolume`. The two forms are never
+  combined: split the accounts between two rules, with a tag in each query.
+- `contextKeys` holds at most 8 distinct metadata keys.
+- `maxAccountsScanned` is from 1 to 50,000. It lowers the engine's accounts budget for this rule.
+- `listWithin` is accepted and has no effect: it is reserved for a file of accounts, which the service
+  does not write.
+
+**The read** is one account list, live: the rule's query `and has asset <asset>`
+(`Reader.ListHoldings`). `has asset` keeps the accounts that hold a volume of the asset now, a negative
+balance included, and needs the account-asset index of the ledger. Amounts are summed across colors. A
+large list takes several pages, each from its own snapshot: the figures of one account agree with each
+other, and since no two accounts are compared, the skew between pages moves no verdict.
+
+- More accounts than the budget fail the run (`evaluation.failed`). The list is never cut. The Ledger
+  has no filter on a balance, so the run reads every selected account that still holds the asset, within
+  its limit or not.
+- A query that matches no account passes, with `accountsRead: 0`. A wrong query looks the same: check that
+  number in a preview.
+- A NORMAL account settled to zero keeps its volume and is read on every run. Prefer EPHEMERAL accounts, or
+  change the tag of a closed account.
+
+**Verdict of an account**
+
+| Account | Counted in |
+|---|---|
+| Its balance is zero | `accountsZero`, always within its limit |
+| Its balance is within its limit | `accountsWithin` |
+| Its balance is outside its limit | `accountsAbove` |
+| `of` is missing on it, or is not a base-10 integer, and its balance is not zero | `accountsAbove` and `accountsUnreadable` |
+
+An unreadable amount fails its own account and not the run: one badly tagged account must not hide the
+differences of the others. A negative amount counts by its absolute value. An amount written in major
+units makes the limit too small, so it raises false alerts and never a silent pass.
+
+With `ofVolume`, every credit raises the limit, a correction or a reversed booking included. An EPHEMERAL
+account that reaches zero starts again from zero, so its limit becomes too small.
+
+**Fingerprint** — `accounts:<id>|asset:<asset>`. The rule gives one outcome, and so one alert per period,
+whatever the number of accounts. It fails when at least one account is above its limit.
+
+**Evidence** holds the figures and names no account, so neither the alert, nor its event, nor the capture
+carries an address or a context value:
+
+```json
+{
+  "schemaVersion": 2,
+  "operation": "account_differences",
+  "asset": "EUR/2",
+  "source": { "id": "batches", "kind": "ledger", "ledger": "settlement", "asset": "EUR/2" },
+  "limit": { "min": "-500", "max": "500" },
+  "ledgerFilter": "address ^= \"batch:\" and metadata[status] == \"completed\" and has asset EUR/2",
+  "accountsRead": 214,
+  "accountsZero": 0,
+  "accountsWithin": 211,
+  "accountsAbove": 3,
+  "accountsUnreadable": 0,
+  "withinPositive": "8120",
+  "withinNegative": "-310",
+  "abovePositive": "2500",
+  "aboveNegative": "-4100"
+}
+```
+
+`ledgerFilter` is the filter that was read, in the Ledger's text form: `GET /v3/{ledger}/accounts?filter=`
+on the Ledger returns the same accounts, as they are now. The caller compares the balances. It is left out
+above 2,048 bytes, and when a value holds both kinds of quotes, which the text form cannot write.
+
+**Listed accounts.** The answers of an evaluation and of a preview also carry `accounts` on the outcome: at
+most 50 accounts above their limit, the largest difference first. A row holds `account`, `asset`,
+`balance`, `state` (`above`), `reason` (`over_limit` or `reported_amount_unreadable`), the `context` keys
+and, with basis points, `reported` and `limitApplied`, rounded down for display. A context value is cut at
+128 bytes and marked `cut`, and a missing key is marked `missing`. These rows leave the data ledger, so the
+context keys must not hold secrets or personal data. They are not stored.
+
 ---
 
 ## What the catalog does not cover
 
 No template checks the age of a hold, the inactivity of an account, a posting rate or an account's
-metadata, and none compares account by account or transaction by transaction. The designs are kept
+metadata, and none compares two sources account by account or transaction by transaction. The designs are kept
 apart from this page:
 
 - the time-based control on holds (`stale_holds`) is in the
   [release plan](./v3-slice-plan.md#documents-and-slices);
 - items that still hold funds past a deadline are in [open-items.md](./open-items.md);
-- a limit checked on each account alone is in [account-differences.md](./account-differences.md);
+- the stored list of the accounts of an `account_differences` run is in
+  [account-differences.md](./account-differences.md#the-file-of-a-run);
 - transaction-level reconciliation is in
   [ADR-005](../prd/adr-005-transaction-level-reconciliation.md);
 - the other candidates are in the [drafts](../drafts/README.md#v11-carve-outs).

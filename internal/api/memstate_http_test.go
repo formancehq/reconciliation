@@ -49,6 +49,12 @@ func (b *balances) set(ledger string, v int64) {
 	b.by[ledger] = big.NewInt(v)
 }
 
+func (b *balances) hold(accounts ...engine.Holding) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.holdings = engine.Holdings{Filter: "has asset USD/2", Accounts: accounts}
+}
+
 func (b *balances) AggregateBalance(_ context.Context, ledger string, _ json.RawMessage) (map[string]*big.Int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -232,4 +238,105 @@ func TestHTTPOnMemstate(t *testing.T) {
 		require.Equal(t, http.StatusOK, do(t, h, http.MethodGet, "/rules/"+rule.Data.ID+"/captures", "").Code,
 			"a deleted rule's captures stay readable")
 	})
+}
+
+// A rule on each account alone, from its preview to its resolution: the
+// answers of a preview and of an evaluation list the accounts, and nothing
+// that is kept or published names one.
+func TestHTTPAccountDifferences(t *testing.T) {
+	t.Parallel()
+	h, l := memstateRouter(t)
+	l.hold(
+		engine.Holding{Address: "batch:more", Input: big.NewInt(2500), Output: new(big.Int)},
+		engine.Holding{Address: "batch:less", Input: new(big.Int), Output: big.NewInt(2500)},
+		engine.Holding{Address: "batch:done", Input: big.NewInt(9), Output: big.NewInt(9)},
+	)
+	const definition = `"templateKind":"account_differences","templateSpec":{
+		"accounts":{"id":"batches","ledger":"books","query":{"$match":{"address":"batch:*"}},"asset":"EUR/2"},
+		"limit":{"min":"-500","max":"500"}}`
+
+	type outcome struct {
+		Fingerprint string `json:"fingerprint"`
+		Passed      bool   `json:"passed"`
+		Evidence    struct {
+			AccountsRead  int    `json:"accountsRead"`
+			AccountsAbove int    `json:"accountsAbove"`
+			AbovePositive string `json:"abovePositive"`
+			AboveNegative string `json:"aboveNegative"`
+		} `json:"evidence"`
+		Accounts []struct {
+			Account string `json:"account"`
+			Balance string `json:"balance"`
+		} `json:"accounts"`
+	}
+	outcomeOf := func(t *testing.T, rec *httptest.ResponseRecorder) outcome {
+		t.Helper()
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var body struct {
+			Data struct {
+				Evidence []outcome `json:"evidence"`
+			} `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+		require.Len(t, body.Data.Evidence, 1)
+		return body.Data.Evidence[0]
+	}
+
+	created := do(t, h, http.MethodPost, "/rules", `{"name":"batches",`+definition+`}`)
+	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+	var rule sharedapi.BaseResponse[ruleResponse]
+	sharedapi.Decode(t, created.Body, &rule)
+	evaluate := func(t *testing.T) outcome {
+		t.Helper()
+		return outcomeOf(t, do(t, h, http.MethodPost, "/rules/"+rule.Data.ID+"/evaluate", `{}`))
+	}
+
+	for name, got := range map[string]outcome{
+		"preview":    outcomeOf(t, do(t, h, http.MethodPost, "/rules/preview", `{`+definition+`}`)),
+		"evaluation": evaluate(t),
+	} {
+		require.False(t, got.Passed, name)
+		require.Equal(t, "accounts:batches|asset:EUR/2", got.Fingerprint, name)
+		require.Equal(t, 3, got.Evidence.AccountsRead, name)
+		require.Equal(t, 2, got.Evidence.AccountsAbove, name)
+		require.Equal(t, "2500", got.Evidence.AbovePositive, name)
+		require.Equal(t, "-2500", got.Evidence.AboveNegative, name)
+		require.Len(t, got.Accounts, 2, name)
+		require.Equal(t, "batch:less", got.Accounts[0].Account, name)
+		require.Equal(t, "-2500", got.Accounts[0].Balance, name)
+	}
+
+	alerts := func(t *testing.T) []alertResponse {
+		t.Helper()
+		var body struct {
+			Cursor struct {
+				Data []alertResponse `json:"data"`
+			} `json:"cursor"`
+		}
+		require.NoError(t, json.Unmarshal(do(t, h, http.MethodGet, "/alerts", "").Body.Bytes(), &body))
+		return body.Cursor.Data
+	}
+	require.Len(t, alerts(t), 1, "one alert, whatever the number of accounts")
+	id := alerts(t)[0].ID
+	for _, path := range []string{"/alerts", "/alerts/" + id, "/alerts/" + id + "/events", "/rules/" + rule.Data.ID + "/captures", "/rules/" + rule.Data.ID + "/timeline"} {
+		rec := do(t, h, http.MethodGet, path, "")
+		require.Equal(t, http.StatusOK, rec.Code, path)
+		for _, account := range []string{"batch:more", "batch:less"} {
+			require.NotContains(t, rec.Body.String(), account, path)
+		}
+	}
+
+	refused := do(t, h, http.MethodPost, "/alerts/"+id+"/accept", `{"note":"known"}`)
+	require.Equal(t, http.StatusConflict, refused.Code, refused.Body.String())
+	require.Contains(t, refused.Body.String(), "INVALID_TRANSITION")
+	require.Contains(t, refused.Body.String(), "no stored list of accounts")
+	require.Equal(t, http.StatusOK, do(t, h, http.MethodPost, "/alerts/"+id+"/ack", `{"note":"looking"}`).Code)
+
+	l.hold(engine.Holding{Address: "batch:more", Input: big.NewInt(500), Output: new(big.Int)})
+	got := evaluate(t)
+	require.True(t, got.Passed)
+	require.Empty(t, got.Accounts)
+	closed := do(t, h, http.MethodGet, "/alerts/"+id, "")
+	require.Contains(t, closed.Body.String(), `"status":"RESOLVED"`, "the alert closes on its own")
+	require.Contains(t, closed.Body.String(), `"kind":"auto"`)
 }

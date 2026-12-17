@@ -1,8 +1,10 @@
 # Design: `account_differences`, a limit checked on each account alone
 
-> Status: ⏳ design, not built. Every decision needed to start step 1 was taken by the owner on 2026-12-16
+> Status: step 1 is built (2026-12-17); [templates.md](./templates.md#6-account_differences) describes what the
+> code does. Step 2, the file, is not built, and its [open points](#open-points-of-step-2) are not settled.
+> Every decision needed to start step 1 was taken by the owner on 2026-12-16
 > ([list](#decisions-for-the-owner)). It answers PROD-261 (per-account balance bounds). It shares its account
-> read with [open-items.md](./open-items.md), which is postponed, and continues that document's decision
+> read with [open-items.md](./open-items.md), which is next, after `account_differences`, and continues that document's decision
 > numbers.
 >
 > Written against spike `d8ce1348`. Ledger facts were checked on main `5df003428` and, after the merge of
@@ -218,7 +220,7 @@ Each run writes one capture, pass or fail. The figures have a fixed size, about 
 
 | Key | Content |
 |---|---|
-| `ledgerFilter`, `limit` | the filter that was read, and the limit in force |
+| `ledgerFilter`, `limit` | the filter that was read, and the limit in force. The filter is absent above 2,048 bytes, or when the Ledger's text form cannot write it |
 | `accountsRead`, `accountsZero`, `accountsWithin`, `accountsAbove`, `accountsUnreadable` | every account read is in exactly one of zero, within and above. `accountsUnreadable` is a subset |
 | `withinPositive`, `withinNegative`, `abovePositive`, `aboveNegative` | totals by sign, never netted |
 | `entered`, `left`, `changed` | compared with the previous file. **Absent, never zero, when the run could not compare** |
@@ -540,7 +542,7 @@ the suggested value.
 
 ## Using it with `open_items`
 
-`open_items` is postponed (owner, 2026-12-16). Once it exists, the two templates answer different questions
+`open_items` is next, after `account_differences` (owner, 2026-12-17). Once it exists, the two templates answer different questions
 about the same accounts.
 
 | Question | Rule | Alert |
@@ -737,7 +739,7 @@ All taken on 2026-12-16, except D25 to D28 (2026-12-17) and D18 (open).
 | D17 | Events when nothing changed | One event per failing run, with the number of changes |
 | D18 | Evaluate one account only after its booking | Open. Proposal: later, if the full read becomes slow |
 | D19 | The accounts within the limit | Listed in the file, marked `within`, as an option of the rule |
-| D20 | Delivery | Two steps: no storage first, then the files. `open_items` stays postponed |
+| D20 | Delivery | Two steps: no storage first, then the files. `open_items` is next, after `account_differences` (owner, 2026-12-17) |
 | D22 | What an acceptance covers | The listed accounts only, each with its balance |
 | D23 | The form of the limit | A minimum and a maximum, zero always accepted |
 | D24 | How long the files are kept | 13 months by default, a deployment setting |

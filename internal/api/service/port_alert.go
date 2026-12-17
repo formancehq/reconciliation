@@ -490,6 +490,9 @@ func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *Accept
 	if err != nil {
 		return nil, err
 	}
+	if rule.TemplateKind == models.TemplateAccountDifferences && current.PeriodID != alertlife.MetaPeriod {
+		return nil, fmt.Errorf("%w: accept: an acceptance covers the accounts listed when it is given, and this evaluation has no stored list of accounts; acknowledge or snooze the alert instead", ErrInvalidTransition)
+	}
 	a := s.action(ctx, e, by, req.Note)
 	if len(current.Evidence) > 0 {
 		a.Extra[alertSnapshot] = string(current.Evidence)

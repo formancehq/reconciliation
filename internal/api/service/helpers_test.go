@@ -21,6 +21,7 @@ import (
 // side. Tests change the balances between evaluations to drive the alerts.
 type orchestrationLedger struct {
 	balances map[string]map[string]*big.Int // ledger → asset → amount
+	holdings []engine.Holding               // what every ListHoldings returns, an error when nil
 	failErr  error
 }
 
@@ -36,7 +37,10 @@ func (f *orchestrationLedger) AggregateBalance(_ context.Context, ledger string,
 }
 
 func (f *orchestrationLedger) ListHoldings(context.Context, string, json.RawMessage, string, int) (engine.Holdings, error) {
-	return engine.Holdings{}, errors.New("ListHoldings not implemented")
+	if f.holdings == nil {
+		return engine.Holdings{}, errors.New("no holdings")
+	}
+	return engine.Holdings{Accounts: f.holdings}, nil
 }
 
 func (f *orchestrationLedger) ListAccounts(context.Context, string, json.RawMessage, int) ([]engine.Account, error) {

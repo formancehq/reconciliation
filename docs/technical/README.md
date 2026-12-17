@@ -49,7 +49,7 @@ Non-authoritative. No code in this service does what these pages describe.
 
 | Document | Content |
 |---|---|
-| [account-differences.md](./account-differences.md) | `account_differences`: each selected account is within its limit, with no netting. One alert per rule, the list of accounts in a file per evaluation |
+| [account-differences.md](./account-differences.md) | The decisions behind `account_differences`, and its second step: the list of accounts in a file per evaluation, and acceptance. The template itself is in [templates.md](./templates.md#6-account_differences) |
 | [open-items.md](./open-items.md) | `open_items`: per-item accounts that still hold funds past a deadline |
 | [color-scoped-sources.md](./color-scoped-sources.md) | Sources that select one Ledger color bucket |
 | [transaction-level-reconciliation.md](./transaction-level-reconciliation.md) | Transaction-level (lettering) reconciliation: mechanism and measurements. Decisions are in [ADR-005](../prd/adr-005-transaction-level-reconciliation.md) |

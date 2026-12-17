@@ -37,8 +37,10 @@ func TestUnmarshalSpec_RejectsUnknownFields(t *testing.T) {
 			var m map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(tc.spec, &m))
 			key := "sources"
-			if _, ok := m[key]; !ok {
-				key = "source"
+			for _, one := range []string{"source", "accounts"} {
+				if _, ok := m[one]; ok {
+					key = one
+				}
 			}
 			nested := strings.Replace(string(m[key]), `"ledger":`, `"ledgr":"x","ledger":`, 1)
 			err = ev.Validate(withField(t, tc.spec, key, nested))

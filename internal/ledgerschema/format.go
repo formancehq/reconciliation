@@ -93,11 +93,13 @@ func formatAddress(m *commonpb.AddressMatch) (string, bool) {
 }
 
 func formatField(c *commonpb.FieldCondition) (string, bool) {
-	key, ok := c.GetField().GetMetadata(), true
+	key := c.GetField().GetMetadata()
 	if !bareFilterKey.MatchString(key) || slices.Contains(filterKeywords, key) {
-		if key, ok = quoteFilterString(key); !ok {
+		quoted, ok := quoteFilterString(key)
+		if !ok {
 			return "", false
 		}
+		key = quoted
 	}
 	field := "metadata[" + key + "]"
 	switch v := c.GetCondition().(type) {

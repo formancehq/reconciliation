@@ -100,6 +100,18 @@ var queriesCases = map[models.TemplateKind]struct {
 			{Ledger: "book", Query: json.RawMessage(`{"$match":{"address":"treasury:*"}}`), Asset: "USD/2"},
 		},
 	},
+	models.TemplateAccountDifferences: {
+		spec: mustMarshal(AccountDifferencesSpec{
+			Accounts: V2NamedSource{
+				ID: "batches", Ledger: "settlement",
+				Query: json.RawMessage(`{"$match":{"address":"batch:*"}}`), Asset: "EUR/2",
+			},
+			Limit: AccountLimit{Min: "-500", Max: "500"},
+		}),
+		want: []SourceSpec{
+			{Ledger: "settlement", Query: json.RawMessage(`{"$match":{"address":"batch:*"}}`), Asset: "EUR/2", Holdings: true},
+		},
+	},
 }
 
 func mustMarshal(v any) json.RawMessage {

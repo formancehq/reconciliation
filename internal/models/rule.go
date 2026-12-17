@@ -28,6 +28,10 @@ const (
 	// universe is declared (the bounds table) rather than discovered from what
 	// its source holds — a floor must keep failing when a set drains to nothing.
 	TemplateBalanceBounds TemplateKind = "balance_bounds"
+	// TemplateAccountDifferences checks each account of one source alone
+	// against a limit, and gives one outcome for the whole set. Two opposite
+	// differences never cancel out.
+	TemplateAccountDifferences TemplateKind = "account_differences"
 )
 
 // Severity is shared between Rule (declared severity at creation) and Alert

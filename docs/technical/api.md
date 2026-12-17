@@ -161,6 +161,28 @@ tolerance of its asset. Evidence names the minimum and maximum sources and lists
 Every source is assigned exactly once to a signed portfolio. Evidence preserves both totals, every
 contribution, and the exact reduced ratio. A zero denominator is a typed failed outcome.
 
+### Account differences
+
+```json
+{
+  "name": "Settled batches are at zero",
+  "templateKind": "account_differences",
+  "templateSpec": {
+    "accounts": {
+      "id": "batches",
+      "ledger": "settlement",
+      "query": { "$match": { "address": "batch:*" } },
+      "asset": "EUR/2"
+    },
+    "limit": { "bps": 10, "of": "reportedAmount" },
+    "contextKeys": ["network"]
+  }
+}
+```
+
+Each account is checked alone, so two opposite differences never cancel out. The rule opens one alert,
+which carries figures and no account.
+
 ### Validation errors
 
 Invalid specs return the `400 VALIDATION` envelope. Human wording uses the source label or
@@ -349,7 +371,8 @@ Takes the `templateKind` and `templateSpec` a create would send, validates them 
 (`400 VALIDATION`, a data ledger that does not exist included; `503 UNAVAILABLE` when the Ledger
 cannot be reached), and evaluates them on the current balances. It writes nothing: no rule, capture
 or alert. It answers `200` with `result` (`PASS`, `FAIL` or `ERROR`), the `evidence` in the capture
-format, `error` when the sources could not be read, `pit`, `startedAt` and `endedAt`.
+format, `error` when the sources could not be read, `pit`, `startedAt` and `endedAt`. On an
+`account_differences` configuration, the outcome also lists accounts, as an evaluation does.
 
 #### `GET /rules` — cursor-paginated list
 
@@ -491,6 +514,10 @@ The evaluation commits its capture and every alert transition in one unit of wor
 `evidence` lists every passing and failing fingerprint with the values used for its verdict. The
 response carries it whole, even where the stored capture keeps a summary; on an error it is
 `{"error": "…"}`.
+On an `account_differences` rule, the outcome also carries `accounts`: at most 50 accounts above their
+limit ([templates.md](./templates.md#6-account_differences)). They are in this response only. The stored
+capture names no account, and a request replayed under its `Idempotency-Key` answers the stored capture,
+without them.
 `transactionID` is the control-ledger transaction of the capture. `startedAt` and `capturedAt` are
 when the read of the sources started and ended (`readStartedAt`, `readEndedAt` on the record), so
 their difference is the read's duration; `pit` is the run's time, which names the period. A failure to read or evaluate the
@@ -775,7 +802,9 @@ reference; when several fail, the answer names the first in the request's order.
 `note` is required, and the alert must be open or acknowledged (`409 INVALID_TRANSITION`
 otherwise). An alert whose rule is deleted, before the deletion sweep resolves it, cannot be accepted
 either (`409 INVALID_TRANSITION`, not `404`): an acceptance on a rule no scheduler visits would
-never expire. That holds for a deletion that lands while the acceptance is written, too. The alert reads as `RESOLVED` with `resolution.kind = "accepted_by_business"`. The
+never expire. That holds for a deletion that lands while the acceptance is written, too. Nor can the
+alert of an `account_differences` rule be accepted (`409 INVALID_TRANSITION`): no list of accounts is
+stored, so nothing says what the acceptance covers. Its `evaluation.failed` alert can. The alert reads as `RESOLVED` with `resolution.kind = "accepted_by_business"`. The
 latest amount is kept as `resolution.acceptedAmount`, and the evidence as
 `resolution.evidenceSnapshot`.
 

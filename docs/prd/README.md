@@ -181,9 +181,10 @@ record it was written as, and still names them.*
 | `source_consensus`      | `max(bᵢ) − min(bᵢ) ≤ tolerance` across N sources, presence required | ✅ [source_consensus.go](../../internal/templates/source_consensus.go) |
 | `coverage_ratio_bounds` | `minRatio ≤ Σnumerator / Σdenominator ≤ maxRatio`, exact rational arithmetic | ✅ [coverage_ratio_bounds.go](../../internal/templates/coverage_ratio_bounds.go) |
 | `exchange_rate_bounds`  | quote/base ratio within bounds, by exact cross-multiplication accounting for both precisions | ✅ [exchange_rate_bounds.go](../../internal/templates/exchange_rate_bounds.go) |
+| `account_differences`   | each account of one set is within its limit, checked alone and never netted; one outcome for the set | ✅ [account_differences.go](../../internal/templates/account_differences.go) |
 | `stale_holds`           | held funds whose deadline has passed, or is approaching — the one time-based control | ⏳ phase 4 (P7), last version at [`f2456dc4`](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/internal/templates/stale_holds.go) |
 
-All six are aggregate-only and use the named-source model: every source has a stable `id` and one
+All seven use the named-source model, and all but `account_differences` compare aggregates: every source has a stable `id` and one
 declared `asset` (or `*` to fan out across assets), and operations refer to sources by ID rather
 than positional left/right fields ([ADR-004](./adr-004-multi-source-comparisons.md)).
 

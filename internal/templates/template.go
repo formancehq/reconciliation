@@ -37,6 +37,11 @@ type Outcome struct {
 	// incident's `evidence` jsonb column — the actual balances, accounts,
 	// drift, etc. examined to produce this outcome.
 	Evidence map[string]any
+
+	// Accounts lists accounts behind the outcome, for the answer of an
+	// evaluation or a preview. It is never stored: an alert, its event and a
+	// capture name no account. Only account_differences sets it.
+	Accounts []AccountDifference
 }
 
 // Evaluator is the per-template contract.
@@ -96,6 +101,7 @@ func DefaultRegistry() *Registry {
 		NewSourceConsensus(),
 		NewCoverageRatioBounds(),
 		NewBalanceBounds(),
+		NewAccountDifferences(),
 	)
 }
 

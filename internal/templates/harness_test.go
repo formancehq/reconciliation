@@ -89,6 +89,7 @@ func TestDefaultRegistry_ContainsEveryTemplate(t *testing.T) {
 		models.TemplateSourceConsensus,
 		models.TemplateCoverageRatioBounds,
 		models.TemplateBalanceBounds,
+		models.TemplateAccountDifferences,
 	} {
 		if _, err := r.Get(kind); err != nil {
 			t.Errorf("registry missing %s: %v", kind, err)
