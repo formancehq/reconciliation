@@ -337,18 +337,31 @@ per day, on each node:
 
 Add about a third to the history for three short context values.
 
-### Compared with the file
+### Compared with Postgres and the file
 
-| | Results ledger | File |
-|---|---|---|
-| Object storage, drivers, Operator settings | none | all to build |
-| Storage down, list and capture out of step | cannot happen for one batch (up to about 1,500 accounts); a larger list takes several, and the capture commits with the last | handled by rules |
-| Paging, and filter on above or within | the Ledger does it | to build |
-| Proof that the list did not change | the Ledger's audit chain | the hash in the capture |
-| Backup | with the Ledger's | separate |
-| Full deletion, addresses and context values included | **no: the log keeps them for life** | yes |
-| Load | on the customer's Ledger cluster | outside |
-| Very large lists (ADR-005) | no | yes |
+Postgres was added on 2026-12-17, after a question from the engineering team. Nothing was measured on it: its
+column comes from what Postgres offers in general.
+
+| | Results ledger | Postgres | File |
+|---|---|---|---|
+| What has to be added | nothing outside Reconciliation | a database, migrations and a client in Reconciliation v3. The Operator already creates databases for other modules, and for Reconciliation v2 (main `3d55c304`) | object storage, drivers, Operator settings |
+| Commit with the capture | together, for a list of up to about 1,500 accounts. A larger list takes several batches, and the capture commits with the last | two stores: the list first, then the capture | two stores: the file first, then the capture |
+| Store down while the Ledger is up | cannot happen | to handle | to handle |
+| Paging and filters | by address and metadata. No sort or filter on the balance | any query, sort by amount included | to build |
+| Proof that the list did not change | the Ledger's audit chain | a hash in the capture | a hash in the capture |
+| Full deletion, addresses and context values included | **no: the log keeps them for life** | yes, by dropping the partition of a month. Backups follow their own retention | yes |
+| Backup | with the Ledger's | separate | separate |
+| Load | on the customer's Ledger cluster | on the database | outside |
+| One row per transaction (ADR-005) | no | not studied | yes |
+
+**Recommendation: the results ledger first, because it adds no second store. If the history kept for life is
+refused, Postgres comes before the file** for this template and `open_items`: the lists are read by page and by
+amount, which a file does not do by itself.
+
+RFC 0022 (a proposal, read at `65185eb`) rejects Postgres for the control state, for two reasons: the audit
+chain, and one more database to provision, back up and migrate. The first is weaker here. A list is derived
+data, and a hash in the capture covers it. The second stays. Choosing Postgres means changing that RFC, which
+says that the module opens no database connection.
 
 **Risks to settle first:**
 
@@ -515,7 +528,8 @@ Measured or estimated on 2026-12-16. The scratch tests are not committed. Sizes 
 | The list in transaction metadata | No item account. The replay of 90 days takes 0.39 s. 0.13 KB per item. Up to about 11,000 items in one unit of work. | The history stays for life: 4.9 GB per year at 100,000 accounts per day, 49 GB at 1,000,000. |
 | A Ledger query checkpoint per run | The whole state of that moment | It covers every ledger of the cluster, at most 10 exist by default, a restore loses them, and the list has to be computed again. |
 | The Ledger's key-value store (formancehq/ledger#2487, a draft, `f8832e6db`) | Values of any shape | No listing and no expiry. Each value stays in the log and in the audit history. |
-| **A file per run** | Any volume, and it expires | **Chosen.** It needs object storage. |
+| Postgres | Real deletion, any query, sort by amount | Not compared on 2026-12-16. See [the comparison](#compared-with-postgres-and-the-file). |
+| **A file per run** | Any volume, and it expires | **Chosen on 2026-12-16**, reopened by D25. It needs object storage. |
 
 **Two Ledger limits found on the way.**
 
@@ -588,7 +602,7 @@ All taken on 2026-12-16, except D18 and D25.
 | D22 | What an acceptance covers | The listed accounts only, each with its balance |
 | D23 | The form of the limit | A minimum and a maximum, zero always accepted |
 | D24 | How long the files are kept | 13 months by default, a deployment setting |
-| D25 | The list in a monthly results ledger, and files only as an export | **Open.** Proposal: yes for this template and `open_items`, no for ADR-005 ([why](#a-results-ledger-instead-of-the-file-proposal-2026-12-17)) |
+| D25 | The list in a monthly results ledger, in Postgres or in files | **Open, the team is asked.** Proposal: the results ledger for this template and `open_items`, Postgres if a history kept for life is refused, files for ADR-005 ([why](#a-results-ledger-instead-of-the-file-proposal-2026-12-17)) |
 
 Questions for the customer, through product:
 
