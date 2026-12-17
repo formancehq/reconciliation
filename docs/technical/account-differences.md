@@ -291,13 +291,13 @@ Proposals, to settle before step 2 starts:
 | A presigned link gives addresses and balances to anyone who holds it | Short-lived links, given after the API has checked the scope |
 | RFC 0022 says that the module has no store of its own | The file is optional: losing it loses no rule, no alert and no decision. The RFC needs a sentence that says so. |
 | Which destination | ADR-005 proposes the backup destination of the ledger, or a dedicated one |
-| How the API pages a file | Not studied |
+| How the file is read | A download through the API, for one evaluation. Paging inside a file was not studied. |
 
-## A results ledger instead of the file (proposal, 2026-12-17)
+## Other stores for the list, compared on 2026-12-17
 
-> **Postgres is the recommended choice (owner, 2026-12-17), and the team has not answered yet (D25).** This
-> section compares the results ledger, Postgres and the file. The sections above still describe the file. With
-> Postgres, the rules on the list, the acceptance and the retention stay the same.
+> **The file comes first (D25, owner, 2026-12-17).** Postgres was recommended earlier the same day, then set
+> aside after a review by the engineering team. This section keeps the comparison of the results ledger,
+> Postgres and the file, for the day a queryable store is needed. The sections above describe the choice.
 
 **One ledger of results per month, shared by every rule:** `reconciliation-results-2026-12`. A run writes one
 account per listed account, such as `rule:{rule}:run:{run}:above:batch:b1042:incoming`. Its balance is the
@@ -374,23 +374,23 @@ in a few seconds at most.
 | Load | on the customer's Ledger cluster | on the database | outside |
 | One row per transaction (ADR-005) | no | not studied | yes |
 
-**Recommendation: Postgres.** The owner gave three needs on 2026-12-17:
+**Decision: the file first, Postgres only for a confirmed need.** The choice starts from what a person does after
+the alert: open the evaluation, get the exact list, investigate, then book a corrective transaction from their
+own system. One file per evaluation covers it.
 
-- **delete the data completely:** the results ledger cannot, and this alone decides;
-- **absorb more volume, or more runs:** at one run per hour with a list that changes each time, the results
-  ledger would keep about 12 to 17 GB per year for life, on each node, for 45,000 accounts;
-- **leave room for more features:** sort by amount, the history of one account across runs, statistics, export.
+| Need given by the owner | Results ledger | Postgres | File |
+|---|---|---|---|
+| Delete the data completely | no | yes | yes |
+| More volume, or more runs | no: 12 to 17 GB per year for life, on each node, for 45,000 accounts at one run per hour | yes | yes |
+| Filter, sort by amount, follow one account across runs | in part | yes | no |
 
-The results ledger is the second choice, if a second store is refused. The file stays the choice of ADR-005.
+Only the last need justifies Postgres, and PROD-261 does not ask for it.
 
-**Limits of the choice:**
-
-- **Postgres holds the lists only.** Rules, alerts, acceptances and captures stay in the control ledger. Losing
-  the database loses no alert and no decision. The capture keeps the figures and a hash of the list.
-- **It is optional.** With no database configured, the rule works as in step 1.
-- **Postgres down:** the control goes on without the detail, as decided for the file.
-- It does not raise the budget of 50,000 accounts per run, which comes from the read of the data ledger.
-- The backups of the database keep a deleted month until they expire.
+- **The download starts from the Reconciliation API,** which may answer with a short-lived link. A later move to
+  a queryable store then breaks no client (proposal).
+- **Reopen D25 when** a customer needs to filter the list in the console, or to follow one account across runs.
+  Postgres is then the first candidate: for the lists only, never for rules, alerts, acceptances or captures.
+- The file costs a storage driver and Operator settings. ADR-005 needs the same layer.
 
 RFC 0022 (a proposal, read at `65185eb`) rejects Postgres for the control state, for two reasons: the audit
 chain, and one more database to provision, back up and migrate. The first is weaker here. A list is derived
@@ -590,7 +590,7 @@ Measured or estimated on 2026-12-16. The scratch tests are not committed. Sizes 
 | A Ledger query checkpoint per run | The whole state of that moment | It covers every ledger of the cluster, at most 10 exist by default, a restore loses them, and the list has to be computed again. |
 | The Ledger's key-value store (formancehq/ledger#2487, a draft, `f8832e6db`) | Values of any shape | No listing and no expiry. Each value stays in the log and in the audit history. |
 | Postgres | Real deletion, any query, sort by amount | Not compared on 2026-12-16. See [the comparison](#compared-with-postgres-and-the-file). |
-| **A file per run** | Any volume, and it expires | **Chosen on 2026-12-16**, reopened by D25. It needs object storage. |
+| **A file per run** | Any volume, and it expires | **Chosen on 2026-12-16**, confirmed on 2026-12-17 (D25). It needs object storage. |
 
 **Two Ledger limits found on the way.**
 
@@ -646,7 +646,7 @@ proves the Ledger read only. No template code exists.
 
 ## Decisions for the owner
 
-All taken on 2026-12-16, except D18 and D25.
+All taken on 2026-12-16, except D25 (2026-12-17) and D18 (open).
 
 | # | Question | Decision |
 |---|---|---|
@@ -663,12 +663,14 @@ All taken on 2026-12-16, except D18 and D25.
 | D22 | What an acceptance covers | The listed accounts only, each with its balance |
 | D23 | The form of the limit | A minimum and a maximum, zero always accepted |
 | D24 | How long the files are kept | 13 months by default, a deployment setting |
-| D25 | The list in a monthly results ledger, in Postgres or in files | **Recommended by the owner on 2026-12-17: Postgres, optional, for the lists only**, for this template and `open_items`. The team's opinion is awaited. ADR-005 keeps its files ([why](#a-results-ledger-instead-of-the-file-proposal-2026-12-17)) |
+| D25 | The list in a file, in Postgres or in a monthly results ledger | The file first, one per evaluation, downloaded through the API (2026-12-17). Postgres only if filtering or following an account across runs is a confirmed need ([why](#compared-with-postgres-and-the-file)) |
 
 Questions for the customer, through product:
 
 - Is one alert that lists the accounts enough, with the new accounts in each event? Do they need to acknowledge
   or accept one account alone?
+- Is it enough to download the list of one evaluation, or do they need to filter it in the console and follow one
+  account across runs? The second answer reopens D25.
 - Do they need to know each day which accounts entered and left? If so, step 1 is not enough.
 - Fixed bounds, basis points, or one rule of each? Is a limit of a few cents acceptable on small amounts?
 - Is `reportedAmount` on the account, as an integer in minor units?
