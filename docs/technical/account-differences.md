@@ -339,8 +339,27 @@ Add about a third to the history for three short context values.
 
 ### Compared with Postgres and the file
 
-Postgres was added on 2026-12-17, after a question from the engineering team. Nothing was measured on it: its
-column comes from what Postgres offers in general.
+Postgres was added on 2026-12-17, after a question from the engineering team, and measured the same day with the
+same load: 45,000 accounts per run, 30 runs in one monthly partition. Postgres 17.12, default memory settings,
+one connection, one node, same machine. One row per listed account, a primary key on month, run, state and
+account, `COPY` in one transaction, pages of 1,000 rows as the Ledger client reads. The program is not committed.
+
+| | Results ledger (main `4e75c4d7e`) | Postgres |
+|---|---|---|
+| Write one run | 1.1 s, 2.0 to 2.8 s with context | 0.09 s, 0.10 s with context |
+| List one run | 0.5 to 0.8 s, up to 1 s with context | 0.02 s, 0.04 s with context |
+| The 50 largest differences of a run | not possible without reading the run | 11 to 19 ms, 0.5 ms with an index on the amount |
+| Delete the month | 15 ms | 10 ms |
+| Disk while the month is kept, history included | 72 bytes per row, about 113 with context | 187 bytes per row, 276 with context, 411 with the index on the amount |
+| Disk after the deletion | 29 bytes per row, 39 with context, for life | none |
+
+The context columns of the Ledger come from the test with one ledger per run (10 runs). Postgres also wrote 229
+to 496 bytes of WAL per row, recycled later unless an archive keeps it.
+
+At 45,000 accounts per day, Postgres holds 3.3 to 4.9 GB for 13 months, then stops growing. The results ledger
+holds about 0.8 to 1.3 GB, plus 0.5 to 0.7 GB per year for life, on each node. It passes Postgres after about 5
+years. **Postgres is about 10 to 25 times faster, but a run per day does not need it:** both write and list a run
+in a few seconds at most.
 
 | | Results ledger | Postgres | File |
 |---|---|---|---|
