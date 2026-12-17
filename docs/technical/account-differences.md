@@ -340,6 +340,9 @@ No branch of this repository writes to object storage (checked on 2026-12-16).
 
 ### Open points of step 2
 
+Settled: the files go to a destination of their own (D29). With no destination, a rule runs as in step 1 and
+writes no file.
+
 Proposals, to settle before step 2 starts:
 
 | Point | Proposal |
@@ -347,7 +350,6 @@ Proposals, to settle before step 2 starts:
 | The storage layer is also meant for ADR-005, which is not scheduled | Three calls only (put, get, presign), behind a small interface. No manifest: a run has one file, and the capture plays that part. Keep the ADR-005 path layout. |
 | A presigned link gives addresses and balances to anyone who holds it | Short-lived links, given after the API has checked the scope |
 | RFC 0022 says that the module has no store of its own | The file is optional: losing it loses no rule, no alert and no decision. The RFC needs a sentence that says so. |
-| Which destination | ADR-005 proposes the backup destination of the ledger, or a dedicated one |
 | How the file is read | A download through the API, for one evaluation. Paging inside a file was not studied. |
 
 ## Other stores for the list, compared on 2026-12-17
@@ -747,6 +749,7 @@ All taken on 2026-12-16, except D25 to D28 (2026-12-17) and D18 (open).
 | D26 | What the alert and its event say about the accounts | Figures only, no account named (2026-12-17). The list is in the file of the evaluation. It replaces the list of about 20 accounts of the first design |
 | D27 | A more generic limit | Not now (2026-12-17). Fixed bounds and basis points only. An expected amount per account can be added later ([why](#why-only-two-forms-of-limit)) |
 | D28 | Where the reported amount comes from, with basis points | A metadata key, or the total credited to the account, at the customer's choice (2026-12-17, [details](#the-reported-amount-metadata-or-the-total-credited)) |
+| D29 | Where the files are stored | A destination dedicated to Reconciliation, with its own credentials (2026-12-17). It is optional: with none, a run writes no file. Reconciliation gets no access to the backups of the ledger, and its retention is set apart from theirs. ADR-005 (decision 33) takes the backup destination by default; that default can be added later |
 
 Questions for the customer, through product:
 
