@@ -423,6 +423,33 @@ says that the module opens no database connection.
 - **ADR-005 keeps its files:** one row per transaction is too much for a log that is never purged.
 - **Export:** a file made on demand from the results ledger, for a customer who wants the list elsewhere.
 
+## Proof for a third party: the list is not covered
+
+Checked in Jira on 2026-12-17. Two Ledger tickets plan a read that an external auditor can verify with the
+Ledger's public key. Both are in review, with a proof of concept and no pull request named in the tickets.
+EN-1873 is proposed for Ledger 3.1.
+
+- [EN-1480](https://formance-team.atlassian.net/browse/EN-1480) reads up to 64 **aggregates**, on any ledgers,
+  from one snapshot.
+- [EN-1873](https://formance-team.atlassian.net/browse/EN-1873) signs that read: the items, the results and the
+  position in the log. A missing source is then visible.
+
+**This template reads a list of accounts, not an aggregate, so neither ticket covers it.** The capture would
+prove what Reconciliation recorded, not what the Ledger returned. The same holds for `open_items`.
+
+| To prove | Covered by |
+|---|---|
+| The balances of a rule that compares totals | EN-1480 and EN-1873, once shipped |
+| **The accounts and balances read by this template** | **nothing planned** |
+| That the stored list is the one the run produced | its hash in the capture |
+| A decision by a person | the signed write of Reconciliation, when signing is on. It attests that the service recorded the decision for that person. The audit API that would serve it is not built (EN-1930) |
+
+**Need for later, not a blocker for `v3.0.0`:** extend the attestation to a list of accounts. The read takes
+several pages, so the signature has to cover the filter, the snapshot and the fact that no page is missing. How
+to do it was not studied, and the Ledger team was not asked.
+
+A signed read stays valid wherever it is stored, so this need does not change the choice of D25.
+
 ## Running the rule when a batch is tagged
 
 The customer books the transfer, then calls `POST /rules/{id}/evaluate`.
