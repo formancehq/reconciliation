@@ -302,6 +302,30 @@ func (s *seed) sendMany(dst string, assets []string) {
 	must(err)
 }
 
+// batch books what a batch was reported and paid, and tags its account, in
+// one request. The account may go below zero.
+func (s *seed) batch(account string, reported, paid uint64, metadata map[string]string) {
+	move := func(from, to string, amount uint64) *servicepb.Request {
+		return &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+			Ledger: s.data,
+			Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{CreateTransaction: &servicepb.CreateTransactionPayload{
+				Force:    true,
+				Postings: []*commonpb.Posting{{Source: from, Destination: to, Amount: commonpb.NewUint256FromUint64(amount), Asset: "EUR/2"}},
+			}}},
+		}}}
+	}
+	reqs := []*servicepb.Request{move("world", account, reported), move(account, "bank:eur", paid)}
+	if len(metadata) > 0 {
+		values := map[string]*commonpb.MetadataValue{}
+		for k, v := range metadata {
+			values[k] = &commonpb.MetadataValue{Type: &commonpb.MetadataValue_StringValue{StringValue: v}}
+		}
+		reqs = append(reqs, ledgertest.AddMetadataRequest(s.data, account, values))
+	}
+	_, err := s.c.Apply(s.ctx, reqs...)
+	must(err)
+}
+
 func (s *seed) closing(v int64) {
 	must(ledgertest.SaveAccountMetadataValues(s.ctx, s.c, s.bank, "statement:closing",
 		map[string]*commonpb.MetadataValue{"closingBalance": {Type: &commonpb.MetadataValue_IntValue{IntValue: v}}}))
@@ -337,6 +361,9 @@ func main() {
 	s := &seed{c: c, ctx: ctx, data: "e2e-" + run, bank: "e2e-" + run + "-bank"}
 	must(ledgertest.CreateLedger(ctx, c, s.data, nil, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
 	must(c.CreateIndex(ctx, s.data, &servicepb.CreateIndexRequest{Id: commonpb.TxBuiltinIndexID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_REFERENCE)}))
+	must(c.CreateIndex(ctx, s.data, &servicepb.CreateIndexRequest{Id: &commonpb.IndexID{Kind: &commonpb.IndexID_AccountBuiltin{
+		AccountBuiltin: commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET,
+	}}}))
 	must(ledgertest.CreateLedger(ctx, c, s.bank, []*commonpb.SetMetadataFieldTypeCommand{{
 		TargetType: commonpb.TargetType_TARGET_TYPE_ACCOUNT, Key: "closingBalance", Type: commonpb.MetadataType_METADATA_TYPE_INT64,
 	}}, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
@@ -352,6 +379,10 @@ func main() {
 	s.send("cov:assets", "USD/2", 1100, "")
 	s.send("cov:liab", "USD/2", 1000, "")
 	s.send("bounds:main", "USD/2", 3000, "")
+	s.batch("batch:more", 1_000_000, 997_500, map[string]string{"reportedAmount": "1000000", "network": "visa"})
+	s.batch("batch:less", 1_000_000, 1_002_500, map[string]string{"reportedAmount": "1000000"})
+	s.batch("batch:settled", 1_000_000, 1_000_000, map[string]string{"reportedAmount": "1000000"})
+	s.batch("batch:unreadable", 1_000_000, 999_999, map[string]string{"reportedAmount": "10000.00"})
 
 	sk := newSink()
 	startServe(serveOpts{})
@@ -363,6 +394,7 @@ func main() {
 	scenarioLists(r1)
 	scenarioIdempotency(s)
 	scenarioErrors()
+	scenarioAccountDifferences(s)
 
 	// Restart with the scheduler and a broker: every event written so far goes out.
 	if phase("restart with the scheduler and a broker") {

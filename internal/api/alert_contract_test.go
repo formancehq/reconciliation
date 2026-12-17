@@ -407,3 +407,25 @@ func TestACappedEvaluationSaysByHowMuch(t *testing.T) {
 	require.Len(t, found, 1)
 	require.NotContains(t, found[0], "cap", "a data alert has none")
 }
+
+// TestShippedContractHasNoStrayKey catches a description cut at its comma: in a
+// YAML flow map, what follows the comma becomes a key with no value.
+func TestShippedContractHasNoStrayKey(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(shippedContract)
+	require.NoError(t, err)
+	var doc yaml.Node
+	require.NoError(t, yaml.Unmarshal(raw, &doc))
+	var walk func(n *yaml.Node)
+	walk = func(n *yaml.Node) {
+		if n.Kind == yaml.MappingNode && n.Style&yaml.FlowStyle != 0 {
+			for i := 0; i < len(n.Content); i += 2 {
+				require.NotEqual(t, "!!null", n.Content[i+1].Tag, "line %d: key %q has no value", n.Content[i].Line, n.Content[i].Value)
+			}
+		}
+		for _, c := range n.Content {
+			walk(c)
+		}
+	}
+	walk(&doc)
+}

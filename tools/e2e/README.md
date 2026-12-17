@@ -50,8 +50,10 @@ The phases run in this order:
 4. Lists, filters and cursors.
 5. `Idempotency-Key`.
 6. The error contract.
-7. A restart with the scheduler and a broker: every event written so far is published.
-8. The scheduler: a cron firing, and an acceptance that expires.
-9. A rule deletion: the sweep, a crash in the middle of it, and the end of the sweep at startup.
+7. A limit on each account (`account_differences`): a positive, a negative, a settled and an
+   unreadable account, then their write-offs.
+8. A restart with the scheduler and a broker: every event written so far is published.
+9. The scheduler: a cron firing, and an acceptance that expires.
+10. A rule deletion: the sweep, a crash in the middle of it, and the end of the sweep at startup.
 
 The broker is an HTTP sink started by the tool (`--publisher-http-enabled`).

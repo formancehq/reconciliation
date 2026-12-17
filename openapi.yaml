@@ -1046,7 +1046,7 @@ components:
         abs(amount) * bps`. The amount comes from exactly one of `of` and `ofVolume`. A small amount
         has a small limit: 10 basis points of 10 euros is one cent.
       properties:
-        bps: { type: integer, format: int32, minimum: 0, maximum: 10000, description: The share, in basis points. }
+        bps: { type: integer, format: int32, minimum: 0, maximum: 10000, description: 'The share, in basis points.' }
         of:
           type: string
           minLength: 1

@@ -538,6 +538,64 @@ func scenarioErrors() {
 	check("_info answers", info.Status == 200, "%d %s", info.Status, trunc(info.Raw))
 }
 
+// scenarioAccountDifferences checks each batch account alone: a positive, a
+// negative, a settled and an unreadable one, then all of them written off.
+func scenarioAccountDifferences(s *seed) {
+	if !phase("a limit on each account") {
+		return
+	}
+	spec := map[string]any{
+		"accounts":    src("batches", s.data, "batch:*", "EUR/2"),
+		"limit":       map[string]any{"bps": 10, "of": "reportedAmount"},
+		"contextKeys": []any{"network"},
+	}
+	noIndex := call("POST", "/rules/preview", map[string]any{"templateKind": "account_differences", "templateSpec": map[string]any{
+		"accounts": src("batches", s.bank, "statement:*", "EUR/2"), "limit": map[string]any{"max": "0"},
+	}})
+	errCode("preview on a ledger with no account-asset index", noIndex, 400, "VALIDATION")
+	waitPreview("account_differences", spec, "FAIL")
+	p := call("POST", "/rules/preview", map[string]any{"templateKind": "account_differences", "templateSpec": spec})
+	listsThree := func(name string, r resp) {
+		outcomes, _ := get(r.JSON, "evidence").([]any)
+		if !check(name+": one outcome for the set", len(outcomes) == 1, "%s", trunc(r.Raw)) {
+			return
+		}
+		var figures []string
+		for _, k := range []string{"accountsRead", "accountsZero", "accountsAbove", "accountsUnreadable", "abovePositive", "aboveNegative"} {
+			figures = append(figures, fmt.Sprint(get(outcomes[0], "evidence", k)))
+		}
+		check(name+": the figures, never netted", strings.Join(figures, " ") == "4 1 3 1 2501 -2500", "%v", figures)
+		accounts, _ := get(outcomes[0], "accounts").([]any)
+		var listed []string
+		for _, a := range accounts {
+			listed = append(listed, fmt.Sprint(get(a, "account"), " ", get(a, "balance"), " ", get(a, "reason")))
+		}
+		check(name+": the accounts, the largest difference first",
+			strings.Join(listed, ", ") == "batch:less -2500 over_limit, batch:more 2500 over_limit, batch:unreadable 1 reported_amount_unreadable", "%v", listed)
+	}
+	listsThree("preview", p)
+
+	id := createRule("account_differences", map[string]any{"name": "settled batches", "templateKind": "account_differences", "templateSpec": spec})
+	listsThree("evaluation", evaluateUntil("account_differences", id, "fail"))
+	captures := call("GET", "/rules/"+id+"/captures", nil)
+	check("the stored capture keeps the figures and names no account", strings.Contains(string(captures.Raw), `"accountsAbove":3`) && !strings.Contains(string(captures.Raw), "batch:less"), "%s", trunc(captures.Raw))
+	a := alertOf(id)
+	if a == nil {
+		return
+	}
+	alert, _ := a["id"].(string)
+	check("the alert names no account", !strings.Contains(mustJSON(a), "batch:less"), "%v", a)
+	errCode("accept an alert with no stored list of accounts", call("POST", "/alerts/"+alert+"/accept", map[string]any{"note": "known", "expiresAt": time.Now().Add(time.Hour)}), 409, "INVALID_TRANSITION")
+	status("acknowledge it", call("POST", "/alerts/"+alert+"/ack", map[string]any{"note": "looking"}), 200)
+
+	s.batch("batch:less", 2500, 0, nil)
+	s.batch("batch:more", 0, 2500, nil)
+	s.batch("batch:unreadable", 0, 1, nil)
+	evaluateUntil("account_differences after the write-offs", id, "pass")
+	closed := getAlert(alert)
+	check("the alert resolves on its own", closed.s("status") == "RESOLVED" && closed.s("resolution", "kind") == "auto", "%s", trunc(closed.Raw))
+}
+
 func scenarioRelay(sk *sink) {
 	// Every alert event recorded so far, read through the API.
 	want := map[string]string{}
@@ -569,6 +627,7 @@ func scenarioRelay(sk *sink) {
 	}
 	check("the relay publishes every event recorded before a broker was set", len(want) > 0 && missing == 0, "%d of %d missing, %d published", missing, len(want), len(got))
 	sk.mu.Lock()
+	check("no published event names an account of account_differences", !strings.Contains(mustJSON(sk.msgs), "batch:less"), "one does")
 	if len(sk.msgs) > 0 {
 		m := sk.msgs[0]
 		check("message shape: type, app, version, payload.alert/event", m["app"] == "reconciliation" && m["version"] == "v3" && get(m, "payload", "alert") != nil && get(m, "payload", "event") != nil && m["type"] != nil,
