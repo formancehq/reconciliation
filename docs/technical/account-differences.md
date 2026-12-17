@@ -566,7 +566,16 @@ difference, and with #2779 no longer.
   `transferDate` and `reportedAt` as `datetime` and index them for the `open_items` rules.
   `reportedAmount` and the context keys need no index, since they are read and never filtered.
 - Allow the batch account to go below zero. Otherwise the Ledger refuses a transfer larger than the reported
-  amount, and no difference exists to check. **Use a Numscript overdraft on that source, not `force`:**
+  amount, and no difference exists to check. Two ways:
+
+  | The transaction debits | Use |
+  |---|---|
+  | the batch account only | `force: true`, or an overdraft: same result. With plain postings, `force` is the only way |
+  | another account too | a Numscript overdraft on the batch account |
+
+  `force` belongs to the transaction, not to an account: it skips the balance check of every source in it. The
+  accounts that are only credited are never checked, so a transfer to a regular bank account is safe. An account
+  type has no overdraft setting. A Numscript overdraft applies to one source, and the others stay checked:
 
   ```numscript
   send [EUR/2 12500] (
@@ -575,10 +584,10 @@ difference, and with #2779 no longer.
   )
   ```
 
-  `force` belongs to the transaction, not to an account: it skips the balance check of every source in it. An
-  account type has no overdraft setting. The overdraft applies to one source, and the others stay checked.
   `allowing overdraft up to [EUR/2 500]` adds a ceiling, but then a larger difference is refused and never
   reaches this control.
+- Give each bank transfer a unique transaction `reference`. Once the balance check is off, it no longer stops a
+  transfer booked twice.
 
 ## What was compared
 
