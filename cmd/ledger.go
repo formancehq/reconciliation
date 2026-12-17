@@ -240,7 +240,7 @@ func provisionV3(ctx context.Context, client *ledger.Client, st *ledgerstate.Sto
 		return fmt.Errorf("register audit signing key: %w", err)
 	}
 	logger.Infof("ledger %s, protocol %s; metadata limits %d B per value, %d B per entity; idempotency keys kept %s",
-		d.ServerVersion, d.ProtocolVersion, d.Limits.ValueBytes, d.Limits.EntityBytes, d.Limits.IdempotencyTTL)
+		d.ServerVersion, d.ProtocolVersion, d.Limits.ValueBytes, d.Limits.EntityBytes, d.Limits.IdempotencyRetention())
 	// Ownership before any write: a ledger Reconciliation did not create is
 	// refused, whatever its chart.
 	if err := st.Claim(ctx); err != nil {

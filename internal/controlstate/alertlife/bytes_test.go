@@ -3,6 +3,7 @@ package alertlife_test
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -87,8 +88,12 @@ func TestWritesPastTheByteBudgetCap(t *testing.T) {
 		}
 	}
 	require.NotNil(t, capAlert, "alert.cap opens")
-	assert.NotEmpty(t, capAlert.Fields["plannedBytes"])
-	assert.Equal(t, fmt.Sprint(budget), capAlert.Fields["maxBytes"])
+	planned, err := strconv.Atoi(capAlert.Fields[alertlife.CapPlannedBytes])
+	require.NoError(t, err)
+	limit, err := strconv.Atoi(capAlert.Fields[alertlife.CapMaxBytes])
+	require.NoError(t, err)
+	assert.Greater(t, planned, limit, "the alert shows the bound that was passed")
+	assert.Less(t, limit, budget, "less what the capture and the meta-alerts keep")
 
 	// Under the default budget the same plan fits.
 	uow, sum = f.plan(0, failingWithEvidence(40, 3000)...)

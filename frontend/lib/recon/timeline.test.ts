@@ -24,6 +24,7 @@ test("an occurrence is a failure on an open alert, not an open or a reopen", () 
   assert.equal(isRepeat(occurrence()), true)
   assert.equal(isRepeat(ev({ type: "fail" })), false, "the open has no previous status")
   assert.equal(isRepeat(ev({ type: "fail", prevStatus: "RESOLVED", isReopen: true })), false)
+  assert.equal(isRepeat(ev({ type: "fail", prevStatus: "RESOLVED", newStatus: "RESOLVED" })), true, "a failure an acceptance covers")
   assert.equal(isRepeat(ev({ type: "ack", prevStatus: "OPEN" })), false)
 })
 

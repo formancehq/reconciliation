@@ -40,3 +40,13 @@ func TestLimitsOfKeepsDefaultsForUnsetFields(t *testing.T) {
 	assert.Equal(t, DefaultLimits.KeyBytes, l.KeyBytes)
 	assert.Equal(t, "1h0m0s", l.IdempotencyTTL.String())
 }
+
+// A retention of 0 means that the ledger never expires a key, unlike a
+// metadata limit of 0. Without a policy, the default holds.
+func TestARetentionOfZeroNeverExpires(t *testing.T) {
+	assert.Equal(t, "24h0m0s", limitsOf(nil).IdempotencyRetention())
+	assert.Equal(t, "1h0m0s", limitsOf(&commonpb.ClusterPolicy{IdempotencyTtlMicros: 3_600_000_000}).IdempotencyRetention())
+	l := limitsOf(&commonpb.ClusterPolicy{MetadataMaxValueBytes: 1 << 20})
+	assert.Zero(t, l.IdempotencyTTL)
+	assert.Equal(t, "forever", l.IdempotencyRetention())
+}

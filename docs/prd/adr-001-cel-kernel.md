@@ -38,15 +38,15 @@ That decision is hard to revisit. Once customers author rules — especially in 
 
 ## 4. Same rule, six representations
 
-The Buildr trust-integrity check, expressed in each candidate. This is the most honest comparison artifact.
+The trust-account integrity check, expressed in each candidate. This is the most honest comparison artifact.
 
 ```yaml
 # A — Typed Go structs (status quo extended)
 type: ledger_invariant
 spec:
   terms:
-    - { ledger: buildr, query: { metadata: "trust.held=*" },       sign: +1 }
-    - { ledger: buildr, query: { metadata: "trust.obligation=*" }, sign: +1 }
+    - { ledger: main, query: { metadata: "trust.held=*" },       sign: +1 }
+    - { ledger: main, query: { metadata: "trust.obligation=*" }, sign: +1 }
   tolerance: { USD: 0 }
 ```
 
@@ -57,16 +57,16 @@ when:
   lhs:
     fn: sum
     args:
-      - { fn: balance, args: [{ fn: ledgerSet, args: ["buildr", "trust.held=*"] }] }
-      - { fn: balance, args: [{ fn: ledgerSet, args: ["buildr", "trust.obligation=*"] }] }
+      - { fn: balance, args: [{ fn: ledgerSet, args: ["main", "trust.held=*"] }] }
+      - { fn: balance, args: [{ fn: ledgerSet, args: ["main", "trust.obligation=*"] }] }
   rhs: 0
 ```
 
 ```yaml
 # C — CEL (chosen)
 when: |
-  balance(ledgerSet("buildr", "trust.held=*"))
-  + balance(ledgerSet("buildr", "trust.obligation=*")) == 0
+  balance(ledgerSet("main", "trust.held=*"))
+  + balance(ledgerSet("main", "trust.obligation=*")) == 0
 ```
 
 ```yaml
@@ -83,8 +83,8 @@ when: |
 # E — Starlark (real language, unbounded loops, loses static safety)
 when: |
   def check(ctx):
-      held = balance(ledger_set("buildr", "trust.held=*"))
-      obl  = balance(ledger_set("buildr", "trust.obligation=*"))
+      held = balance(ledger_set("main", "trust.held=*"))
+      obl  = balance(ledger_set("main", "trust.obligation=*"))
       return held + obl == 0
 ```
 
@@ -266,10 +266,10 @@ For reviewers who want to feel the surface:
 
 ```cel
 # ledger_vs_pool_drift  (RETIRED — pool source removed; express as source_parity over two ledgers)
-# balance(ledgerSet("buildr","held=*")) + balance(pool("pool_xyz")) == 0
+# balance(ledgerSet("main","held=*")) + balance(pool("pool_xyz")) == 0
 
-# ledger_invariant (Buildr)
-balance(ledgerSet("buildr","trust.held=*")) + balance(ledgerSet("buildr","trust.obligation=*")) == 0
+# ledger_invariant (trust account)
+balance(ledgerSet("main","trust.held=*")) + balance(ledgerSet("main","trust.obligation=*")) == 0
 
 # account_threshold (aggregate)
 balance(ledgerSet("acme","role=operating"), "USD") >= 100000 &&

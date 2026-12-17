@@ -28,7 +28,7 @@ The product narrative is a five-stage business lifecycle:
 
 ### Signal
 
-Three clients (Buildr + 2) have independently asked for the same shape — *"alert me when X happens to my ledger state."* All three accepted **headless delivery** (email / webhook), no UI required. The asks cluster into three primitives: sum-of-subsets equality, threshold guards, inactivity detectors.
+Three clients have independently asked for the same shape — *"alert me when X happens to my ledger state."* All three accepted **headless delivery** (email / webhook), no UI required. The asks cluster into three primitives: sum-of-subsets equality, threshold guards, inactivity detectors.
 
 ### What ships today
 
@@ -138,7 +138,7 @@ The engine internals (rules, expressions, kernel) exist to serve this lifecycle,
 
 ### Anchor scenarios
 
-- **S1 — Buildr trust account integrity** *(equality, V1)*
+- **S1 — Trust account integrity** *(equality, V1)*
 - **S2 — Threshold guard** *(threshold, V1)*
 - **S3 — Inactivity** *(staleness, V1.1)*
 - **S4 — Existing ledger-vs-pool drift** *(preserved as template, V1)*

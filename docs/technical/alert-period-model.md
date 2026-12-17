@@ -1,58 +1,43 @@
 # Alert period model
 
-> Why a reconciliation alert is scoped to a **period**, not an immortal
-> `(rule, fingerprint)` row — and how that's implemented.
+This page explains why an alert belongs to a reconciliation **period**, and how the period is
+derived, stored and read.
 
-## The problem
+## Why alerts have a period
 
-An alert's dedup identity used to be `(rule_id, fingerprint)`, a single row that
-opened, resolved, and **reopened in place forever**. The fingerprint identifies
-*what* is wrong (e.g. `asset:USD/2`); see [api.md §Alerts](api.md). That immortal
-row has two failure modes for reconciliation:
+An alert is identified by its rule, its fingerprint and its period:
 
-1. **It masks past issues.** Reconciliation is *periodic*: "March is reconciled"
-   is a permanent claim about a closed accounting period. If a discrepancy
-   existed in March, that fact must survive even after the same fingerprint goes
-   green later. An immortal alert that flips back to RESOLVED lets a later green
-   state hide that an earlier period was red — you can look clean for the
-   duration of an audit and fall off again afterwards (cf. Wirecard). The
-   discrepancy, and the adjustment that justified it, must stay on the record
-   for *their* period.
-2. **It conflates distinct incidents.** A USD/2 break in March and an unrelated
-   USD/2 break in November are different business events with different root
-   causes — not "the same problem recurring." One immortal timeline fuses them,
-   muddying per-incident metrics and ownership.
-
-## The decision
-
-Scope the alert's dedup **identity by period**:
-
-```
-identity = (rule_id, fingerprint, period_id)
+```text
+identity = (rule, fingerprint, period)
 ```
 
-- The **fingerprint stays structured** ("what is wrong") — the period is a
-  *separate field*, not fused into the fingerprint hash. This is the key to
-  not "restricting the model": you can still `GROUP BY` the fingerprint across
-  periods to ask family-level questions ("has USD/2 been problematic for six
-  months?") while each `(fingerprint, period)` is its own immutable case.
-- A new period opens a **fresh case** (new alert id, `opened` — not a reopen of
-  a prior period's). Past periods are immutable historical record.
-- Reopen-in-place is **bounded to within a period** — the period *is* the flap
-  window. No separate time-based reopen timer is needed.
+The fingerprint says *what* is wrong, for example `asset:USD/2` (see [api.md](api.md#alerts)). An
+identity of `(rule, fingerprint)` alone, with one alert that reopens in place forever, fails
+reconciliation in two ways:
 
-### What we deliberately did **not** build (yet)
+1. **It masks past issues.** "March is reconciled" is a permanent claim about a closed accounting
+   period. If a discrepancy existed in March, that fact must survive when the same fingerprint passes
+   later. With a single alert, a later pass hides that an earlier period failed: a book can look
+   clean for the duration of an audit and fail again afterwards.
+2. **It conflates distinct incidents.** A USD/2 break in March and an unrelated USD/2 break in
+   November have different causes. One timeline for both blurs ownership and per-incident metrics.
 
-- **A two-table issue + episode model.** `unique(issue_id, period_id)` is the
-  same dedup as `unique(rule_id, fingerprint, period_id)` plus a materialized
-  parent row. A parent "issue" entity only earns its keep once the *family*
-  needs its own mutable state (owner, mute, cross-period SLA). Operators work
-  *periods* today ("get April green"), so the family is a reporting lens — a
-  `GROUP BY`, not a table. The alert row is effectively the episode; an `issues`
-  table can be backfilled later without a painful migration.
-- **A `scope_type` taxonomy** (instant / run / rolling-window / …). One periodic
-  derivation covers V1; the period is a generic string field that generalises
-  when a genuinely non-periodic rule appears.
+Three properties follow from the identity:
+
+- The period is a field of its own, not part of the fingerprint. A client can still group alerts by
+  fingerprint across periods.
+- A new period opens a **new alert**, with a new ID. An evaluation never moves the alerts of another
+  period. A person's action, the expiry of an acceptance or the rule's deletion still can.
+- A reopen in place happens within a period only. The period bounds flapping, so there is no separate
+  reopen timer.
+
+### Alternatives not chosen
+
+- **A parent entity per `(rule, fingerprint)`, with one episode per period.** It deduplicates the same
+  way, and adds an entity that is only useful when the family needs state of its own, such as an owner
+  or a mute across periods. Today the family is a way to group alerts, not a record.
+- **A taxonomy of scopes** (instant, run, rolling window). One derivation from the period type covers
+  every template.
 
 ## The mechanism
 
@@ -73,8 +58,7 @@ with a `monthly` period type is normal):
 `PeriodType.PeriodID(pit)` is **deterministic**: any instant in the same bucket
 yields the same id, so re-evaluating a period *continues* its existing case
 rather than spawning a new one. Bucketing is **UTC-only**, with no per-tenant
-timezone or fiscal calendar — a known V1 simplification (a late-March instant in
-a western zone buckets to April).
+timezone or fiscal calendar: a late-March instant in a western zone belongs to April.
 
 ### 2. Evaluation derives and threads the period
 
@@ -88,9 +72,10 @@ the period and stamps the capture. A caller cannot choose it:
 `POST /rules/{id}/evaluate` has no `at` parameter (RFC 0022). A scheduled run keeps the
 cron instant it came due at only as the tick's name (`lastTick`); its capture
 belongs to the period of its read time, even when a late tick runs after a
-cut-off.
+cut-off. A re-plan after a conflict reads the sources again and keeps `at` and the
+period; the capture's `readStartedAt` and `readEndedAt` give the actual read.
 
-The planner (`alertlife.Plan`) loads only the rule's alerts **of that period** and
+`alertlife.Load` reads the rule's alerts **of that period** only, and `alertlife.Plan`
 plans against them:
 
 - **Identity.** The alert's key is `(rule, period, fingerprint)`, so its account is
@@ -102,7 +87,7 @@ plans against them:
   `failed_again`). A failure in a *new* period opens a fresh alert.
 - **Resolution is scoped to the period.** A passing fingerprint, or one the
   evaluation no longer reports (`not_reported`), closes its case for *this* period
-  only; alerts of other periods never move. This is the anti-"cook the books"
+  only; an evaluation never moves the alerts of other periods. This is the anti-"cook the books"
   guarantee: running April green leaves March's open case exactly as it was.
 
 <a id="3-engine-health-alerts-stay-continuous"></a>
@@ -113,50 +98,43 @@ reconcile" — so they are filed in the reserved period `meta`, whatever the rul
 period type:
 
 - `evaluation.failed`: the sources could not be read or evaluated (resolver
-  timeout, budget exceeded, unknown template kind).
+  timeout, budget exceeded, unknown template kind), or the control ledger refused
+  the result for good.
 - `alert.cap`: an evaluation planned more alert writes than the cap, or more
-  metadata than one Ledger batch carries, so no data alert moved.
+  metadata than the planner's byte budget, so no data alert moved.
 
-The next successful run resolves them. Being outside every reconciliation period,
+The next run that completes resolves `evaluation.failed`, whatever its verdict. The
+next run under the cap resolves `alert.cap`. Being outside every reconciliation period,
 they never count against a period's status. No evaluation can use the period
 `meta`: the planner refuses it.
 
 ### 4. Period reconciliation status
 
-The product's headline question — *"is March green?"* — is **green ⇔ zero
-active (OPEN/ACKNOWLEDGED) alerts** in the period. Read it with `GET /alerts`, twice:
-`periodID` with `status: OPEN`, then with `status: ACKNOWLEDGED` (the filter is in
-[api.md](./api.md#get-alerts--list)). Filters support `$match` and `$and` only, so
-there is no single `$or` query. The rules list's `alerts` tally does not answer it:
-it counts every period of the rule. An accepted alert is not active.
-Resolved/accepted alerts don't count against it but remain on record, so a
-period that went green stays auditable: the resolved cases (and the
-adjustments that justified them) are still there. If an adjustment later looks
-questionable, the proof that there *was* an issue is preserved. (A dedicated
-period-status endpoint can wrap this when a UI needs it — deferred until then
-rather than shipping an unwired method.)
+A period is **green** when it has no active alert, open or acknowledged. Read it with one
+`GET /alerts` filtered on `periodID`: without a `status` key, the list is the active view (the filter
+is in [api.md](./api.md#get-alerts--list)). Add `ruleID` for one rule. The rules list's `alerts` tally does not answer the
+question, since it counts every period of the rule.
 
-## Backwards compatibility
+Green does not prove that a check ran: a period that was never evaluated, or whose runs all failed or
+were capped, has no active alert either. Read the period's last capture
+(`GET /rules/{id}/captures` filtered on `periodID`) and the rule's alerts in `meta`.
 
-The default period type is `continuous`, whose `period_id` is the constant
-`"continuous"`. Under it, `(rule_id, fingerprint, "continuous")` is exactly the
-old `(rule_id, fingerprint)` dedup — so the migration is **behaviour-preserving**
-for existing rules and rows. Periodic scoping is **opt-in per rule**.
+Resolved and accepted alerts do not count against a period, and they stay on record with the
+resolution that closed them. A period that went green stays auditable.
 
-> **Open product decision.** The default is `continuous` to keep this change
-> additive. The product framing ("reconciliation is periodic") arguably wants
-> `monthly` as the default for reconciliation rules — that's a one-line flip
-> (`PortService.CreateRule`), deferred pending the team's call.
+## The default period type
 
-## Trade-offs & known edges
+The default is `continuous`, whose period is the constant `continuous`: one alert per
+`(rule, fingerprint)`, which reopens in place. Periodic scoping is chosen per rule, with `periodType`
+at creation.
 
-- **A `daily` period type churns persistent breaks.** A break that persists five days
-  becomes five daily cases. For reconciliation that's *correct* — each day
-  independently certifies — but it's a conscious choice, the opposite of what
-  you'd want in ops monitoring (where it would be noise).
-- **UTC period boundaries** (see above).
-- **No cross-period rollup entity** — answered by query today; promote to an
-  `issues` table if/when family-level management is needed.
+## Trade-offs
+
+- **A `daily` period type repeats a persistent break.** A break that lasts five days gives five
+  alerts. Each day is certified on its own, which is right for reconciliation and noisy for
+  operational monitoring.
+- **Period boundaries are in UTC**, as described above.
+- **No entity spans periods.** A question across periods is answered by a query.
 
 ## Interaction with webhooks
 

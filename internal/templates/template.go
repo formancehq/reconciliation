@@ -110,11 +110,12 @@ func (r *Registry) Get(kind models.TemplateKind) (Evaluator, error) {
 
 var (
 	// ErrInvalidSpec wraps any spec-validation failure. Callers can errors.Is
-	// to detect it and surface as 400 VALIDATION.
-	ErrInvalidSpec = errors.New("templates: invalid spec")
+	// to detect it and surface as 400 VALIDATION. The API returns the message as
+	// it is, so it carries no package name.
+	ErrInvalidSpec = errors.New("invalid spec")
 
 	// ErrUnknownTemplate signals that the requested template kind isn't
 	// registered. Indicates either a typo on rule create or a missing
 	// template impl in the binary.
-	ErrUnknownTemplate = errors.New("templates: unknown template kind")
+	ErrUnknownTemplate = errors.New("unknown template kind")
 )

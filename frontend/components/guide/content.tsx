@@ -354,7 +354,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					columns={['Alert', 'What it means', 'What to do']}
 					rows={[
 						[<strong key="err">evaluation.failed</strong>, 'The check could not run — a resolver timed out, a query failed, a budget ran out. It says nothing about the money.', 'Look at the rule’s configuration and the ledger connection. It clears itself once an evaluation completes. (The earlier store named it engine.error.)'],
-						[<strong key="cap">alert.cap</strong>, 'The check ran and would have changed more alerts at once than the module allows (200 transitions, repeats included), so it changed none of them and raised this instead. The evaluation and its full evidence are still recorded.', 'Read the count and the sample it carries: this is one systemic failure, not hundreds of separate ones. Fix the cause or narrow the rule, and the next run alerts normally.'],
+						[<strong key="cap">alert.cap</strong>, 'The check ran and would have changed more alerts at once than the module allows (200 transitions; repeats do not count), so it changed none of them and raised this instead. The evaluation and its full evidence are still recorded.', 'Open the evaluation it names to see what failed: this is one systemic failure, not hundreds of separate ones. Fix the cause or narrow the rule, and the next run alerts normally.'],
 					]}
 				/>
 				<Callout kind="info" title="Why none were opened rather than the first few">

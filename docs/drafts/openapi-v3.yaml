@@ -847,7 +847,7 @@ components:
       schema:
         type: integer
         format: int64
-        minimum: 1
+        minimum: 2
       description: |
         Keeps what was recorded before this control-ledger transaction, excluded. It must exceed
         `afterTransactionID` plus one, or the request answers 400 `VALIDATION`.
@@ -1191,6 +1191,34 @@ components:
       properties:
         note:
           type: string
+    AlertCap:
+      type: object
+      readOnly: true
+      description: |
+        On an `alert.cap` meta-alert only: what the last capped evaluation planned, and the bounds.
+        An evaluation above either bound moves no other alert of the rule.
+      required:
+      - plannedTransitions
+      - maxTransitions
+      - plannedBytes
+      - maxBytes
+      properties:
+        plannedTransitions:
+          type: integer
+          format: int64
+          description: |
+            Alerts the evaluation would have opened, reopened or resolved. Repeats of an open alert
+            do not count.
+        maxTransitions:
+          type: integer
+          format: int64
+        plannedBytes:
+          type: integer
+          format: int64
+          description: Size of these alert writes, in bytes.
+        maxBytes:
+          type: integer
+          format: int64
     Alert:
       type: object
       required:
@@ -1211,7 +1239,7 @@ components:
         id:
           type: string
           format: uuid
-          description: Stable identifier. Lists order alerts by it.
+          description: Stable identifier.
         version:
           type: integer
           format: int64
@@ -1258,6 +1286,8 @@ components:
           anyOf:
           - $ref: '#/components/schemas/Evidence'
           - $ref: '#/components/schemas/EvidenceSummary'
+        cap:
+          $ref: '#/components/schemas/AlertCap'
         ack:
           $ref: '#/components/schemas/Ack'
         resolution:
@@ -1278,12 +1308,13 @@ components:
       type: object
       readOnly: true
       description: |
-        A rule's live alert counts, served on the rule list only. Resolved and accepted alerts are
-        counted in neither figure. Absent on single-rule reads, where `/alerts` answers the question:
+        A rule's live alert counts, served on the rule list only. A resolved alert is in no figure.
+        Absent on single-rule reads, where `/alerts` answers the question:
         absent means not asked, never zero.
       required:
       - open
       - acknowledged
+      - accepted
       properties:
         open:
           type: integer
@@ -1293,6 +1324,13 @@ components:
           type: integer
           format: int64
           description: Alerts currently ACKNOWLEDGED for this rule, across every period.
+        accepted:
+          type: integer
+          format: int64
+          description: |
+            Alerts whose acceptance still holds, across every period. They can reopen, so they stay
+            counted. Their `status` is `RESOLVED`: to find them, list the `RESOLVED` alerts and keep
+            those whose `resolution.kind` is `accepted_by_business`.
     AlertResponse:
       type: object
       required:
@@ -1758,8 +1796,7 @@ components:
       type: object
       description: |
         One event of an alert's log. `prevStatus` is absent on the event that opened the alert.
-        `isReopen` is true when a failure lands on a resolved or accepted alert. `notify` is false
-        for a transition recorded but not published.
+        `isReopen` is true when a failure opens a resolved or accepted alert again.
       required:
       - id
       - alertID
@@ -1811,6 +1848,9 @@ components:
           type: boolean
         notify:
           type: boolean
+          description: |
+            Always true. Reconciliation publishes every event of an alert; a consumer mutes repeats
+            and snoozed alerts.
         transactionID:
           type: integer
           format: int64
@@ -2620,11 +2660,31 @@ components:
           example: UTC
     ServerInfo:
       type: object
+      description: The module's version, and what the console shell needs to find and embed its UI.
       required:
       - version
+      - debug
+      - name
+      - label
+      - icon
+      - uiUrl
       properties:
         version:
           type: string
+        debug:
+          type: boolean
+        name:
+          type: string
+          description: Stable module name, `reconciliation`.
+        label:
+          type: string
+          description: The module's name for people.
+        icon:
+          type: string
+          description: An icon hint.
+        uiUrl:
+          type: string
+          description: The base URL of the module's UI. Empty when none is configured.
     Severity:
       type: string
       enum:

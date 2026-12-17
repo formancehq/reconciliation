@@ -130,6 +130,16 @@ const DefaultMaxOccurrences = 200
 // meta-alerts with their activity records.
 const reserveBytes = CaptureBytes + 2*AlertFieldsBytes + 16<<10
 
+// The fields of an alert.cap meta-alert: what the evaluation planned, and the
+// bound each figure is held to. CapMaxBytes is what the alert writes may take,
+// Run.MaxBytes less reserveBytes.
+const (
+	CapPlannedTransitions = "plannedTransitions"
+	CapMaxTransitions     = "maxTransitions"
+	CapPlannedBytes       = "plannedBytes"
+	CapMaxBytes           = "maxBytes"
+)
+
 // Outcome is what an evaluation found for one fingerprint. Amount is the
 // signed integer the acceptance window compares, in the gap's unit: minor
 // units of the asset, or basis points for exchange_rate_bounds (see
@@ -389,8 +399,8 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 			}
 			sum.Capped = true
 			p.fail(meta(MetaCap), MetaPeriod, Outcome{Fingerprint: MetaCap, Amount: fmt.Sprint(transitions), Extra: metaExtra(run, map[string]string{
-				"plannedTransitions": fmt.Sprint(transitions), "maxTransitions": fmt.Sprint(p.run.MaxTransitions),
-				"plannedBytes": fmt.Sprint(planned), "maxBytes": fmt.Sprint(p.run.MaxBytes),
+				CapPlannedTransitions: fmt.Sprint(transitions), CapMaxTransitions: fmt.Sprint(p.run.MaxTransitions),
+				CapPlannedBytes: fmt.Sprint(planned), CapMaxBytes: fmt.Sprint(budget),
 			})}, &Summary{})
 		} else {
 			dataSum.Skipped = data.flushBumps(p.run.MaxOccurrences, budget-planned)

@@ -1,7 +1,10 @@
 package service
 
 import (
+	"fmt"
+	"math/big"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -12,6 +15,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
+	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 )
 
@@ -89,4 +93,32 @@ func TestContradictoryFiltersMatchNothing(t *testing.T) {
 
 	_, err = f.svc.ListAlerts(ctx, store.NewGetAlertsQuery(withQuery(t, `{"$and":[{"$match":{"owner":"a"}},{"$match":{"owner":"b"}}]}`)))
 	require.ErrorIs(t, err, store.ErrInvalidQuery, "an unknown key is refused even when the filter matches nothing")
+}
+
+// An accepted alert.cap whose acceptance expires reopens without an
+// evaluation: its figures are carried on, not read back as zero.
+func TestAnExpiredAcceptanceKeepsTheCapFigures(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	for i := range 201 {
+		asset := fmt.Sprintf("C%c%c/2", 'A'+i/26, 'A'+i%26)
+		f.l.balances["sub"][asset], f.l.balances["control"][asset] = big.NewInt(2), big.NewInt(1)
+	}
+	r := f.rule(true)
+	f.evaluate(r.ID)
+	a := f.onlyAlert(r.ID)
+	require.NotNil(t, a.Cap)
+	want := *a.Cap
+	require.Equal(t, int64(alertlife.DefaultMaxTransitions), want.MaxTransitions)
+
+	_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "onboarding", ExpiresAt: new(f.clock.Add(time.Hour))})
+	require.NoError(t, err)
+	f.advance(2 * time.Hour)
+	n, err := f.svc.ExpireAcceptances(ctx, r.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+
+	a = f.onlyAlert(r.ID)
+	require.Equal(t, models.AlertOpen, a.Status)
+	require.Equal(t, &want, a.Cap)
 }

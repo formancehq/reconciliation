@@ -91,6 +91,15 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 - **Ticket predates the spike:** "the event ID is the transaction ID" (it is a UUIDv7 stored with the transition, RFC 0022 `8d32db6`); `last_slot` on the rule (the sequence's `lastTick`); "a closing evaluation missed past its cut-off" (no closing run in `v3.0.0`).
 - **Not in the spike:** the OTel metrics; the scheduler election (RFC 0022 UQ8). Since 2026-12-02 a scheduler's window starts at the rule's last captured tick, so the last missed slot runs once after a downtime or a takeover.
 
+## Documents and slices
+
+Each slice updates the documents that own what it changes, as listed in [AGENTS.md](../../AGENTS.md#docs).
+
+- **Kept, and updated with their slice:** the PRD, ADR-003, ADR-004 and ADR-006, and the pages under "Current behavior" in [README.md](./README.md). The drafts of the v3.0.0 contract and events, and the K/V RFC, which describes the storage port.
+- **Back with a later slice:** [audit-chain-v3.md](./audit-chain-v3.md) and [audit-verification.md](./audit-verification.md) with signing and the audit API (P1, P6). The `stale_holds` template (P7): its [design](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/docs/technical/stale-holds.md) and its [code](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/internal/templates/stale_holds.go) are kept at `f2456dc4`.
+- **Outside this epic:** the lettering documents, which follow ADR-005.
+- **Archived:** see [archive](../archive/README.md).
+
 ## Next steps
 
 1. Update the slice tickets where they predate the spike, as listed above. Each slice keeps its scope; only the mechanisms change.

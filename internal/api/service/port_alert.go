@@ -35,7 +35,10 @@ const (
 
 // episodeFields are the fields an evaluation writes on a failing alert
 // (Outcome.Extra): a reopen carries them on.
-var episodeFields = []string{alertlife.FieldEvidence, alertSeverity, alertLabels, alertEvaluation}
+var episodeFields = []string{
+	alertlife.FieldEvidence, alertSeverity, alertLabels, alertEvaluation,
+	alertlife.CapPlannedTransitions, alertlife.CapMaxTransitions, alertlife.CapPlannedBytes, alertlife.CapMaxBytes,
+}
 
 // current returns a field of the alert's current episode: its live value
 // when an occurrence wrote it since the alert last opened, else its field.
@@ -80,6 +83,14 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 	}
 	a.LastEvaluationID = d.uuid(alertEvaluation, current(e, alertEvaluation))
 	a.Evidence = d.raw(alertlife.FieldEvidence, current(e, alertlife.FieldEvidence))
+	if a.Fingerprint == alertlife.MetaCap && a.PeriodID == alertlife.MetaPeriod {
+		a.Cap = &models.AlertCap{
+			PlannedTransitions: d.number(alertlife.CapPlannedTransitions, current(e, alertlife.CapPlannedTransitions)),
+			MaxTransitions:     d.number(alertlife.CapMaxTransitions, current(e, alertlife.CapMaxTransitions)),
+			PlannedBytes:       d.number(alertlife.CapPlannedBytes, current(e, alertlife.CapPlannedBytes)),
+			MaxBytes:           d.number(alertlife.CapMaxBytes, current(e, alertlife.CapMaxBytes)),
+		}
+	}
 	d.json(alertLabels, f[alertLabels], &a.Labels)
 	switch f[alertlife.FieldStatus] {
 	case alertlife.StatusOpen:

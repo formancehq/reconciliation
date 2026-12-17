@@ -36,7 +36,7 @@ func TestCreateRule_Nominal(t *testing.T) {
 	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 
 	req := &service.CreateRuleRequest{
-		Name:         "buildr-trust",
+		Name:         "trust-integrity",
 		TemplateKind: models.TemplateBalanceEquation,
 		TemplateSpec: json.RawMessage(`{"terms":[],"tolerances":{}}`),
 		Severity:     models.SeverityHigh,

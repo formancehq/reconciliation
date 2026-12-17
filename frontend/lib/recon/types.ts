@@ -372,6 +372,14 @@ export interface Capture {
   evidence?: Outcome[] | Record<string, unknown>
 }
 
+/** On an alert.cap meta-alert: what the last capped evaluation planned, and the bounds. */
+export interface AlertCap {
+  plannedTransitions: number
+  maxTransitions: number
+  plannedBytes: number
+  maxBytes: number
+}
+
 export interface Alert {
   id: string
   ruleID: string
@@ -384,6 +392,7 @@ export interface Alert {
   occurrenceCount: number
   lastEvaluationID: string
   evidence?: Evidence
+  cap?: AlertCap
   ack?: Ack
   resolution?: Resolution<Evidence>
   snooze?: Snooze

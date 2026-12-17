@@ -32,6 +32,7 @@ type alertResponse struct {
 	OccurrenceCount  int64              `json:"occurrenceCount"`
 	LastEvaluationID string             `json:"lastEvaluationID"`
 	Evidence         json.RawMessage    `json:"evidence,omitempty"`
+	Cap              *models.AlertCap   `json:"cap,omitempty"`
 	Ack              *models.Ack        `json:"ack,omitempty"`
 	Resolution       *models.Resolution `json:"resolution,omitempty"`
 	Snooze           *models.Snooze     `json:"snooze,omitempty"`
@@ -84,6 +85,7 @@ func renderAlert(a *models.Alert) *alertResponse {
 		OccurrenceCount:  a.OccurrenceCount,
 		LastEvaluationID: a.LastEvaluationID.String(),
 		Evidence:         a.Evidence,
+		Cap:              a.Cap,
 		Ack:              a.Ack,
 		Resolution:       a.Resolution,
 		Snooze:           a.Snooze,

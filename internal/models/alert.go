@@ -149,6 +149,15 @@ type AlertCounts struct {
 	Accepted     int64 `json:"accepted"`
 }
 
+// AlertCap is what an alert.cap meta-alert reports: the alert writes the last
+// capped evaluation planned, their size, and the bound of each.
+type AlertCap struct {
+	PlannedTransitions int64 `json:"plannedTransitions"`
+	MaxTransitions     int64 `json:"maxTransitions"`
+	PlannedBytes       int64 `json:"plannedBytes"`
+	MaxBytes           int64 `json:"maxBytes"`
+}
+
 type Alert struct {
 	ID          uuid.UUID `json:"id"`
 	RuleID      uuid.UUID `json:"ruleID"`
@@ -157,20 +166,22 @@ type Alert struct {
 	// or "continuous" for a live-monitoring rule). The dedup identity is
 	// (rule_id, fingerprint, period_id): a new period opens a fresh case
 	// rather than reopening a prior period's. See models.PeriodType.PeriodID.
-	PeriodID         string            `json:"periodID"`
-	Status           AlertStatus       `json:"status"`
-	Severity         Severity          `json:"severity"`
-	FirstSeenAt      time.Time         `json:"firstSeenAt"`
-	LastSeenAt       time.Time         `json:"lastSeenAt"`
-	OccurrenceCount  int64             `json:"occurrenceCount"`
-	LastEvaluationID uuid.UUID         `json:"lastEvaluationID"`
-	Evidence         json.RawMessage   `json:"evidence,omitempty"`
-	Ack              *Ack              `json:"ack,omitempty"`
-	Resolution       *Resolution       `json:"resolution,omitempty"`
-	Snooze           *Snooze           `json:"snooze,omitempty"`
-	Labels           map[string]string `json:"labels,omitempty"`
-	CreatedAt        time.Time         `json:"createdAt"`
-	UpdatedAt        time.Time         `json:"updatedAt"`
+	PeriodID         string          `json:"periodID"`
+	Status           AlertStatus     `json:"status"`
+	Severity         Severity        `json:"severity"`
+	FirstSeenAt      time.Time       `json:"firstSeenAt"`
+	LastSeenAt       time.Time       `json:"lastSeenAt"`
+	OccurrenceCount  int64           `json:"occurrenceCount"`
+	LastEvaluationID uuid.UUID       `json:"lastEvaluationID"`
+	Evidence         json.RawMessage `json:"evidence,omitempty"`
+	// Cap is set on an alert.cap meta-alert only.
+	Cap        *AlertCap         `json:"cap,omitempty"`
+	Ack        *Ack              `json:"ack,omitempty"`
+	Resolution *Resolution       `json:"resolution,omitempty"`
+	Snooze     *Snooze           `json:"snooze,omitempty"`
+	Labels     map[string]string `json:"labels,omitempty"`
+	CreatedAt  time.Time         `json:"createdAt"`
+	UpdatedAt  time.Time         `json:"updatedAt"`
 	// StateVersion is the alert's version on the control ledger (its V
 	// balance, RFC 0022), which an occurrence does not change; the API serves
 	// it as the ETag. Zero on a store that has no versions.
@@ -178,7 +189,8 @@ type Alert struct {
 }
 
 // AlertEventType discriminates the trigger of an event. Reopen is not a
-// distinct type — a fail event whose PrevStatus is RESOLVED IS a reopen.
+// distinct type: a fail event that takes the alert from RESOLVED to OPEN is one
+// (IsReopen).
 type AlertEventType string
 
 const (
@@ -232,9 +244,10 @@ type AlertEvent struct {
 	TransactionID *uint64 `json:"transactionID,omitempty"`
 }
 
-// IsReopen returns true when this fail event lands on a previously-resolved
-// alert. The helper exists so consumers don't need to remember the convention
-// (fail + prev=RESOLVED) and so the predicate has a single source of truth.
+// IsReopen reports whether this fail event opened a resolved or accepted alert
+// again. An accepted alert reads as RESOLVED, so the previous status alone does
+// not tell: a failure its acceptance covers leaves it RESOLVED, and is an
+// occurrence.
 func (e *AlertEvent) IsReopen() bool {
-	return e.Type == AlertEventFail && e.PrevStatus != nil && *e.PrevStatus == AlertResolved
+	return e.Type == AlertEventFail && e.PrevStatus != nil && *e.PrevStatus == AlertResolved && e.NewStatus == AlertOpen
 }

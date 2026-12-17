@@ -5,7 +5,7 @@
  */
 import type { AlertEvent } from "./common"
 
-/** An occurrence: a failure on an alert that is already open, not a reopen. */
+/** An occurrence: a failure on an alert that is open, acknowledged or accepted, not a reopen. */
 export function isRepeat(event: AlertEvent): boolean {
   return event.type === "fail" && !!event.prevStatus && !event.isReopen
 }
