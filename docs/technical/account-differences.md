@@ -75,6 +75,7 @@ configured keeps working as in step 1 after step 2 ships.
   },
   "limit": { "min": "-500", "max": "500" },              // minor units
   // or: "limit": { "bps": 10, "of": "reportedAmount" }  // integer metadata key, minor units
+  // or: "limit": { "bps": 10, "ofVolume": "input" }     // total credited to the account
   "contextKeys": ["batchKey", "network", "transferDate"],
   "listWithin": true,                                    // step 2
   "maxAccountsScanned": 20000
@@ -84,8 +85,9 @@ configured keeps working as in step 1 after step 2 ships.
 | Field | Rule |
 |---|---|
 | `accounts` | A `V2NamedSource` of kind `ledger` with one named asset. One rule per asset in the first version: a limit in minor units means nothing across currencies. |
-| `limit` | Either `min` and `max` (at least one of the two, `min <= 0 <= max`), or `bps` and `of`. Never both forms (D15). An exact check is `"min": "0", "max": "0"`, written out. |
+| `limit` | Either `min` and `max` (at least one of the two, `min <= 0 <= max`), or `bps` with one of `of` and `ofVolume`. Never both forms (D15). An exact check is `"min": "0", "max": "0"`, written out. |
 | `limit.bps` | An integer from 0 to 10,000, applied on both sides of zero. `of` names a metadata key on the same account. |
+| `limit.ofVolume` | `input` (total credited) or `output` (total debited) of the same account, in place of `of` (D28). The field name is a proposal. |
 | `contextKeys` | 0 to 8 metadata keys, copied to the file and to the answer of an evaluation, never to the alert. A value is cut at 128 bytes and marked as cut. A missing key is shown as missing and never changes the verdict. The values leave the data ledger, so they must not hold secrets or personal data. |
 | `listWithin` | Whether the file also lists the accounts within the limit that are not at zero (D19). Off by default: with `min: "0"` alone, every positive wallet is within. |
 | `maxAccountsScanned` | Lowers the engine's budget of 50,000. It cannot raise it. |
@@ -155,6 +157,33 @@ one, and lose `reportedAmount` there (`split` in the test). Writing the key in t
 An unreadable amount fails its own account and not the whole run. One badly tagged batch must not hide the
 differences of the others, `accountsUnreadable` counts it, and the list names the account to fix. This is how invariant 2 of AGENTS.md applies
 here: the value is never read as zero, and the failure is visible.
+
+### The reported amount: metadata, or the total credited
+
+The balance is the difference only. Basis points need a second figure, the reported amount, from one of two
+places (D28, owner, 2026-12-17):
+
+| | `of`: a metadata key | `ofVolume: "input"` |
+|---|---|---|
+| The customer writes | the amount on each account | nothing |
+| Right when | the key is written in the request of the tag | the account is credited with the reported amount only, and never touches zero before the last transfer |
+
+The Ledger returns the total credited and the total debited with each balance, so the second way costs no other
+read. A scratch test on 2026-12-17, on rc.6 and main `4e75c4d7e`, not committed, gives the same result on both:
+
+| EPHEMERAL batch, 1,000,000 reported | Balance | Total credited read |
+|---|---|---|
+| 997,500 or 1,002,500 paid | 2,500 or -2,500 | 1,000,000 |
+| Reported in two bookings | 2,500 | 1,000,000 |
+| 1,002,500 paid, then a correction of 2,000 credited | -500 | 1,002,000 |
+| Paid in full, then 2,500 more: the account touched zero | -2,500 | **0** |
+
+- **After zero, the total starts again.** The limit is then too small. The rule opens a false alert, and never a
+  silent pass.
+- **Other credits raise the limit.** A correction of a small difference barely moves it. An amount that goes in
+  and out of the account, such as a transfer booked twice then reversed, raises it and can hide a small
+  difference. A book that does this must use the metadata key.
+- `output` is for the opposite flow, where the reported amount is debited.
 
 ### Why only two forms of limit
 
@@ -583,7 +612,7 @@ difference, and with #2779 no longer.
 - Tag the account in the same request as the transfer. With two requests, a run between them misses
   the batch until the next run. If the tag comes first, the run opens a false alert on the full
   amount.
-- Write `reportedAmount` and the context keys **in the same request as the tag**. With #2779, a value
+- Write `reportedAmount`, when the rule reads it, and the context keys **in the same request as the tag**. With #2779, a value
   written before the first funding is removed at once, and a value written earlier is removed if the
   batch touches zero on the way. `reportedAmount` is an integer in the asset's minor units.
 - Write `reportedAt` in the request that books the reported amount, for the `open_items` rule.
@@ -695,7 +724,7 @@ proves the Ledger read only. No template code exists.
 
 ## Decisions for the owner
 
-All taken on 2026-12-16, except D25 to D27 (2026-12-17) and D18 (open).
+All taken on 2026-12-16, except D25 to D28 (2026-12-17) and D18 (open).
 
 | # | Question | Decision |
 |---|---|---|
@@ -715,6 +744,7 @@ All taken on 2026-12-16, except D25 to D27 (2026-12-17) and D18 (open).
 | D25 | The list in a file, in Postgres or in a monthly results ledger | The file first, one per evaluation, downloaded through the API (2026-12-17). Postgres only if filtering or following an account across runs is a confirmed need ([why](#compared-with-postgres-and-the-file)) |
 | D26 | What the alert and its event say about the accounts | Figures only, no account named (2026-12-17). The list is in the file of the evaluation. It replaces the list of about 20 accounts of the first design |
 | D27 | A more generic limit | Not now (2026-12-17). Fixed bounds and basis points only. An expected amount per account can be added later ([why](#why-only-two-forms-of-limit)) |
+| D28 | Where the reported amount comes from, with basis points | A metadata key, or the total credited to the account, at the customer's choice (2026-12-17, [details](#the-reported-amount-metadata-or-the-total-credited)) |
 
 Questions for the customer, through product:
 
@@ -724,7 +754,8 @@ Questions for the customer, through product:
   account across runs? The second answer reopens D25.
 - Do they need to know each day which accounts entered and left? If so, step 1 is not enough.
 - Fixed bounds, basis points, or one rule of each? Is a limit of a few cents acceptable on small amounts?
-- Is `reportedAmount` on the account, as an integer in minor units?
+- Is the reported amount the only credit on the batch account, or is it also in its metadata, as an integer in
+  minor units?
 - How many batches are completed per day, and how long do small differences stay open?
 - Are the accounts EPHEMERAL, and may they go below zero?
 - Can a booking reach a batch after it is completed, and can it go to a separate account?
