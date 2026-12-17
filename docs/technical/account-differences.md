@@ -295,8 +295,9 @@ Proposals, to settle before step 2 starts:
 
 ## A results ledger instead of the file (proposal, 2026-12-17)
 
-> **Not decided (D25).** Raised by the owner on 2026-12-17. If accepted, it replaces the file as the place where
-> the list lives, and the file becomes an optional export. The sections above still describe the file.
+> **Postgres is the recommended choice (owner, 2026-12-17), and the team has not answered yet (D25).** This
+> section compares the results ledger, Postgres and the file. The sections above still describe the file. With
+> Postgres, the rules on the list, the acceptance and the retention stay the same.
 
 **One ledger of results per month, shared by every rule:** `reconciliation-results-2026-12`. A run writes one
 account per listed account, such as `rule:{rule}:run:{run}:above:batch:b1042:incoming`. Its balance is the
@@ -373,16 +374,30 @@ in a few seconds at most.
 | Load | on the customer's Ledger cluster | on the database | outside |
 | One row per transaction (ADR-005) | no | not studied | yes |
 
-**Recommendation: the results ledger first, because it adds no second store. If the history kept for life is
-refused, Postgres comes before the file** for this template and `open_items`: the lists are read by page and by
-amount, which a file does not do by itself.
+**Recommendation: Postgres.** The owner gave three needs on 2026-12-17:
+
+- **delete the data completely:** the results ledger cannot, and this alone decides;
+- **absorb more volume, or more runs:** at one run per hour with a list that changes each time, the results
+  ledger would keep about 12 to 17 GB per year for life, on each node, for 45,000 accounts;
+- **leave room for more features:** sort by amount, the history of one account across runs, statistics, export.
+
+The results ledger is the second choice, if a second store is refused. The file stays the choice of ADR-005.
+
+**Limits of the choice:**
+
+- **Postgres holds the lists only.** Rules, alerts, acceptances and captures stay in the control ledger. Losing
+  the database loses no alert and no decision. The capture keeps the figures and a hash of the list.
+- **It is optional.** With no database configured, the rule works as in step 1.
+- **Postgres down:** the control goes on without the detail, as decided for the file.
+- It does not raise the budget of 50,000 accounts per run, which comes from the read of the data ledger.
+- The backups of the database keep a deleted month until they expire.
 
 RFC 0022 (a proposal, read at `65185eb`) rejects Postgres for the control state, for two reasons: the audit
 chain, and one more database to provision, back up and migrate. The first is weaker here. A list is derived
 data, and a hash in the capture covers it. The second stays. Choosing Postgres means changing that RFC, which
 says that the module opens no database connection.
 
-**Risks to settle first:**
+**Risks of the results ledger:**
 
 - **Personal data.** Addresses and context values stay in the log after the deletion. The data ledger already
   keeps the same addresses for life, so this adds a copy, not a new kind of data.
@@ -396,7 +411,7 @@ says that the module opens no database connection.
 - **It is not a separate layer.** These ledgers share the disk, the log and the backups of the cluster. Real
   isolation needs a second Ledger cluster for Reconciliation. The service has one Ledger address today.
 
-### What it would change
+### What the results ledger would change
 
 - **D12** keeps one alert per rule. The list moves from the file to the results ledger. **D19, D22 and D24** keep
   their meaning. The rule "when the storage is down" has no object any more.
@@ -621,7 +636,7 @@ All taken on 2026-12-16, except D18 and D25.
 | D22 | What an acceptance covers | The listed accounts only, each with its balance |
 | D23 | The form of the limit | A minimum and a maximum, zero always accepted |
 | D24 | How long the files are kept | 13 months by default, a deployment setting |
-| D25 | The list in a monthly results ledger, in Postgres or in files | **Open, the team is asked.** Proposal: the results ledger for this template and `open_items`, Postgres if a history kept for life is refused, files for ADR-005 ([why](#a-results-ledger-instead-of-the-file-proposal-2026-12-17)) |
+| D25 | The list in a monthly results ledger, in Postgres or in files | **Recommended by the owner on 2026-12-17: Postgres, optional, for the lists only**, for this template and `open_items`. The team's opinion is awaited. ADR-005 keeps its files ([why](#a-results-ledger-instead-of-the-file-proposal-2026-12-17)) |
 
 Questions for the customer, through product:
 
