@@ -293,6 +293,89 @@ Proposals, to settle before step 2 starts:
 | Which destination | ADR-005 proposes the backup destination of the ledger, or a dedicated one |
 | How the API pages a file | Not studied |
 
+## A results ledger instead of the file (proposal, 2026-12-17)
+
+> **Not decided (D25).** Raised by the owner on 2026-12-17. If accepted, it replaces the file as the place where
+> the list lives, and the file becomes an optional export. The sections above still describe the file.
+
+**One ledger of results per month, shared by every rule:** `reconciliation-results-2026-12`. A run writes one
+account per listed account, such as `rule:{rule}:run:{run}:above:batch:b1042:incoming`. Its balance is the
+difference, and its context values are metadata. It is a snapshot: nothing in it changes later. The capture in
+the control ledger names the ledger and the run. After the retention (13 months, D24), the whole month is
+deleted in one command.
+
+One ledger per run would also work, but a daily rule alone would keep about 400 of them in the customer's list
+of ledgers. A deleted name can never be used again, so the names carry the month.
+
+### Measured
+
+On rc.6 and main `4e75c4d7e`, one node, with scratch tests that are not committed: 45,000 accounts per run, 30
+runs in one monthly ledger. Same results on both, unless stated.
+
+| | Result |
+|---|---|
+| Write one run | 0.8 s on rc.6, 1.1 s on main |
+| List one run, first and last of the month | 0.5 s on rc.6; 0.5 s and 0.8 s on main |
+| Delete the month | 15 ms |
+| Disk of the current state, freed by the deletion | 43 bytes per row on main, 23 on rc.6 |
+| **Disk that stays for life** (log and audit) | **about 29 bytes per row**, 39 with three context values (main, 10 runs) |
+| Create and delete 1,500 small ledgers | no slowdown of the other ledgers (main) |
+| The last part of the list and the capture, in two ledgers, in one `Apply` | all or nothing |
+
+The sizes are after a compaction. The Ledger's cache also held 59 MB (rc.6) to 125 MB (main) on disk at the end
+of the test. It rotates with later writes. Its use of memory was not measured, nor the Raft log, nor three nodes.
+
+**Deleting a ledger does not delete its history.** `DeleteLedger` removes the current state, and "the global log
+and audit history [...] retains the ledger's entries" (`docs/ops/disk-space.md`, main `4e75c4d7e`). At one run
+per day, on each node:
+
+| Accounts listed each day | Kept for life, per year | Current state, 13 months |
+|---|---|---|
+| 5,000 | 0.05 GB | 0.1 GB |
+| 45,000 | 0.5 GB | 0.8 GB |
+| 1,000,000 (above the budget of 50,000 today) | 11 GB | 17 GB |
+
+Add about a third to the history for three short context values.
+
+### Compared with the file
+
+| | Results ledger | File |
+|---|---|---|
+| Object storage, drivers, Operator settings | none | all to build |
+| Storage down, list and capture out of step | cannot happen for one batch (up to about 1,500 accounts); a larger list takes several, and the capture commits with the last | handled by rules |
+| Paging, and filter on above or within | the Ledger does it | to build |
+| Proof that the list did not change | the Ledger's audit chain | the hash in the capture |
+| Backup | with the Ledger's | separate |
+| Full deletion, addresses and context values included | **no: the log keeps them for life** | yes |
+| Load | on the customer's Ledger cluster | outside |
+| Very large lists (ADR-005) | no | yes |
+
+**Risks to settle first:**
+
+- **Personal data.** Addresses and context values stay in the log after the deletion. The data ledger already
+  keeps the same addresses for life, so this adds a copy, not a new kind of data.
+- **Events sinks.** A sink of the customer reads every ledger of the cluster and has no ledger filter. It would
+  also send the results, so the customer has to ignore these ledgers.
+- **Rights.** Creating and deleting a ledger needs the Ledger's `LedgersWrite` scope, which covers every ledger
+  of the cluster. The service already claims `ledger:WriteLedger` by default, to create its control ledger. The
+  code must refuse to delete a name outside its own prefix.
+- **A rule that runs often.** At one run per hour, the history is 24 times larger. The run writes a new list
+  only when it differs from the previous one, and the capture names the list in force.
+- **It is not a separate layer.** These ledgers share the disk, the log and the backups of the cluster. Real
+  isolation needs a second Ledger cluster for Reconciliation. The service has one Ledger address today.
+
+### What it would change
+
+- **D12** keeps one alert per rule. The list moves from the file to the results ledger. **D19, D22 and D24** keep
+  their meaning. The rule "when the storage is down" has no object any more.
+- **D20:** the second step needs no work outside Reconciliation, so it can join the first.
+- **`open_items`** can write its late items in the same monthly ledger, with the same code. The life of an item
+  stays in the customer's ledger: a second copy that follows each change would have to be kept in step.
+- **An action on one account,** which D12 gave up, becomes cheap later: one entity in the control ledger for
+  each account a person acts on, and none for the others.
+- **ADR-005 keeps its files:** one row per transaction is too much for a log that is never purged.
+- **Export:** a file made on demand from the results ledger, for a customer who wants the list elsewhere.
+
 ## Running the rule when a batch is tagged
 
 The customer books the transfer, then calls `POST /rules/{id}/evaluate`.
@@ -488,7 +571,7 @@ proves the Ledger read only. No template code exists.
 
 ## Decisions for the owner
 
-All taken on 2026-12-16, except D18.
+All taken on 2026-12-16, except D18 and D25.
 
 | # | Question | Decision |
 |---|---|---|
@@ -505,6 +588,7 @@ All taken on 2026-12-16, except D18.
 | D22 | What an acceptance covers | The listed accounts only, each with its balance |
 | D23 | The form of the limit | A minimum and a maximum, zero always accepted |
 | D24 | How long the files are kept | 13 months by default, a deployment setting |
+| D25 | The list in a monthly results ledger, and files only as an export | **Open.** Proposal: yes for this template and `open_items`, no for ADR-005 ([why](#a-results-ledger-instead-of-the-file-proposal-2026-12-17)) |
 
 Questions for the customer, through product:
 
