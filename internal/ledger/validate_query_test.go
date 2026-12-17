@@ -89,6 +89,9 @@ func TestAnEmptyQueryNeverReachesTheLedger(t *testing.T) {
 	require.ErrorIs(t, err, schema.ErrEmptyQuery)
 	_, err = reader.ListAccounts(t.Context(), "books", empty, 10)
 	require.ErrorIs(t, err, schema.ErrEmptyQuery)
+	require.ErrorIs(t, reader.ValidateHoldingsQuery(t.Context(), "books", empty, "EUR/2"), ErrQueryUnsupported)
+	_, err = reader.ListHoldings(t.Context(), "books", empty, "EUR/2", 10)
+	require.ErrorIs(t, err, schema.ErrEmptyQuery)
 	require.Zero(t, srv.reads.Load())
 }
 

@@ -1,6 +1,9 @@
 package ledgerschema
 
 import (
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
@@ -108,6 +111,29 @@ func FilterMetadataExists(key string, includeNull bool) *commonpb.QueryFilter {
 			},
 		},
 	}
+}
+
+// FilterAccountHasAsset matches the accounts that hold a volume cell of asset
+// now (filterexpr: `has asset EUR/2`), a negative balance included. A cell at
+// zero still matches, until the Ledger purges it on an EPHEMERAL account. It
+// needs the account-asset index.
+func FilterAccountHasAsset(asset string) (*commonpb.QueryFilter, error) {
+	base, suffix, hasPrecision := strings.Cut(asset, "/")
+	var precision uint64
+	if hasPrecision {
+		var err error
+		if precision, err = strconv.ParseUint(suffix, 10, 8); err != nil {
+			return nil, fmt.Errorf("asset %q: precision: %w", asset, err)
+		}
+	}
+	if base == "" {
+		return nil, fmt.Errorf("asset %q has no code", asset)
+	}
+	return &commonpb.QueryFilter{
+		Filter: &commonpb.QueryFilter_AccountHasAsset{
+			AccountHasAsset: &commonpb.AccountHasAssetCondition{AssetBase: base, Precision: uint32(precision)},
+		},
+	}, nil
 }
 
 // FilterAll ANDs the given filters (filterexpr: `a and b and ...`).

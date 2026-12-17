@@ -33,6 +33,8 @@ type balances struct {
 	// assets, when set, gives every ledger its balance in each of them
 	// instead of USD/2.
 	assets []string
+	// holdings are the accounts every query matches.
+	holdings engine.Holdings
 }
 
 func (b *balances) setAssets(assets []string) {
@@ -58,6 +60,12 @@ func (b *balances) AggregateBalance(_ context.Context, ledger string, _ json.Raw
 		out[asset] = new(big.Int).Set(b.by[ledger])
 	}
 	return out, nil
+}
+
+func (b *balances) ListHoldings(context.Context, string, json.RawMessage, string, int) (engine.Holdings, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.holdings, nil
 }
 
 func (b *balances) ListAccounts(context.Context, string, json.RawMessage, int) ([]engine.Account, error) {

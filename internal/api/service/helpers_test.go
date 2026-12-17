@@ -35,6 +35,10 @@ func (f *orchestrationLedger) AggregateBalance(_ context.Context, ledger string,
 	return out, nil
 }
 
+func (f *orchestrationLedger) ListHoldings(context.Context, string, json.RawMessage, string, int) (engine.Holdings, error) {
+	return engine.Holdings{}, errors.New("ListHoldings not implemented")
+}
+
 func (f *orchestrationLedger) ListAccounts(context.Context, string, json.RawMessage, int) ([]engine.Account, error) {
 	return nil, errors.New("ListAccounts not implemented")
 }

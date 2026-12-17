@@ -36,6 +36,14 @@ func (k *knownLedgers) ValidateQuery(_ context.Context, name string, _ json.RawM
 	return fmt.Errorf("%w: %s", ledger.ErrLedgerNotFound, name)
 }
 
+func (k *knownLedgers) ValidateHoldingsQuery(ctx context.Context, name string, query json.RawMessage, _ string) error {
+	return k.ValidateQuery(ctx, name, query)
+}
+
+func (k *knownLedgers) ListHoldings(context.Context, string, json.RawMessage, string, int) (engine.Holdings, error) {
+	return engine.Holdings{}, errors.New("not used")
+}
+
 func (k *knownLedgers) ListAccounts(_ context.Context, name string, _ json.RawMessage, _ int) ([]engine.Account, error) {
 	return k.accounts[name], nil
 }

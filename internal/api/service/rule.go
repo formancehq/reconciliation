@@ -23,6 +23,9 @@ import (
 // not failed.
 type queryValidator interface {
 	ValidateQuery(ctx context.Context, ledger string, query json.RawMessage) error
+	// ValidateHoldingsQuery validates a source read account by account, which
+	// also needs the ledger's account-asset index.
+	ValidateHoldingsQuery(ctx context.Context, ledger string, query json.RawMessage, asset string) error
 }
 
 // validateQueries probes every (ledger, query) source the template reads from so a
@@ -45,7 +48,7 @@ func (s *Service) validateQueries(ctx context.Context, ev templates.Evaluator, s
 	}
 
 	for _, src := range sources {
-		if err := v.ValidateQuery(ctx, src.Ledger, src.Query); err != nil {
+		if err := probeSource(ctx, v, src); err != nil {
 			switch {
 			case errors.Is(err, ledger.ErrQueryUnsupported), errors.Is(err, ledger.ErrQueryIndex),
 				errors.Is(err, ledger.ErrLedgerNotFound):
@@ -59,6 +62,13 @@ func (s *Service) validateQueries(ctx context.Context, ev templates.Evaluator, s
 	}
 
 	return nil
+}
+
+func probeSource(ctx context.Context, v queryValidator, src templates.SourceSpec) error {
+	if src.Holdings {
+		return v.ValidateHoldingsQuery(ctx, src.Ledger, src.Query, src.Asset)
+	}
+	return v.ValidateQuery(ctx, src.Ledger, src.Query)
 }
 
 // CreateRuleRequest is what the API hands to the service. The service validates,

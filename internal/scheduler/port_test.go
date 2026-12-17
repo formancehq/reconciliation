@@ -24,6 +24,10 @@ func (l fixedLedgers) AggregateBalance(_ context.Context, ledger string, _ json.
 	return map[string]*big.Int{"USD/2": big.NewInt(l[ledger])}, nil
 }
 
+func (fixedLedgers) ListHoldings(context.Context, string, json.RawMessage, string, int) (engine.Holdings, error) {
+	return engine.Holdings{}, errors.New("not used")
+}
+
 func (fixedLedgers) ListAccounts(context.Context, string, json.RawMessage, int) ([]engine.Account, error) {
 	return nil, errors.New("not used")
 }

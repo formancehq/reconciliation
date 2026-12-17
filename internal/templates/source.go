@@ -45,6 +45,11 @@ type SourceSpec struct {
 	// independently and is not inferred from the key.
 	MetadataKey string `json:"metadataKey,omitempty"`
 	Asset       string `json:"asset,omitempty"`
+
+	// Holdings is set by a template that reads the source account by account
+	// (engine.LedgerResolver.ListHoldings), so the create-time guard probes
+	// that read. It is not part of a spec.
+	Holdings bool `json:"-"`
 }
 
 // kind returns the effective kind, defaulting an empty discriminator to ledger.

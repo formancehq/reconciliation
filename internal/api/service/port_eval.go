@@ -161,6 +161,12 @@ func (r *readTracker) ListAccounts(ctx context.Context, ledger string, query jso
 	return out, err
 }
 
+func (r *readTracker) ListHoldings(ctx context.Context, ledger string, query json.RawMessage, asset string, limit int) (engine.Holdings, error) {
+	out, err := r.next.ListHoldings(ctx, ledger, query, asset, limit)
+	r.failed = r.failed || err != nil
+	return out, err
+}
+
 // captureOfRun is the capture an evaluation committed, as POST
 // /rules/{id}/evaluate returns it (RFC 0022: "Evaluate returns a capture").
 func captureOfRun(rule *models.Rule, run alertlife.Run, sum alertlife.Summary, last evalResult) (*models.Capture, error) {

@@ -34,7 +34,7 @@ func NewReader(client *Client) *Reader {
 // Account is a data-ledger account: its address and typed metadata flattened
 // to strings. Kept engine-free so internal/ledger stays a leaf — the engine
 // adapter (internal/ledgerresolver) maps it to engine.Account. Balances come
-// from AggregateBalance only.
+// from AggregateBalance and ListHoldings.
 type Account struct {
 	Address  string
 	Ledger   string
@@ -89,8 +89,9 @@ var (
 	ErrQueryUnsupported = errors.New("data-ledger query: unsupported")
 
 	// ErrQueryIndex is a query the ledger refuses to plan: a metadata[k] filter
-	// on a key with no ready, type-compatible accounts index.
-	ErrQueryIndex = errors.New("data-ledger query: metadata index not ready")
+	// on a key with no ready, type-compatible accounts index, or a holdings
+	// read on a ledger with no account-asset index.
+	ErrQueryIndex = errors.New("data-ledger query: index not ready")
 
 	// ErrLedgerNotFound is a query on a data ledger that does not exist.
 	ErrLedgerNotFound = errors.New("data ledger not found")
@@ -133,7 +134,23 @@ func (r *Reader) ValidateQuery(ctx context.Context, ledgerName string, query jso
 		return fmt.Errorf("%w: %v", ErrQueryUnsupported, err)
 	}
 
-	err = r.client.QueryAccountsFunc(ctx, ledgerName, filter, func(*commonpb.Account) error {
+	return r.validateFilter(ctx, ledgerName, filter)
+}
+
+// ValidateHoldingsQuery is ValidateQuery for a source read by ListHoldings:
+// the probe carries the `has asset` condition, so a ledger without the
+// account-asset index is refused at create time too.
+func (r *Reader) ValidateHoldingsQuery(ctx context.Context, ledgerName string, query json.RawMessage, asset string) error {
+	filter, err := holdingsFilter(query, asset)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrQueryUnsupported, err)
+	}
+
+	return r.validateFilter(ctx, ledgerName, filter)
+}
+
+func (r *Reader) validateFilter(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter) error {
+	err := r.client.QueryAccountsFunc(ctx, ledgerName, filter, func(*commonpb.Account) error {
 		return errProbeStop
 	})
 	switch reason := ErrorReason(err, ErrorDomain); {

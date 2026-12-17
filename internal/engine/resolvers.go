@@ -23,6 +23,14 @@ type LedgerResolver interface {
 	// engine enforces a max-accounts-scanned budget (passed as limit); the
 	// resolver errors rather than truncating past it.
 	ListAccounts(ctx context.Context, ledger string, query json.RawMessage, limit int) ([]Account, error)
+
+	// ListHoldings returns the accounts matched by query that hold asset now,
+	// in address order, each with its volumes in that asset. It is the read of
+	// a template that checks each account alone. Over limit it errors, as
+	// ListAccounts does. A large answer takes several pages, each read from
+	// its own snapshot: one account's figures agree with each other, and two
+	// accounts' figures can be a moment apart.
+	ListHoldings(ctx context.Context, ledger string, query json.RawMessage, asset string, limit int) (Holdings, error)
 }
 
 // Resolvers groups the resolver impls injected into Engine at construction.

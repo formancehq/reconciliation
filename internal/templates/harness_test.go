@@ -18,6 +18,7 @@ import (
 type fakeLedger struct {
 	balances map[string]map[string]*big.Int // (ledger|query) → asset → amount
 	accounts map[string][]engine.Account    // (ledger|query) → accounts (for per_account)
+	holdings map[string][]engine.Holding    // (ledger|query|asset) → accounts holding the asset
 }
 
 func (f *fakeLedger) AggregateBalance(_ context.Context, ledger string, query json.RawMessage) (map[string]*big.Int, error) {
@@ -40,6 +41,14 @@ func (f *fakeLedger) ListAccounts(_ context.Context, ledger string, query json.R
 		return nil, errors.New("listAccounts: exceeded accounts budget")
 	}
 	return accts, nil
+}
+
+func (f *fakeLedger) ListHoldings(_ context.Context, ledger string, query json.RawMessage, asset string, limit int) (engine.Holdings, error) {
+	accts := f.holdings[ledger+"|"+string(query)+"|"+asset]
+	if len(accts) > limit {
+		return engine.Holdings{}, errors.New("listHoldings: exceeded accounts budget")
+	}
+	return engine.Holdings{Filter: "has asset " + asset, Accounts: accts}, nil
 }
 
 func newTestEngine(t *testing.T, l engine.LedgerResolver) (*engine.Engine, engine.Resolvers) {

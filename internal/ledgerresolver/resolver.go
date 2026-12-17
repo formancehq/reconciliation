@@ -42,6 +42,25 @@ func (r *Resolver) ListAccounts(ctx context.Context, ledgerName string, query js
 	return toEngineAccounts(accts), nil
 }
 
+// ListHoldings reads the accounts that hold asset live and maps them onto
+// engine.Holdings. The budget (limit) is enforced mid-stream by the reader.
+func (r *Resolver) ListHoldings(ctx context.Context, ledgerName string, query json.RawMessage, asset string, limit int) (engine.Holdings, error) {
+	read, err := r.reader.ListHoldings(ctx, ledgerName, query, asset, limit)
+	if err != nil {
+		return engine.Holdings{}, err
+	}
+	out := engine.Holdings{Filter: read.Filter, Accounts: make([]engine.Holding, len(read.Accounts))}
+	for i, a := range read.Accounts {
+		out.Accounts[i] = engine.Holding(a)
+	}
+	return out, nil
+}
+
+// ValidateHoldingsQuery is ValidateQuery for a source read by ListHoldings.
+func (r *Resolver) ValidateHoldingsQuery(ctx context.Context, ledgerName string, query json.RawMessage, asset string) error {
+	return r.reader.ValidateHoldingsQuery(ctx, ledgerName, query, asset)
+}
+
 // ValidateQuery passes through to the reader's create-time query guard. It is
 // deliberately outside engine.LedgerResolver (the kernel's read contract) — the
 // service type-asserts for it, so only the production resolver carries it and

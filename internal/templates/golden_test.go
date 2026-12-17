@@ -42,6 +42,8 @@ type goldenRead struct {
 	Balances map[string]string `json:"balances"`
 	Accounts []struct {
 		Address  string            `json:"address"`
+		Input    string            `json:"input"`
+		Output   string            `json:"output"`
 		Metadata map[string]string `json:"metadata"`
 	} `json:"accounts"`
 }
@@ -123,13 +125,16 @@ func runGoldenCase(t *testing.T, evaluator Evaluator, tc goldenCase) {
 type goldenLedger struct {
 	balances map[string]map[string]*big.Int
 	accounts map[string][]engine.Account
+	holdings map[string][]engine.Holding
 }
 
 func newGoldenLedger(evaluator Evaluator, spec json.RawMessage, reads map[string]goldenRead) (*goldenLedger, error) {
-	l := &goldenLedger{balances: map[string]map[string]*big.Int{}, accounts: map[string][]engine.Account{}}
+	l := &goldenLedger{balances: map[string]map[string]*big.Int{}, accounts: map[string][]engine.Account{}, holdings: map[string][]engine.Holding{}}
 	var shape struct {
 		Sources []V2NamedSource `json:"sources"`
 		Source  *V2NamedSource  `json:"source"`
+		// account_differences checks each account of one source.
+		Accounts *V2NamedSource `json:"accounts"`
 	}
 	if err := json.Unmarshal(spec, &shape); err != nil {
 		return nil, err
@@ -137,6 +142,20 @@ func newGoldenLedger(evaluator Evaluator, spec json.RawMessage, reads map[string
 	sources := shape.Sources
 	if shape.Source != nil {
 		sources = append(sources, *shape.Source)
+	}
+	if s := shape.Accounts; s != nil {
+		key, err := goldenKey(s.Ledger, s.Query)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range reads[s.ID].Accounts {
+			in, okIn := new(big.Int).SetString(a.Input, 10)
+			out, okOut := new(big.Int).SetString(a.Output, 10)
+			if !okIn || !okOut {
+				return nil, fmt.Errorf("account %s: input %q and output %q must be integers", a.Address, a.Input, a.Output)
+			}
+			l.holdings[key+"|"+s.Asset] = append(l.holdings[key+"|"+s.Asset], engine.Holding{Address: a.Address, Input: in, Output: out, Metadata: a.Metadata})
+		}
 	}
 	for _, s := range sources {
 		key, err := goldenKey(s.Ledger, s.Query)
@@ -193,4 +212,16 @@ func (l *goldenLedger) ListAccounts(_ context.Context, ledger string, query json
 		return nil, err
 	}
 	return l.accounts[key], nil
+}
+
+func (l *goldenLedger) ListHoldings(_ context.Context, ledger string, query json.RawMessage, asset string, limit int) (engine.Holdings, error) {
+	key, err := goldenKey(ledger, query)
+	if err != nil {
+		return engine.Holdings{}, err
+	}
+	accounts := l.holdings[key+"|"+asset]
+	if len(accounts) > limit {
+		return engine.Holdings{}, errors.New("golden: over the accounts budget")
+	}
+	return engine.Holdings{Accounts: accounts}, nil
 }
