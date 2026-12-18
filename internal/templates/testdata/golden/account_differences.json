@@ -1626,33 +1626,7 @@
           "accountsAbove": 2,
           "abovePositive": "2500",
           "aboveNegative": "-2500",
-          "alertPer": "account",
-          "largest": [
-            {
-              "account": "batch:a",
-              "asset": "EUR/2",
-              "balance": "2500",
-              "state": "above",
-              "reason": "over_limit",
-              "context": {
-                "network": {
-                  "value": "visa"
-                }
-              }
-            },
-            {
-              "account": "batch:b",
-              "asset": "EUR/2",
-              "balance": "-2500",
-              "state": "above",
-              "reason": "over_limit",
-              "context": {
-                "network": {
-                  "missing": true
-                }
-              }
-            }
-          ]
+          "alertPer": "account"
         },
         {
           "fingerprint": "ledger:settlement|asset:EUR/2|account:batch:a",

@@ -33,8 +33,6 @@ const (
 	maxContextValueBytes = 128
 	// maxListedAccounts bounds the accounts in the answer of an evaluation.
 	maxListedAccounts = 50
-	// maxLargestAccounts bounds the accounts a summary names.
-	maxLargestAccounts = 5
 	// maxAccountEvidenceBytes bounds the evidence of one account's alert:
 	// context values are cut to fit.
 	maxAccountEvidenceBytes = 1024
@@ -376,7 +374,6 @@ func (t *AccountDifferences) Evaluate(
 	}
 	if spec.perAccount() {
 		evidence["alertPer"] = AlertPerAccount
-		evidence["largest"] = spec.rows(above, maxLargestAccounts)
 		summary := Outcome{
 			Fingerprint: fingerprintFor("accounts", source.ID, "asset", source.Asset),
 			Passed:      len(above) == 0, Evidence: evidence, Summary: true,

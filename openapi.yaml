@@ -1548,11 +1548,6 @@ components:
           type: string
           enum: [account]
           description: Set with one alert per account. This evidence then sums up the run in its capture, and opens no alert.
-        largest:
-          type: array
-          maxItems: 5
-          items: { $ref: '#/components/schemas/AccountDifference' }
-          description: With one alert per account, the five accounts with the largest difference above their limit.
     AccountDifferenceEvidence:
       type: object
       description: >-

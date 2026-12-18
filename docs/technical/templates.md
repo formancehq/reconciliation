@@ -715,9 +715,8 @@ accepted and snoozed alone. The read and the verdict of each account are the sam
 **Outcomes.**
 
 - **A summary**, fingerprint `accounts:<id>|asset:<asset>`, opens no alert. Its evidence is the evidence of
-  the capture: the figures above, `"alertPer": "account"`, and `largest`, the five accounts with the largest
-  difference above their limit, as rows of the listed accounts. The capture keeps nothing else, so its size
-  stays fixed whatever the number of accounts. The answer of an evaluation carries no list of 50.
+  the capture: the figures above and `"alertPer": "account"`, with no account named. Its size stays fixed
+  whatever the number of accounts. The answer of an evaluation carries no list of 50.
 - **One outcome per account above its limit**, failing, fingerprint
   `ledger:<ledger>|asset:<asset>|account:<address>`. One function of the rule and the account builds it, so
   the same account above its limit again reopens the same alert (`failed_again`).

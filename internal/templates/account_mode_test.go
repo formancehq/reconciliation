@@ -108,8 +108,9 @@ func TestAccountDifferences_PerAccount(t *testing.T) {
 	require.False(t, summary.Passed)
 	require.Equal(t, 2, summary.Evidence["accountsAbove"])
 	require.Equal(t, AlertPerAccount, summary.Evidence["alertPer"])
-	largest := summary.Evidence["largest"].([]AccountDifference)
-	require.Len(t, largest, 2)
+	evidence, err := json.Marshal(summary.Evidence)
+	require.NoError(t, err)
+	require.NotContains(t, string(evidence), "batch:", "the capture names no account: the file of the run will")
 	require.Empty(t, summary.Accounts, "the list of 50 belongs to one alert per rule")
 
 	got := byFingerprint(out[1:])

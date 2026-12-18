@@ -279,7 +279,7 @@ hundreds of batches a day, a single alert would also stay open for good. The rul
 | Accounts named in the alert and its event | None (D26) | The account, its balance, the reported amount, the limit applied and the `contextKeys` |
 | Acceptance | Needs [the file of the run](#what-an-acceptance-covers) | Needs no file: it compares the difference of that account |
 | More than 200 accounts change in one run | Nothing special | More than 200 opens or reopens: none happens and `alert.cap` opens. Resolutions fill what is left and the next runs resolve the rest (D14) |
-| Capture | The figures | The figures and the five largest differences, a fixed size |
+| Capture | The figures | The figures, no account named |
 
 A change of `alertPer` on an existing rule closes the alerts of the old mode as `not_reported` at the next run,
 and opens those of the new one.
@@ -306,8 +306,9 @@ and opens those of the new one.
 
 Two choices were made while building it:
 
-- The capture names the five largest differences in `account` mode only. In `rule` mode no account is named
-  (D26), and the control ledger keeps its history for life.
+- The capture names no account in either mode, the five largest differences included: the file of the run
+  will list them (owner, 2026-12-18). The figures already say how many accounts are within, above and
+  unreadable.
 - `listWithin` is removed from the rule until the file exists: listing the accounts within the limit is out
   of scope. A rule that sets it is refused.
 
