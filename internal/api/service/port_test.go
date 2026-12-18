@@ -104,6 +104,15 @@ func (f *portFixture) evaluate(id uuid.UUID) *models.Capture {
 	return ev
 }
 
+// evaluateMoved moves the subledger by one minor unit, so the gap changes and
+// the next failure records an occurrence, then evaluates the rule.
+func (f *portFixture) evaluateMoved(id uuid.UUID) *models.Capture {
+	f.t.Helper()
+	sub := f.l.balances["sub"]["USD/2"]
+	f.l.balances["sub"]["USD/2"] = new(big.Int).Add(sub, big.NewInt(1))
+	return f.evaluate(id)
+}
+
 // everyAlert lists the alerts of every status, page by page: the list
 // defaults to the active view.
 func (f *portFixture) everyAlert() []models.Alert {
@@ -208,7 +217,10 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, models.AlertCounts{Open: 1}, counts[r.ID])
 
-	ev2 := f.evaluate(r.ID)
+	same := f.evaluate(r.ID)
+	assert.Equal(t, int64(1), f.onlyAlert(r.ID).OccurrenceCount, "the same gap again records nothing")
+	assert.Equal(t, "1", fmt.Sprint(same.OccurrencesUnchanged))
+	ev2 := f.evaluateMoved(r.ID)
 	a = f.onlyAlert(r.ID)
 	assert.Equal(t, int64(2), a.OccurrenceCount)
 	assert.Equal(t, version, a.StateVersion, "an occurrence keeps the version")
@@ -235,7 +247,7 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	_, err = f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{Note: "fixed?"})
 	require.ErrorIs(t, err, ErrAlertStillFailing, "a continuous rule checks the resolution")
 
-	f.l.balances["control"]["USD/2"] = big.NewInt(100)
+	f.l.balances["control"]["USD/2"] = new(big.Int).Set(f.l.balances["sub"]["USD/2"])
 	resolved, err := f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{Note: "booked the fix"})
 	require.NoError(t, err)
 	assert.Equal(t, models.AlertResolved, resolved.Status)
@@ -244,12 +256,13 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 
 	caps, err := f.svc.ListCaptures(ctx, r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
 	require.NoError(t, err)
-	require.Len(t, caps.Data, 3, "the checked resolution lands with its capture")
+	require.Len(t, caps.Data, 4, "the checked resolution lands with its capture")
 	assert.Equal(t, "resolve", caps.Data[0].Trigger)
 	assert.Equal(t, "pass", string(caps.Data[0].Verdict))
-	assert.Equal(t, ev.EvaluationID, caps.Data[2].EvaluationID)
-	assert.Equal(t, ev.TransactionID, caps.Data[2].TransactionID, "the evaluation names its capture without a read")
-	assert.Equal(t, r.Revision, caps.Data[2].RuleRevision)
+	assert.Equal(t, 1, caps.Data[2].OccurrencesUnchanged, "the stored capture keeps the count")
+	assert.Equal(t, ev.EvaluationID, caps.Data[3].EvaluationID)
+	assert.Equal(t, ev.TransactionID, caps.Data[3].TransactionID, "the evaluation names its capture without a read")
+	assert.Equal(t, r.Revision, caps.Data[3].RuleRevision)
 
 	events, err := f.svc.ListAlertEvents(ctx, a.ID, store.NewGetAlertEventsQuery(store.NewPaginatedQueryOptions(store.AlertEventsFilters{})))
 	require.NoError(t, err)
@@ -372,7 +385,7 @@ func TestPortResolveChecksTransactionRefs(t *testing.T) {
 	r := f.rule(true)
 	f.evaluate(r.ID)
 	a := f.onlyAlert(r.ID)
-	f.l.balances["control"]["USD/2"] = big.NewInt(100)
+	f.l.balances["control"]["USD/2"] = new(big.Int).Set(f.l.balances["sub"]["USD/2"])
 	id := uint64(42)
 	f.txs["control#42"] = CheckedTransaction{ID: 42, InsertedAt: a.FirstSeenAt.Add(time.Minute)}
 	f.txs["control@fix-1"] = CheckedTransaction{ID: 43, InsertedAt: a.FirstSeenAt.Add(time.Minute), Reverted: true}
@@ -492,7 +505,7 @@ func TestPortResolveNeedsNoNote(t *testing.T) {
 	r := f.rule(true)
 	f.evaluate(r.ID)
 	a := f.onlyAlert(r.ID)
-	f.l.balances["control"]["USD/2"] = big.NewInt(100)
+	f.l.balances["control"]["USD/2"] = new(big.Int).Set(f.l.balances["sub"]["USD/2"])
 
 	resolved, err := f.svc.ResolveAlert(t.Context(), a.ID, &ResolveAlertRequest{})
 	require.NoError(t, err, "checked run")
@@ -521,7 +534,7 @@ func TestPortRuleTimelineFilters(t *testing.T) {
 	f.evaluate(r.ID) // fails, opens an alert: notable
 	f.evaluate(r.ID) // fails again, one more occurrence: routine
 	mid := time.Now()
-	f.l.balances["control"]["USD/2"] = big.NewInt(100)
+	f.l.balances["control"]["USD/2"] = new(big.Int).Set(f.l.balances["sub"]["USD/2"])
 	f.evaluate(r.ID) // passes, resolves the alert: notable
 	f.evaluate(r.ID) // passes again: routine
 

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
+	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 )
 
 // evalWith runs an evaluation with small bounds.
@@ -16,7 +17,7 @@ func (f *fixture) evalWith(maxTransitions, maxOccurrences int, outcomes ...alert
 	f.t.Helper()
 	run := f.run()
 	run.MaxTransitions, run.MaxOccurrences = maxTransitions, maxOccurrences
-	sum, err := alertlife.Evaluate(f.t.Context(), f.s, run, func(context.Context) ([]alertlife.Outcome, error) {
+	sum, err := alertlife.Evaluate(f.t.Context(), f.s, run, func(context.Context, []string) ([]alertlife.Outcome, error) {
 		return outcomes, nil
 	}, 3)
 	require.NoError(f.t, err)
@@ -26,7 +27,7 @@ func (f *fixture) evalWith(maxTransitions, maxOccurrences int, outcomes ...alert
 func failing(n int) []alertlife.Outcome {
 	out := make([]alertlife.Outcome, n)
 	for i := range out {
-		out[i] = fail(fmt.Sprintf("fp-%02d", i), "-1")
+		out[i] = fail(fmt.Sprintf("fp-%04d", i), "-1")
 	}
 	return out
 }
@@ -40,7 +41,7 @@ func TestABusyPeriodIsNotFrozenByTheCap(t *testing.T) {
 	f.evalWith(3, 3, failing(3)...)
 	f.evalWith(3, 3, failing(5)...)
 	for i := range 5 {
-		require.Equal(t, alertlife.StatusOpen, f.alert(fmt.Sprintf("fp-%02d", i)).Fields[alertlife.FieldStatus])
+		require.Equal(t, alertlife.StatusOpen, f.alert(fmt.Sprintf("fp-%04d", i)).Fields[alertlife.FieldStatus])
 	}
 
 	// All five fail again, and one new failure: one write, five occurrences.
@@ -57,10 +58,59 @@ func TestABusyPeriodIsNotFrozenByTheCap(t *testing.T) {
 	assert.Equal(t, 1, sum.Resolved)
 	assert.Equal(t, alertlife.StatusResolved, f.alert("new").Fields[alertlife.FieldStatus])
 
-	// More alert writes than the cap still cap the plan, all or nothing.
+	// Resolutions past the cap wait for the next run instead of capping it.
 	sum = f.evalWith(3, 3, failing(1)...)
-	assert.True(t, sum.Capped, "four not_reported resolutions exceed the cap of 3")
-	assert.Equal(t, alertlife.StatusOpen, f.alert("fp-04").Fields[alertlife.FieldStatus])
+	assert.False(t, sum.Capped, "resolutions never cap the plan")
+	assert.Equal(t, 3, sum.Resolved)
+	assert.Equal(t, 1, sum.Deferred)
+	assert.Equal(t, alertlife.StatusOpen, f.alert("fp-0004").Fields[alertlife.FieldStatus], "the last one waits")
+	sum = f.evalWith(3, 3, failing(1)...)
+	assert.Equal(t, 1, sum.Resolved)
+	assert.Zero(t, sum.Deferred)
+	assert.Equal(t, alertlife.StatusResolved, f.alert("fp-0004").Fields[alertlife.FieldStatus])
+}
+
+// Opens and reopens past the cap still cap the plan, all or nothing, and the
+// resolutions of that run wait too.
+func TestOpensPastTheCapMoveNothing(t *testing.T) {
+	f := newFixture(t)
+	f.evalWith(3, 3, failing(2)...)
+	sum := f.evalWith(3, 3, fail("a", "-1"), fail("b", "-1"), fail("c", "-1"), fail("d", "-1"))
+	assert.True(t, sum.Capped)
+	assert.Zero(t, sum.Opened)
+	assert.Zero(t, sum.Resolved)
+	assert.False(t, f.alert("a").Exists())
+	assert.Equal(t, alertlife.StatusOpen, f.alert("fp-0000").Fields[alertlife.FieldStatus])
+}
+
+// A thousand resolutions drain over the runs that follow: the rule is never
+// blocked, whatever the backlog.
+func TestALargeBacklogDrainsOverSeveralRuns(t *testing.T) {
+	f := newFixture(t)
+	for n := 150; n < 1150; n += 150 {
+		f.evalWith(200, 0, failing(min(n, 1000))...)
+	}
+	require.Len(t, f.openAlerts(), 1000)
+	runs := 0
+	for len(f.openAlerts()) > 0 {
+		sum := f.evalWith(200, 200)
+		require.False(t, sum.Capped)
+		require.LessOrEqual(t, sum.Resolved, 200)
+		runs++
+		require.Less(t, runs, 10)
+	}
+	assert.Equal(t, 5, runs)
+}
+
+func (f *fixture) openAlerts() []string {
+	f.t.Helper()
+	found, err := f.s.List(f.t.Context(), rulelife.KindAlert, map[string]string{alertlife.FieldRule: f.rule, alertlife.FieldPeriod: period, alertlife.FieldStatus: alertlife.StatusOpen})
+	require.NoError(f.t, err)
+	out := make([]string, 0, len(found))
+	for _, e := range found {
+		out = append(out, e.Fields[alertlife.FieldFingerprint])
+	}
+	return out
 }
 
 // The occurrences past the bound go to the alerts seen longest ago, so each
@@ -73,6 +123,6 @@ func TestSkippedOccurrencesRotate(t *testing.T) {
 		f.evalWith(10, 2, failing(4)...)
 	}
 	for i := range 4 {
-		assert.Equal(t, int64(2), occ(fmt.Sprintf("fp-%02d", i)), "fp-%02d: the open, then one of two runs", i)
+		assert.Equal(t, int64(2), occ(fmt.Sprintf("fp-%04d", i)), "fp-%04d: the open, then one of two runs", i)
 	}
 }

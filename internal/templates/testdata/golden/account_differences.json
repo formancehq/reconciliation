@@ -1560,6 +1560,144 @@
         "maxAccountsScanned": 50001
       },
       "invalid": true
+    },
+    {
+      "name": "one_alert_per_account",
+      "description": "With alertPer account, each account above its limit is an outcome of its own, named in its evidence, and a summary outcome carries the figures. The account at zero and the one within its limit give no outcome: no alert of theirs is active.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$match": {
+              "address": "batch:*"
+            }
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "min": "-500",
+          "max": "500"
+        },
+        "contextKeys": [
+          "network"
+        ],
+        "alertPer": "account"
+      },
+      "reads": {
+        "batches": {
+          "accounts": [
+            {
+              "address": "batch:a",
+              "input": "1000000",
+              "output": "997500",
+              "metadata": {
+                "network": "visa"
+              }
+            },
+            {
+              "address": "batch:b",
+              "input": "1000000",
+              "output": "1002500",
+              "metadata": {}
+            },
+            {
+              "address": "batch:c",
+              "input": "1000",
+              "output": "900",
+              "metadata": {}
+            },
+            {
+              "address": "batch:d",
+              "input": "1000",
+              "output": "1000",
+              "metadata": {}
+            }
+          ]
+        }
+      },
+      "expect": [
+        {
+          "fingerprint": "accounts:batches|asset:EUR/2",
+          "passed": false,
+          "accountsRead": 4,
+          "accountsZero": 1,
+          "accountsWithin": 1,
+          "accountsAbove": 2,
+          "abovePositive": "2500",
+          "aboveNegative": "-2500",
+          "alertPer": "account",
+          "largest": [
+            {
+              "account": "batch:a",
+              "asset": "EUR/2",
+              "balance": "2500",
+              "state": "above",
+              "reason": "over_limit",
+              "context": {
+                "network": {
+                  "value": "visa"
+                }
+              }
+            },
+            {
+              "account": "batch:b",
+              "asset": "EUR/2",
+              "balance": "-2500",
+              "state": "above",
+              "reason": "over_limit",
+              "context": {
+                "network": {
+                  "missing": true
+                }
+              }
+            }
+          ]
+        },
+        {
+          "fingerprint": "ledger:settlement|asset:EUR/2|account:batch:a",
+          "passed": false,
+          "account": "batch:a",
+          "balance": "2500",
+          "state": "above",
+          "reason": "over_limit",
+          "ledger": "settlement",
+          "context": {
+            "network": {
+              "value": "visa"
+            }
+          }
+        },
+        {
+          "fingerprint": "ledger:settlement|asset:EUR/2|account:batch:b",
+          "passed": false,
+          "account": "batch:b",
+          "balance": "-2500",
+          "state": "above",
+          "reason": "over_limit"
+        }
+      ]
+    },
+    {
+      "name": "alert_per_must_be_known",
+      "description": "alertPer takes rule or account.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$match": {
+              "address": "batch:*"
+            }
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "max": "0"
+        },
+        "alertPer": "merchant"
+      },
+      "invalid": true
     }
   ]
 }

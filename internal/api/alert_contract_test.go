@@ -187,15 +187,21 @@ func TestAnswersMatchTheShippedContract(t *testing.T) {
 	const sources = `"sources":[{"id":"sub","ledger":"sub","query":{"$match":{"address":"a"}},"asset":"USD/2"},
 		{"id":"control","label":"Control","ledger":"control","query":{"$match":{"address":"a"}},"asset":"USD/2"}]`
 	specs := map[string]string{
-		"balance_equation":      `{` + sources + `,"terms":[{"source":"sub","coefficient":1},{"source":"control","coefficient":-1}]}`,
-		"source_consensus":      `{` + sources + `}`,
-		"exchange_rate_bounds":  `{` + sources + `,"baseSource":"sub","quoteSource":"control","rate":{"target":"2","toleranceBps":10}}`,
-		"coverage_ratio_bounds": `{` + sources + `,"numeratorTerms":[{"source":"control","coefficient":1}],"denominatorTerms":[{"source":"sub","coefficient":1}],"ratio":{"min":"1","max":"2"}}`,
-		"balance_bounds":        `{"source":{"id":"sub","ledger":"sub","query":{"$match":{"address":"a"}},"asset":"USD/2"},"bounds":{"USD/2":{"min":"1000"}}}`,
-		"account_differences":   `{"accounts":{"id":"batches","ledger":"sub","query":{"$match":{"address":"batch:*"}},"asset":"USD/2"},"limit":{"bps":10,"of":"reported"},"contextKeys":["network","day"],"listWithin":true,"maxAccountsScanned":100}`,
+		"balance_equation":            `{` + sources + `,"terms":[{"source":"sub","coefficient":1},{"source":"control","coefficient":-1}]}`,
+		"source_consensus":            `{` + sources + `}`,
+		"exchange_rate_bounds":        `{` + sources + `,"baseSource":"sub","quoteSource":"control","rate":{"target":"2","toleranceBps":10}}`,
+		"coverage_ratio_bounds":       `{` + sources + `,"numeratorTerms":[{"source":"control","coefficient":1}],"denominatorTerms":[{"source":"sub","coefficient":1}],"ratio":{"min":"1","max":"2"}}`,
+		"balance_bounds":              `{"source":{"id":"sub","ledger":"sub","query":{"$match":{"address":"a"}},"asset":"USD/2"},"bounds":{"USD/2":{"min":"1000"}}}`,
+		"account_differences":         `{"accounts":{"id":"batches","ledger":"sub","query":{"$match":{"address":"batch:*"}},"asset":"USD/2"},"limit":{"bps":10,"of":"reported"},"contextKeys":["network","day"],"maxAccountsScanned":100}`,
+		"account_differences/account": `{"accounts":{"id":"batches","ledger":"sub","query":{"$match":{"address":"batch:*"}},"asset":"USD/2"},"limit":{"max":"0"},"contextKeys":["network"],"alertPer":"account"}`,
 	}
 	kinds, _ := c.schemas["TemplateKind"]["enum"].([]any)
-	require.Len(t, kinds, len(specs), "every template of the contract is checked")
+	checked := map[string]bool{}
+	for name := range specs {
+		kind, _, _ := strings.Cut(name, "/")
+		checked[kind] = true
+	}
+	require.Len(t, kinds, len(checked), "every template of the contract is checked")
 
 	answer := func(t *testing.T, h http.Handler, method, path, body, schema string, status int) map[string]any {
 		t.Helper()
@@ -213,8 +219,9 @@ func TestAnswersMatchTheShippedContract(t *testing.T) {
 		return data
 	}
 
-	for kind, spec := range specs {
-		t.Run(kind, func(t *testing.T) {
+	for name, spec := range specs {
+		kind, _, _ := strings.Cut(name, "/")
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			h, l := memstateRouter(t)
 			l.hold(
@@ -302,7 +309,8 @@ func TestAlertAnswersMatchTheShippedContract(t *testing.T) {
 
 // TestARepeatOnAnAcceptedAlertIsNotAReopen: an accepted alert reads as
 // RESOLVED, and a failure its acceptance covers keeps it accepted, so the
-// event is an occurrence. Only the failure that opens it again is a reopen.
+// event is an occurrence. Only the failure that opens it again is a reopen. A
+// failure that reports the same gap again sends no event.
 func TestARepeatOnAnAcceptedAlertIsNotAReopen(t *testing.T) {
 	t.Parallel()
 	h, ledgers := memstateRouter(t)
@@ -337,9 +345,13 @@ func TestARepeatOnAnAcceptedAlertIsNotAReopen(t *testing.T) {
 	}
 
 	expires := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
-	rec := do(t, h, http.MethodPost, "/alerts/"+id+"/accept", `{"note":"known lag","expiresAt":"`+expires+`"}`)
+	rec := do(t, h, http.MethodPost, "/alerts/"+id+"/accept", `{"note":"known lag","expiresAt":"`+expires+`","limit":"80"}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
+	evaluate()
+	require.Equal(t, "accept", newest().Type, "the same gap again: nothing moved, no event")
+
+	ledgers.set("sub", 120)
 	evaluate()
 	repeat := newest()
 	require.Equal(t, "fail", repeat.Type)

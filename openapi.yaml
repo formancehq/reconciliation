@@ -1092,16 +1092,20 @@ components:
           description: >-
             Metadata keys copied to the listed accounts. They leave the data ledger, so they must not
             hold secrets or personal data.
-        listWithin:
-          type: boolean
-          default: false
-          description: Reserved for the file of an evaluation, which is not written yet. No effect today.
         maxAccountsScanned:
           type: integer
           format: int32
           minimum: 1
           maximum: 50000
           description: Lowers the accounts budget of the rule, 50,000 by default.
+        alertPer:
+          type: string
+          enum: [rule, account]
+          default: rule
+          description: >-
+            `rule`: one alert for the whole set, which names no account. `account`: one alert per account
+            above its limit, with the account named in its evidence, worked and accepted alone. A later
+            value may group the accounts by a metadata key.
 
     RuleRequestCommon:
       type: object
@@ -1503,7 +1507,7 @@ components:
     AccountDifferencesEvidence:
       type: object
       description: >-
-        The figures of a check on each account. They name no account. Every account read is in
+        The figures of a check on each account. With one alert per rule, they name no account. Every account read is in
         exactly one of `accountsZero`, `accountsWithin` and `accountsAbove`. The totals are kept by
         sign and never netted.
       required: [schemaVersion, operation, asset, source, limit, accountsRead, accountsZero, accountsWithin, accountsAbove, accountsUnreadable, withinPositive, withinNegative, abovePositive, aboveNegative]
@@ -1540,6 +1544,50 @@ components:
         withinNegative: { $ref: '#/components/schemas/SignedIntegerString' }
         abovePositive: { $ref: '#/components/schemas/SignedIntegerString' }
         aboveNegative: { $ref: '#/components/schemas/SignedIntegerString' }
+        alertPer:
+          type: string
+          enum: [account]
+          description: Set with one alert per account. This evidence then sums up the run in its capture, and opens no alert.
+        largest:
+          type: array
+          maxItems: 5
+          items: { $ref: '#/components/schemas/AccountDifference' }
+          description: With one alert per account, the five accounts with the largest difference above their limit.
+    AccountDifferenceEvidence:
+      type: object
+      description: >-
+        The evidence of one account's alert, with `alertPer: account`. Under 1 KiB: context values are
+        cut shorter to fit. An acceptance compares `balance`.
+      required: [schemaVersion, operation, ledger, account, asset, balance, state]
+      properties:
+        schemaVersion: { type: integer, format: int32, enum: [2] }
+        operation: { type: string, enum: [account_difference] }
+        ledger: { type: string }
+        account: { type: string }
+        asset: { $ref: '#/components/schemas/Asset' }
+        balance: { $ref: '#/components/schemas/SignedIntegerString' }
+        state: { type: string, enum: [above, within, zero] }
+        reason: { type: string, enum: [over_limit, reported_amount_unreadable] }
+        limit:
+          description: The limit in force. Absent when the account was read by its address after it left the rule's selection.
+          oneOf:
+            - $ref: '#/components/schemas/AccountBoundsLimit'
+            - $ref: '#/components/schemas/AccountShareLimit'
+        reported: { $ref: '#/components/schemas/SignedIntegerString' }
+        limitApplied: { $ref: '#/components/schemas/UnsignedIntegerString' }
+        context:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              value: { type: string }
+              cut: { type: boolean, enum: [true] }
+              missing: { type: boolean, enum: [true] }
+        found:
+          type: boolean
+          description: >-
+            Set when the rule's query no longer returned the account and its address was read. `false`:
+            the Ledger no longer returns it, as for an EPHEMERAL account drained to zero.
     AccountDifference:
       type: object
       description: An account above its limit.
@@ -1548,7 +1596,7 @@ components:
         account: { type: string }
         asset: { $ref: '#/components/schemas/Asset' }
         balance: { $ref: '#/components/schemas/SignedIntegerString' }
-        state: { type: string, enum: [above] }
+        state: { type: string, enum: [above, within, zero] }
         reason: { type: string, enum: [over_limit, reported_amount_unreadable] }
         reported:
           allOf: [{ $ref: '#/components/schemas/SignedIntegerString' }]
@@ -1592,6 +1640,7 @@ components:
         - $ref: '#/components/schemas/CoverageRatioBoundsEvidence'
         - $ref: '#/components/schemas/BalanceBoundsEvidence'
         - $ref: '#/components/schemas/AccountDifferencesEvidence'
+        - $ref: '#/components/schemas/AccountDifferenceEvidence'
       discriminator:
         propertyName: operation
         mapping:
@@ -1601,6 +1650,7 @@ components:
           coverage_ratio_bounds: '#/components/schemas/CoverageRatioBoundsEvidence'
           balance_bounds: '#/components/schemas/BalanceBoundsEvidence'
           account_differences: '#/components/schemas/AccountDifferencesEvidence'
+          account_difference: '#/components/schemas/AccountDifferenceEvidence'
 
     Outcome:
       type: object
@@ -1803,6 +1853,17 @@ components:
         transitionCount:
           type: integer
           description: How many alert transitions the evaluation made. The rule's timeline lists the first 50 at most; the rule's alerts hold them all.
+        occurrencesUnchanged:
+          type: integer
+          description: >-
+            The failures that reported the same evidence and gap as their alert's last occurrence.
+            Nothing moved, so the evaluation recorded no occurrence and sent no event for them. Absent
+            when there are none.
+        resolutionsDeferred:
+          type: integer
+          description: >-
+            The resolutions past what one evaluation writes (200 alert changes). The alerts stay as they
+            are, and the next evaluations resolve them if they still pass. Absent when there are none.
         notable:
           type: boolean
           description: True when the evaluation changed the rule's verdict, or opened, reopened or resolved an alert, the evaluations the timeline's `view=changes` keeps.

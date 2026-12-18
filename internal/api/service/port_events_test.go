@@ -90,12 +90,12 @@ func TestEventRelayPublishesEachAlertEventOnce(t *testing.T) {
 	f := newPortFixture(t)
 	ctx := t.Context()
 	r := f.rule(true)
-	f.evaluate(r.ID) // opens
-	f.evaluate(r.ID) // occurs again
+	f.evaluate(r.ID)      // opens
+	f.evaluateMoved(r.ID) // occurs again
 	a := f.onlyAlert(r.ID)
 	_, err := f.svc.AckAlert(ctx, a.ID, &AckAlertRequest{})
 	require.NoError(t, err)
-	f.l.balances["control"]["USD/2"] = big.NewInt(100)
+	f.l.balances["control"]["USD/2"] = new(big.Int).Set(f.l.balances["sub"]["USD/2"])
 	_, err = f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{Note: "booked"})
 	require.NoError(t, err)
 
@@ -287,7 +287,7 @@ func TestEventRelayRunDrainsOnNudge(t *testing.T) {
 	broker.mu.Lock()
 	broker.fail = nil
 	broker.mu.Unlock()
-	f.evaluate(r.ID) // an occurrence: nudges again
+	f.evaluateMoved(r.ID) // an occurrence: nudges again
 	require.Eventually(t, func() bool { return len(broker.published(t)) == 2 }, 5*time.Second, 10*time.Millisecond,
 		"the open (republished) and the occurrence")
 	cancel()
@@ -352,10 +352,10 @@ func TestEventRelayAfterARestoreRepublishesUnderTheSameIDs(t *testing.T) {
 	r := f.rule(true)
 	f.evaluate(r.ID) // opens
 	opened := drain(1)
-	f.evaluate(r.ID) // occurs again: committed, not published yet
+	f.evaluateMoved(r.ID) // occurs again: committed, not published yet
 	mark := cs.backup()
 	again := drain(1)
-	f.evaluate(r.ID) // occurs a third time: lost with the restore
+	f.evaluateMoved(r.ID) // occurs a third time: lost with the restore
 	lost := drain(1)
 
 	cs.restore(mark)

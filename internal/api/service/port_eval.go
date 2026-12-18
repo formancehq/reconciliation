@@ -37,7 +37,7 @@ type evalResult struct {
 // capture, the run's capture fields, takes the read's start and end, which
 // the planner writes into the capture after the read.
 func (s *PortService) evaluator(ctx context.Context, rule *models.Rule, last *evalResult, capture map[string]string) alertlife.Evaluator {
-	return func(ctx context.Context) ([]alertlife.Outcome, error) {
+	return func(ctx context.Context, active []string) ([]alertlife.Outcome, error) {
 		started := s.now()
 		var outcomes []templates.Outcome
 		ev, err := s.templates.Get(rule.TemplateKind)
@@ -49,7 +49,7 @@ func (s *PortService) evaluator(ctx context.Context, rule *models.Rule, last *ev
 			if resolvers.Ledger != nil {
 				resolvers.Ledger = reads
 			}
-			outcomes, err = ev.Evaluate(ctx, rule.TemplateSpec, s.engine, resolvers, engine.EvalInput{PIT: started})
+			outcomes, err = ev.Evaluate(ctx, rule.TemplateSpec, s.engine, resolvers, engine.EvalInput{PIT: started, Active: active})
 			if err != nil {
 				stage := alertlife.StageEvaluate
 				if reads.failed {
@@ -69,7 +69,14 @@ func (s *PortService) evaluator(ctx context.Context, rule *models.Rule, last *ev
 			return nil, err
 		}
 		out := make([]alertlife.Outcome, 0, len(outcomes))
+		// A summary outcome opens no alert: its evidence is the capture's.
+		delete(capture, alertlife.FieldEvidence)
+		var summaries []map[string]any
 		for _, o := range outcomes {
+			if o.Summary {
+				summaries = append(summaries, map[string]any{"fingerprint": o.Fingerprint, "passed": o.Passed, "evidence": o.Evidence})
+				continue
+			}
 			extra := map[string]string{alertlife.FieldEvidence: encodeJSON(o.Evidence)}
 			if !o.Passed {
 				extra[alertSeverity] = string(rule.Severity)
@@ -78,6 +85,9 @@ func (s *PortService) evaluator(ctx context.Context, rule *models.Rule, last *ev
 				}
 			}
 			out = append(out, alertlife.Outcome{Fingerprint: o.Fingerprint, Passed: o.Passed, Amount: templates.GapAmount(o.Evidence), Extra: extra})
+		}
+		if summaries != nil && capture != nil {
+			capture[alertlife.FieldEvidence] = encodeJSON(summaries)
 		}
 		return out, nil
 	}
@@ -104,8 +114,8 @@ func (s *PortService) run(rule *models.Rule, at time.Time, trigger, tickStamp st
 
 // withEvaluationID adds the evaluation ID to every outcome's alert fields.
 func withEvaluationID(eval alertlife.Evaluator, id string) alertlife.Evaluator {
-	return func(ctx context.Context) ([]alertlife.Outcome, error) {
-		out, err := eval(ctx)
+	return func(ctx context.Context, active []string) ([]alertlife.Outcome, error) {
+		out, err := eval(ctx, active)
 		for i := range out {
 			out[i].Extra[alertEvaluation] = id
 		}
@@ -175,6 +185,7 @@ func captureOfRun(rule *models.Rule, run alertlife.Run, sum alertlife.Summary, l
 		PeriodID: run.Period, TemplateKind: string(rule.TemplateKind), Verdict: models.Verdict(sum.Verdict), Trigger: run.Trigger,
 		CapturedAt: last.ended, RuleRevision: rule.Revision, PIT: run.At, StartedAt: last.started,
 		TransitionCount: sum.Transitions, Notable: sum.Notable,
+		OccurrencesUnchanged: sum.Unchanged, ResolutionsDeferred: sum.Deferred,
 	}
 	c.EvaluationID, _ = uuid.Parse(run.EvaluationID)
 	// The planner's failure wins over the read's: it is what the capture
@@ -327,6 +338,8 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) (models.Capture, error
 		PIT: d.stamp("pit", f["pit"]), StartedAt: d.stampOf(captureReadStartedAt, "at"), Error: f["error"], FailedStage: f[alertlife.FieldFailedStage],
 	}
 	c.TransitionCount = int(d.int("transitionCount"))
+	c.OccurrencesUnchanged = int(d.int("occurrencesUnchanged"))
+	c.ResolutionsDeferred = int(d.int("resolutionsDeferred"))
 	c.Notable = f[rulelife.FieldNotable] == "true"
 	c.EvaluationID = d.uuid("evaluation", f["evaluation"])
 	switch {

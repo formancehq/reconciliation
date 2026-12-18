@@ -473,3 +473,80 @@ func TestPortAccountDifferencesAcceptance(t *testing.T) {
 		require.ErrorContains(t, err, "no stored list of accounts", period)
 	}
 }
+
+// One alert per account: each account above its limit has an alert of its own,
+// with its account named, and each one is worked alone. The capture keeps the
+// summary, never the alerts' evidence.
+func TestPortAccountDifferencesPerAccount(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	rule, err := f.svc.CreateRule(ctx, &CreateRuleRequest{
+		Name: "batches", TemplateKind: models.TemplateAccountDifferences,
+		TemplateSpec: json.RawMessage(`{"accounts":{"id":"batches","ledger":"books","query":{"$match":{"address":"batch:*"}},"asset":"EUR/2"},"limit":{"min":"-500","max":"500"},"alertPer":"account"}`),
+	})
+	require.NoError(t, err)
+	h := func(address string, in, out int64) engine.Holding {
+		return engine.Holding{Address: address, Input: big.NewInt(in), Output: big.NewInt(out)}
+	}
+	f.l.holdings = []engine.Holding{h("batch:more", 3000, 0), h("batch:less", 0, 3000), h("batch:drained", 1000, 0), h("batch:untagged", 1000, 0), h("batch:ok", 100, 0)}
+
+	ev := f.evaluate(rule.ID)
+	assert.Equal(t, models.VerdictFail, ev.Verdict)
+	var alerts []models.Alert
+	for _, a := range f.everyAlert() {
+		if a.RuleID == rule.ID {
+			alerts = append(alerts, a)
+		}
+	}
+	require.Len(t, alerts, 4, "one alert per account above its limit")
+	byAccount := map[string]models.Alert{}
+	for _, a := range alerts {
+		var evidence map[string]any
+		require.NoError(t, json.Unmarshal(a.Evidence, &evidence))
+		byAccount[evidence["account"].(string)] = a
+	}
+	require.Contains(t, byAccount, "batch:more")
+	assert.Equal(t, "ledger:books|asset:EUR/2|account:batch:more", byAccount["batch:more"].Fingerprint)
+
+	caps, err := f.svc.ListCaptures(ctx, rule.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	require.NoError(t, err)
+	var stored []map[string]any
+	require.NoError(t, json.Unmarshal(caps.Data[0].Evidence, &stored))
+	require.Len(t, stored, 1, "the capture keeps the summary only")
+	assert.Equal(t, "accounts:batches|asset:EUR/2", stored[0]["fingerprint"])
+
+	// An acceptance covers that account's own balance, with no file.
+	expires := f.clock.Add(24 * time.Hour)
+	_, err = f.svc.AcceptAlert(ctx, byAccount["batch:more"].ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &expires})
+	require.NoError(t, err)
+
+	// The same balances again: nothing moves, no occurrence.
+	again := f.evaluate(rule.ID)
+	assert.Equal(t, 4, again.OccurrencesUnchanged)
+	assert.Zero(t, again.TransitionCount)
+
+	// batch:less is written off and drops out of the read with batch:drained,
+	// an EPHEMERAL account the Ledger no longer returns; batch:untagged leaves
+	// the query with its funds.
+	f.l.holdings = []engine.Holding{h("batch:more", 3000, 0), h("batch:less", 3000, 3000), h("batch:ok", 100, 0)}
+	f.l.cells = map[string]engine.Holding{"batch:untagged": h("batch:untagged", 1000, 0)}
+	f.evaluate(rule.ID)
+	status := func(account string) (models.AlertStatus, models.ResolutionKind) {
+		a, err := f.svc.GetAlert(ctx, byAccount[account].ID)
+		require.NoError(t, err)
+		var kind models.ResolutionKind
+		if a.Resolution != nil {
+			kind = a.Resolution.Kind
+		}
+		return a.Status, kind
+	}
+	for account, want := range map[string]models.ResolutionKind{
+		"batch:less": models.ResolutionAuto, "batch:drained": models.ResolutionAuto, "batch:untagged": models.ResolutionNotReported,
+	} {
+		st, kind := status(account)
+		assert.Equal(t, models.AlertResolved, st, account)
+		assert.Equal(t, want, kind, account)
+	}
+	_, kind := status("batch:more")
+	assert.Equal(t, models.ResolutionAcceptedByBusiness, kind, "still accepted")
+}

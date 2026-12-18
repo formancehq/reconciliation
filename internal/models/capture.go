@@ -54,6 +54,13 @@ type Capture struct {
 	// rule's timeline lists the first 50 at most; the rule's alerts hold
 	// them all.
 	TransitionCount int `json:"transitionCount,omitempty"`
+	// OccurrencesUnchanged counts the failures that reported what their
+	// alert's last occurrence did: nothing moved, so no occurrence and no
+	// event were recorded for them.
+	OccurrencesUnchanged int `json:"occurrencesUnchanged,omitempty"`
+	// ResolutionsDeferred counts the resolutions past what one evaluation
+	// writes, left to the next evaluations.
+	ResolutionsDeferred int `json:"resolutionsDeferred,omitempty"`
 	// Notable is true when the evaluation changed the verdict, or opened,
 	// reopened or resolved an alert: the capture a rule's changes view keeps.
 	Notable bool `json:"notable"`

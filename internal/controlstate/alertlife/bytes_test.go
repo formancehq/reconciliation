@@ -59,16 +59,17 @@ func TestOccurrencesPastTheByteBudgetWait(t *testing.T) {
 	// The skipped alerts are counted in turn by the next runs.
 	run := f.run()
 	run.MaxBytes = budget
-	for range 3 {
-		_, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context) ([]alertlife.Outcome, error) {
-			return failingWithEvidence(40, 2000), nil
+	for k := range 3 {
+		// The evidence moves on every run: an unchanged one records nothing.
+		_, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context, []string) ([]alertlife.Outcome, error) {
+			return failingWithEvidence(40, 2001+k), nil
 		}, 3)
 		require.NoError(t, err)
 		run = f.run()
 		run.MaxBytes = budget
 	}
 	for i := range 40 {
-		assert.GreaterOrEqual(t, f.alert(fmt.Sprintf("fp-%02d", i)).Balances[alertlife.AssetOcc], int64(2), "fp-%02d was counted", i)
+		assert.GreaterOrEqual(t, f.alert(fmt.Sprintf("fp-%04d", i)).Balances[alertlife.AssetOcc], int64(2), "fp-%04d was counted", i)
 	}
 }
 

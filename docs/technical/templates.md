@@ -637,8 +637,7 @@ With basis points, a small amount has a small limit: 10 basis points of 10 euros
   combined: split the accounts between two rules, with a tag in each query.
 - `contextKeys` holds at most 8 distinct metadata keys.
 - `maxAccountsScanned` is from 1 to 50,000. It lowers the engine's accounts budget for this rule.
-- `listWithin` is accepted and has no effect: it is reserved for a file of accounts, which the service
-  does not write.
+- `alertPer` is `rule`, the default, or `account` ([one alert per account](#one-alert-per-account)).
 
 **The read** is one account list, live: the rule's query `and has asset <asset>`
 (`Reader.ListHoldings`). `has asset` keeps the accounts that hold a volume of the asset now, a negative
@@ -670,10 +669,11 @@ units makes the limit too small, so it raises false alerts and never a silent pa
 With `ofVolume`, every credit raises the limit, a correction or a reversed booking included. An EPHEMERAL
 account that reaches zero starts again from zero, so its limit becomes too small.
 
-**Fingerprint** — `accounts:<id>|asset:<asset>`. The rule gives one outcome, and so one alert per period,
-whatever the number of accounts. It fails when at least one account is above its limit.
+**Fingerprint** — `accounts:<id>|asset:<asset>`. With `alertPer: rule`, the rule gives one outcome, and so
+one alert per period, whatever the number of accounts. It fails when at least one account is above its
+limit.
 
-**Evidence** holds the figures and names no account, so neither the alert, nor its event, nor the capture
+**Evidence** holds the figures and, with `alertPer: rule`, names no account, so neither the alert, nor its event, nor the capture
 carries an address or a context value:
 
 ```json
@@ -706,6 +706,56 @@ most 50 accounts above their limit, the largest difference first. A row holds `a
 and, with basis points, `reported` and `limitApplied`, rounded down for display. A context value is cut at
 128 bytes and marked `cut`, and a missing key is marked `missing`. These rows leave the data ledger, so the
 context keys must not hold secrets or personal data. They are not stored.
+
+#### One alert per account
+
+With `"alertPer": "account"`, each account above its limit has an alert of its own, acknowledged, resolved,
+accepted and snoozed alone. The read and the verdict of each account are the same.
+
+**Outcomes.**
+
+- **A summary**, fingerprint `accounts:<id>|asset:<asset>`, opens no alert. Its evidence is the evidence of
+  the capture: the figures above, `"alertPer": "account"`, and `largest`, the five accounts with the largest
+  difference above their limit, as rows of the listed accounts. The capture keeps nothing else, so its size
+  stays fixed whatever the number of accounts. The answer of an evaluation carries no list of 50.
+- **One outcome per account above its limit**, failing, fingerprint
+  `ledger:<ledger>|asset:<asset>|account:<address>`. One function of the rule and the account builds it, so
+  the same account above its limit again reopens the same alert (`failed_again`).
+- **One outcome per account of an active alert** (open, acknowledged or accepted) that is read within its
+  limit or at zero, passing: its alert resolves as `auto`.
+- **An active alert whose account the query no longer returns** has its exact address read, 100 addresses
+  per read. Zero, or no account returned, passes: the alert resolves as `auto`. An EPHEMERAL account drained
+  to zero is no longer returned. Funds still on the account give no outcome: the account left the
+  selection, a tag removed or a query edited, and the alert resolves as `not_reported`. A failed read fails
+  the evaluation, and nothing moves. An active alert of another ledger or asset gives no outcome and resolves
+  as `not_reported`.
+
+**Evidence of an account's alert** stays under 1 KiB: the context values are cut shorter until it fits.
+
+```json
+{
+  "schemaVersion": 2,
+  "operation": "account_difference",
+  "ledger": "settlement",
+  "account": "batch:2026-12-17:visa",
+  "asset": "EUR/2",
+  "balance": "2500",
+  "state": "above",
+  "reason": "over_limit",
+  "limit": { "min": "-500", "max": "500" },
+  "context": { "network": { "value": "visa" } }
+}
+```
+
+With basis points it also holds `reported` and `limitApplied`. An account read by its address holds
+`found`, and no `limit`. The amount of the alert is `balance`, so an acceptance compares the difference of
+that account alone, and an evaluation records an occurrence only when that evidence changed: the balance, the
+limit or a context value ([workflows.md](./workflows.md#3-alert-lifecycle)).
+
+The account's address and its context values are in the alert, its events and the control ledger, which
+keeps them for life. Changing `alertPer` closes the alerts of the former mode as `not_reported` at the next
+run. Above 200 accounts that cross their limit at once, no alert opens and `alert.cap` opens; resolutions
+spread over several runs ([workflows.md](./workflows.md#6b-the-alert-cap--withholding-a-runaway-plan)).
 
 ---
 

@@ -53,10 +53,14 @@ func TestIntegration_EventRelayOnTheControlLedger(t *testing.T) {
 		TemplateSpec: paritySpec(t, "sub", "control", `{"$match":{"address":"a"}}`, nil), Severity: models.SeverityHigh,
 	})
 	require.NoError(t, err)
-	for range 2 {
+	// The control balance moves before each repeat: an unchanged failure
+	// records no occurrence and sends no event.
+	for _, control := range []int64{50, 40} {
+		l.balances["control"]["USD/2"] = big.NewInt(control)
 		_, err = svc.EvaluateRule(ctx, r.ID, EvaluateRuleRequest{})
 		require.NoError(t, err)
 	}
+	l.balances["control"]["USD/2"] = big.NewInt(30)
 	evs, err := svc.EvaluateRule(ctx, r.ID, EvaluateRuleRequest{})
 	require.NoError(t, err)
 	require.Equal(t, "fail", string(evs.Verdict))

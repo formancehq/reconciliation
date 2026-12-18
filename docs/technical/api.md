@@ -514,8 +514,8 @@ The evaluation commits its capture and every alert transition in one unit of wor
 `evidence` lists every passing and failing fingerprint with the values used for its verdict. The
 response carries it whole, even where the stored capture keeps a summary; on an error it is
 `{"error": "…"}`.
-On an `account_differences` rule, the outcome also carries `accounts`: at most 50 accounts above their
-limit ([templates.md](./templates.md#6-account_differences)). They are in this response only. The stored
+On an `account_differences` rule with one alert per rule, the outcome also carries `accounts`: at most
+50 accounts above their limit ([templates.md](./templates.md#6-account_differences)). They are in this response only. The stored
 capture names no account, and a request replayed under its `Idempotency-Key` answers the stored capture,
 without them.
 `transactionID` is the control-ledger transaction of the capture. `startedAt` and `capturedAt` are
@@ -524,7 +524,10 @@ their difference is the read's duration; `pit` is the run's time, which names th
 sources is not an HTTP error: the verdict is `error`, the capture records `error` and
 `failedStage`, and the `evaluation.failed` meta-alert opens. `verdict` is the outcome; the
 capture has no separate `result`. `transitionCount` is how many alert transitions the evaluation
-made, `0` when it moved none. `notable` is true when the evaluation changed the verdict, or opened,
+made, `0` when it moved none. `occurrencesUnchanged` counts the failing alerts whose evidence did not
+change, which record no occurrence and send no event; `resolutionsDeferred` the resolutions left to the next runs past the cap
+([workflows.md](./workflows.md#6b-the-alert-cap--withholding-a-runaway-plan)). Each is absent when zero.
+`notable` is true when the evaluation changed the verdict, or opened,
 reopened or resolved an alert: the evaluations the timeline keeps on `view=changes`. A client knows
 from the response whether that view shows the run, with no read of the timeline.
 

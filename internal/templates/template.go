@@ -42,6 +42,11 @@ type Outcome struct {
 	// evaluation or a preview. It is never stored: an alert, its event and a
 	// capture name no account. Only account_differences sets it.
 	Accounts []AccountDifference
+
+	// Summary marks the outcome that sums up a run whose other outcomes are
+	// one per account: it opens no alert, and its evidence is the capture's.
+	// Only account_differences sets it, with one alert per account.
+	Summary bool
 }
 
 // Evaluator is the per-template contract.

@@ -67,14 +67,14 @@ func TestConcurrentEvaluationsReplanInsteadOfReusingTheKey(t *testing.T) {
 	rs.before = func() {
 		run := f.run()
 		run.EvaluationID = "eval-first"
-		_, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context) ([]alertlife.Outcome, error) {
+		_, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context, []string) ([]alertlife.Outcome, error) {
 			return []alertlife.Outcome{fail("a", "-1")}, nil
 		}, 3)
 		require.NoError(t, err)
 	}
 	run := f.run()
 	run.EvaluationID = "eval-second"
-	sum, err := alertlife.Evaluate(t.Context(), rs, run, func(context.Context) ([]alertlife.Outcome, error) {
+	sum, err := alertlife.Evaluate(t.Context(), rs, run, func(context.Context, []string) ([]alertlife.Outcome, error) {
 		return []alertlife.Outcome{fail("a", "-1")}, nil
 	}, 3)
 	require.NoError(t, err)
@@ -153,4 +153,48 @@ func TestAnAcceptanceDoesNotLandAfterItsRuleIsDeleted(t *testing.T) {
 	require.ErrorIs(t, err, alertlife.ErrRuleDeleted)
 	require.ErrorIs(t, err, alertlife.ErrInvalidTransition)
 	assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus])
+}
+
+// The evaluation reads its active alerts before the sources, and the alerts of
+// its failures after. Another evaluation opens the same alert right before
+// this one commits: this one re-plans on the conflict and records the
+// failure on the alert that is now open, instead of opening it twice.
+func TestAnAlertOpenedMeanwhileIsNotOpenedTwice(t *testing.T) {
+	f := newFixture(t)
+	rs := &racingStore{Store: f.s}
+	rs.before = func() {
+		_, err := alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context, []string) ([]alertlife.Outcome, error) {
+			return []alertlife.Outcome{seen("a", "-1", `{"balance":"-1"}`)}, nil
+		}, 3)
+		require.NoError(t, err)
+	}
+	reads := 0
+	sum, err := alertlife.Evaluate(t.Context(), rs, f.run(), func(context.Context, []string) ([]alertlife.Outcome, error) {
+		reads++
+		return []alertlife.Outcome{seen("a", "-2", `{"balance":"-2"}`)}, nil
+	}, 3)
+	require.NoError(t, err)
+	assert.Equal(t, 2, reads, "the conflict made it read again")
+	assert.Zero(t, sum.Opened)
+	assert.Equal(t, 1, sum.Occurred)
+	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 2}, f.alert("a").Balances)
+}
+
+// An unchanged failure writes nothing, so it holds nothing: an acceptance
+// written meanwhile lands, and the evaluation does not undo it.
+func TestAnAcceptanceWrittenDuringAnUnchangedEvaluationLands(t *testing.T) {
+	f := newFixture(t)
+	f.eval(seen("a", "-1", `{"balance":"-1"}`))
+	rs := &racingStore{Store: f.s}
+	rs.before = func() {
+		expires := f.clock.Add(time.Hour)
+		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &expires})
+		require.NoError(t, err)
+	}
+	sum, err := alertlife.Evaluate(t.Context(), rs, f.run(), func(context.Context, []string) ([]alertlife.Outcome, error) {
+		return []alertlife.Outcome{seen("a", "-1", `{"balance":"-1"}`)}, nil
+	}, 3)
+	require.NoError(t, err)
+	assert.Equal(t, 1, sum.Unchanged)
+	assert.Equal(t, alertlife.StatusAccepted, f.alert("a").Fields[alertlife.FieldStatus])
 }

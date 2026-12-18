@@ -203,9 +203,10 @@ func scenarioLifecycle(s *seed, r rules) {
 	check("GET alert ETag", g.Header.Get("ETag") == `"`+v1+`"`, "%q vs %q", g.Header.Get("ETag"), v1)
 
 	ev2 := evaluate("a repeat failure", r.eq, "fail")
-	check("an occurrence is not notable", ev2.s("notable") == "false", "%s", trunc(ev2.Raw))
+	check("a repeat is not notable", ev2.s("notable") == "false", "%s", trunc(ev2.Raw))
+	check("an unchanged repeat records no occurrence", ev2.s("occurrencesUnchanged") == "1", "%s", trunc(ev2.Raw))
 	g = getAlert(id)
-	check("occurrence: count 2, version unchanged", g.s("occurrenceCount") == "2" && g.s("version") == v1, "count %s version %s (was %s)", g.s("occurrenceCount"), g.s("version"), v1)
+	check("unchanged: count 1, version unchanged", g.s("occurrenceCount") == "1" && g.s("version") == v1, "count %s version %s (was %s)", g.s("occurrenceCount"), g.s("version"), v1)
 
 	errCode("ack with a stale If-Match", call("POST", "/alerts/"+id+"/ack", map[string]any{"note": "x"}, "If-Match", `"999"`), 409, "CONFLICT")
 	errCode("ack with by", call("POST", "/alerts/"+id+"/ack", map[string]any{"by": "me"}), 400, "VALIDATION")
@@ -588,12 +589,33 @@ func scenarioAccountDifferences(s *seed) {
 	errCode("accept an alert with no stored list of accounts", call("POST", "/alerts/"+alert+"/accept", map[string]any{"note": "known", "expiresAt": time.Now().Add(time.Hour)}), 409, "INVALID_TRANSITION")
 	status("acknowledge it", call("POST", "/alerts/"+alert+"/ack", map[string]any{"note": "looking"}), 200)
 
+	// The same accounts with one alert per account.
+	perAccount := map[string]any{"alertPer": "account"}
+	for k, v := range spec {
+		perAccount[k] = v
+	}
+	each := createRule("account_differences", map[string]any{"name": "each settled batch", "templateKind": "account_differences", "templateSpec": perAccount})
+	evaluateUntil("account_differences, one alert per account", each, "fail")
+	byAccount := map[string]string{}
+	for _, a := range alertsOf(each, "") {
+		byAccount[fmt.Sprint(get(a, "evidence", "account"))] = a["id"].(string)
+	}
+	check("one alert per account above its limit", len(byAccount) == 3 && byAccount["batch:more"] != "", "%v", byAccount)
+	same := evaluateUntil("account_differences, unchanged", each, "fail")
+	check("an unchanged run records no occurrence", same.s("occurrencesUnchanged") == "3", "%s", trunc(same.Raw))
+	status("accept one account's alert", call("POST", "/alerts/"+byAccount["batch:more"]+"/accept", map[string]any{"note": "known", "expiresAt": time.Now().Add(time.Hour)}), 200)
+
 	s.batch("batch:less", 2500, 0, nil)
 	s.batch("batch:more", 0, 2500, nil)
 	s.batch("batch:unreadable", 0, 1, nil)
 	evaluateUntil("account_differences after the write-offs", id, "pass")
 	closed := getAlert(alert)
 	check("the alert resolves on its own", closed.s("status") == "RESOLVED" && closed.s("resolution", "kind") == "auto", "%s", trunc(closed.Raw))
+	evaluateUntil("account_differences, one alert per account, after the write-offs", each, "pass")
+	for account, alertID := range byAccount {
+		a := getAlert(alertID)
+		check(account+": its alert resolves on its own", a.s("status") == "RESOLVED" && a.s("resolution", "kind") == "auto", "%s", trunc(a.Raw))
+	}
 }
 
 func scenarioRelay(sk *sink) {
@@ -627,7 +649,14 @@ func scenarioRelay(sk *sink) {
 	}
 	check("the relay publishes every event recorded before a broker was set", len(want) > 0 && missing == 0, "%d of %d missing, %d published", missing, len(want), len(got))
 	sk.mu.Lock()
-	check("no published event names an account of account_differences", !strings.Contains(mustJSON(sk.msgs), "batch:less"), "one does")
+	named := 0
+	for _, m := range sk.msgs {
+		fp, _ := get(m, "payload", "alert", "fingerprint").(string)
+		if strings.HasPrefix(fp, "accounts:") && strings.Contains(mustJSON(m), "batch:less") {
+			named++
+		}
+	}
+	check("no published event of a rule with one alert per rule names an account", named == 0, "%d do", named)
 	if len(sk.msgs) > 0 {
 		m := sk.msgs[0]
 		check("message shape: type, app, version, payload.alert/event", m["app"] == "reconciliation" && m["version"] == "v3" && get(m, "payload", "alert") != nil && get(m, "payload", "event") != nil && m["type"] != nil,

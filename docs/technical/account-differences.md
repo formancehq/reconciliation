@@ -4,7 +4,8 @@
 > code does. Step 2, the file, is not built, and its [open points](#open-points-of-step-2) are not settled.
 > Every decision needed to start step 1 was taken by the owner on 2026-12-16
 > ([list](#decisions-for-the-owner)). **One alert per account is a second mode of the rule, decided on
-> 2026-12-17 and not built yet** ([why](#one-alert-per-account)). It comes before step 2. It answers PROD-261 (per-account balance bounds). It shares its account
+> 2026-12-17, specified on 2026-12-18 and built** ([why](#one-alert-per-account)); templates.md describes
+> it. It comes before step 2. It answers PROD-261 (per-account balance bounds). It shares its account
 > read with [open-items.md](./open-items.md), which is next, after `account_differences`, and continues that document's decision
 > numbers.
 >
@@ -80,7 +81,7 @@ configured keeps working as in step 1 after step 2 ships.
   // or: "limit": { "bps": 10, "of": "reportedAmount" }  // integer metadata key, minor units
   // or: "limit": { "bps": 10, "ofVolume": "input" }     // total credited to the account
   "contextKeys": ["batchKey", "network", "transferDate"],
-  "listWithin": true,                                    // step 2
+  "alertPer": "account",                                 // or "rule", the default
   "maxAccountsScanned": 20000
 }
 ```
@@ -92,7 +93,8 @@ configured keeps working as in step 1 after step 2 ships.
 | `limit.bps` | An integer from 0 to 10,000, applied on both sides of zero. `of` names a metadata key on the same account. |
 | `limit.ofVolume` | `input` (total credited) or `output` (total debited) of the same account, in place of `of` (D28). The field name is a proposal. |
 | `contextKeys` | 0 to 8 metadata keys, copied to the file and to the answer of an evaluation, never to the alert. A value is cut at 128 bytes and marked as cut. A missing key is shown as missing and never changes the verdict. The values leave the data ledger, so they must not hold secrets or personal data. |
-| `listWithin` | Whether the file also lists the accounts within the limit that are not at zero (D19). Off by default: with `min: "0"` alone, every positive wallet is within. |
+| `alertPer` | `rule`, one alert for the set (the default), or `account`, one alert per account above its limit (D12, D30). |
+| `listWithin` | Step 2, not built: whether the file also lists the accounts within the limit that are not at zero (D19). Off by default: with `min: "0"` alone, every positive wallet is within. The service refuses it until the file exists. |
 | `maxAccountsScanned` | Lowers the engine's budget of 50,000. It cannot raise it. |
 
 **Zero is always accepted.** An EPHEMERAL account at zero is not in the read, so a rule that asks for at least
@@ -243,11 +245,10 @@ the evaluation. What this brings:
 The cost: the person who receives the alert has to open the evaluation to know which accounts to look at. In
 step 1 they query the data ledger instead.
 
-**One event goes out per failing run** (D17), as for every template. In step 2 it also carries `entered`,
-`left` and `changed`, as numbers.
-
-A consumer that wants to react only to a change reads `entered`, `left` and `changed`. A customer who runs the
-rule after each booking gets one event per call while an account is above its limit.
+**An event goes out when the figures change** (D17), as for every template: a failing run whose evidence
+equals the alert's latest records no occurrence and sends no event. In `rule` mode the figures hold the
+totals, so a change on any account sends one. In step 2 the event also carries `entered`, `left` and
+`changed`, as numbers.
 
 `POST /rules/{id}/evaluate` and `POST /rules/preview` return every outcome today. For this template they return
 the figures and at most 50 accounts: a response has no evidence limit.
@@ -266,7 +267,7 @@ customer needs it, the rule uses [one alert per account](#one-alert-per-account)
 
 ### One alert per account
 
-> Not built. D12 was revised on 2026-12-17.
+> Built. D12 was revised on 2026-12-17; the owner approved the specification below on 2026-12-18.
 
 A customer who acknowledges, corrects and justifies each account needs an audit trail for each one. With
 hundreds of batches a day, a single alert would also stay open for good. The rule therefore chooses
@@ -277,17 +278,42 @@ hundreds of batches a day, a single alert would also stay open for good. The rul
 | Alerts | One per period, for the whole set | One per account above its limit |
 | Accounts named in the alert and its event | None (D26) | The account, its balance, the reported amount, the limit applied and the `contextKeys` |
 | Acceptance | Needs [the file of the run](#what-an-acceptance-covers) | Needs no file: it compares the difference of that account |
-| More than 200 accounts change in one run | Nothing special | No account's alert moves and `alert.cap` opens (D14) |
+| More than 200 accounts change in one run | Nothing special | More than 200 opens or reopens: none happens and `alert.cap` opens. Resolutions fill what is left and the next runs resolve the rest (D14) |
+| Capture | The figures | The figures and the five largest differences, a fixed size |
 
 A change of `alertPer` on an existing rule closes the alerts of the old mode as `not_reported` at the next run,
 and opens those of the new one.
 
-Three points are not settled: the alert of an account that is drained (D13), the resolutions above the cap
-(D14), and the events when a balance did not change (D17).
+**The specification** (owner, 2026-12-18):
 
-An evaluation loads every alert of the rule in its period, resolved ones included. With one alert per account
-on a continuous rule, that read grows for good. The mode needs to load the active alerts, and the alerts of the
-failing accounts by their key.
+1. One alert per account above its limit. Fingerprint: ledger, asset and account, built by one function of
+   the mode and the account read. A later value of `alertPer` may group the accounts by a metadata key, with
+   the key in a field of its own.
+2. The evidence of an alert stays under 1 KiB: account, asset, balance, limit, reported amount when there is
+   one, reason, and the `contextKeys` values, cut shorter to fit.
+3. An open alert gets an occurrence only when its evidence changed since the last one. Otherwise nothing is
+   written and no event goes out (D17). This holds for every template.
+4. An evaluation loads the active alerts only (open, acknowledged, accepted), then the alerts of the accounts
+   found above their limit by their key. It never reads the resolved history.
+5. An active alert whose account the read no longer returns: its exact address is read. Zero or not found
+   resolves it as `auto`; funds still there resolve it as `not_reported`; a failed read moves nothing and
+   fails the evaluation (D13).
+6. The same account above its limit again reopens the same alert (`failed_again`).
+7. Acknowledge, resolve, accept and snooze work per alert. An acceptance compares that account's own
+   difference.
+8. Opens and reopens stay all or nothing above 200 (`alert.cap`). Resolutions fill what is left, the next runs
+   resolve the rest, and the capture records `resolutionsDeferred` (D14).
+
+Two choices were made while building it:
+
+- The capture names the five largest differences in `account` mode only. In `rule` mode no account is named
+  (D26), and the control ledger keeps its history for life.
+- `listWithin` is removed from the rule until the file exists: listing the accounts within the limit is out
+  of scope. A rule that sets it is refused.
+
+"Not found counts as zero" relies on the Ledger returning no account for an EPHEMERAL account drained to
+zero, checked on main `a01d17c4c` (`TestIntegration_AccountDifferences`). A NORMAL account drained to zero
+is still returned, at zero, which resolves the alert in the same way.
 
 ## The file of a run
 
@@ -761,13 +787,13 @@ part.
 |---|---|---|
 | D11 | A separate template, or a `scope` on `balance_bounds` | A separate template, generic, with no customer convention in its spec |
 | D12 | One alert per account, or one that lists the accounts | Both, at the choice of the rule (revised 2026-12-17). The first decision was one alert per rule only; a customer then needed an audit trail for each account |
-| D13 | How the alert of a drained account resolves, in `account` mode | Open again since D12 was revised |
-| D14 | What happens past the alert cap, in `account` mode | Open again since D12 was revised |
+| D13 | How the alert of a drained account resolves, in `account` mode | Its exact address is read: zero or not found resolves it as `auto`, funds still there as `not_reported`, a failed read moves nothing (2026-12-18) |
+| D14 | What happens past the alert cap, in `account` mode | Opens and reopens all or nothing; resolutions fill what is left and the next runs resolve the rest (2026-12-18) |
 | D15 | How fixed bounds and basis points combine | They do not: a rule has one or the other |
 | D16 | Periodic rules | Allowed, at the customer's choice |
-| D17 | Events when nothing changed | In `rule` mode, one event per failing run, with the number of changes. In `account` mode, open |
+| D17 | Events when nothing changed | None, for every template and both modes: an unchanged failure records no occurrence and sends no event (2026-12-18) |
 | D18 | Evaluate one account only after its booking | Open. Proposal: later, if the full read becomes slow |
-| D19 | The accounts within the limit | Listed in the file, marked `within`, as an option of the rule |
+| D19 | The accounts within the limit | Listed in the file, marked `within`, as an option of the rule. Not built: out of scope until the file (2026-12-18) |
 | D20 | Delivery | Two steps: no storage first, then the files. `open_items` is next, after `account_differences` (owner, 2026-12-17) |
 | D22 | What an acceptance covers | The listed accounts only, each with its balance |
 | D23 | The form of the limit | A minimum and a maximum, zero always accepted |

@@ -21,8 +21,10 @@ import (
 // side. Tests change the balances between evaluations to drive the alerts.
 type orchestrationLedger struct {
 	balances map[string]map[string]*big.Int // ledger → asset → amount
-	holdings []engine.Holding               // what every ListHoldings returns, an error when nil
-	failErr  error
+	holdings []engine.Holding               // what the rule's query returns, an error when nil
+	// cells are the accounts an exact read ("$or" of addresses) returns.
+	cells   map[string]engine.Holding
+	failErr error
 }
 
 func (f *orchestrationLedger) AggregateBalance(_ context.Context, ledger string, _ json.RawMessage) (map[string]*big.Int, error) {
@@ -36,9 +38,25 @@ func (f *orchestrationLedger) AggregateBalance(_ context.Context, ledger string,
 	return out, nil
 }
 
-func (f *orchestrationLedger) ListHoldings(context.Context, string, json.RawMessage, string, int) (engine.Holdings, error) {
+func (f *orchestrationLedger) ListHoldings(_ context.Context, _ string, query json.RawMessage, _ string, _ int) (engine.Holdings, error) {
 	if f.holdings == nil {
 		return engine.Holdings{}, errors.New("no holdings")
+	}
+	var exact struct {
+		Or []struct {
+			Match struct {
+				Address string `json:"address"`
+			} `json:"$match"`
+		} `json:"$or"`
+	}
+	if json.Unmarshal(query, &exact) == nil && exact.Or != nil {
+		var out []engine.Holding
+		for _, m := range exact.Or {
+			if h, ok := f.cells[m.Match.Address]; ok {
+				out = append(out, h)
+			}
+		}
+		return engine.Holdings{Accounts: out}, nil
 	}
 	return engine.Holdings{Accounts: f.holdings}, nil
 }

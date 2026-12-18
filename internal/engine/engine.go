@@ -39,4 +39,8 @@ func (e *Engine) MaxAccountsScanned() int { return e.limits.MaxAccountsScanned }
 //     aggregate is an internally consistent snapshot (ADR-003).
 type EvalInput struct {
 	PIT time.Time
+	// Active holds the fingerprints of the rule's active alerts in the
+	// evaluated period, sorted. A template that reports only failures uses
+	// them to report the alerts it can resolve.
+	Active []string
 }

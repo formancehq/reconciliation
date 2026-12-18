@@ -102,6 +102,12 @@ sequenceDiagram
   evaluation instant (`rule.PeriodType.PeriodID(at)`). That instant is the service's clock, which
   is the read time; a caller cannot set it (no `at` parameter, RFC 0022). Only that period's alerts move. See
   [alert-period-model.md](./alert-period-model.md).
+- **What an evaluation loads.** The rule, its sequence, and the alerts of the period that are open,
+  acknowledged or accepted: one list per status, never the resolved history. The template gets the
+  fingerprints of those alerts (`EvalInput.Active`). After the read, the alerts of the failing
+  fingerprints that are not loaded yet, a resolved one to reopen, are loaded by their key, 200 at a
+  time (`alertlife.LoadFailing`). A rule with one alert per account keeps a short load however many
+  accounts it ever flagged.
 - **One unit of work.** `alertlife.Plan` is a pure function. From the state loaded before the
   sources were read and what the evaluation found, it builds the capture, which claims the next
   version of the sequence, and every alert transition. They commit together, so there is no state
@@ -157,8 +163,15 @@ The API shows `ACCEPTED` as `RESOLVED` with `resolution.kind = "accepted_by_busi
 
 | Result \ alert | None | Open or acknowledged | Resolved | Accepted |
 |---|---|---|---|---|
-| Fail | Open (`OPEN +1`, `OCC +1`) | Occurrence: `OCC +1`, `lastSeenAt`, latest evidence; the version stays | Reopen, reason `failed_again` | Occurrence while the amount stays within what was accepted and `expiresAt` is ahead; otherwise reopen, `amount_changed` or `acceptance_expired` |
+| Fail | Open (`OPEN +1`, `OCC +1`) | Occurrence: `OCC +1`, `lastSeenAt`, latest evidence; the version stays. Nothing when unchanged | Reopen, reason `failed_again` | Occurrence while the amount stays within what was accepted and `expiresAt` is ahead, nothing when unchanged; otherwise reopen, `amount_changed` or `acceptance_expired` |
 | Pass | Nothing | Resolve `auto`, the unit goes back | Nothing | Resolve `auto` |
+
+**An unchanged failure writes nothing.** A failure whose evidence and amount equal those of the
+alert's latest occurrence, or of its opening when it has none in this episode, records no occurrence,
+no activity record and no event (`alertlife.Unchanged`). The capture counts it in
+`occurrencesUnchanged`. `lastSeenAt` and `occurrenceCount` then say when the failure last changed,
+and the captures say that it is still there. A template whose evidence moves on every run, a read
+time for instance, still records an occurrence each time.
 
 An open, acknowledged or accepted alert of the period that the evaluation no longer reports is
 resolved with `not_reported`: after a rule change that renamed its sources, the gap did not pass,
@@ -251,14 +264,14 @@ alert's activity records.
 
 ## 5. Snooze & notification suppression
 
-Once rules fire on a [schedule](./scheduler.md), a still-broken alert takes an occurrence on every
-tick, and each occurrence is published as `UPDATED_ALERT`. Reconciliation **records** what a
+Once rules fire on a [schedule](./scheduler.md), a still-broken alert whose evidence changes takes
+an occurrence on every tick, and each occurrence is published as `UPDATED_ALERT`. Reconciliation **records** what a
 consumer needs to suppress noise, but **it does not gate delivery itself**: suppression is a
 consumer concern (the Webhooks module, a future digest).
 
 | | What Reconciliation records | Who suppresses |
 |---|---|---|
-| **Repeat** (a failure on an alert that is open, acknowledged or accepted) | an `OCC` bump with the latest evidence, and an `alert.occurred` record → `UPDATED_ALERT` | the consumer (for example, deduplicate on unchanged evidence) |
+| **Repeat** (a failure on an alert that is open, acknowledged or accepted) | when the evidence or the amount changed, an `OCC` bump with the latest evidence, and an `alert.occurred` record → `UPDATED_ALERT`; nothing when unchanged (§3) | Reconciliation for an unchanged repeat; the consumer for the others |
 | **Snooze** | `snooze` fields (until, by, at, note) on the alert, and an `alert.snoozed` / `alert.unsnoozed` record | the consumer (honor `snooze.until`) |
 
 ```mermaid
@@ -339,9 +352,16 @@ resolves the alert.
 
 Three properties are load-bearing:
 
-- **All or nothing, never a subset.** Applying part of a plan would leave the skipped outcomes out
-  of this evaluation, and an alert the evaluation does not report is resolved as `not_reported`:
-  a truncated plan would resolve alerts *because* there were too many problems to report.
+- **Opens and reopens are all or nothing, never a subset.** Applying part of them would leave the
+  skipped outcomes out of this evaluation, and an alert the evaluation does not report is resolved
+  as `not_reported`: a truncated plan would resolve alerts *because* there were too many problems
+  to report.
+- **Resolutions take what is left.** When the opens and reopens fit, the resolutions fill the rest
+  of the cap and of the byte budget, in fingerprint order. The others wait for the next runs, which
+  resolve them in turn, and the capture records `resolutionsDeferred`. A deferred alert keeps its
+  status during the run. A backlog of 1,000 alerts that pass at once closes in five runs, with no
+  `alert.cap` (`TestALargeBacklogDrainsOverSeveralRuns`). A checked manual resolution is never
+  deferred.
 - **Occurrences do not count.** If they did, a period with more open alerts than the cap would stay
   capped for good: every run counts an occurrence per alert, so nothing would open or resolve in it
   again. Occurrences have their own bound, `MaxOccurrences`

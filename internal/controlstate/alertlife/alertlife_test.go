@@ -53,7 +53,7 @@ func (f *fixture) run() alertlife.Run {
 // eval runs an on-demand evaluation that finds outcomes.
 func (f *fixture) eval(outcomes ...alertlife.Outcome) alertlife.Summary {
 	f.t.Helper()
-	sum, err := alertlife.Evaluate(f.t.Context(), f.s, f.run(), func(context.Context) ([]alertlife.Outcome, error) {
+	sum, err := alertlife.Evaluate(f.t.Context(), f.s, f.run(), func(context.Context, []string) ([]alertlife.Outcome, error) {
 		f.reads++
 		return outcomes, nil
 	}, 3)
@@ -120,7 +120,7 @@ func TestOtherPeriodsNeverMove(t *testing.T) {
 	f.eval(fail("a", "-1"))
 	next := f.run()
 	next.Period = "2026-12"
-	_, err := alertlife.Evaluate(t.Context(), f.s, next, func(context.Context) ([]alertlife.Outcome, error) { return nil, nil }, 3)
+	_, err := alertlife.Evaluate(t.Context(), f.s, next, func(context.Context, []string) ([]alertlife.Outcome, error) { return nil, nil }, 3)
 	require.NoError(t, err)
 	assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus], "November's alert is not resolved by December's run")
 }
@@ -284,7 +284,7 @@ func TestAckDuringAnEvaluationKeepsBoth(t *testing.T) {
 	f.eval(fail("a", "-1"))
 	f.reads = 0
 	first := true
-	_, err := alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context) ([]alertlife.Outcome, error) {
+	_, err := alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context, []string) ([]alertlife.Outcome, error) {
 		f.reads++
 		if first {
 			first = false
@@ -308,7 +308,7 @@ func TestResolveDuringAFailingEvaluationReopens(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
 	first := true
-	sum, err := alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context) ([]alertlife.Outcome, error) {
+	sum, err := alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context, []string) ([]alertlife.Outcome, error) {
 		if first {
 			first = false
 			_, resErr := alertlife.Resolve(t.Context(), f.s, f.action("a"))
@@ -366,7 +366,7 @@ func TestAcceptDuringAPassingEvaluationReplans(t *testing.T) {
 	f.eval(fail("a", "-1"))
 	f.reads = 0
 	first := true
-	sum, err := alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context) ([]alertlife.Outcome, error) {
+	sum, err := alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context, []string) ([]alertlife.Outcome, error) {
 		f.reads++
 		if first {
 			first = false
@@ -388,7 +388,7 @@ func TestEvaluationFailedMetaAlert(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
 	run := f.run()
-	sum, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context) ([]alertlife.Outcome, error) {
+	sum, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context, []string) ([]alertlife.Outcome, error) {
 		return nil, errors.New("ledger unavailable")
 	}, 3)
 	require.NoError(t, err, "a failed read is the evaluation's verdict, not an error of Evaluate")
@@ -419,7 +419,7 @@ func TestTooManyTransitionsOpenAlertCap(t *testing.T) {
 	run := f.run()
 	run.MaxTransitions = 2
 	three := []alertlife.Outcome{fail("a", "-1"), fail("b", "-1"), fail("c", "-1")}
-	sum, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context) ([]alertlife.Outcome, error) { return three, nil }, 3)
+	sum, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context, []string) ([]alertlife.Outcome, error) { return three, nil }, 3)
 	require.NoError(t, err)
 	assert.True(t, sum.Capped)
 	assert.Zero(t, sum.Opened+sum.Occurred, "the summary counts data alerts, not alert.cap")
@@ -439,7 +439,7 @@ func TestARuleThatIsOffOrDeletedIsNotEvaluated(t *testing.T) {
 	f := newFixture(t)
 	_, err := controlstatetest.SetEnabled(t.Context(), f.s, f.rule, false, controlstate.Absent, f.clock.Format(time.RFC3339))
 	require.NoError(t, err)
-	_, err = alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context) ([]alertlife.Outcome, error) {
+	_, err = alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context, []string) ([]alertlife.Outcome, error) {
 		t.Fatal("the sources of a rule that is off are not read")
 		return nil, nil
 	}, 3)
@@ -447,7 +447,7 @@ func TestARuleThatIsOffOrDeletedIsNotEvaluated(t *testing.T) {
 
 	_, err = rulelife.Delete(t.Context(), f.s, nil, f.rule, controlstate.Absent, f.clock.Format(time.RFC3339), 3)
 	require.NoError(t, err)
-	_, err = alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context) ([]alertlife.Outcome, error) { return nil, nil }, 3)
+	_, err = alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context, []string) ([]alertlife.Outcome, error) { return nil, nil }, 3)
 	require.ErrorIs(t, err, rulelife.ErrNotFound)
 }
 
@@ -458,7 +458,9 @@ func TestTickPlanCommitsTheScheduledCapture(t *testing.T) {
 	_, seq := rulelife.Keys(f.rule)
 	run := f.run()
 	run.Trigger, run.Tick = "scheduled", "2026-11-30T10:05:00Z"
-	eval := func(context.Context) ([]alertlife.Outcome, error) { return []alertlife.Outcome{fail("a", "-1")}, nil }
+	eval := func(context.Context, []string) ([]alertlife.Outcome, error) {
+		return []alertlife.Outcome{fail("a", "-1")}, nil
+	}
 
 	got, err := tick.Commit(t.Context(), f.s, seq, run.Tick, "replica-a", alertlife.TickPlan(f.s, run, eval), 3)
 	require.NoError(t, err)
@@ -504,7 +506,7 @@ func TestPlanIsPure(t *testing.T) {
 
 func (f *fixture) checkedResolve(outcomes []alertlife.Outcome, evalErr error) (alertlife.Summary, error) {
 	f.t.Helper()
-	return alertlife.ResolveCheckedRun(f.t.Context(), f.s, f.action("a"), func(context.Context) ([]alertlife.Outcome, error) {
+	return alertlife.ResolveCheckedRun(f.t.Context(), f.s, f.action("a"), func(context.Context, []string) ([]alertlife.Outcome, error) {
 		f.reads++
 		return outcomes, evalErr
 	}, 3, alertlife.Run{})
@@ -561,7 +563,7 @@ func TestResolveCheckedNeedsAConclusiveEvaluation(t *testing.T) {
 
 	act := f.action("a")
 	act.IfMatch = f.alert("a").Version + 1
-	_, err = alertlife.ResolveCheckedRun(t.Context(), f.s, act, func(context.Context) ([]alertlife.Outcome, error) { return nil, nil }, 3, alertlife.Run{})
+	_, err = alertlife.ResolveCheckedRun(t.Context(), f.s, act, func(context.Context, []string) ([]alertlife.Outcome, error) { return nil, nil }, 3, alertlife.Run{})
 	require.ErrorIs(t, err, controlstate.ErrConflict)
 }
 
@@ -726,7 +728,7 @@ func TestAckDuringAScheduledTick(t *testing.T) {
 	run.Tick = "2026-11-30T10:15:00Z"
 	first := true
 	_, seq := rulelife.Keys(f.rule)
-	out, err := tick.Commit(t.Context(), f.s, seq, run.Tick, "replica-a", alertlife.TickPlan(f.s, run, func(context.Context) ([]alertlife.Outcome, error) {
+	out, err := tick.Commit(t.Context(), f.s, seq, run.Tick, "replica-a", alertlife.TickPlan(f.s, run, func(context.Context, []string) ([]alertlife.Outcome, error) {
 		if first {
 			first = false
 			_, ackErr := alertlife.Ack(t.Context(), f.s, f.action("a"))
@@ -811,7 +813,7 @@ func TestLiveFieldsFollowTheEpisodeNotTheClock(t *testing.T) {
 	reopened := f.alert("a").Fields[alertlife.FieldOpenedAt]
 
 	early := alertlife.Run{RuleID: f.rule, Period: period, At: t0, Trigger: "manual"}
-	_, err := alertlife.Evaluate(t.Context(), f.s, early, func(context.Context) ([]alertlife.Outcome, error) {
+	_, err := alertlife.Evaluate(t.Context(), f.s, early, func(context.Context, []string) ([]alertlife.Outcome, error) {
 		return []alertlife.Outcome{fail("a", "-100")}, nil
 	}, 3)
 	require.NoError(t, err)

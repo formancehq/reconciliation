@@ -229,4 +229,29 @@ func TestIntegration_AccountDifferences(t *testing.T) {
 	_, err = client.Apply(ctx, post("batch:more", "losses", 2500, "EUR/2"), post("losses", "batch:less", 2500, "EUR/2"))
 	require.NoError(t, err)
 	require.Equal(t, []any{3, 1, 1, 1, 0, "1", "0", "1000", "0"}, figures(evaluate(specOf(`{"min":"-500","max":"500"}`, ""))))
+
+	// One alert per account. The two written-off batches are EPHEMERAL accounts
+	// drained to zero: the query no longer returns them, and a read of their
+	// exact address finds no funds, so their alerts resolve. A batch with funds
+	// that the query does not select gives no outcome: its alert resolves as
+	// not_reported.
+	_, err = client.Apply(ctx, post("world", "batch:untagged", 700, "EUR/2"))
+	require.NoError(t, err)
+	perAccount := specOf(`{"min":"-500","max":"500"}`, `,"alertPer":"account"`)
+	fp := func(address string) string { return "ledger:" + name + "|asset:EUR/2|account:" + address }
+	out, err := ev.Evaluate(ctx, perAccount, eng, resolvers, engine.EvalInput{
+		Active: []string{fp("batch:less"), fp("batch:more"), fp("batch:untagged"), fp("batch:within")},
+	})
+	require.NoError(t, err)
+	got := map[string]templates.Outcome{}
+	for _, o := range out {
+		got[o.Fingerprint] = o
+	}
+	require.True(t, got["accounts:batches|asset:EUR/2"].Summary)
+	require.False(t, got[fp("batch:within")].Passed, "1,000 is above 500")
+	for _, drained := range []string{"batch:more", "batch:less"} {
+		require.True(t, got[fp(drained)].Passed, drained)
+		t.Logf("%s read by its address: found=%v", drained, got[fp(drained)].Evidence["found"])
+	}
+	require.NotContains(t, got, fp("batch:untagged"))
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
+	"github.com/formancehq/reconciliation/internal/templates"
 )
 
 // Alert fields the service keeps besides alertlife's, through Outcome.Extra
@@ -490,7 +491,7 @@ func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *Accept
 	if err != nil {
 		return nil, err
 	}
-	if rule.TemplateKind == models.TemplateAccountDifferences && current.PeriodID != alertlife.MetaPeriod {
+	if rule.TemplateKind == models.TemplateAccountDifferences && current.PeriodID != alertlife.MetaPeriod && !templates.AccountAlert(current.Fingerprint) {
 		return nil, fmt.Errorf("%w: accept: an acceptance covers the accounts listed when it is given, and this evaluation has no stored list of accounts; acknowledge or snooze the alert instead", ErrInvalidTransition)
 	}
 	a := s.action(ctx, e, by, req.Note)

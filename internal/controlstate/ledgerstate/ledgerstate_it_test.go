@@ -293,7 +293,7 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 		t.Helper()
 		clock = clock.Add(5 * time.Minute)
 		sum, err := alertlife.Evaluate(ctx, store, alertlife.Run{RuleID: rid, Period: "2026-11", At: clock, Trigger: "manual"},
-			func(context.Context) ([]alertlife.Outcome, error) { return outcomes, evalErr }, 3)
+			func(context.Context, []string) ([]alertlife.Outcome, error) { return outcomes, evalErr }, 3)
 		require.NoError(t, err)
 		return sum
 	}
@@ -361,7 +361,7 @@ func TestIntegration_ReconCheckedResolveAndExpiry(t *testing.T) {
 	require.NoError(t, err)
 	clock := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 	found := func(outcomes ...alertlife.Outcome) alertlife.Evaluator {
-		return func(context.Context) ([]alertlife.Outcome, error) { return outcomes, nil }
+		return func(context.Context, []string) ([]alertlife.Outcome, error) { return outcomes, nil }
 	}
 	_, err = alertlife.Evaluate(ctx, store, alertlife.Run{RuleID: rid, Period: "2026-11", At: clock, Trigger: "manual"},
 		found(alertlife.Outcome{Fingerprint: "a", Amount: "-1"}, alertlife.Outcome{Fingerprint: "b", Amount: "-2"}), 3)
@@ -423,7 +423,7 @@ func TestIntegration_ReconOversizedEvidenceCommits(t *testing.T) {
 		outcomes = append(outcomes, alertlife.Outcome{Fingerprint: fp, Amount: "-50", Extra: map[string]string{alertlife.FieldEvidence: big}})
 	}
 	sum, err := alertlife.Evaluate(ctx, store, alertlife.Run{RuleID: rid, Period: "2026-11", At: time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC), Trigger: "manual"},
-		func(context.Context) ([]alertlife.Outcome, error) { return outcomes, nil }, 3)
+		func(context.Context, []string) ([]alertlife.Outcome, error) { return outcomes, nil }, 3)
 	require.NoError(t, err)
 	assert.Equal(t, 4, sum.Opened)
 	snap, err := store.Load(ctx, alertlife.AlertKey(rid, "2026-11", "usd"))
@@ -466,7 +466,7 @@ func TestIntegration_ABusyPeriodFitsOneCommand(t *testing.T) {
 		t.Helper()
 		at = at.Add(time.Minute)
 		sum, err := alertlife.Evaluate(ctx, store, alertlife.Run{RuleID: rid, Period: "continuous", At: at, Trigger: "manual"},
-			func(context.Context) ([]alertlife.Outcome, error) { return outs, nil }, 3)
+			func(context.Context, []string) ([]alertlife.Outcome, error) { return outs, nil }, 3)
 		require.NoError(t, err)
 		require.NoError(t, sum.Failure, "the batch is not refused")
 		return sum

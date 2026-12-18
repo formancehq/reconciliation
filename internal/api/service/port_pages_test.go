@@ -86,7 +86,7 @@ func TestPortCapturesFilterOnTheStore(t *testing.T) {
 	f := newPortFixture(t)
 	rule := f.rule(true)
 	f.evaluate(rule.ID) // fail: the balances differ
-	f.l.balances["control"]["USD/2"] = big.NewInt(100)
+	f.l.balances["control"]["USD/2"] = new(big.Int).Set(f.l.balances["sub"]["USD/2"])
 	f.evaluate(rule.ID) // pass
 	f.evaluate(rule.ID)
 
@@ -160,7 +160,7 @@ func TestPortTimelinesPageOnTheStore(t *testing.T) {
 	f := newPortFixture(t)
 	rule := f.rule(true)
 	for range 3 {
-		f.evaluate(rule.ID)
+		f.evaluateMoved(rule.ID)
 	}
 	alert := f.onlyAlert(rule.ID)
 	c := &countingReads{Store: f.cs}
