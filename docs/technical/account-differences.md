@@ -224,7 +224,7 @@ Each run writes one capture, pass or fail. The figures have a fixed size, about 
 | Key | Content |
 |---|---|
 | `ledgerFilter`, `limit` | the filter that was read, and the limit in force. The filter is absent above 2,048 bytes, or when the Ledger's text form cannot write it |
-| `accountsRead`, `accountsOk`, `accountsAbove`, `accountsUnreadable` | every account read is in exactly one of ok (within its limit, zero included) and above. `accountsUnreadable` is a subset of above. The file of the run gives the detail (owner, 2026-12-18) |
+| `accountsRead`, `accountsOk`, `accountsWithin`, `accountsAbove`, `accountsUnreadable` | every account read is in exactly one of ok (within its limit, zero included) and above. `accountsWithin` counts the accounts of ok not at zero, those behind `withinPositive` and `withinNegative`; the accounts at zero are `accountsOk` minus `accountsWithin`. `accountsUnreadable` is a subset of above. The file of the run gives the detail (owner, 2026-12-18) |
 | `withinPositive`, `withinNegative`, `abovePositive`, `aboveNegative` | totals by sign, never netted |
 | `entered`, `left`, `changed` | compared with the previous file. **Absent, never zero, when the run could not compare** |
 | `file` | address, hash and expiry of the file, or the reason why there is none |

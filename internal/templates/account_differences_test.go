@@ -219,9 +219,12 @@ func TestProperty_AccountDifferences(t *testing.T) {
 				sign = "Negative"
 			}
 			counts[map[string]string{"within": "accountsOk", "above": "accountsAbove"}[side]]++
+			if within {
+				counts["accountsWithin"]++
+			}
 			totals[side+sign].Add(totals[side+sign], balance)
 		}
-		for _, k := range []string{"accountsRead", "accountsOk", "accountsAbove", "accountsUnreadable"} {
+		for _, k := range []string{"accountsRead", "accountsOk", "accountsWithin", "accountsAbove", "accountsUnreadable"} {
 			want[k] = counts[k]
 		}
 		for k, v := range totals {

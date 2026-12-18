@@ -562,10 +562,10 @@ func scenarioAccountDifferences(s *seed) {
 			return
 		}
 		var figures []string
-		for _, k := range []string{"accountsRead", "accountsOk", "accountsAbove", "accountsUnreadable", "abovePositive", "aboveNegative"} {
+		for _, k := range []string{"accountsRead", "accountsOk", "accountsWithin", "accountsAbove", "accountsUnreadable", "abovePositive", "aboveNegative"} {
 			figures = append(figures, fmt.Sprint(get(outcomes[0], "evidence", k)))
 		}
-		check(name+": the figures, never netted", strings.Join(figures, " ") == "4 1 3 1 2501 -2500", "%v", figures)
+		check(name+": the figures, never netted", strings.Join(figures, " ") == "4 1 0 3 1 2501 -2500", "%v", figures)
 		accounts, _ := get(outcomes[0], "accounts").([]any)
 		var listed []string
 		for _, a := range accounts {
