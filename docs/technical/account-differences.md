@@ -224,7 +224,7 @@ Each run writes one capture, pass or fail. The figures have a fixed size, about 
 | Key | Content |
 |---|---|
 | `ledgerFilter`, `limit` | the filter that was read, and the limit in force. The filter is absent above 2,048 bytes, or when the Ledger's text form cannot write it |
-| `accountsRead`, `accountsZero`, `accountsWithin`, `accountsAbove`, `accountsUnreadable` | every account read is in exactly one of zero, within and above. `accountsUnreadable` is a subset |
+| `accountsRead`, `accountsOk`, `accountsAbove`, `accountsUnreadable` | every account read is in exactly one of ok (within its limit, zero included) and above. `accountsUnreadable` is a subset of above. The file of the run gives the detail (owner, 2026-12-18) |
 | `withinPositive`, `withinNegative`, `abovePositive`, `aboveNegative` | totals by sign, never netted |
 | `entered`, `left`, `changed` | compared with the previous file. **Absent, never zero, when the run could not compare** |
 | `file` | address, hash and expiry of the file, or the reason why there is none |
@@ -626,7 +626,7 @@ about the same accounts.
   from two dates. An optional clock per segment would join them. It is a small addition to that
   design, and this is the first case that needs it.
 - Rule 3 covers the small differences that rule 1 lets pass. Without it, a customer job that stops
-  writing them off goes unnoticed, except in `accountsWithin`.
+  writing them off goes unnoticed, except in `withinPositive` and `withinNegative`.
 - A large difference still open after 3 business days appears in both rules: once in
   a list, once in a count. A difference accepted in rule 1 stays in rule 3 until it is written off, because an
   acceptance does not move funds.

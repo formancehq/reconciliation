@@ -1508,9 +1508,9 @@ components:
       type: object
       description: >-
         The figures of a check on each account. With one alert per rule, they name no account. Every account read is in
-        exactly one of `accountsZero`, `accountsWithin` and `accountsAbove`. The totals are kept by
+        exactly one of `accountsOk` and `accountsAbove`; the file of a run gives the detail. The totals are kept by
         sign and never netted.
-      required: [schemaVersion, operation, asset, source, limit, accountsRead, accountsZero, accountsWithin, accountsAbove, accountsUnreadable, withinPositive, withinNegative, abovePositive, aboveNegative]
+      required: [schemaVersion, operation, asset, source, limit, accountsRead, accountsOk, accountsAbove, accountsUnreadable, withinPositive, withinNegative, abovePositive, aboveNegative]
       properties:
         schemaVersion: { type: integer, format: int32, enum: [2] }
         operation: { type: string, enum: [account_differences] }
@@ -1536,8 +1536,7 @@ components:
             when it is over 2,048 bytes, or when a value holds both kinds of quotes.
           example: 'address ^= "batch:" and metadata[status] == "completed" and has asset EUR/2'
         accountsRead: { type: integer, format: int64, description: 'The accounts matched, all read. 0 also when the query is wrong.' }
-        accountsZero: { type: integer, format: int64 }
-        accountsWithin: { type: integer, format: int64, description: The accounts within their limit that are not at zero. }
+        accountsOk: { type: integer, format: int64, description: 'The accounts within their limit, those at zero included.' }
         accountsAbove: { type: integer, format: int64, description: 'The accounts outside their limit, on either side.' }
         accountsUnreadable: { type: integer, format: int64, description: The accounts above their limit because the amount named by `of` does not read. }
         withinPositive: { $ref: '#/components/schemas/SignedIntegerString' }

@@ -657,8 +657,8 @@ other, and since no two accounts are compared, the skew between pages moves no v
 
 | Account | Counted in |
 |---|---|
-| Its balance is zero | `accountsZero`, always within its limit |
-| Its balance is within its limit | `accountsWithin` |
+| Its balance is zero, always within its limit | `accountsOk` |
+| Its balance is within its limit | `accountsOk` |
 | Its balance is outside its limit | `accountsAbove` |
 | `of` is missing on it, or is not a base-10 integer, and its balance is not zero | `accountsAbove` and `accountsUnreadable` |
 
@@ -685,8 +685,7 @@ carries an address or a context value:
   "limit": { "min": "-500", "max": "500" },
   "ledgerFilter": "address ^= \"batch:\" and metadata[status] == \"completed\" and has asset EUR/2",
   "accountsRead": 214,
-  "accountsZero": 0,
-  "accountsWithin": 211,
+  "accountsOk": 211,
   "accountsAbove": 3,
   "accountsUnreadable": 0,
   "withinPositive": "8120",

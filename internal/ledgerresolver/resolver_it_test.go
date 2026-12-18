@@ -200,14 +200,14 @@ func TestIntegration_AccountDifferences(t *testing.T) {
 	}
 	figures := func(o templates.Outcome) []any {
 		e := o.Evidence
-		return []any{e["accountsRead"], e["accountsZero"], e["accountsWithin"], e["accountsAbove"], e["accountsUnreadable"],
+		return []any{e["accountsRead"], e["accountsOk"], e["accountsAbove"], e["accountsUnreadable"],
 			e["withinPositive"], e["withinNegative"], e["abovePositive"], e["aboveNegative"]}
 	}
 
 	// The settled EPHEMERAL batch is not read, and a batch in another asset
 	// neither.
 	metadata := evaluate(specOf(`{"bps":10,"of":"reportedAmount"}`, ""))
-	require.Equal(t, []any{5, 1, 1, 3, 1, "1000", "0", "2501", "-2500"}, figures(metadata))
+	require.Equal(t, []any{5, 2, 3, 1, "1000", "0", "2501", "-2500"}, figures(metadata))
 	require.False(t, metadata.Passed)
 	listed := map[string]string{}
 	for _, a := range metadata.Accounts {
@@ -219,8 +219,8 @@ func TestIntegration_AccountDifferences(t *testing.T) {
 	require.Equal(t, `(address ^= "batch:" or address == "kept") and metadata[status] == "completed" and has asset EUR/2`, metadata.Evidence["ledgerFilter"])
 
 	// The total credited gives the same limits, and reads the fourth batch.
-	require.Equal(t, []any{5, 1, 2, 2, 0, "1001", "0", "2500", "-2500"}, figures(evaluate(specOf(`{"bps":10,"ofVolume":"input"}`, ""))))
-	require.Equal(t, []any{5, 1, 1, 3, 0, "1", "0", "3500", "-2500"}, figures(evaluate(specOf(`{"min":"-500","max":"500"}`, ""))))
+	require.Equal(t, []any{5, 3, 2, 0, "1001", "0", "2500", "-2500"}, figures(evaluate(specOf(`{"bps":10,"ofVolume":"input"}`, ""))))
+	require.Equal(t, []any{5, 2, 3, 0, "1", "0", "3500", "-2500"}, figures(evaluate(specOf(`{"min":"-500","max":"500"}`, ""))))
 
 	_, err = ev.Evaluate(ctx, specOf(`{"max":"0"}`, `,"maxAccountsScanned":4`), eng, resolvers, engine.EvalInput{})
 	require.ErrorContains(t, err, "matched more than 4 accounts", "over the budget is an error")
@@ -228,7 +228,7 @@ func TestIntegration_AccountDifferences(t *testing.T) {
 	// Written off, the two differences leave the read that follows at once.
 	_, err = client.Apply(ctx, post("batch:more", "losses", 2500, "EUR/2"), post("losses", "batch:less", 2500, "EUR/2"))
 	require.NoError(t, err)
-	require.Equal(t, []any{3, 1, 1, 1, 0, "1", "0", "1000", "0"}, figures(evaluate(specOf(`{"min":"-500","max":"500"}`, ""))))
+	require.Equal(t, []any{3, 2, 1, 0, "1", "0", "1000", "0"}, figures(evaluate(specOf(`{"min":"-500","max":"500"}`, ""))))
 
 	// One alert per account. The two written-off batches are EPHEMERAL accounts
 	// drained to zero: the query no longer returns them, and a read of their

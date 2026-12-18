@@ -397,10 +397,11 @@ func accountsSourceEvidence(source V2NamedSource) map[string]any {
 }
 
 // accountTally counts the accounts of a run. Every account read is in exactly
-// one of zero, within and above; unreadable counts some of those above. The
-// totals are kept by sign and never netted.
+// one of ok (within its limit, zero included) and above; unreadable counts
+// some of those above. The totals are kept by sign and never netted: an
+// account at zero adds nothing to them.
 type accountTally struct {
-	read, zero, within, above, unreadable int
+	read, ok, above, unreadable int
 
 	withinPositive, withinNegative, abovePositive, aboveNegative *big.Int
 }
@@ -419,11 +420,11 @@ func (t *accountTally) add(v accountVerdict) {
 	case v.above:
 		t.above++
 		positive, negative = t.abovePositive, t.aboveNegative
-	case v.within:
-		t.within++
 	default:
-		t.zero++
-		return
+		t.ok++
+		if !v.within {
+			return // at zero: no total moves
+		}
 	}
 	if v.unreadable {
 		t.unreadable++
@@ -438,8 +439,7 @@ func (t *accountTally) add(v accountVerdict) {
 func (t *accountTally) evidence() map[string]any {
 	return map[string]any{
 		"accountsRead":       t.read,
-		"accountsZero":       t.zero,
-		"accountsWithin":     t.within,
+		"accountsOk":         t.ok,
 		"accountsAbove":      t.above,
 		"accountsUnreadable": t.unreadable,
 		"withinPositive":     t.withinPositive.String(),
