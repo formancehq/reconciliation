@@ -52,7 +52,7 @@ func (b *balances) set(ledger string, v int64) {
 func (b *balances) hold(accounts ...engine.Holding) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.holdings = engine.Holdings{Filter: "has asset USD/2", Accounts: accounts}
+	b.holdings = engine.Holdings{Accounts: accounts}
 }
 
 func (b *balances) AggregateBalance(_ context.Context, ledger string, _ json.RawMessage) (map[string]*big.Int, error) {

@@ -19,10 +19,8 @@ type Holding struct {
 	Metadata      map[string]string
 }
 
-// Holdings is the answer of ListHoldings: the accounts, and the filter that
-// was read in the Ledger's text form, empty when that form cannot hold it.
+// Holdings is the answer of ListHoldings.
 type Holdings struct {
-	Filter   string
 	Accounts []Holding
 }
 
@@ -41,9 +39,6 @@ func (r *Reader) ListHoldings(ctx context.Context, ledgerName string, query json
 	}
 
 	out := Holdings{Accounts: make([]Holding, 0, 256)}
-	if text, ok := schema.FormatFilter(filter); ok {
-		out.Filter = text
-	}
 	if err := r.client.QueryAccountsFunc(ctx, ledgerName, filter, func(acct *commonpb.Account) error {
 		if len(out.Accounts) >= limit {
 			return fmt.Errorf("listHoldings: matched more than %d accounts holding %s on %q (accounts budget)", limit, asset, ledgerName)

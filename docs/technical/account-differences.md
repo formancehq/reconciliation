@@ -53,7 +53,8 @@ Reconciliation never writes to the monitored ledger. The customer's own system b
 | Acceptance | refused, with the reason | yes |
 | Work outside the template | none | S3 and Azure storage, settings in the Operator |
 
-**In step 1 the customer can find every account with a direct Ledger query.** The capture gives the filter. The
+**In step 1 the customer can find every account with a direct Ledger query.** The rule at the capture's
+`ruleRevision` gives the query and the asset; the capture holds no filter (owner, 2026-12-21). The
 Ledger returns each selected account that still holds funds, with its balance and metadata. Two limits:
 
 - the Ledger cannot filter on a balance, so the caller compares each balance with the limit;
@@ -223,7 +224,7 @@ Each run writes one capture, pass or fail. The figures have a fixed size, about 
 
 | Key | Content |
 |---|---|
-| `ledgerFilter`, `limit` | the filter that was read, and the limit in force. The filter is absent above 2,048 bytes, or when the Ledger's text form cannot write it |
+| `limit` | the limit in force. No filter: the rule at `ruleRevision` gives it, and a read of it now is not the state of the run (owner, 2026-12-21) |
 | `accountsRead`, `accountsOk`, `accountsWithin`, `accountsAbove`, `accountsUnreadable` | every account read is in exactly one of ok (within its limit, zero included) and above. `accountsWithin` counts the accounts of ok not at zero, those behind `withinPositive` and `withinNegative`; the accounts at zero are `accountsOk` minus `accountsWithin`. `accountsUnreadable` is a subset of above. The file of the run gives the detail (owner, 2026-12-18) |
 | `withinPositive`, `withinNegative`, `abovePositive`, `aboveNegative` | totals by sign, never netted |
 | `entered`, `left`, `changed` | compared with the previous file. **Absent, never zero, when the run could not compare** |

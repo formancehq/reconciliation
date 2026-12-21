@@ -209,7 +209,6 @@ func TestIntegration_AccountDifferences(t *testing.T) {
 	metadata := evaluate(specOf(`{"bps":10,"of":"reportedAmount"}`, ""))
 	require.Equal(t, []any{5, 2, 1, 3, 1, "1000", "0", "2501", "-2500"}, figures(metadata))
 	require.False(t, metadata.Passed)
-	require.Equal(t, `(address ^= "batch:" or address == "kept") and metadata[status] == "completed" and has asset EUR/2`, metadata.Evidence["ledgerFilter"])
 
 	// The total credited gives the same limits, and reads the fourth batch.
 	require.Equal(t, []any{5, 3, 2, 2, 0, "1001", "0", "2500", "-2500"}, figures(evaluate(specOf(`{"bps":10,"ofVolume":"input"}`, ""))))

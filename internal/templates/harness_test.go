@@ -48,7 +48,7 @@ func (f *fakeLedger) ListHoldings(_ context.Context, ledger string, query json.R
 	if len(accts) > limit {
 		return engine.Holdings{}, errors.New("listHoldings: exceeded accounts budget")
 	}
-	return engine.Holdings{Filter: "has asset " + asset, Accounts: accts}, nil
+	return engine.Holdings{Accounts: accts}, nil
 }
 
 func newTestEngine(t *testing.T, l engine.LedgerResolver) (*engine.Engine, engine.Resolvers) {

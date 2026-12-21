@@ -27,8 +27,5 @@ func (h Holding) Balance() *big.Int { return new(big.Int).Sub(h.Input, h.Output)
 
 // Holdings is the answer of LedgerResolver.ListHoldings.
 type Holdings struct {
-	// Filter is the account filter that was read, in the Ledger's text form,
-	// for a person to run again. It is empty when the text form cannot hold it.
-	Filter   string
 	Accounts []Holding
 }

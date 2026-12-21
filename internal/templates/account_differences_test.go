@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -55,23 +54,6 @@ func TestAccountDifferences_RuleEvidenceNamesNoAccount(t *testing.T) {
 	require.NotContains(t, string(evidence), "visa", "nor a context value")
 }
 
-// The evidence keeps a fixed size: a filter too long to fit is left out, since
-// a cut one would select other accounts.
-func TestAccountDifferences_LongFilterIsLeftOut(t *testing.T) {
-	t.Parallel()
-	for size, kept := range map[int]bool{maxFilterEvidenceBytes: true, maxFilterEvidenceBytes + 1: false} {
-		raw := mustJSON(t, batches(AccountLimit{Max: "0"}))
-		eng, resolvers := newTestEngine(t, &filterLedger{filter: strings.Repeat("x", size)})
-		out, err := NewAccountDifferences().Evaluate(t.Context(), raw, eng, resolvers, engine.EvalInput{})
-		require.NoError(t, err)
-		_, present := out[0].Evidence["ledgerFilter"]
-		require.Equal(t, kept, present)
-		encoded, err := json.Marshal(out[0].Evidence)
-		require.NoError(t, err)
-		require.Less(t, len(encoded), 4<<10)
-	}
-}
-
 // The rule's own budget replaces the engine's only when it is lower.
 func TestAccountDifferences_Budget(t *testing.T) {
 	t.Parallel()
@@ -91,15 +73,6 @@ func TestAccountDifferences_Budget(t *testing.T) {
 		require.ErrorIs(t, err, errRead, "a failed read fails the run")
 		require.Equal(t, want, ledger.limit)
 	}
-}
-
-type filterLedger struct {
-	fakeLedger
-	filter string
-}
-
-func (l *filterLedger) ListHoldings(_ context.Context, _ string, _ json.RawMessage, _ string, _ int) (engine.Holdings, error) {
-	return engine.Holdings{Filter: l.filter}, nil
 }
 
 var errRead = errors.New("read")

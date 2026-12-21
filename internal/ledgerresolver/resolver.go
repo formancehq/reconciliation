@@ -49,7 +49,7 @@ func (r *Resolver) ListHoldings(ctx context.Context, ledgerName string, query js
 	if err != nil {
 		return engine.Holdings{}, err
 	}
-	out := engine.Holdings{Filter: read.Filter, Accounts: make([]engine.Holding, len(read.Accounts))}
+	out := engine.Holdings{Accounts: make([]engine.Holding, len(read.Accounts))}
 	for i, a := range read.Accounts {
 		out.Accounts[i] = engine.Holding(a)
 	}

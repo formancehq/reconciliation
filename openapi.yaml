@@ -1530,12 +1530,6 @@ components:
           oneOf:
             - $ref: '#/components/schemas/AccountBoundsLimit'
             - $ref: '#/components/schemas/AccountShareLimit'
-        ledgerFilter:
-          type: string
-          description: >-
-            The filter that was read, for `GET /v3/{ledger}/accounts?filter=` on the Ledger. Absent
-            when it is over 2,048 bytes, or when a value holds both kinds of quotes.
-          example: 'address ^= "batch:" and metadata[status] == "completed" and has asset EUR/2'
         accountsRead: { type: integer, format: int64, description: 'The accounts matched, all read. 0 also when the query is wrong.' }
         accountsOk: { type: integer, format: int64, description: 'The accounts within their limit, those at zero included.' }
         accountsWithin: { type: integer, format: int64, description: 'The accounts of `accountsOk` not at zero, the accounts behind `withinPositive` and `withinNegative`.' }

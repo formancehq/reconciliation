@@ -8,6 +8,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
@@ -47,10 +48,7 @@ func TestListHoldings(t *testing.T) {
 
 	got, err := reader.ListHoldings(t.Context(), "books", query, "EUR/2", 2)
 	require.NoError(t, err)
-	require.Equal(t, `address ^= "batch:" and metadata[status] == "completed" and has asset EUR/2`, got.Filter)
-	rendered, ok := schema.FormatFilter(srv.filter)
-	require.True(t, ok)
-	require.Equal(t, got.Filter, rendered, "the filter reported is the filter read")
+	requireHoldingsFilter(t, srv.filter, query)
 	require.Len(t, got.Accounts, 2, "every page is read")
 	require.Equal(t, "123456789012345678901234567890123456789012345678901234567990", got.Accounts[0].Input.String(), "summed across colors, exactly")
 	require.Equal(t, "40", got.Accounts[0].Output.String())
@@ -87,10 +85,21 @@ func TestValidateHoldingsQueryProbesTheHoldings(t *testing.T) {
 	srv := &pagedAccounts{accounts: []*commonpb.Account{{Address: "batch:a"}}}
 	query := json.RawMessage(`{"$match":{"address":"batch:*"}}`)
 	require.NoError(t, NewReader(dialBufconn(t, srv)).ValidateHoldingsQuery(t.Context(), "books", query, "EUR/2"))
-	text, ok := schema.FormatFilter(srv.filter)
-	require.True(t, ok)
-	require.Equal(t, `address ^= "batch:" and has asset EUR/2`, text)
+	requireHoldingsFilter(t, srv.filter, query)
 
 	noIndex := listAccountsError{code: codes.FailedPrecondition, reason: "INDEX_NOT_FOUND"}
 	require.ErrorIs(t, NewReader(dialBufconn(t, noIndex)).ValidateHoldingsQuery(t.Context(), "books", query, "EUR/2"), ErrQueryIndex)
+}
+
+// requireHoldingsFilter checks that a read sent the rule's query and has asset
+// EUR/2, which the query dialect of a rule does not offer.
+func requireHoldingsFilter(t *testing.T, sent *commonpb.QueryFilter, query json.RawMessage) {
+	t.Helper()
+	terms := sent.GetAnd().GetFilters()
+	require.Len(t, terms, 2, "the query and has asset")
+	translated, err := schema.TranslateQuery(query, dataLedgerLeaf)
+	require.NoError(t, err)
+	require.True(t, proto.Equal(translated, terms[0]), "the rule's query: %v", terms[0])
+	require.Equal(t, "EUR", terms[1].GetAccountHasAsset().GetAssetBase())
+	require.Equal(t, uint32(2), terms[1].GetAccountHasAsset().GetPrecision())
 }

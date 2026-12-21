@@ -35,9 +35,6 @@ const (
 	maxAccountEvidenceBytes = 1024
 	// recheckChunk bounds the addresses of one exact read.
 	recheckChunk = 100
-	// maxFilterEvidenceBytes bounds the filter kept in the evidence. A longer
-	// one is left out: cut, it would select other accounts.
-	maxFilterEvidenceBytes = 2048
 	// maxAmountDigits bounds an amount read from metadata, as it bounds a limit.
 	maxAmountDigits = 78
 
@@ -363,9 +360,6 @@ func (t *AccountDifferences) Evaluate(
 	evidence["asset"] = source.Asset
 	evidence["source"] = accountsSourceEvidence(source)
 	evidence["limit"] = limit.evidence()
-	if read.Filter != "" && len(read.Filter) <= maxFilterEvidenceBytes {
-		evidence["ledgerFilter"] = read.Filter
-	}
 	if spec.perAccount() {
 		evidence["alertPer"] = AlertPerAccount
 		summary := Outcome{

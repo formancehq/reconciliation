@@ -684,7 +684,6 @@ carries an address or a context value:
   "asset": "EUR/2",
   "source": { "id": "batches", "kind": "ledger", "ledger": "settlement", "asset": "EUR/2" },
   "limit": { "min": "-500", "max": "500" },
-  "ledgerFilter": "address ^= \"batch:\" and metadata[status] == \"completed\" and has asset EUR/2",
   "accountsRead": 214,
   "accountsOk": 211,
   "accountsWithin": 9,
@@ -697,12 +696,10 @@ carries an address or a context value:
 }
 ```
 
-`ledgerFilter` is the filter that was read, in the Ledger's text form: `GET /v3/{ledger}/accounts?filter=`
-on the Ledger returns the same accounts, as they are now. The caller compares the balances. It is left out
-above 2,048 bytes, and when a value holds both kinds of quotes, which the text form cannot write.
-
 **No answer lists the accounts.** Neither an evaluation nor a preview names an account with
-`alertPer: rule`. To find them, run `ledgerFilter` on the Ledger. The file of a run will list them
+`alertPer: rule`, and the evidence holds no filter: the rule at the capture's `ruleRevision` gives the
+query and the asset. A read of those accounts on the Ledger gives them as they are now, not as the run
+saw them. The file of a run will list them
 ([account-differences.md](./account-differences.md#the-file-of-a-run)).
 
 #### One alert per account
