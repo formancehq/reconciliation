@@ -1090,8 +1090,9 @@ components:
           uniqueItems: true
           items: { type: string, minLength: 1 }
           description: >-
-            Metadata keys copied to the listed accounts. They leave the data ledger, so they must not
-            hold secrets or personal data.
+            Metadata keys copied to the evidence of each account's alert, with `alertPer: account`;
+            one alert per rule names no account and copies none. They leave the data ledger, so they
+            must not hold secrets or personal data.
         maxAccountsScanned:
           type: integer
           format: int32
@@ -1508,7 +1509,7 @@ components:
       type: object
       description: >-
         The figures of a check on each account. With one alert per rule, they name no account. Every account read is in
-        exactly one of `accountsOk` and `accountsAbove`; `accountsWithin` and `accountsUnreadable` count some of them. An evaluation or a preview lists at most 50 accounts above their limit in `accounts`. The totals are kept by
+        exactly one of `accountsOk` and `accountsAbove`; `accountsWithin` and `accountsUnreadable` count some of them. The totals are kept by
         sign and never netted.
       required: [schemaVersion, operation, asset, source, limit, accountsRead, accountsOk, accountsWithin, accountsAbove, accountsUnreadable, withinPositive, withinNegative, abovePositive, aboveNegative]
       properties:
@@ -1568,31 +1569,6 @@ components:
           oneOf:
             - $ref: '#/components/schemas/AccountBoundsLimit'
             - $ref: '#/components/schemas/AccountShareLimit'
-        reported: { $ref: '#/components/schemas/SignedIntegerString' }
-        limitApplied: { $ref: '#/components/schemas/UnsignedIntegerString' }
-        context:
-          type: object
-          additionalProperties:
-            type: object
-            properties:
-              value: { type: string }
-              cut: { type: boolean, enum: [true] }
-              missing: { type: boolean, enum: [true] }
-        found:
-          type: boolean
-          description: >-
-            Set when the rule's query no longer returned the account and its address was read. `false`:
-            the Ledger no longer returns it, as for an EPHEMERAL account drained to zero.
-    AccountDifference:
-      type: object
-      description: An account above its limit.
-      required: [account, asset, balance, state, reason]
-      properties:
-        account: { type: string }
-        asset: { $ref: '#/components/schemas/Asset' }
-        balance: { $ref: '#/components/schemas/SignedIntegerString' }
-        state: { type: string, enum: [above, within, zero] }
-        reason: { type: string, enum: [over_limit, reported_amount_unreadable] }
         reported:
           allOf: [{ $ref: '#/components/schemas/SignedIntegerString' }]
           description: The amount the limit is a share of. Only with `bps`, when it reads.
@@ -1605,9 +1581,14 @@ components:
           additionalProperties:
             type: object
             properties:
-              value: { type: string, description: 'The value, cut at 128 bytes.' }
+              value: { type: string, description: 'The value, cut at 128 bytes, or shorter to fit.' }
               cut: { type: boolean, enum: [true], description: Set when the value was cut. }
               missing: { type: boolean, enum: [true], description: Set when the account does not carry the key. }
+        found:
+          type: boolean
+          description: >-
+            Set when the rule's query no longer returned the account and its address was read. `false`:
+            the Ledger no longer returns it, as for an EPHEMERAL account drained to zero.
     EvidenceSummary:
       type: object
       description: >-
@@ -1657,15 +1638,6 @@ components:
           oneOf:
             - $ref: '#/components/schemas/Evidence'
             - $ref: '#/components/schemas/EvidenceSummary'
-        accounts:
-          type: array
-          maxItems: 50
-          items: { $ref: '#/components/schemas/AccountDifference' }
-          description: >-
-            The accounts behind an `account_differences` outcome, the largest difference first, 50 at
-            most: `accountsAbove` counts them all. Only the answers of an evaluation and of a preview
-            carry it. It is not stored, so a capture read later, and an evaluation replayed under its
-            `Idempotency-Key`, do not.
 
     EvaluateRuleRequest:
       type: object

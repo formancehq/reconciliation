@@ -514,10 +514,8 @@ The evaluation commits its capture and every alert transition in one unit of wor
 `evidence` lists every passing and failing fingerprint with the values used for its verdict. The
 response carries it whole, even where the stored capture keeps a summary; on an error it is
 `{"error": "…"}`.
-On an `account_differences` rule with one alert per rule, the outcome also carries `accounts`: at most
-50 accounts above their limit ([templates.md](./templates.md#6-account_differences)). They are in this response only. The stored
-capture names no account, and a request replayed under its `Idempotency-Key` answers the stored capture,
-without them.
+On an `account_differences` rule with one alert per rule, the response names no account, like the
+stored capture ([templates.md](./templates.md#6-account_differences)).
 `transactionID` is the control-ledger transaction of the capture. `startedAt` and `capturedAt` are
 when the read of the sources started and ended (`readStartedAt`, `readEndedAt` on the record), so
 their difference is the read's duration; `pit` is the run's time, which names the period. A failure to read or evaluate the

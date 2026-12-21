@@ -635,7 +635,8 @@ With basis points, a small amount has a small limit: 10 basis points of 10 euros
   limit that refuses zero would pass on an emptied account.
 - `bps` is an integer from 0 to 10,000, with exactly one of `of` and `ofVolume`. The two forms are never
   combined: split the accounts between two rules, with a tag in each query.
-- `contextKeys` holds at most 8 distinct metadata keys.
+- `contextKeys` holds at most 8 distinct metadata keys. Only the evidence of an account's alert copies
+  them, with `alertPer: account`.
 - `maxAccountsScanned` is from 1 to 50,000. It lowers the engine's accounts budget for this rule.
 - `alertPer` is `rule`, the default, or `account` ([one alert per account](#one-alert-per-account)).
 
@@ -700,12 +701,9 @@ carries an address or a context value:
 on the Ledger returns the same accounts, as they are now. The caller compares the balances. It is left out
 above 2,048 bytes, and when a value holds both kinds of quotes, which the text form cannot write.
 
-**Listed accounts.** The answers of an evaluation and of a preview also carry `accounts` on the outcome: at
-most 50 accounts above their limit, the largest difference first. A row holds `account`, `asset`,
-`balance`, `state` (`above`), `reason` (`over_limit` or `reported_amount_unreadable`), the `context` keys
-and, with basis points, `reported` and `limitApplied`, rounded down for display. A context value is cut at
-128 bytes and marked `cut`, and a missing key is marked `missing`. These rows leave the data ledger, so the
-context keys must not hold secrets or personal data. They are not stored.
+**No answer lists the accounts.** Neither an evaluation nor a preview names an account with
+`alertPer: rule`. To find them, run `ledgerFilter` on the Ledger. The file of a run will list them
+([account-differences.md](./account-differences.md#the-file-of-a-run)).
 
 #### One alert per account
 
@@ -716,7 +714,7 @@ accepted and snoozed alone. The read and the verdict of each account are the sam
 
 - **A summary**, fingerprint `accounts:<id>|asset:<asset>`, opens no alert. Its evidence is the evidence of
   the capture: the figures above and `"alertPer": "account"`, with no account named. Its size stays fixed
-  whatever the number of accounts. The answer of an evaluation carries no list of 50.
+  whatever the number of accounts.
 - **One outcome per account above its limit**, failing, fingerprint
   `ledger:<ledger>|asset:<asset>|account:<address>`. One function of the rule and the account builds it, so
   the same account above its limit again reopens the same alert (`failed_again`).
@@ -746,7 +744,9 @@ accepted and snoozed alone. The read and the verdict of each account are the sam
 }
 ```
 
-With basis points it also holds `reported` and `limitApplied`. An account read by its address holds
+With basis points it also holds `reported` and `limitApplied`, rounded down for display. A context
+value is cut at 128 bytes and marked `cut`, and a missing key is marked `missing`. These values leave
+the data ledger, so the context keys must not hold secrets or personal data. An account read by its address holds
 `found`, and no `limit`. The amount of the alert is `balance`, so an acceptance compares the difference of
 that account alone, and an evaluation records an occurrence only when that evidence changed: the balance, the
 limit or a context value ([workflows.md](./workflows.md#3-alert-lifecycle)).

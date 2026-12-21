@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"slices"
 	"strings"
 	"testing"
 
@@ -39,46 +38,21 @@ func evaluateBatches(t *testing.T, spec AccountDifferencesSpec, accounts ...engi
 	return out[0]
 }
 
-// The rows of an answer: the accounts above their limit, the largest
-// difference first on either side, with their context.
-func TestAccountDifferences_ListedAccounts(t *testing.T) {
+// With one alert per rule, the evidence names no account.
+func TestAccountDifferences_RuleEvidenceNamesNoAccount(t *testing.T) {
 	t.Parallel()
-	bps := int64(10)
-	spec := batches(AccountLimit{Bps: &bps, Of: "reportedAmount"})
-	spec.ContextKeys = []string{"network", "note", "empty"}
-	long := strings.Repeat("é", 65) // 130 bytes
+	spec := batches(AccountLimit{Min: "0", Max: "0"})
+	spec.ContextKeys = []string{"network"}
 	out := evaluateBatches(t, spec,
-		holding("batch:a", 10, 0, map[string]string{"reportedAmount": "1999", "network": "visa", "empty": ""}),
-		holding("batch:b", 0, 70, map[string]string{"note": long, "network": "cb"}),
-		holding("batch:c", 10, 0, map[string]string{"reportedAmount": "-5"}),
-		holding("batch:d", 1, 0, map[string]string{"reportedAmount": "1000"}),
+		holding("batch:a", 10, 0, map[string]string{"network": "visa"}),
+		holding("batch:b", 0, 70, nil),
 	)
 	require.False(t, out.Passed)
-	got, err := json.Marshal(out.Accounts)
-	require.NoError(t, err)
-	require.JSONEq(t, `[
-		{"account":"batch:b","asset":"EUR/2","balance":"-70","state":"above","reason":"reported_amount_unreadable",
-		 "context":{"network":{"value":"cb"},"note":{"value":"`+strings.Repeat("é", 64)+`","cut":true},"empty":{"missing":true}}},
-		{"account":"batch:a","asset":"EUR/2","balance":"10","state":"above","reason":"over_limit","reported":"1999","limitApplied":"1",
-		 "context":{"network":{"value":"visa"},"note":{"missing":true},"empty":{"value":""}}},
-		{"account":"batch:c","asset":"EUR/2","balance":"10","state":"above","reason":"over_limit","reported":"-5","limitApplied":"0",
-		 "context":{"network":{"missing":true},"note":{"missing":true},"empty":{"missing":true}}}
-	]`, string(got))
+	require.Equal(t, 2, out.Evidence["accountsAbove"])
 	evidence, err := json.Marshal(out.Evidence)
 	require.NoError(t, err)
 	require.NotContains(t, string(evidence), "batch:", "the evidence goes to the alert, which names no account")
-}
-
-func TestAccountDifferences_ListsAtMostFifty(t *testing.T) {
-	t.Parallel()
-	accounts := make([]engine.Holding, 0, 60)
-	for i := range 60 {
-		accounts = append(accounts, holding(fmt.Sprintf("batch:%02d", i), int64(i+1), 0, nil))
-	}
-	out := evaluateBatches(t, batches(AccountLimit{Min: "0", Max: "0"}), accounts...)
-	require.Len(t, out.Accounts, 50)
-	require.Equal(t, "batch:59", out.Accounts[0].Account, "the largest first")
-	require.Equal(t, 60, out.Evidence["accountsAbove"], "the figures count them all")
+	require.NotContains(t, string(evidence), "visa", "nor a context value")
 }
 
 // The evidence keeps a fixed size: a filter too long to fit is left out, since
@@ -237,11 +211,5 @@ func TestProperty_AccountDifferences(t *testing.T) {
 			require.Equal(t, v, out.Evidence[k], "%s: %s", name, k)
 		}
 		require.Equal(t, len(above) == 0, out.Passed, name)
-		var listed []string
-		for _, a := range out.Accounts {
-			listed = append(listed, a.Account)
-		}
-		slices.Sort(listed)
-		require.Equal(t, above, listed, name)
 	}
 }

@@ -1,7 +1,6 @@
 package templates
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -27,12 +26,10 @@ import (
 // either side.
 
 const (
-	// maxContextKeys and maxContextValueBytes bound what a row copies from the
-	// metadata of its account.
+	// maxContextKeys and maxContextValueBytes bound what the evidence of one
+	// account copies from its metadata.
 	maxContextKeys       = 8
 	maxContextValueBytes = 128
-	// maxListedAccounts bounds the accounts in the answer of an evaluation.
-	maxListedAccounts = 50
 	// maxAccountEvidenceBytes bounds the evidence of one account's alert:
 	// context values are cut to fit.
 	maxAccountEvidenceBytes = 1024
@@ -63,7 +60,8 @@ const (
 	AlertPerAccount = "account"
 )
 
-// States of a listed account, and the reasons it is above its limit.
+// States of an account in the evidence of its alert, and the reasons it is
+// above its limit.
 const (
 	accountAbove  = "above"
 	accountWithin = "within"
@@ -101,8 +99,8 @@ type AccountDifferencesSpec struct {
 // perAccount reports whether the rule has one alert per account.
 func (spec *AccountDifferencesSpec) perAccount() bool { return spec.AlertPer == AlertPerAccount }
 
-// AccountDifference is one account above its limit.
-type AccountDifference struct {
+// accountRow is what the evidence of one account's alert says about it.
+type accountRow struct {
 	Account string `json:"account"`
 	Asset   string `json:"asset"`
 	Balance string `json:"balance"`
@@ -338,7 +336,6 @@ func (t *AccountDifferences) Evaluate(
 	}
 
 	tally := newAccountTally()
-	above := make([]accountAboveLimit, 0)
 	var perAccount []Outcome
 	active := map[string]bool{}
 	for _, fp := range in.Active {
@@ -347,9 +344,6 @@ func (t *AccountDifferences) Evaluate(
 	for _, h := range read.Accounts {
 		v := limit.check(h)
 		tally.add(v)
-		if v.above {
-			above = append(above, accountAboveLimit{holding: h, verdict: v})
-		}
 		if fp := spec.accountFingerprint(h.Address); spec.perAccount() && (v.above || active[fp]) {
 			perAccount = append(perAccount, Outcome{Fingerprint: fp, Passed: !v.above, Evidence: spec.accountEvidence(h, v, limit)})
 			delete(active, fp)
@@ -376,15 +370,14 @@ func (t *AccountDifferences) Evaluate(
 		evidence["alertPer"] = AlertPerAccount
 		summary := Outcome{
 			Fingerprint: fingerprintFor("accounts", source.ID, "asset", source.Asset),
-			Passed:      len(above) == 0, Evidence: evidence, Summary: true,
+			Passed:      tally.above == 0, Evidence: evidence, Summary: true,
 		}
 		return append([]Outcome{summary}, perAccount...), nil
 	}
 	return []Outcome{{
 		Fingerprint: fingerprintFor("accounts", source.ID, "asset", source.Asset),
-		Passed:      len(above) == 0,
+		Passed:      tally.above == 0,
 		Evidence:    evidence,
-		Accounts:    spec.list(above),
 	}}, nil
 }
 
@@ -451,35 +444,9 @@ func (t *accountTally) evidence() map[string]any {
 	}
 }
 
-type accountAboveLimit struct {
-	holding engine.Holding
-	verdict accountVerdict
-}
-
-// list renders the first accounts above their limit, the largest difference
-// first, on either side of zero.
-func (spec *AccountDifferencesSpec) list(above []accountAboveLimit) []AccountDifference {
-	return spec.rows(above, maxListedAccounts)
-}
-
-// rows renders at most n accounts above their limit, the largest difference
-// first.
-func (spec *AccountDifferencesSpec) rows(above []accountAboveLimit, n int) []AccountDifference {
-	sorted := slices.Clone(above)
-	slices.SortFunc(sorted, func(a, b accountAboveLimit) int {
-		return cmp.Or(b.verdict.balance.CmpAbs(a.verdict.balance), cmp.Compare(a.holding.Address, b.holding.Address))
-	})
-	sorted = sorted[:min(len(sorted), n)]
-	out := make([]AccountDifference, 0, len(sorted))
-	for _, a := range sorted {
-		out = append(out, spec.row(a.holding, a.verdict, maxContextValueBytes))
-	}
-	return out
-}
-
 // row renders one account, its context values cut at cut bytes.
-func (spec *AccountDifferencesSpec) row(h engine.Holding, v accountVerdict, cut int) AccountDifference {
-	row := AccountDifference{
+func (spec *AccountDifferencesSpec) row(h engine.Holding, v accountVerdict, cut int) accountRow {
+	row := accountRow{
 		Account: h.Address, Asset: spec.Accounts.Asset, Balance: v.balance.String(),
 		Context: accountContext(h.Metadata, spec.ContextKeys, cut),
 	}

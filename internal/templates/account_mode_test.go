@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math/big"
 	"strings"
 	"testing"
@@ -111,7 +112,6 @@ func TestAccountDifferences_PerAccount(t *testing.T) {
 	evidence, err := json.Marshal(summary.Evidence)
 	require.NoError(t, err)
 	require.NotContains(t, string(evidence), "batch:", "the capture names no account: the file of the run will")
-	require.Empty(t, summary.Accounts, "the list of 50 belongs to one alert per rule")
 
 	got := byFingerprint(out[1:])
 	more := got[accountFP+"batch:more"]
@@ -127,6 +127,43 @@ func TestAccountDifferences_PerAccount(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+// The evidence of an account's alert: why it is above its limit, the amount
+// reported and the limit applied with basis points, and its context values.
+func TestAccountDifferences_AccountEvidenceRows(t *testing.T) {
+	t.Parallel()
+	bps := int64(10)
+	spec := perAccount(AccountLimit{Bps: &bps, Of: "reportedAmount"})
+	spec.ContextKeys = []string{"network", "note", "empty"}
+	long := strings.Repeat("é", 65) // 130 bytes
+	out, err := evaluatePerAccount(t, spec, &bookLedger{selected: []engine.Holding{
+		holding("batch:a", 10, 0, map[string]string{"reportedAmount": "1999", "network": "visa", "empty": ""}),
+		holding("batch:b", 0, 70, map[string]string{"note": long, "network": "cb"}),
+		holding("batch:c", 10, 0, map[string]string{"reportedAmount": "-5"}),
+		holding("batch:d", 1, 0, map[string]string{"reportedAmount": "1000"}),
+	}})
+	require.NoError(t, err)
+	got := byFingerprint(out[1:])
+	require.Len(t, got, 3, "batch:d is within its limit")
+	rows := map[string]any{}
+	for _, address := range []string{"batch:a", "batch:b", "batch:c"} {
+		ev := maps.Clone(got[accountFP+address].Evidence)
+		for _, k := range []string{"schemaVersion", "operation", "ledger", "asset", "limit"} {
+			delete(ev, k)
+		}
+		rows[address] = ev
+	}
+	b, err := json.Marshal(rows)
+	require.NoError(t, err)
+	require.JSONEq(t, `{
+		"batch:b": {"account":"batch:b","balance":"-70","state":"above","reason":"reported_amount_unreadable",
+		 "context":{"network":{"value":"cb"},"note":{"value":"`+strings.Repeat("é", 64)+`","cut":true},"empty":{"missing":true}}},
+		"batch:a": {"account":"batch:a","balance":"10","state":"above","reason":"over_limit","reported":"1999","limitApplied":"1",
+		 "context":{"network":{"value":"visa"},"note":{"missing":true},"empty":{"value":""}}},
+		"batch:c": {"account":"batch:c","balance":"10","state":"above","reason":"over_limit","reported":"-5","limitApplied":"0",
+		 "context":{"network":{"missing":true},"note":{"missing":true},"empty":{"missing":true}}}
+	}`, string(b))
+}
 
 // The evidence of one account stays under 1 KiB: context values are cut
 // shorter until it fits.

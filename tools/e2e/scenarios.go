@@ -556,7 +556,7 @@ func scenarioAccountDifferences(s *seed) {
 	errCode("preview on a ledger with no account-asset index", noIndex, 400, "VALIDATION")
 	waitPreview("account_differences", spec, "FAIL")
 	p := call("POST", "/rules/preview", map[string]any{"templateKind": "account_differences", "templateSpec": spec})
-	listsThree := func(name string, r resp) {
+	countsThree := func(name string, r resp) {
 		outcomes, _ := get(r.JSON, "evidence").([]any)
 		if !check(name+": one outcome for the set", len(outcomes) == 1, "%s", trunc(r.Raw)) {
 			return
@@ -566,18 +566,12 @@ func scenarioAccountDifferences(s *seed) {
 			figures = append(figures, fmt.Sprint(get(outcomes[0], "evidence", k)))
 		}
 		check(name+": the figures, never netted", strings.Join(figures, " ") == "4 1 0 3 1 2501 -2500", "%v", figures)
-		accounts, _ := get(outcomes[0], "accounts").([]any)
-		var listed []string
-		for _, a := range accounts {
-			listed = append(listed, fmt.Sprint(get(a, "account"), " ", get(a, "balance"), " ", get(a, "reason")))
-		}
-		check(name+": the accounts, the largest difference first",
-			strings.Join(listed, ", ") == "batch:less -2500 over_limit, batch:more 2500 over_limit, batch:unreadable 1 reported_amount_unreadable", "%v", listed)
+		check(name+": the answer names no account", !strings.Contains(string(r.Raw), "batch:less"), "%s", trunc(r.Raw))
 	}
-	listsThree("preview", p)
+	countsThree("preview", p)
 
 	id := createRule("account_differences", map[string]any{"name": "settled batches", "templateKind": "account_differences", "templateSpec": spec})
-	listsThree("evaluation", evaluateUntil("account_differences", id, "fail"))
+	countsThree("evaluation", evaluateUntil("account_differences", id, "fail"))
 	captures := call("GET", "/rules/"+id+"/captures", nil)
 	check("the stored capture keeps the figures and names no account", strings.Contains(string(captures.Raw), `"accountsAbove":3`) && !strings.Contains(string(captures.Raw), "batch:less"), "%s", trunc(captures.Raw))
 	a := alertOf(id)

@@ -45,7 +45,7 @@ Reconciliation never writes to the monitored ledger. The customer's own system b
 |---|---|---|
 | Alert, figures, acknowledgement, snooze | yes | yes |
 | Accounts named in the alert, its event or the capture | none | none |
-| Accounts in the answer of an evaluation or a preview | at most 50, not stored | at most 50, not stored |
+| Accounts in the answer of an evaluation or a preview | none (owner, 2026-12-21) | none |
 | Full list at this moment | read live on the data ledger | in the last file |
 | Full list of a past run | no | yes, 13 months by default |
 | Accounts that entered, left or changed | unknown | yes |
@@ -250,8 +250,8 @@ equals the alert's latest records no occurrence and sends no event. In `rule` mo
 totals, so a change on any account sends one. In step 2 the event also carries `entered`, `left` and
 `changed`, as numbers.
 
-`POST /rules/{id}/evaluate` and `POST /rules/preview` return every outcome today. For this template they return
-the figures and at most 50 accounts: a response has no evidence limit.
+`POST /rules/{id}/evaluate` and `POST /rules/preview` return the figures and name no account. They listed 50 accounts
+until 2026-12-21; the owner removed that list, which the file replaces, to keep this release simple.
 
 ### What each action means
 

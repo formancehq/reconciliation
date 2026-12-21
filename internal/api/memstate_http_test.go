@@ -264,10 +264,6 @@ func TestHTTPAccountDifferences(t *testing.T) {
 			AbovePositive string `json:"abovePositive"`
 			AboveNegative string `json:"aboveNegative"`
 		} `json:"evidence"`
-		Accounts []struct {
-			Account string `json:"account"`
-			Balance string `json:"balance"`
-		} `json:"accounts"`
 	}
 	outcomeOf := func(t *testing.T, rec *httptest.ResponseRecorder) outcome {
 		t.Helper()
@@ -278,6 +274,7 @@ func TestHTTPAccountDifferences(t *testing.T) {
 			} `json:"data"`
 		}
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+		require.NotContains(t, rec.Body.String(), "batch:", "an answer names no account")
 		require.Len(t, body.Data.Evidence, 1)
 		return body.Data.Evidence[0]
 	}
@@ -301,9 +298,6 @@ func TestHTTPAccountDifferences(t *testing.T) {
 		require.Equal(t, 2, got.Evidence.AccountsAbove, name)
 		require.Equal(t, "2500", got.Evidence.AbovePositive, name)
 		require.Equal(t, "-2500", got.Evidence.AboveNegative, name)
-		require.Len(t, got.Accounts, 2, name)
-		require.Equal(t, "batch:less", got.Accounts[0].Account, name)
-		require.Equal(t, "-2500", got.Accounts[0].Balance, name)
 	}
 
 	alerts := func(t *testing.T) []alertResponse {
@@ -335,7 +329,6 @@ func TestHTTPAccountDifferences(t *testing.T) {
 	l.hold(engine.Holding{Address: "batch:more", Input: big.NewInt(500), Output: new(big.Int)})
 	got := evaluate(t)
 	require.True(t, got.Passed)
-	require.Empty(t, got.Accounts)
 	closed := do(t, h, http.MethodGet, "/alerts/"+id, "")
 	require.Contains(t, closed.Body.String(), `"status":"RESOLVED"`, "the alert closes on its own")
 	require.Contains(t, closed.Body.String(), `"kind":"auto"`)

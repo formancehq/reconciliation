@@ -24,15 +24,12 @@ const (
 
 // marshalOutcomes encodes every outcome of a run for the answer of an
 // evaluation or a preview, in the shape of a capture's evidence. It has no size
-// limit. What is stored is encoded apart, from Outcome.Evidence alone, so the
-// listed accounts reach the caller and nothing else.
+// limit.
 func marshalOutcomes(outcomes []templates.Outcome) (json.RawMessage, error) {
 	type encoded struct {
 		Fingerprint string         `json:"fingerprint"`
 		Passed      bool           `json:"passed"`
 		Evidence    map[string]any `json:"evidence,omitempty"`
-
-		Accounts []templates.AccountDifference `json:"accounts,omitempty"`
 	}
 	enc := make([]encoded, 0, len(outcomes))
 	for _, o := range outcomes {
@@ -40,7 +37,6 @@ func marshalOutcomes(outcomes []templates.Outcome) (json.RawMessage, error) {
 			Fingerprint: o.Fingerprint,
 			Passed:      o.Passed,
 			Evidence:    o.Evidence,
-			Accounts:    o.Accounts,
 		})
 	}
 	if len(enc) == 0 {
