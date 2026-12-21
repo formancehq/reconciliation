@@ -110,6 +110,9 @@ func TestPortListAlertsFilters(t *testing.T) {
 	until := f.clock.Add(time.Hour)
 	_, err = f.svc.AcceptAlert(ctx, f.onlyAlert(c.ID).ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &until})
 	require.NoError(t, err)
+	d := f.rule(true)
+	f.evaluate(d.ID)
+	require.NoError(t, f.svc.DeleteRule(ctx, d.ID)) // resolves its alert, not accepted
 
 	list := func(q string) []uuid.UUID {
 		t.Helper()
@@ -127,17 +130,25 @@ func TestPortListAlertsFilters(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []uuid.UUID{a.ID}, list(`{"$match":{"status":"OPEN"}}`))
 	assert.ElementsMatch(t, []uuid.UUID{b.ID}, list(`{"$match":{"status":"ACKNOWLEDGED"}}`))
-	assert.ElementsMatch(t, []uuid.UUID{c.ID}, list(`{"$match":{"status":"RESOLVED"}}`), "an accepted alert is listed as resolved")
+	assert.ElementsMatch(t, []uuid.UUID{c.ID, d.ID}, list(`{"$match":{"status":"RESOLVED"}}`), "an accepted alert is listed as resolved")
+	assert.ElementsMatch(t, []uuid.UUID{c.ID}, list(`{"$match":{"accepted":true}}`), "the acceptances that hold, whatever the status key")
+	assert.ElementsMatch(t, []uuid.UUID{c.ID}, list(`{"$and":[{"$match":{"accepted":"true"}},{"$match":{"status":"RESOLVED"}}]}`))
+	assert.ElementsMatch(t, []uuid.UUID{d.ID}, list(`{"$and":[{"$match":{"accepted":false}},{"$match":{"status":"RESOLVED"}}]}`), "resolved, acceptances left out")
+	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(`{"$match":{"accepted":false}}`), "without status, the active view")
+	assert.Empty(t, list(`{"$and":[{"$match":{"accepted":true}},{"$match":{"status":"OPEN"}}]}`), "an accepted alert is never open")
+	assert.ElementsMatch(t, []uuid.UUID{c.ID}, list(`{"$and":[{"$match":{"accepted":true}},{"$match":{"ruleID":"`+c.ID.String()+`"}}]}`))
 	assert.ElementsMatch(t, []uuid.UUID{b.ID}, list(`{"$match":{"ruleID":"`+b.ID.String()+`"}}`))
 	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(""), "the active view by default: open, then acknowledged")
 	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(`{"$match":{"periodID":"continuous"}}`))
 	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(`{"$match":{"fingerprint":"asset:USD/2"}}`))
-	assert.ElementsMatch(t, []uuid.UUID{c.ID}, list(`{"$and":[{"$match":{"status":"RESOLVED"}},{"$match":{"periodID":"continuous"}}]}`))
+	assert.ElementsMatch(t, []uuid.UUID{c.ID, d.ID}, list(`{"$and":[{"$match":{"status":"RESOLVED"}},{"$match":{"periodID":"continuous"}}]}`))
 	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(`{"$match":{"severity":"high"}}`), "severity is filtered by the list")
 	assert.Empty(t, list(`{"$match":{"severity":"low"}}`))
 	assert.Empty(t, list(`{"$match":{"fingerprint":"asset:EUR/2"}}`))
 
 	_, err = f.svc.ListAlerts(ctx, store.NewGetAlertsQuery(withQuery(t, `{"$match":{"status":"SNOOZED"}}`)))
+	require.ErrorIs(t, err, store.ErrInvalidQuery)
+	_, err = f.svc.ListAlerts(ctx, store.NewGetAlertsQuery(withQuery(t, `{"$match":{"accepted":"yes"}}`)))
 	require.ErrorIs(t, err, store.ErrInvalidQuery)
 }
 

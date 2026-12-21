@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -191,6 +192,7 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 	// acknowledged. Each status is one read in address order (rule,
 	// period, fingerprint), so a page never needs the whole list.
 	statuses := []string{alertlife.StatusOpen, alertlife.StatusAck}
+	accepted := ""
 	for k, v := range conds {
 		switch k {
 		case "id":
@@ -212,6 +214,11 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 			default:
 				return nil, fmt.Errorf("%w: unknown alert status %q", store.ErrInvalidQuery, v)
 			}
+		case "accepted":
+			if v != "true" && v != "false" {
+				return nil, fmt.Errorf("%w: accepted must be true or false, not %q", store.ErrInvalidQuery, v)
+			}
+			accepted = v
 		case "severity":
 			if !validSeverity(models.Severity(v)) {
 				return nil, fmt.Errorf("%w: unknown severity %q", store.ErrInvalidQuery, v)
@@ -220,6 +227,18 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 		default:
 			return nil, fmt.Errorf("%w: unknown alert filter key %q", store.ErrInvalidQuery, k)
 		}
+	}
+	// An accepted alert is RESOLVED in the contract, and the control ledger
+	// keeps it under a status of its own. accepted=true lists that status
+	// alone, empty when the status key asks for another one; false leaves
+	// it out of what the status key, or the active view, lists.
+	switch accepted {
+	case "true":
+		_, byStatus := conds["status"]
+		none = none || byStatus && !slices.Contains(statuses, alertlife.StatusAccepted)
+		statuses = []string{alertlife.StatusAccepted}
+	case "false":
+		statuses = slices.DeleteFunc(statuses, func(s string) bool { return s == alertlife.StatusAccepted })
 	}
 	if none {
 		return ledgerPage(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.AlertsFilters]](q), []models.Alert(nil), "", 0, true), nil

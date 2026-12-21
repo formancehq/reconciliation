@@ -276,6 +276,16 @@ func scenarioLifecycle(s *seed, r rules) {
 		check("accepted: RESOLVED accepted_by_business, amount 3000", acc.s("status") == "RESOLVED" && acc.s("resolution", "kind") == "accepted_by_business" &&
 			acc.s("resolution", "acceptedAmount") == "30", "%s", trunc(acc.Raw))
 	}
+	byRule := `{"$match":{"ruleID":"` + r.eq + `"}}`
+	listed := func(filter string) string {
+		var ids []string
+		for _, a := range data(call("GET", "/alerts?query="+q(filter), nil)) {
+			ids = append(ids, fmt.Sprint(get(a, "id")))
+		}
+		return strings.Join(ids, ",")
+	}
+	check("the accepted filter lists the acceptance", listed(`{"$and":[`+byRule+`,{"$match":{"accepted":true}}]}`) == id, "")
+	check("accepted=false leaves it out of the resolved", !strings.Contains(listed(`{"$and":[`+byRule+`,{"$match":{"accepted":false}},{"$match":{"status":"RESOLVED"}}]}`), id), "")
 	evaluate("the same gap while accepted", r.eq, "fail")
 	g = getAlert(id)
 	check("an accepted alert stays accepted on the same amount", g.s("resolution", "kind") == "accepted_by_business", "%s", trunc(g.Raw))

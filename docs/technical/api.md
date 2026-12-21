@@ -653,6 +653,17 @@ acknowledged ones. Filter the list with the `query` parameter (see
 | `fingerprint` | on the ledger | A fingerprint, for example `asset:USD/2`. |
 | `periodID` | on the ledger | A period, for example `2026-03`, `continuous` or `meta`. |
 | `severity` | on the ledger | `info`, `low`, `medium`, `high`, or `critical`. Another value returns `400 VALIDATION`. |
+| `accepted` | on the ledger | `true` or `false`, as a JSON boolean or a string. `true` returns the alerts whose acceptance still holds: they read as `RESOLVED` with `resolution.kind = "accepted_by_business"`. With a `status` key other than `RESOLVED`, it returns nothing. `false` leaves them out, so `RESOLVED` returns the resolved alerts only. Another value returns `400 VALIDATION`. |
+
+`accepted` lists the accepted alerts of a rule without reading every resolved alert, whose number
+only grows:
+
+```json
+{"$and": [
+  {"$match": {"ruleID": "…"}},
+  {"$match": {"accepted": true}}
+]}
+```
 
 There is no datetime key. This filter returns the open alerts of March 2026:
 
@@ -804,8 +815,10 @@ reference; when several fail, the answer names the first in the request's order.
 otherwise). An alert whose rule is deleted, before the deletion sweep resolves it, cannot be accepted
 either (`409 INVALID_TRANSITION`, not `404`): an acceptance on a rule no scheduler visits would
 never expire. That holds for a deletion that lands while the acceptance is written, too. Nor can the
-alert of an `account_differences` rule be accepted (`409 INVALID_TRANSITION`): no list of accounts is
-stored, so nothing says what the acceptance covers. Its `evaluation.failed` alert can. The alert reads as `RESOLVED` with `resolution.kind = "accepted_by_business"`. The
+alert of an `account_differences` rule with one alert per rule be accepted (`409 INVALID_TRANSITION`):
+no list of accounts is stored, so nothing says what the acceptance covers. Its `evaluation.failed`
+alert can, and so can each alert of a rule with one alert per account, which covers that account's
+balance. The alert reads as `RESOLVED` with `resolution.kind = "accepted_by_business"`. The
 latest amount is kept as `resolution.acceptedAmount`, and the evidence as
 `resolution.evidenceSnapshot`.
 
