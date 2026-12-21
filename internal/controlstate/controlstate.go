@@ -240,6 +240,11 @@ func (u UnitOfWork) Validate() error {
 			if written[b.Key] {
 				return fmt.Errorf("%w: bump of %s holds a status the same unit writes", ErrInvalid, b.Key)
 			}
+			// The ledger proves the hold inside the bump's transaction, which
+			// needs a posting: the counters it adds.
+			if len(b.Add) == 0 {
+				return fmt.Errorf("%w: bump of %s holds a status but adds to no counter", ErrInvalid, b.Key)
+			}
 		}
 	}
 	// An absent precondition only guards a create. A ledger can prove that an

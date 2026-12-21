@@ -24,10 +24,6 @@ func segment(s string) string {
 	return "_" + hex.EncodeToString([]byte(s))
 }
 
-func transientType(name, pattern string) *commonpb.AccountType {
-	return &commonpb.AccountType{Name: name, Pattern: pattern, Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT}
-}
-
 // Generic is a layout for any key, used by the contract suite: the address
 // is <ns>:<kind>:<id segments>, each ":"-separated segment of the ID kept
 // readable, and one gauge serves the whole namespace. Project lists, per
@@ -57,15 +53,8 @@ func (g Generic) Reference(k controlstate.Key, v controlstate.Version) string {
 	addr, _ := g.Address(k)
 	return fmt.Sprintf("%s:v%d", addr, v)
 }
-func (g Generic) Guards() (string, string)       { return g.NS + ":guard:a", g.NS + ":guard:b" }
-func (g Generic) Projected(kind string) []string { return g.Project[kind] }
-func (g Generic) AccountTypes() map[string]*commonpb.AccountType {
-	a, b := g.Guards()
-	return map[string]*commonpb.AccountType{
-		g.NS + "-guard-a": transientType(g.NS+"-guard-a", a),
-		g.NS + "-guard-b": transientType(g.NS+"-guard-b", b),
-	}
-}
+func (g Generic) Projected(kind string) []string                 { return g.Project[kind] }
+func (g Generic) AccountTypes() map[string]*commonpb.AccountType { return nil }
 func (g Generic) AccountIndexes() []string {
 	var out []string
 	for _, fields := range g.Project {

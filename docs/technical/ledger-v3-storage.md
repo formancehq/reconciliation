@@ -50,8 +50,6 @@ key `{kind, id}` maps to an address:
 | `alert` | `alert:rule:{rule}:per:{period}:fp:{fp}` | NORMAL | `{alert, <ruleId>:<period>:<fpHash>}` | One alert: version, status unit, occurrences, fields |
 | `relay` | `relay:{name}` | NORMAL | `{relay, <name>}` | A cursor of the event relay (`relay:events`) |
 | `relay-gauge` | `pool:relay` | NORMAL | none | The overdraft source of the relay cursors |
-| `guard-a` | `guard:a` | TRANSIENT | none | Guard account, empty at the end of every batch |
-| `guard-b` | `guard:b` | TRANSIENT | none | Guard account, empty at the end of every batch |
 
 **Segment constraints.** The ledger enforces them, and `Recon.Address` checks them first, so a
 malformed key fails with `ErrInvalid` and does not consume an idempotency key:
@@ -111,11 +109,16 @@ address: `rule:<ruleId>:v3`, `eval:<ruleId>:v12`, `alert:<ruleId>:<period>:<fpHa
 `relay:events:v40`. A reference is unique for the life of the ledger. A writer that read an
 outdated version gets `TRANSACTION_REFERENCE_CONFLICT`, which the adapter returns as `ErrConflict`.
 
-**The guard without a write.** `cs_guard` moves the `n` expected units of `V` to `guard:a`, the
-rest of `V` to `guard:b`, and the `n` units back. A TRANSIENT account must be empty at the end of
-the batch, so a later version leaves units on `guard:b` and the batch fails with
-`TRANSIENT_ACCOUNT_NON_ZERO` (`ErrConflict`). The hold of a bump (`cs_bump_hold`) moves one status
-unit to `guard:a` and back.
+**The guard without a write.** `cs_guard` reads the entity's balance `v` in `V` with Numscript
+`balance()` and saves `v - n` and `n - v` from the entity. A negative amount fails the script, so
+any other version fails the batch with `NUMSCRIPT_EXECUTION_ERROR` and the negative amount in the
+`ErrorInfo` metadata `amount`, which the adapter returns as `ErrConflict`. A save moves nothing. A
+transaction needs a posting, so the guard also posts `[CSR 1]` from the gauge to itself. The hold
+of a bump (`cs_bump_hold`) saves the status unit's balance minus one, and rides on the counters the
+bump adds: a held bump that adds nothing is invalid. The chart needs no TRANSIENT account, so the
+control ledger works on a Ledger that keeps NORMAL accounts only (formancehq/ledger#2842). Checked
+live on Ledger main `d26078811`: a later version and an earlier one both fail, the batch writes
+nothing, and the read sees an earlier write of the same batch.
 
 **Idempotency keys.** The key sent to the Ledger is `cs2:` followed by the hex SHA-256 of the
 control ledger's name, a zero byte and the unit of work's key. Ledger keys are global to the
@@ -166,15 +169,15 @@ the control ledger (`controlstate/claim.go`, `ledgerstate/claim.go`).
 
 ### Stored programs
 
-The programs are in `ledgerstate/scripts.go`, pinned at version `1.0.0`. A version is immutable in
+The programs are in `ledgerstate/scripts.go`, pinned at version `1.1.0`. A version is immutable in
 the Ledger: changing a program means changing the version.
 
 | Program | Effect |
 |---|---|
 | `cs_write` | Gives back up to two status units, takes `[V 1]`, takes up to two status units |
 | `cs_bump` | Adds up to two counters (`OCC`) from the gauge |
-| `cs_bump_hold` | Moves one status unit to `guard:a` and back, then adds the counters |
-| `cs_guard` | Proves that `V` equals the expected version, without changing it |
+| `cs_bump_hold` | Proves that the entity holds one status unit (`balance()` and a save), then adds the counters |
+| `cs_guard` | Proves that `V` equals the expected version (`balance()` and two saves), and posts `[CSR 1]` from the gauge to itself |
 | `cs_record` | Posts `[CSR 1]` from the gauge to itself, to carry the metadata of a record or a marker |
 
 `--control-scripts` chooses how the adapter sends them:
@@ -313,8 +316,8 @@ account type that already holds accounts, needs a migration plan.
 
 The chart has no EPHEMERAL account type. An alert keeps its account when it closes: it gives back
 its status unit and keeps its version, its occurrences and its metadata. What the Ledger removes when
-it purges an EPHEMERAL account therefore does not affect the control ledger. The TRANSIENT guard accounts are empty at the
-end of every batch by construction.
+it purges an EPHEMERAL account therefore does not affect the control ledger. The chart has no
+TRANSIENT account either: the guard and the hold read balances instead.
 
 ## Verification
 

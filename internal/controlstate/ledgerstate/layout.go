@@ -21,8 +21,6 @@ type Layout interface {
 	Gauge(k controlstate.Key) (string, error)
 	// Reference is the transaction reference that takes version v of k.
 	Reference(k controlstate.Key, v controlstate.Version) string
-	// Guards returns the two TRANSIENT accounts of the guard without a write.
-	Guards() (string, string)
 	// Projected lists the fields of a kind also written as metadata keys of
 	// their own, so that list filters reach them.
 	Projected(kind string) []string
@@ -36,17 +34,12 @@ type Layout interface {
 	TxIndexes() []string
 }
 
-func transient(name, pattern string) *commonpb.AccountType {
-	return &commonpb.AccountType{Name: name, Pattern: pattern, Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT}
-}
-
 // Recon is the reconciliation chart of RFC 0022 (9959818):
 //
 //	pool:rule:{ruleId}                            gauge, NORMAL
 //	rule:{ruleId}                                 key {rule, ruleId}
 //	eval:rule:{ruleId}                            key {eval, ruleId}
 //	alert:rule:{ruleId}:per:{period}:fp:{fpHash}  key {alert, ruleId:period:fpHash}
-//	guard:a, guard:b                              TRANSIENT
 //	pool:relay                                    gauge of the relay cursors, NORMAL
 //	relay:{name}                                  key {relay, name}: the event relay's cursor
 //
@@ -145,8 +138,6 @@ func (Recon) Reference(k controlstate.Key, v controlstate.Version) string {
 	return fmt.Sprintf("%s:%s:v%d", k.Kind, k.ID, v)
 }
 
-func (Recon) Guards() (string, string) { return "guard:a", "guard:b" }
-
 func (Recon) Projected(kind string) []string {
 	switch kind {
 	case KindRule:
@@ -188,8 +179,6 @@ func (Recon) AccountTypes() map[string]*commonpb.AccountType {
 		"alert":       normal("alert", "alert:rule:{rule}:per:{period}:fp:{fp}", alertSegs),
 		"relay":       normal("relay", "relay:{name}", map[string]*commonpb.SegmentType{"name": {Constraint: &commonpb.SegmentType_Regex{Regex: `^[a-z]+$`}}}),
 		"relay-gauge": normal("relay-gauge", "pool:relay", nil),
-		"guard-a":     transient("guard-a", "guard:a"),
-		"guard-b":     transient("guard-b", "guard:b"),
 	}
 }
 

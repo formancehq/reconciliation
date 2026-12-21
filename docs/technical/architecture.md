@@ -128,7 +128,6 @@ external and read-only to it. The layout is one account per entity (RFC 0022):
 | `alert:rule:{id}:per:{period}:fp:{fp}` | One alert: version, status unit, occurrence count, evidence and resolution as metadata |
 | `pool:rule:{id}` | The rule's gauge: every unit posted to the rule's entities comes from it, so its balances count them |
 | `relay:events`, `pool:relay` | The event relay's cursor and its gauge |
-| `guard:a`, `guard:b` | TRANSIENT accounts for a precondition without a write |
 
 - **Version.** Each write posts `[V 1]` from the gauge to the entity under the transaction
   reference `<kind>:<id>:v<n+1>` (for example `rule:<id>:v3`). A writer that read an outdated version gets a reference conflict,

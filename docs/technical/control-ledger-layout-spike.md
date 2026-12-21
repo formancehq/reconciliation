@@ -22,10 +22,10 @@ How the new adapter maps the port:
 
 - **A write** posts `[V 1]` from the gauge to the entity, under the transaction reference of version n+1. A writer that read an outdated version gets `TRANSACTION_REFERENCE_CONFLICT`, which the adapter returns as `ErrConflict`.
 - **A move** posts a status unit between the gauge and the entity. Giving back a unit the entity does not hold fails with `INSUFFICIENT_FUNDS`.
-- **A precondition without a write** moves n units of `V` to a TRANSIENT account, moves the rest of the balance to a second TRANSIENT account, then moves the n units back. A later version leaves a balance on the second account, which fails the whole batch with `TRANSIENT_ACCOUNT_NON_ZERO`. This settles the RFC's open point without `balance()`.
+- **A precondition without a write** reads the entity's `V` balance with Numscript `balance()` and saves `v - n` and `n - v` from the entity. A negative amount fails the script, so any other version fails the whole batch, and nothing moves. The transaction also posts `[CSR 1]` from the gauge to itself, because the Ledger refuses a transaction without postings. Until 2026-12-21 this used two TRANSIENT accounts (`guard:a`, `guard:b`); formancehq/ledger#2842 removes TRANSIENT, and a NORMAL `guard:b` would have taken the later versions off the entity with no error.
 - **A bump** posts the counter asset (`OCC`) and sets `live.*` account metadata, without posting `V`.
 - **A record** rides on its subject's write transaction. Otherwise it is a transaction of its own that posts `[CSR 1]` from the gauge to itself. Records are listed through the indexed transaction metadata `cs_subject`.
-- **Error mapping.** Refusals are classified by the Ledger's `ErrorInfo` reason. Only a reference conflict, insufficient funds (`INSUFFICIENT_FUNDS`, or `NUMSCRIPT_EXECUTION_ERROR` for missing funds) or a non-zero transient account count as `ErrConflict`. A refusal without a reason, such as the gRPC protocol gate, is a rejection, never a conflict. A chart refusal (`ACCOUNT_NOT_MATCHING_TYPE`) is returned as it is, so callers do not retry it.
+- **Error mapping.** Refusals are classified by the Ledger's `ErrorInfo` reason. Only a reference conflict, insufficient funds (`INSUFFICIENT_FUNDS`) or a guard that saved a negative amount (`NUMSCRIPT_EXECUTION_ERROR` with a negative `amount` in the `ErrorInfo` metadata) count as `ErrConflict`. A refusal without a reason, such as the gRPC protocol gate, is a rejection, never a conflict. A chart refusal (`ACCOUNT_NOT_MATCHING_TYPE`) is returned as it is, so callers do not retry it.
 
 Fact checked against this Ledger: an index needs its field declared in the metadata schema first (`SetMetadataFieldType`). Otherwise `CreateIndex` fails with `metadata field not in schema`.
 
@@ -278,7 +278,7 @@ Checked and fine: byte-equal replay (the ledger hashes the batch deterministical
 
 Left as known risks:
 - `Load` and the lists use no barrier: Ledger v3 reads are linearizable, and filtered reads wait for the index (see [Ledger gRPC](#ledger-grpc-r1-to-r7)).
-- The global `guard:a` and `guard:b` accounts are TRANSIENT and never persisted. The ledger applies serially anyway.
+- The guard and the hold read balances (`balance()`), so they need no shared account. Until 2026-12-21 they went through the TRANSIENT `guard:a` and `guard:b`.
 - Metadata limits are checked before the commit, against the cluster policy `Discovery` returns (since 2026-12-01).
 - Restarting an unfinished alert sweep after a crash: done on 2026-12-01, see [Recovery](#recovery-pagination-and-the-occurrence-guard).
 - `List` reads every page of the match; sweeps read one page at a time with `ListPage`.
@@ -392,6 +392,8 @@ Tests: `RecordsFilterOnAField` (a match without a kind) and `RecordsBetweenTimes
 | None | nothing | 14.9 / 14.7 / 15.0 ms | 1,004 and 1,040 evaluations/s |
 | `Bump.Hold`: the bump proves the alert holds its status unit, a round trip through the TRANSIENT `guard:a` in its own transaction | 2 postings per occurrence | 15.1 / 14.9 / 14.9 ms | 792 and 822 (−21 %) |
 | TRANSIENT version guard per alert | 1 transaction per occurrence | 14.9 / 15.0 / 15.0 ms | 703 and 628 (−35 %) |
+
+Measured with the TRANSIENT round trips used until 2026-12-21. The hold now saves the balance minus one inside the bump's transaction instead of two postings; it was not measured again.
 
 One client sees no difference: the Raft commit sets the latency. Under load, the hold costs about a fifth of the throughput when every fingerprint of every evaluation is a repeat failure, the worst case. The version guard costs more, and it would also conflict with an acknowledgement or a snooze, which RFC 0022 wants to land beside an occurrence. **Chosen: the hold.** An acknowledgement still makes the evaluation re-plan once, since it moves the unit from `OPEN` to `ACK`; both land. Tests: `TestResolveDuringAFailingEvaluationReopens`, `TestAckDuringAnEvaluationKeepsBoth`, `TestAckDuringAScheduledTick`, and the contract scenario `BumpHoldGuardsTheStatus`. Benchmark: `TestIntegration_BenchOccurrenceGuard` and `…Load` with `RECON_BENCH=1`.
 

@@ -435,6 +435,9 @@ func testInvalidUnitOfWork(t *testing.T, s Store) {
 			Put:    []controlstate.Write{put(a)},
 			Bumps:  []controlstate.Bump{{Key: a, Add: map[string]int64{"OCC": 1}, Hold: "OPEN"}},
 		},
+		"held bump that adds nothing": {
+			Bumps: []controlstate.Bump{{Key: a, Hold: "OPEN"}},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			key := newIdemKey()

@@ -12,10 +12,11 @@
 //     entity. Giving back a unit the entity does not hold fails on
 //     insufficient funds, so the move also proves the status it leaves.
 //   - A precondition without a write proves that the V balance still equals
-//     the version read: it moves the expected n units to a TRANSIENT account,
-//     the remainder to a second TRANSIENT account, and the n units back. A
-//     TRANSIENT account must be empty at the end of the batch, so any
-//     remainder, a later version, rejects the batch.
+//     the version read: the script reads the balance v and saves v-n and
+//     n-v from the entity. A negative amount fails the script, so any other
+//     version rejects the batch, and nothing moves. A transaction needs a
+//     posting, so the guard carries one unit of the record asset from the
+//     gauge to itself.
 //   - A bump posts to a counter (OCC) and sets live metadata, without V.
 //   - A record is transaction metadata: on the transaction of its subject's
 //     write when there is one, otherwise on a transaction of its own that
@@ -439,11 +440,10 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 		txMeta := s.txMeta(p.Key)
 		w, written := writes[p.Key]
 		if !written {
-			guardA, guardB := s.layout.Guards()
 			payload := &servicepb.CreateTransactionPayload{Metadata: commonpb.MetadataFromMap(txMeta)}
 			s.setScript(payload, "cs_guard", map[string]string{
-				"entity": addr, "guard_a": guardA, "guard_b": guardB, "n": fmt.Sprintf("%s %d", assetVersion, p.Version),
-			}, guardScript(addr, guardA, guardB, uint64(p.Version)))
+				"entity": addr, "gauge": gauge, "n": fmt.Sprintf("%s %d", assetVersion, p.Version),
+			}, guardScript(addr, gauge, uint64(p.Version)))
 			out = append(out, s.apply(payload))
 			continue
 		}
@@ -494,10 +494,9 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 		program := "cs_bump"
 		vars, fits := bumpVars(addr, gauge, b.Add)
 		if b.Hold != "" {
-			guardA, _ := s.layout.Guards()
-			script = holdScript(addr, guardA, b.Hold) + script
+			script = holdScript(addr, b.Hold) + script
 			program = "cs_bump_hold"
-			vars["guard"], vars["hold"] = guardA, b.Hold+" 1"
+			vars["held"] = b.Hold
 		}
 		if !fits {
 			vars = nil
@@ -606,19 +605,23 @@ func bumpScript(entity, gauge string, add map[string]int64) string {
 	return b.String()
 }
 
-// holdScript proves that the entity holds a unit of asset without changing
-// its balance: the unit goes to a TRANSIENT account and back. An entity
-// without the unit fails on insufficient funds.
-func holdScript(entity, guard, asset string) string {
-	return send(asset, 1, entity, guard) + send(asset, 1, guard, entity)
+// holdScript proves that the entity holds a unit of asset without moving it:
+// it saves balance-1, a negative amount when the entity holds none, which
+// fails the script. It needs a posting of its own to ride on: the bump's
+// counters (controlstate.UnitOfWork.Validate refuses a held bump that adds
+// nothing).
+func holdScript(entity, asset string) string {
+	return fmt.Sprintf("vars {\n\tmonetary $have = balance(@%s, %s)\n}\nsave $have - [%s 1] from @%s\n", entity, asset, asset, entity)
 }
 
 // guardScript proves that the entity's V balance is exactly n without
-// changing it. guardA and guardB are TRANSIENT accounts.
-func guardScript(entity, guardA, guardB string, n uint64) string {
-	return send(assetVersion, n, entity, guardA) +
-		fmt.Sprintf("send [%s *] (\n\tsource = @%s\n\tdestination = @%s\n)\n", assetVersion, entity, guardB) +
-		send(assetVersion, n, guardA, entity)
+// changing it: it saves v-n and n-v, and a negative amount fails the
+// script. The record unit from the gauge to itself is the posting a
+// transaction needs.
+func guardScript(entity, gauge string, n uint64) string {
+	return fmt.Sprintf("vars {\n\tmonetary $v = balance(@%s, %s)\n}\n", entity, assetVersion) +
+		send(assetRecord, 1, gauge+" allowing unbounded overdraft", gauge) +
+		fmt.Sprintf("save $v - [%s %d] from @%s\nsave [%s %d] - $v from @%s\n", assetVersion, n, entity, assetVersion, n, entity)
 }
 
 // encode stores fields as one JSON value. encoding/json sorts map keys, so
@@ -642,7 +645,6 @@ var (
 	conflictReasons = map[string]bool{
 		ledger.ReasonTransactionReferenceConflict: true, // a version taken by another writer
 		"INSUFFICIENT_FUNDS":                      true, // a status unit no longer held
-		"TRANSIENT_ACCOUNT_NON_ZERO":              true, // a guard without a write saw a later version
 	}
 	// unavailableReasons: transient. Retry the same unit with the same key.
 	// The Ledger also sends every reason of its unavailable kind with the
@@ -691,7 +693,7 @@ func mapError(err error) error {
 	switch {
 	case reason == ledger.ReasonIdempotencyKeyConflict:
 		return fmt.Errorf("%w: %s", controlstate.ErrKeyReused, st.Message())
-	case conflictReasons[reason]:
+	case conflictReasons[reason], guardFailed(err, reason):
 		return fmt.Errorf("%w: %s", controlstate.ErrConflict, st.Message())
 	case unavailableReasons[reason], st.Code() == codes.Unavailable, reason == "" && transientCodes[st.Code()]:
 		return fmt.Errorf("%w (%s): %s", controlstate.ErrUnavailable, cmp.Or(reason, st.Code().String()), st.Message())
@@ -709,6 +711,16 @@ func mapError(err error) error {
 		// conflict would answer 409 for an incompatible Ledger.
 		return fmt.Errorf("%w (%s): %s", controlstate.ErrRejected, cmp.Or(reason, st.Code().String()), st.Message())
 	}
+}
+
+// guardFailed reports a guard or a hold that found another balance: the
+// Ledger refuses a negative save with NUMSCRIPT_EXECUTION_ERROR and the
+// negative amount in the ErrorInfo metadata "amount" (checked live on Ledger
+// main d26078811, internal/domain/processing/numscript/vm.go:209-210). Only
+// cs_guard and the hold save a computed amount; every other amount the
+// adapter sends is a positive constant, so a negative one is always a guard.
+func guardFailed(err error, reason string) bool {
+	return reason == ledger.ReasonNumscriptExecution && strings.HasPrefix(ledger.ErrorMetadata(err, ledger.ErrorDomain)["amount"], "-")
 }
 
 // transportFailure reports Internal or Unknown with no reason: a failure of the

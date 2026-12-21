@@ -15,10 +15,15 @@ import (
 
 func ledgerErr(t *testing.T, code codes.Code, reason, msg string) error {
 	t.Helper()
+	return ledgerErrMeta(t, code, reason, msg, nil)
+}
+
+func ledgerErrMeta(t *testing.T, code codes.Code, reason, msg string, md map[string]string) error {
+	t.Helper()
 	st := status.New(code, msg)
 	if reason != "" {
 		var err error
-		st, err = st.WithDetails(&errdetails.ErrorInfo{Domain: "ledger", Reason: reason})
+		st, err = st.WithDetails(&errdetails.ErrorInfo{Domain: "ledger", Reason: reason, Metadata: md})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -35,7 +40,6 @@ func TestMapErrorClassifiesEveryKind(t *testing.T) {
 	}{
 		{codes.AlreadyExists, "TRANSACTION_REFERENCE_CONFLICT", "reference exists", controlstate.ErrConflict},
 		{codes.FailedPrecondition, "INSUFFICIENT_FUNDS", "", controlstate.ErrConflict},
-		{codes.FailedPrecondition, "TRANSIENT_ACCOUNT_NON_ZERO", "", controlstate.ErrConflict},
 		{codes.FailedPrecondition, "INSUFFICIENT_FUNDS", "numscript insufficient funds: amount=\"5\"", controlstate.ErrConflict},
 		// The message is never read: a Numscript error that says
 		// "insufficient" without the reason is not a conflict.
@@ -71,6 +75,23 @@ func TestMapErrorClassifiesEveryKind(t *testing.T) {
 		got := mapError(ledgerErr(t, tc.code, tc.reason, tc.msg))
 		assert.ErrorIs(t, got, tc.want, "%s %s", tc.code, tc.reason)
 	}
+	// A guard or a hold that found another balance: a negative save, read
+	// from the ErrorInfo metadata, never from the message.
+	for _, tc := range []struct {
+		md   map[string]string
+		want error
+	}{
+		{map[string]string{"amount": "-1"}, controlstate.ErrConflict},
+		{map[string]string{"amount": "-12"}, controlstate.ErrConflict},
+		{map[string]string{"amount": "5"}, controlstate.ErrRejected},
+		{nil, controlstate.ErrRejected},
+	} {
+		got := mapError(ledgerErrMeta(t, codes.FailedPrecondition, "NUMSCRIPT_EXECUTION_ERROR", "numscript negative amount", tc.md))
+		assert.ErrorIs(t, got, tc.want, "%v", tc.md)
+	}
+	got := mapError(ledgerErrMeta(t, codes.FailedPrecondition, "INVALID_SCRIPT", "", map[string]string{"amount": "-1"}))
+	assert.ErrorIs(t, got, controlstate.ErrRejected, "a negative amount under another reason")
+
 	plain := errors.New("not grpc")
 	assert.Equal(t, plain, mapError(plain))
 }
