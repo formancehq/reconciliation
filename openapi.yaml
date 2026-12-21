@@ -1508,7 +1508,7 @@ components:
       type: object
       description: >-
         The figures of a check on each account. With one alert per rule, they name no account. Every account read is in
-        exactly one of `accountsOk` and `accountsAbove`; `accountsWithin` and `accountsUnreadable` count some of them, and the file of a run gives the detail. The totals are kept by
+        exactly one of `accountsOk` and `accountsAbove`; `accountsWithin` and `accountsUnreadable` count some of them. An evaluation or a preview lists at most 50 accounts above their limit in `accounts`. The totals are kept by
         sign and never netted.
       required: [schemaVersion, operation, asset, source, limit, accountsRead, accountsOk, accountsWithin, accountsAbove, accountsUnreadable, withinPositive, withinNegative, abovePositive, aboveNegative]
       properties:
