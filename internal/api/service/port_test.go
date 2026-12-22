@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -410,6 +411,47 @@ func TestPortResolveChecksTransactionRefs(t *testing.T) {
 	resolved, err := f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{Note: "booked", TransactionRefs: ok})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"control#42"}, resolved.Resolution.TransactionRefs)
+}
+
+// A reopen clears the resolution from the alert. Its record keeps what the
+// person gave, whichever way the resolution was written: with the evaluation
+// that checks it on a continuous rule, alone on a periodic one.
+func TestAReopenKeepsWhatTheResolutionCited(t *testing.T) {
+	for _, period := range []models.PeriodType{models.PeriodTypeContinuous, models.PeriodTypeMonthly} {
+		t.Run(string(period), func(t *testing.T) {
+			f := newPortFixture(t)
+			ctx := WithSubject(t.Context(), "ops@acme")
+			enabled := true
+			r, err := f.svc.CreateRule(ctx, &CreateRuleRequest{
+				Name: "parity", TemplateKind: models.TemplateBalanceEquation, TemplateSpec: paritySpec(t, "sub", "control", `{"$match":{"address":"a"}}`, nil), Enabled: &enabled, PeriodType: period,
+			})
+			require.NoError(t, err)
+			f.evaluate(r.ID)
+			a := f.onlyAlert(r.ID)
+			gap := f.l.balances["control"]["USD/2"]
+			f.l.balances["control"]["USD/2"] = new(big.Int).Set(f.l.balances["sub"]["USD/2"])
+			id := uint64(42)
+			f.txs["control#42"] = CheckedTransaction{ID: 42, InsertedAt: a.FirstSeenAt.Add(time.Minute)}
+			_, err = f.svc.ResolveAlert(ctx, a.ID, &ResolveAlertRequest{Note: "booked", TransactionRefs: TransactionRefs{{Ledger: "control", TransactionID: &id}}})
+			require.NoError(t, err)
+
+			f.l.balances["control"]["USD/2"] = gap
+			f.evaluate(r.ID)
+			reopened := f.onlyAlert(r.ID)
+			require.Equal(t, models.AlertOpen, reopened.Status)
+			require.Nil(t, reopened.Resolution)
+
+			events, err := f.svc.ListAlertEvents(ctx, a.ID, store.Page[store.AlertEventsFilters]{})
+			require.NoError(t, err)
+			i := slices.IndexFunc(events.Data, func(e models.AlertEvent) bool { return e.Type == models.AlertEventResolve })
+			require.GreaterOrEqual(t, i, 0)
+			var resolution map[string]string
+			require.NoError(t, json.Unmarshal(events.Data[i].Payload, &resolution))
+			assert.Equal(t, "booked", resolution["note"])
+			assert.JSONEq(t, `["control#42"]`, resolution["transactionRefs"])
+			assert.JSONEq(t, `{"subject":"ops@acme","source":"token"}`, resolution["resolveActor"])
+		})
+	}
 }
 
 // Recover finishes the deletion a crash cut short, and nothing else: an

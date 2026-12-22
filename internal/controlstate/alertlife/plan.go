@@ -672,6 +672,9 @@ func (p *planner) write(e controlstate.Entry, fields map[string]string, move map
 	if r := fields[FieldResolution]; r != "" && fields[FieldStatus] == StatusResolved {
 		activity["resolution"] = r
 		if r == ResolutionManual {
+			// What the person gave, the transactions cited among it: a reopen
+			// clears it from the alert, and the record keeps it.
+			maps.Copy(activity, p.run.Resolve.Extra)
 			activity["actor"], activity["note"] = fields["resolvedBy"], fields["note"]
 		}
 	}
