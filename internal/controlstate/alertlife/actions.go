@@ -465,91 +465,73 @@ func AcceptanceExpired(e controlstate.Entry, at time.Time) bool {
 // evidence…): each takes its current value, the latest occurrence's when it
 // belongs to this episode.
 //
-// A deletion of the rule may cross the sweep: the deletion's own sweep then
-// misses the alerts reopened behind it. So the rule is read again after the
-// last write, and the alerts of a deleted rule are closed as its deletion
-// does. A deletion that lands after that read finds them open and closes them
-// itself. If this read or the closing fails, startup recovery finishes it.
+// Each batch claims the next version of the rule's sequence, like an
+// evaluation and a deletion do. A deletion that lands first makes the batch
+// conflict, and the next attempt finds the rule deleted and stops: the alert
+// stays accepted. One that lands after finds the alert open and closes it.
 func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time, maxAttempts int, keep ...string) (int, error) {
-	reopened, wrote, err := expireAcceptances(ctx, s, ruleID, at, maxAttempts, keep)
-	if !wrote {
-		return reopened, err
-	}
-	deleted, lerr := ruleGone(ctx, s, ruleID)
-	if lerr == nil && deleted {
-		_, lerr = rulelife.CloseAlerts(ctx, s, ruleID, at.UTC().Format(time.RFC3339Nano), maxAttempts)
-	}
-	return reopened, errors.Join(err, lerr)
-}
-
-// ruleGone reports whether a rule is deleted, or was never created.
-func ruleGone(ctx context.Context, cs controlstate.ControlState, ruleID string) (bool, error) {
-	key, _ := rulelife.Keys(ruleID)
-	snap, err := cs.Load(ctx, key)
-	if err != nil {
-		return false, err
-	}
-	rule := snap.Get(key)
-	return !rule.Exists() || rulelife.Deleted(rule), nil
-}
-
-// expireAcceptances is the sweep of ExpireAcceptances. wrote reports whether
-// it sent a write, landed or not: an answer lost on the way may hide one that
-// did.
-func expireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time, maxAttempts int, keep []string) (reopened int, wrote bool, err error) {
-	stamp := at.UTC().Format(time.RFC3339Nano)
+	reopened := 0
+	_, seqKey := rulelife.Keys(ruleID)
 	for range maxAttempts {
-		// A deleted rule's alerts are closed by its deletion sweep: an expiry
-		// must not reopen one behind it.
-		gone, err := ruleGone(ctx, s, ruleID)
-		if err != nil || gone {
-			return reopened, wrote, err
+		snap, err := s.Load(ctx, seqKey)
+		if err != nil {
+			return reopened, err
 		}
-		conflict := false
+		// Read before the list: every write of this walk expects it.
+		seq := snap.Get(seqKey)
+		if !seq.Exists() || rulelife.Deleted(seq) {
+			return reopened, nil
+		}
 		err = rulelife.Sweep(ctx, s, rulelife.KindAlert, map[string]string{FieldRule: ruleID, FieldStatus: StatusAccepted}, func(page []controlstate.Entry) error {
 			expired := slices.DeleteFunc(page, func(e controlstate.Entry) bool { return !AcceptanceExpired(e, at) })
 			if len(expired) == 0 {
 				return nil
 			}
-			slices.SortFunc(expired, func(a, b controlstate.Entry) int { return strings.Compare(a.Key.ID, b.Key.ID) })
-			uow := controlstate.UnitOfWork{}
-			for _, e := range expired {
-				carried := map[string]string{}
-				for _, k := range keep {
-					if v, ok := e.Fields[k]; ok {
-						carried[k] = v
-					}
-				}
-				f := Reopened(e, stamp, ReasonAcceptanceExpiry, e.Fields[FieldAmount], carried)
-				FitAlert(f)
-				uow.Expect = append(uow.Expect, controlstate.Expect(e))
-				uow.Put = append(uow.Put, controlstate.Write{Key: e.Key, Fields: f, Move: map[string]int64{AssetAccepted: -1, AssetOpen: 1}})
-				uow.Records = append(uow.Records, controlstate.Record{Kind: "activity", Subject: e.Key, Fields: map[string]string{
-					"action": "alert.reopened", "reason": ReasonAcceptanceExpiry, "at": stamp,
-					"event": uuid.Must(uuid.NewV7()).String(), "fromVersion": fmt.Sprint(e.Version),
-					"fromStatus": StatusAccepted, "toStatus": StatusOpen, rulelife.FieldNotable: "true",
-				}})
-			}
-			uow.IdempotencyKey = "expire:" + ruleID + ":" + versionsHash(uow) + ":" + stamp
-			wrote = true
-			_, err := s.Commit(ctx, uow)
-			switch {
-			case err == nil:
-				reopened += len(expired)
-			case errors.Is(err, controlstate.ErrConflict), errors.Is(err, controlstate.ErrKeyReused):
-				// Another scheduler swept them first: walk the list again.
-				conflict = true
-			default:
+			receipt, err := s.Commit(ctx, expiryBatch(seq, expired, at, keep))
+			if err != nil {
 				return err
 			}
+			reopened += len(expired)
+			seq.Version = receipt.Versions[seqKey]
 			return nil
 		})
-		if err != nil {
-			return reopened, wrote, err
-		}
-		if !conflict {
-			return reopened, wrote, nil
+		// The sequence or an alert moved, or another scheduler swept them
+		// first: start again from the sequence.
+		if !errors.Is(err, controlstate.ErrConflict) && !errors.Is(err, controlstate.ErrKeyReused) {
+			return reopened, err
 		}
 	}
-	return reopened, wrote, ErrExhausted
+	return reopened, ErrExhausted
+}
+
+// expiryBatch reopens the expired alerts of one page and claims the next
+// version of the rule's sequence.
+func expiryBatch(seq controlstate.Entry, expired []controlstate.Entry, at time.Time, keep []string) controlstate.UnitOfWork {
+	stamp := at.UTC().Format(time.RFC3339Nano)
+	slices.SortFunc(expired, func(a, b controlstate.Entry) int { return strings.Compare(a.Key.ID, b.Key.ID) })
+	seqFields := maps.Clone(seq.Fields)
+	seqFields["last"] = ReasonAcceptanceExpiry
+	uow := controlstate.UnitOfWork{
+		Expect: []controlstate.Precondition{controlstate.Expect(seq)},
+		Put:    []controlstate.Write{{Key: seq.Key, Fields: seqFields}},
+	}
+	for _, e := range expired {
+		carried := map[string]string{}
+		for _, k := range keep {
+			if v, ok := e.Fields[k]; ok {
+				carried[k] = v
+			}
+		}
+		f := Reopened(e, stamp, ReasonAcceptanceExpiry, e.Fields[FieldAmount], carried)
+		FitAlert(f)
+		uow.Expect = append(uow.Expect, controlstate.Expect(e))
+		uow.Put = append(uow.Put, controlstate.Write{Key: e.Key, Fields: f, Move: map[string]int64{AssetAccepted: -1, AssetOpen: 1}})
+		uow.Records = append(uow.Records, controlstate.Record{Kind: "activity", Subject: e.Key, Fields: map[string]string{
+			"action": "alert.reopened", "reason": ReasonAcceptanceExpiry, "at": stamp,
+			"event": uuid.Must(uuid.NewV7()).String(), "fromVersion": fmt.Sprint(e.Version),
+			"fromStatus": StatusAccepted, "toStatus": StatusOpen, rulelife.FieldNotable: "true",
+		}})
+	}
+	uow.IdempotencyKey = "expire:" + seq.Key.ID + ":" + versionsHash(uow) + ":" + stamp
+	return uow
 }

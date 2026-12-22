@@ -248,11 +248,11 @@ flowchart LR
   `alertlife.ExpireAcceptances` for every continuous rule whose gauge counts an accepted alert: it reopens
   the accepted alerts past their `expiresAt`, reason `acceptance_expired`. The reopened alert keeps
   the fields of its episode: severity, labels, evidence and evaluation. Nothing else runs it: with
-  no scheduler enabled, an expired acceptance reopens only on a failing evaluation. A deletion of the rule may cross the
-  sweep, which would leave the alerts it reopens open behind the deletion's own sweep. So the expiry
-  reads the rule again after its last write, and closes the alerts of a deleted rule
-  (`rule_deleted`): such an alert records a reopening, then a resolution. If that fails, the next
-  startup closes them (`PortService.Recover`).
+  no scheduler enabled, an expired acceptance reopens only on a failing evaluation. Each batch (100 alerts at most) also claims
+  the next version of the rule's sequence, like an evaluation and a deletion, so an expiry and a deletion
+  of the rule never cross: the one that lands second reads again. An expiry behind a deletion stops, and the
+  alert stays accepted. A deletion behind an expiry closes the alert (`rule_deleted`). An evaluation in
+  progress starts over.
 - **A rule deletion** is a rule change, then a sweep (`rulelife.CloseAlerts`) that resolves the
   rule's open and acknowledged alerts in batches of 100. The sweep lists the rule's `open` alerts,
   then its `ack` alerts, through the `status` and `rule` indexes, so it never reads a resolved or

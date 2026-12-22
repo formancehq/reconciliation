@@ -72,7 +72,7 @@ flowchart TB
 |---|---|---|
 | **HTTP** | Typed surface, auth scopes, cursor pagination, `If-Match` | handlers in [`internal/api/`](../../internal/api/), routes in [`router.go`](../../internal/api/router.go) |
 | **Service** | Validation, evaluation orchestration, transaction-reference checks, recovery, events | `PortService` ([`port*.go`](../../internal/api/service/)) |
-| **Lifecycle** | Plans every write as one unit of work: the capture and every alert transition of an evaluation, or one action | `rulelife`, `alertlife`, `tick` |
+| **Lifecycle** | Plans every write as one unit of work: the capture and every alert transition of an evaluation, or one action | `rulelife`, `alertlife` |
 | **Port** | Versioned entities, status moves, counters, records; conflicts as `ErrConflict` | `controlstate.Store`, `ledgerstate.Store` |
 | **Templates** | Typed specs; per-fingerprint outcomes; exact integer and rational arithmetic | `Evaluator`, `Outcome`, `Registry` |
 | **Engine** | Resolvers and evaluation limits shared by every template | `Engine`, `EvalInput`, `Resolvers`, `Limits` |

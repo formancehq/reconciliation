@@ -43,9 +43,9 @@ rule that is not still running from an earlier one:
 2. For a continuous rule whose gauge counts an accepted alert
    (`ScheduledRule.MayExpire`), it reopens the accepted alerts whose
    `expiresAt` has passed (`ExpireAcceptances`, reason `acceptance_expired`).
-   This runs for rules that are off too, never for a deleted rule. After its last
-   write, the sweep reads the rule again: if a deletion landed meanwhile, it
-   closes the rule's alerts as the deletion does. A rule with no accepted
+   This runs for rules that are off too, never for a deleted rule. Each
+   batch claims the rule's sequence, so a deletion that lands first stops the
+   sweep. A rule with no accepted
    alert costs no sweep, nor does a periodic rule: its acceptances have no
    `expiresAt`.
 3. A rule that is on, and whose stored schedule does not decode or whose
