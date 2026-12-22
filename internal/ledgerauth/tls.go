@@ -16,7 +16,8 @@ type TLSConfig struct {
 	CAFile string
 
 	// CertFile and KeyFile are paths to a PEM-encoded client certificate and
-	// private key for mutual TLS (mTLS). Both must be set together.
+	// private key for mutual TLS (mTLS). Both must be set together. Each
+	// connection reads them again, so a renewed certificate needs no restart.
 	CertFile string
 	KeyFile  string
 
@@ -66,13 +67,23 @@ func (c TLSConfig) Build() (credentials.TransportCredentials, error) {
 			return nil, fmt.Errorf("both cert-file and key-file must be set for mTLS")
 		}
 
-		cert, err := tls.LoadX509KeyPair(c.CertFile, c.KeyFile)
-		if err != nil {
-			return nil, fmt.Errorf("load client cert/key: %w", err)
+		// A wrong file fails the startup, not the first connection.
+		if _, err := c.clientCertificate(nil); err != nil {
+			return nil, err
 		}
 
-		tlsCfg.Certificates = []tls.Certificate{cert}
+		tlsCfg.GetClientCertificate = c.clientCertificate
 	}
 
 	return credentials.NewTLS(tlsCfg), nil
+}
+
+// clientCertificate reads the client certificate and its key from their files.
+func (c TLSConfig) clientCertificate(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+	cert, err := tls.LoadX509KeyPair(c.CertFile, c.KeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("load client cert/key: %w", err)
+	}
+
+	return &cert, nil
 }

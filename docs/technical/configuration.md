@@ -53,7 +53,7 @@ One Ledger v3 cluster holds the control ledger and the data ledgers.
 | `--ledger-grpc-address` | `127.0.0.1:8888` | The gRPC address of the Ledger |
 | `--ledger-control-v3-name` | `recon-control` | The control ledger. Startup creates it when it is absent, and refuses a ledger that Reconciliation did not create |
 | `--ledger-tls-ca-file` | empty | The CA bundle that verifies the Ledger's certificate |
-| `--ledger-tls-cert-file`, `--ledger-tls-key-file` | empty | The client certificate and its key, for mutual TLS |
+| `--ledger-tls-cert-file`, `--ledger-tls-key-file` | empty | The client certificate and its key, for mutual TLS. Each new connection reads them again, so a renewed certificate needs no restart. The CA bundle is read at startup only |
 | `--ledger-tls-server-name` | empty | The server name to verify, when it differs from the address |
 | `--ledger-tls-insecure-skip-verify` | `false` | Skips the verification of the certificate. Development only |
 | `--ledger-insecure` | `false` | Allows a connection with no TLS. Development only: without it and without TLS, startup fails (`ledgerauth.ErrInsecureTransport`) |
