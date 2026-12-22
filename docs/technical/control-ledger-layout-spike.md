@@ -603,6 +603,8 @@ Only `Fields` and `Live` move to `Put`, in the same batch, with `Live` under a k
 
 ## Idempotency-Key (2026-12-07)
 
+**Changed on 2026-12-22.** A refusal is no longer recorded: the same request with the same key runs again. A success that wrote nothing still records a marker. When the state refuses a request that wrote nothing, the API looks its marker up again, in case another request with the same key wrote that state. The rest of this section describes the first version.
+
 The eight writes of the API, `POST /rules`, `PATCH /rules/{id}`, `POST /rules/{id}/evaluate` and the five alert actions, take an `Idempotency-Key` header. Preview writes nothing and `DELETE` is idempotent by itself, so neither takes one.
 
 What a client sees is in [api.md](./api.md#idempotency-key). How the marker is stored is in [ledger-v3-storage.md](./ledger-v3-storage.md#idempotency-key-markers).

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -165,20 +166,20 @@ func TestIdempotencyKeyOnAlertActions(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(events.Body.String(), `"alert.acknowledged"`), events.Body.String())
 	})
 
-	t.Run("a refused transition is recorded and replayed word for word", func(t *testing.T) {
-		refused := do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "ack-2")
+	t.Run("a refusal is not recorded: the retry runs again", func(t *testing.T) {
+		resolve := func() *httptest.ResponseRecorder {
+			return do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/resolve", `{"note":"booked"}`, headerIdempotencyKey, "resolve-1")
+		}
+		refused := resolve()
 		require.Equal(t, http.StatusConflict, refused.Code, refused.Body.String())
-		refusal := refused.Body.String()
-		require.Equal(t, ErrInvalidTransition, errorCode(t, refused))
-		// The alert changes (the balances agree again, it is resolved): the
-		// replay still answers the recorded refusal.
-		l.set("control", 100)
-		resolved := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/resolve", `{"note":"done"}`)
+		require.Equal(t, ErrInvalidTransition, errorCode(t, refused), "the gap is still there")
+		l.set("control", 40) // another gap: still refused
+		require.Equal(t, http.StatusConflict, resolve().Code)
+		l.set("control", 100) // the correction is booked
+		resolved := resolve()
 		require.Equal(t, http.StatusOK, resolved.Code, resolved.Body.String())
-		again := do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "ack-2")
-		require.Equal(t, http.StatusConflict, again.Code)
-		assert.Equal(t, refusal, again.Body.String())
-		assert.Equal(t, "true", again.Header().Get(headerIdempotentReplay))
+		assert.Empty(t, resolved.Header().Get(headerIdempotentReplay), "it ran")
+		requireReplay(t, resolved, resolve())
 	})
 
 	t.Run("a replay after the state moved answers the alert as it is now", func(t *testing.T) {
@@ -195,7 +196,8 @@ func TestIdempotencyKeyOnAlertActions(t *testing.T) {
 	})
 }
 
-func TestIdempotencyKeyRecordsAStaleIfMatch(t *testing.T) {
+// A stale If-Match is refused again by its version, with nothing recorded.
+func TestIdempotencyKeyStaleIfMatchIsRefusedAgain(t *testing.T) {
 	t.Parallel()
 	h, _ := memstateRouter(t)
 	created := do(t, h, http.MethodPost, "/rules", parityRule)
@@ -206,15 +208,33 @@ func TestIdempotencyKeyRecordsAStaleIfMatch(t *testing.T) {
 		return do(t, h, http.MethodPatch, "/rules/"+rule.Data.ID, `{"name":"renamed"}`, "If-Match", ifMatch, headerIdempotencyKey, key)
 	}
 
-	stale := patch(`"7"`, "patch-1")
-	require.Equal(t, http.StatusConflict, stale.Code, stale.Body.String())
-	again := patch(`"7"`, "patch-1")
-	requireReplay(t, stale, again)
+	for range 2 {
+		stale := patch(`"7"`, "patch-1")
+		require.Equal(t, http.StatusConflict, stale.Code, stale.Body.String())
+		assert.Equal(t, `"1"`, stale.Header().Get("ETag"), "the current version")
+		assert.Empty(t, stale.Header().Get(headerIdempotentReplay))
+	}
 
 	ok := patch(`"1"`, "patch-2")
 	require.Equal(t, http.StatusOK, ok.Code, ok.Body.String())
 	requireReplay(t, ok, patch(`"1"`, "patch-2"))
 	require.Equal(t, http.StatusConflict, patch(`"2"`, "patch-2").Code, "If-Match is part of the request")
+}
+
+// Two requests with one key: the second looks the key up before the first
+// commits, then runs on what the first wrote and is refused. It answers as
+// the replay of the first, not with that refusal.
+func TestIdempotencyKeyRefusedByItsOwnTwinReplays(t *testing.T) {
+	t.Parallel()
+	miss := new(atomic.Int32)
+	h := routerWith(t, func(s *service.PortService) backend.Service {
+		return failingClaims{PortService: s, miss: miss}
+	})
+	ack := "/alerts/" + openAlert(t, h).ID + "/ack"
+	first := do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "twin")
+	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+	miss.Store(1)
+	requireReplay(t, first, do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "twin"))
 }
 
 func TestIdempotencyKeyConcurrentRequestsRunOnce(t *testing.T) {
@@ -341,20 +361,25 @@ func TestIdempotencyKeyRecordsANoOpSuccess(t *testing.T) {
 type failingClaims struct {
 	*service.PortService
 	lookup, commit error
+	// miss makes that many lookups find nothing.
+	miss *atomic.Int32
 }
 
 func (f failingClaims) LookupClaim(ctx context.Context, ref string) (controlstate.Claimed, bool, error) {
 	if f.lookup != nil {
 		return controlstate.Claimed{}, false, f.lookup
 	}
+	if f.miss != nil && f.miss.Add(-1) >= 0 {
+		return controlstate.Claimed{}, false, nil
+	}
 	return f.PortService.LookupClaim(ctx, ref)
 }
 
-func (f failingClaims) CommitClaim(ctx context.Context, in *controlstate.ClaimIntent, fields map[string]string) error {
+func (f failingClaims) CommitClaim(ctx context.Context, in *controlstate.ClaimIntent) error {
 	if f.commit != nil {
 		return f.commit
 	}
-	return f.PortService.CommitClaim(ctx, in, fields)
+	return f.PortService.CommitClaim(ctx, in)
 }
 
 func routerWith(t *testing.T, wrap func(*service.PortService) backend.Service) http.Handler {
@@ -368,9 +393,9 @@ func routerWith(t *testing.T, wrap func(*service.PortService) backend.Service) h
 		auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 }
 
-// A refusal that cannot be recorded still reaches the client; the key stays
-// free, so a retry runs again on the state it finds.
-func TestIdempotencyKeyUnrecordedRefusalRunsAgain(t *testing.T) {
+// A success with nothing to write that cannot be recorded still reaches the
+// client; the key stays free, so a retry runs again.
+func TestIdempotencyKeyUnrecordedNoOpRunsAgain(t *testing.T) {
 	t.Parallel()
 	h := routerWith(t, func(s *service.PortService) backend.Service {
 		return failingClaims{PortService: s, commit: errors.New("down")}
@@ -379,14 +404,11 @@ func TestIdempotencyKeyUnrecordedRefusalRunsAgain(t *testing.T) {
 	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
 	var rule sharedapi.BaseResponse[ruleResponse]
 	sharedapi.Decode(t, created.Body, &rule)
-	patch := func(ifMatch string) *httptest.ResponseRecorder {
-		return do(t, h, http.MethodPatch, "/rules/"+rule.Data.ID, `{"name":"renamed"}`, "If-Match", ifMatch, headerIdempotencyKey, "k")
+	for range 2 {
+		noop := do(t, h, http.MethodPatch, "/rules/"+rule.Data.ID, `{"name":"parity"}`, headerIdempotencyKey, "k")
+		require.Equal(t, http.StatusOK, noop.Code, noop.Body.String())
+		assert.Empty(t, noop.Header().Get(headerIdempotentReplay), "it ran")
 	}
-	stale := patch(`"7"`)
-	require.Equal(t, http.StatusConflict, stale.Code, stale.Body.String())
-	again := patch(`"7"`)
-	require.Equal(t, http.StatusConflict, again.Code)
-	assert.Empty(t, again.Header().Get(headerIdempotentReplay), "it ran again")
 }
 
 func TestIdempotencyKeyLookupFailureRunsNothing(t *testing.T) {
@@ -406,47 +428,6 @@ func TestCanonicalJSON(t *testing.T) {
 	assert.Equal(t, []byte(`not json`), canonicalJSON([]byte(`not json`)), "a body that is not JSON counts as it is")
 	assert.Equal(t, []byte(`{} {}`), canonicalJSON([]byte(`{} {}`)), "two values are not one")
 	assert.Nil(t, canonicalJSON([]byte("  \n")))
-}
-
-func TestRecordedWithoutWrite(t *testing.T) {
-	t.Parallel()
-	req := func(ifMatch string) *http.Request {
-		r := httptest.NewRequest(http.MethodPost, "/x", nil)
-		if ifMatch != "" {
-			r.Header.Set("If-Match", ifMatch)
-		}
-		return r
-	}
-	rec := func(status int, body string) *recorder {
-		r := newRecorder()
-		r.WriteHeader(status)
-		_, _ = r.Write([]byte(body))
-		return r
-	}
-	recorded := func(r *http.Request, rec *recorder) bool {
-		_, ok := recordedWithoutWrite(r, rec)
-		return ok
-	}
-	extra, ok := recordedWithoutWrite(req(""), rec(http.StatusOK, `{}`))
-	assert.True(t, ok)
-	assert.Empty(t, extra, "a success is replayed from the state, not stored")
-	extra, ok = recordedWithoutWrite(req(""), rec(http.StatusConflict, `{"errorCode":"INVALID_TRANSITION"}`))
-	assert.True(t, ok)
-	assert.Equal(t, map[string]string{claimStatus: "409", claimBody: `{"errorCode":"INVALID_TRANSITION"}`}, extra)
-	stale := rec(http.StatusConflict, `{"errorCode":"CONFLICT"}`)
-	stale.Header().Set("ETag", `"4"`)
-	extra, ok = recordedWithoutWrite(req(`"3"`), stale)
-	assert.True(t, ok)
-	assert.Equal(t, `"4"`, extra[claimETag], "the version it was refused against")
-	assert.True(t, recorded(req(""), rec(http.StatusConflict, `{"errorCode":"TRANSACTION_REF_MISMATCH"}`)))
-	assert.True(t, recorded(req(`"3"`), rec(http.StatusConflict, `{"errorCode":"CONFLICT"}`)))
-	assert.False(t, recorded(req(""), rec(http.StatusConflict, `{"errorCode":"CONFLICT"}`)), "a lost race is retried")
-	assert.False(t, recorded(req(""), rec(http.StatusConflict, `not json`)))
-	long := `{"errorCode":"INVALID_TRANSITION","errorMessage":"` + strings.Repeat("x", controlstate.MaxClaimFieldBytes) + `"}`
-	assert.False(t, recorded(req(""), rec(http.StatusConflict, long)), "too long for a marker")
-	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable} {
-		assert.False(t, recorded(req(""), rec(status, `{"errorCode":"X"}`)), status)
-	}
 }
 
 func TestReadHeldWithoutAPosition(t *testing.T) {

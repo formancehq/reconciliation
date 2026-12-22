@@ -143,13 +143,13 @@ the control ledger (`controlstate/claim.go`, `ledgerstate/claim.go`).
 - **No response is stored for a write.** A replay reads what the request acted on as it is now. For
   what the path does not name, the service annotates the marker before its commit
   (`controlstate.AnnotateClaim`): the ID of a created rule, or the evaluation ID of a manual run.
-- **A request that wrote nothing** records a marker of its own when its answer is final. For a final
-  refusal, the marker keeps the status, the body and the `ETag`. A refusal whose body is above 4 KiB
-  is not recorded.
+- **A success that wrote nothing** records a marker of its own. A refusal records nothing.
 - **Concurrent requests** with one key both run. The one that commits second is refused on the
   marker (`ErrClaimed`, from `TRANSACTION_REFERENCE_CONFLICT` and its `existingTransactionId`),
   having written nothing, and answers as a replay of the first. The marker comes before the entity
-  writes, so a replay that is also stale is refused on the marker.
+  writes, so a replay that is also stale is refused on the marker. When the state refuses the second
+  request before it writes (the first one just acknowledged the alert), the API looks the marker up
+  again and answers as a replay too.
 - **Bounds.** A claim holds at most 16 fields of at most 4 KiB, and 32 KiB in total, which is under
   the Ledger's metadata limits. `Claim.validate` refuses more before anything is sent.
 - **Retention.** A reference is unique for the life of the control ledger, so a key replays for as

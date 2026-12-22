@@ -1491,17 +1491,17 @@ func testClaimingRidesOnTheFirstCommit(t *testing.T, s Store) {
 	assert.Equal(t, seq, by)
 	assert.Zero(t, again.Committed())
 
-	// A request that wrote nothing records its outcome on a claim-only marker.
-	refused := controlstate.NewClaimIntent(newClaimRef(), map[string]string{"fp": "g"})
-	rctx := controlstate.WithClaimIntent(t.Context(), refused)
+	// A request that wrote nothing records itself on a claim-only marker.
+	noop := controlstate.NewClaimIntent(newClaimRef(), map[string]string{"fp": "g"})
+	rctx := controlstate.WithClaimIntent(t.Context(), noop)
 	_, err = cs.Load(rctx, rule)
 	require.NoError(t, err)
-	r, err := controlstate.CommitClaim(rctx, cs, refused, map[string]string{"status": "409"})
+	r, err := controlstate.CommitClaim(rctx, cs, noop)
 	require.NoError(t, err)
-	assert.Equal(t, r.Claim, refused.Committed())
+	assert.Equal(t, r.Claim, noop.Committed())
 	got, err := s.ReadClaim(t.Context(), r.Claim)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"fp": "g", "status": "409"}, got.Fields)
+	assert.Equal(t, map[string]string{"fp": "g"}, got.Fields)
 }
 
 // testHeldClaimWinsOverAStaleVersion: the replay of a request that already

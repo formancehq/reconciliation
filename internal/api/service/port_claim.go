@@ -34,10 +34,10 @@ func (s *PortService) ReadClaim(ctx context.Context, seq uint64) (controlstate.C
 	return s.cs.ReadClaim(ctx, seq)
 }
 
-// CommitClaim records the outcome of a request that wrote nothing, such as
-// a refused transition, on a marker of its own.
-func (s *PortService) CommitClaim(ctx context.Context, in *controlstate.ClaimIntent, fields map[string]string) error {
-	_, err := controlstate.CommitClaim(ctx, s.cs, in, fields)
+// CommitClaim records a request that succeeded and wrote nothing, such as a
+// PATCH equal to the rule, on a marker of its own.
+func (s *PortService) CommitClaim(ctx context.Context, in *controlstate.ClaimIntent) error {
+	_, err := controlstate.CommitClaim(ctx, s.cs, in)
 	return err
 }
 

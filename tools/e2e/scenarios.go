@@ -272,6 +272,12 @@ func scenarioLifecycle(s *seed, r rules) {
 		check("the newest event is the reopen", data(evs)[0]["isReopen"] == true, "%v", data(evs)[0])
 	}
 
+	refusedKey := fmt.Sprintf("e2e-refused-%d", time.Now().UnixNano())
+	for _, name := range []string{"resolve while the gap is there, with a key", "the same request again"} {
+		res := call("POST", "/alerts/"+id+"/resolve", map[string]any{"note": "booked"}, "Idempotency-Key", refusedKey)
+		errCode(name, res, 409, "INVALID_TRANSITION")
+		check(name+": it ran", res.Header.Get("Idempotent-Replay") == "", "%q", res.Header.Get("Idempotent-Replay"))
+	}
 	errCode("accept without a note", call("POST", "/alerts/"+id+"/accept", map[string]any{"expiresAt": time.Now().Add(24 * time.Hour).Format(time.RFC3339)}), 400, "VALIDATION")
 	errCode("accept on a continuous rule without expiresAt", call("POST", "/alerts/"+id+"/accept", map[string]any{"note": "lag"}), 400, "VALIDATION")
 	errCode("accept past 90 days", call("POST", "/alerts/"+id+"/accept", map[string]any{"note": "lag", "expiresAt": time.Now().Add(91 * 24 * time.Hour).Format(time.RFC3339)}), 400, "VALIDATION")

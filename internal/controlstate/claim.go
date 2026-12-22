@@ -285,10 +285,9 @@ func (c claiming) claim(ctx context.Context, in *ClaimIntent, subject Key, uow U
 	return r, err
 }
 
-// CommitClaim commits the intent's marker alone, with extra fields, on the
-// first entity the request read: a request that wrote nothing records its
-// outcome this way. It settles the intent like a claimed commit.
-func CommitClaim(ctx context.Context, cs ControlState, in *ClaimIntent, extra map[string]string) (Receipt, error) {
+// CommitClaim commits the intent's marker alone, on the first entity the
+// request read: a request that wrote nothing records itself this way. It settles the intent like a claimed commit.
+func CommitClaim(ctx context.Context, cs ControlState, in *ClaimIntent) (Receipt, error) {
 	subject, ok := in.Subject()
 	if !ok {
 		return Receipt{}, fmt.Errorf("%w: claim %q has no subject", ErrInvalid, in.ref)
@@ -296,10 +295,6 @@ func CommitClaim(ctx context.Context, cs ControlState, in *ClaimIntent, extra ma
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	fields := maps.Clone(in.fields)
-	if fields == nil {
-		fields = map[string]string{}
-	}
-	maps.Copy(fields, extra)
 	h := sha256.New()
 	for _, k := range slices.Sorted(maps.Keys(fields)) {
 		_, _ = fmt.Fprintf(h, "%d:%s=%d:%s;", len(k), k, len(fields[k]), fields[k])

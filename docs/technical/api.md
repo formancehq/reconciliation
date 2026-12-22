@@ -269,13 +269,14 @@ scoped by caller (the token subject) and operation; the request it guards is its
   with its `ETag`, the alert with its `ETag`, or the capture of that evaluation. If the entity
   changed since, the replay shows the change; if it is gone, the replay answers `404`. The same
   key with another request answers `409 IDEMPOTENCY_KEY_REUSED`.
-- A request that wrote nothing keeps its answer only when it is final: a success with nothing to
-  change (a `PATCH` equal to the rule, an unsnooze of an alert not snoozed), replayed like a
-  write, or `409 INVALID_TRANSITION`, `TRANSACTION_REF_MISMATCH` or `CONFLICT` on a stale
-  `If-Match`, replayed word for word, with its `ETag`. Its 400, 401, 404, 5xx answers, and
-  a `409 CONFLICT` without `If-Match` (a lost race), keep nothing: a retry runs again.
-- Two requests with one key at once run once: the second is refused at its first write, having
-  written nothing, and answers as a replay of the first.
+- A success with nothing to change (a `PATCH` equal to the rule, an unsnooze of an alert not
+  snoozed) is replayed like a write.
+- A refusal or an error keeps nothing: the same request with the same key runs again, on the state
+  it finds. A resolution refused because the gap is still there succeeds once the correction is
+  booked. A client that must act only on the version it read sends `If-Match`: a stale one is
+  refused again.
+- Two requests with one key at once run once: the second writes nothing and answers as a
+  replay of the first.
 - Keys are kept as long as the control ledger, at least the 24 hours the contract promises.
 
 How it is stored is in [ledger-v3-storage.md](./ledger-v3-storage.md#idempotency-key-markers).

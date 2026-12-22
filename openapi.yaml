@@ -162,7 +162,7 @@ paths:
           description: The capture the evaluation committed (RFC 0022, evaluate returns a capture).
           headers:
             Idempotent-Replay:
-              description: '`true` when the response answers a replay under the same `Idempotency-Key`: the entity as it is now, or the refusal recorded.'
+              description: '`true` when the response answers a replay under the same `Idempotency-Key`: the entity as it is now.'
               schema: { type: string, enum: ['true'] }
           content:
             application/json:
@@ -493,10 +493,8 @@ components:
         answers the operation's success status with what the request acted on as it is now (the
         rule, the alert or the capture of that evaluation, read like a GET; 404 if deleted since),
         with `Idempotent-Replay: true`. With another request, `409 IDEMPOTENCY_KEY_REUSED`. A
-        refusal by the current state (`409 INVALID_TRANSITION`, `TRANSACTION_REF_MISMATCH`, or
-        `CONFLICT` on a stale `If-Match`) is recorded and replayed word for word, and so is a
-        success that had nothing to write, replayed like a write; a request that wrote nothing
-        records no 400, 401, 404 or 5xx answer.
+        success that had nothing to write is replayed like a write. A refusal or an error is not
+        recorded: the same request with the same key runs again.
       schema: { type: string, minLength: 1, maxLength: 256, pattern: '^[\x21-\x7E]+$' }
     IfMatch:
       name: If-Match
@@ -548,7 +546,7 @@ components:
           description: The rule's entity tag. Send it back in `If-Match` on a PATCH or a DELETE.
           schema: { type: string }
         Idempotent-Replay:
-          description: '`true` when the response answers a replay under the same `Idempotency-Key`: the entity as it is now, or the refusal recorded.'
+          description: '`true` when the response answers a replay under the same `Idempotency-Key`: the entity as it is now.'
           schema: { type: string, enum: ['true'] }
       content:
         application/json:
@@ -564,18 +562,18 @@ components:
         ETag:
           schema: { type: string }
         Idempotent-Replay:
-          description: '`true` when the response answers a replay under the same `Idempotency-Key`: the entity as it is now, or the refusal recorded.'
+          description: '`true` when the response answers a replay under the same `Idempotency-Key`: the entity as it is now.'
           schema: { type: string, enum: ['true'] }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/AlertResponse' }
     AlertConflict:
-      description: The alert changed since the caller read it (`If-Match` no longer matches). The response carries the current `ETag`; the action is not applied. `INVALID_TRANSITION` when the alert's state forbids the action, and `TRANSACTION_REF_MISMATCH` when a transaction reference does not back a resolution. Also `IDEMPOTENCY_KEY_REUSED` when the `Idempotency-Key` was used for another request, and the replay of a recorded refusal (`Idempotent-Replay` set).
+      description: The alert changed since the caller read it (`If-Match` no longer matches). The response carries the current `ETag`; the action is not applied. `INVALID_TRANSITION` when the alert's state forbids the action, and `TRANSACTION_REF_MISMATCH` when a transaction reference does not back a resolution. Also `IDEMPOTENCY_KEY_REUSED` when the `Idempotency-Key` was used for another request.
       headers:
         ETag:
           schema: { type: string }
         Idempotent-Replay:
-          description: '`true` when the response answers a replay under the same `Idempotency-Key`: the entity as it is now, or the refusal recorded.'
+          description: '`true` when the response answers a replay under the same `Idempotency-Key`: the entity as it is now.'
           schema: { type: string, enum: ['true'] }
       content:
         application/json:

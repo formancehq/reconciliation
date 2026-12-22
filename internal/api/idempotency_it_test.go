@@ -94,7 +94,9 @@ func TestIntegration_IdempotencyKeyOnTheControlLedger(t *testing.T) {
 	l.set("control", 100)
 	resolved := do(t, h, http.MethodPost, "/alerts/"+alerts.Cursor.Data[0].ID+"/resolve", `{"note":"done"}`)
 	require.Equal(t, http.StatusOK, resolved.Code, resolved.Body.String())
-	requireReplay(t, refused, do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "it-ack-2"))
+	retried := do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "it-ack-2")
+	require.Equal(t, http.StatusConflict, retried.Code, retried.Body.String())
+	assert.Empty(t, retried.Header().Get(headerIdempotentReplay), "a refusal is not recorded: it ran again")
 
 	again := do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "it-ack")
 	require.Equal(t, http.StatusOK, again.Code, again.Body.String())

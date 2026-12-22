@@ -13,7 +13,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -42,13 +41,10 @@ import (
 //   - Two concurrent requests both run, but the loser is refused at its
 //     first commit, on the marker, having written nothing; it then answers
 //     like a replay.
-//   - A request that wrote nothing records its answer on a marker of its own
-//     when that answer is final: a success with nothing to change (replayed
-//     from the current state, like a write), or a refusal for good (409
-//     INVALID_TRANSITION, TRANSACTION_REF_MISMATCH, or CONFLICT on a stale
-//     If-Match), whose status and body the marker keeps and a replay repeats.
-//     Its validation, authentication, not-found and 5xx answers record
-//     nothing: a retry runs again.
+//   - A success that wrote nothing records a marker of its own, and replays
+//     like a write: a retry must not run again on a state that moved since.
+//   - A refusal records nothing: a retry runs again, on the state it finds.
+//     A caller who fixes what refused the request sends the same one again.
 const (
 	headerIdempotencyKey   = "Idempotency-Key"
 	headerIdempotentReplay = "Idempotent-Replay"
@@ -56,18 +52,13 @@ const (
 
 	claimFingerprint = "fp"
 	claimOperation   = "op"
-	// claimStatus, claimBody and claimETag hold a recorded refusal; the
-	// ETag a stale If-Match got, the version it was refused against.
-	claimStatus = "status"
-	claimBody   = "body"
-	claimETag   = "etag"
 )
 
 // claimService is what the middleware needs from the service.
 type claimService interface {
 	LookupClaim(ctx context.Context, ref string) (controlstate.Claimed, bool, error)
 	ReadClaim(ctx context.Context, seq uint64) (controlstate.Claimed, error)
-	CommitClaim(ctx context.Context, in *controlstate.ClaimIntent, fields map[string]string) error
+	CommitClaim(ctx context.Context, in *controlstate.ClaimIntent) error
 }
 
 // replayFunc answers the replay of a request that was carried out: it reads
@@ -122,14 +113,24 @@ func idempotent(b backend.Backend, op string, replay replayFunc, next http.Handl
 		rec := newRecorder()
 		next(rec, r.WithContext(controlstate.WithClaimIntent(ctx, in)))
 
-		if in.Committed() == 0 {
-			if _, lost := in.ClaimedBy(); !lost {
-				if extra, final := recordedWithoutWrite(r, rec); final {
-					if err := cl.CommitClaim(ctx, in, extra); err != nil && !errors.Is(err, controlstate.ErrClaimed) {
-						// The client still gets its answer; a retry runs again.
-						log.Errorf("idempotency: recording the outcome of %s: %v", op, err)
-					}
-				}
+		_, lost := in.ClaimedBy()
+		switch wroteNothing := in.Committed() == 0 && !lost; {
+		case wroteNothing && rec.succeeded():
+			if err := cl.CommitClaim(ctx, in); err != nil && !errors.Is(err, controlstate.ErrClaimed) {
+				// The client still gets its answer; a retry runs again.
+				log.Errorf("idempotency: recording the outcome of %s: %v", op, err)
+			}
+		case wroteNothing && rec.status == http.StatusConflict:
+			// The state that refused this request may be what another one with
+			// this key wrote since the first lookup: answer as its replay.
+			held, found, err := cl.LookupClaim(ctx, ref)
+			if err != nil {
+				claimUnavailable(w, log, "second lookup of "+op, err)
+				return
+			}
+			if found {
+				answer(held)
+				return
 			}
 		}
 		if by, lost := in.ClaimedBy(); lost {
@@ -215,37 +216,6 @@ func canonicalJSON(body []byte) []byte {
 	return out
 }
 
-// recordedWithoutWrite returns the marker fields of the answer of a request
-// that wrote nothing, when that answer is its final outcome: a success that
-// had nothing to change (a PATCH equal to the rule, an unsnooze of an alert
-// not snoozed), or a refusal for good by the state it found. A retry of
-// either must not run again on a state that moved since. A refusal keeps its
-// status, body and ETag; one whose body is too long for a marker is not
-// recorded.
-func recordedWithoutWrite(r *http.Request, rec *recorder) (map[string]string, bool) {
-	if rec.status >= http.StatusOK && rec.status < http.StatusMultipleChoices {
-		return nil, true
-	}
-	if rec.status != http.StatusConflict || rec.body.Len() > controlstate.MaxClaimFieldBytes {
-		return nil, false
-	}
-	var e api.ErrorResponse
-	if json.Unmarshal(rec.body.Bytes(), &e) != nil {
-		return nil, false
-	}
-	refusal := map[string]string{claimStatus: strconv.Itoa(rec.status), claimBody: rec.body.String()}
-	if tag := rec.header.Get("ETag"); tag != "" {
-		refusal[claimETag] = tag
-	}
-	switch e.ErrorCode {
-	case ErrInvalidTransition, ErrTransactionRefMismatch:
-		return refusal, true
-	case ErrConflict:
-		return refusal, r.Header.Get("If-Match") != ""
-	}
-	return nil, false
-}
-
 // readHeld reads the marker that refused this request's commit: by its
 // position when the store named it, else by its reference.
 func readHeld(ctx context.Context, cl claimService, ref string, seq uint64) (controlstate.Claimed, error) {
@@ -264,8 +234,8 @@ func claimUnavailable(w http.ResponseWriter, log v5log.Logger, what string, err 
 	api.WriteErrorResponse(w, http.StatusServiceUnavailable, ErrUnavailable, errors.New("the control ledger is unavailable; retry the request with the same key"))
 }
 
-// serveClaim answers from a marker: a refusal it recorded, word for word, or
-// else the replay of the request it carried out.
+// serveClaim answers from a marker: the replay of the request it carried out,
+// or 409 when that was another request.
 func serveClaim(w http.ResponseWriter, r *http.Request, b backend.Backend, replay replayFunc, held controlstate.Claimed, fp string) {
 	if held.Fields[claimFingerprint] != fp {
 		api.WriteErrorResponse(w, http.StatusConflict, ErrIdempotencyKeyReused,
@@ -273,14 +243,6 @@ func serveClaim(w http.ResponseWriter, r *http.Request, b backend.Backend, repla
 		return
 	}
 	w.Header().Set(headerIdempotentReplay, "true")
-	if status, err := strconv.Atoi(held.Fields[claimStatus]); err == nil {
-		if tag := held.Fields[claimETag]; tag != "" {
-			w.Header().Set("ETag", tag)
-		}
-		w.WriteHeader(status)
-		_, _ = io.WriteString(w, held.Fields[claimBody])
-		return
-	}
 	replay(w, r, b, held)
 }
 
@@ -391,6 +353,11 @@ func (r *recorder) Write(b []byte) (int, error) {
 		r.status = http.StatusOK
 	}
 	return r.body.Write(b)
+}
+
+// succeeded reports whether the handler answered 2xx.
+func (r *recorder) succeeded() bool {
+	return r.status >= http.StatusOK && r.status < http.StatusMultipleChoices
 }
 
 func (r *recorder) flush(w http.ResponseWriter) {
