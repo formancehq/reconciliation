@@ -28,7 +28,7 @@ func cronSched(expr string) *models.Schedule {
 func testLogger() v5log.Logger { return v5log.NewDefaultLogger(io.Discard, false, false, false) }
 
 func rule(enabled bool, sched *models.Schedule) service.ScheduledRule {
-	return service.ScheduledRule{ID: uuid.New(), Enabled: enabled, Schedule: sched, MayHoldAccepted: true}
+	return service.ScheduledRule{ID: uuid.New(), Enabled: enabled, Schedule: sched, MayExpire: true}
 }
 
 func TestDueAt(t *testing.T) {
@@ -244,6 +244,7 @@ func TestTick_ADailyRuleRunsOnceADayAcrossAClockChange(t *testing.T) {
 			last := tc.from
 			for now := last.Add(time.Minute); now.Before(tc.from.Add(48 * time.Hour)); now = now.Add(time.Minute) {
 				s.tick(context.Background(), last, now)
+				s.inFlight.Wait() // a rule still running would skip the wake
 				last = now
 			}
 			s.inFlight.Wait()
@@ -259,12 +260,61 @@ func TestTick_ADailyRuleRunsOnceADayAcrossAClockChange(t *testing.T) {
 	}
 }
 
+// A rule still running from an earlier wake is not started again, and the
+// other rules are: a read slower than the poll interval used to start one
+// more evaluation of the same tick on every wake. Once it ends, the next wake
+// runs the latest firing missed meanwhile.
+func TestTick_DoesNotStartARuleStillRunning(t *testing.T) {
+	t.Parallel()
+
+	start := time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)
+	slow := rule(true, cronSched("*/5 * * * *"))
+	slow.Since = start.Add(-5 * time.Minute) // nothing captured while it runs
+	other := rule(true, cronSched("* * * * *"))
+	svc := &slowRuleSvc{fakeTickSvc: fakeTickSvc{rules: []service.ScheduledRule{slow, other}}, slow: slow.ID, release: make(chan struct{})}
+	s := New(svc, time.Minute, testLogger())
+
+	now := start
+	for range 7 { // 09:00 to 09:06
+		s.tick(context.Background(), now.Add(-time.Minute), now)
+		now = now.Add(time.Minute)
+	}
+	require.Eventually(t, func() bool { return len(svc.evaluatedAt(other.ID)) > 0 }, 5*time.Second, time.Millisecond, "the other rule goes on")
+	close(svc.release)
+	s.inFlight.Wait()
+	require.Equal(t, []time.Time{start}, svc.evaluatedAt(slow.ID), "one evaluation while it runs")
+	require.Len(t, svc.sweptOf(slow.ID), 1, "nor a second sweep")
+
+	svc.rules[0].Since = start // its capture landed
+	s.tick(context.Background(), now.Add(-time.Minute), now)
+	s.inFlight.Wait()
+	require.Equal(t, []time.Time{start, start.Add(5 * time.Minute)}, svc.evaluatedAt(slow.ID), "the firing missed meanwhile runs")
+}
+
+// slowRuleSvc holds the evaluations of one rule until release is closed.
+type slowRuleSvc struct {
+	fakeTickSvc
+	slow    uuid.UUID
+	release chan struct{}
+}
+
+func (f *slowRuleSvc) EvaluateScheduled(ctx context.Context, id uuid.UUID, at time.Time) (tick.Outcome, error) {
+	if id == f.slow {
+		<-f.release
+	}
+	return f.fakeTickSvc.EvaluateScheduled(ctx, id, at)
+}
+
+func (f *slowRuleSvc) sweptOf(id uuid.UUID) []uuid.UUID {
+	return slices.DeleteFunc(f.sweptIDs(), func(s uuid.UUID) bool { return s != id })
+}
+
 // The expiry sweep runs only for a rule whose gauge counts an accepted alert.
 func TestTick_SweepsOnlyRulesThatHoldAnAcceptance(t *testing.T) {
 	t.Parallel()
 
 	none := rule(true, cronSched("0 10 * * *"))
-	none.MayHoldAccepted = false
+	none.MayExpire = false
 	some := rule(true, cronSched("0 10 * * *"))
 	svc := &fakeTickSvc{rules: []service.ScheduledRule{none, some}}
 	s := New(svc, time.Minute, testLogger())

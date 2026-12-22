@@ -257,13 +257,19 @@ func (s *PortService) EvaluateScheduled(ctx context.Context, id uuid.UUID, at ti
 }
 
 // ExpireAcceptances reopens the rule's accepted alerts past their expiresAt.
-// The scheduler runs it on every tick for every rule.
+// The scheduler runs it on every wake for each rule that MayExpire.
 func (s *PortService) ExpireAcceptances(ctx context.Context, id uuid.UUID) (int, error) {
 	n, err := alertlife.ExpireAcceptances(ctx, s.cs, id.String(), s.now(), s.attempts, episodeFields...)
 	if n > 0 {
 		s.committed()
 	}
 	return n, portErr(err)
+}
+
+// isContinuous tells a rule with no period, whose acceptances end at their
+// expiresAt, from a periodic one, whose acceptances end with the period.
+func isContinuous(p models.PeriodType) bool {
+	return p == models.PeriodTypeContinuous || p == ""
 }
 
 // ScheduledRule is a rule the scheduler considers.
@@ -275,9 +281,10 @@ type ScheduledRule struct {
 	// tick captured, else the rule's creation. A scheduler that was down
 	// runs the latest missed firing once (RFC 0022, Failover).
 	Since time.Time
-	// MayHoldAccepted is false when the rule's gauge counts no accepted
-	// alert, so the expiry sweep has nothing to do.
-	MayHoldAccepted bool
+	// MayExpire is false when no acceptance of the rule can expire, so the
+	// sweep has nothing to do: the rule is periodic, so its acceptances carry
+	// no expiresAt, or its gauge counts no accepted alert.
+	MayExpire bool
 	// ScheduleErr is set when the stored schedule does not decode: the rule
 	// cannot be scheduled, which the scheduler reports on every tick.
 	ScheduleErr error
@@ -313,7 +320,7 @@ func (s *PortService) ActiveRules(ctx context.Context) ([]ScheduledRule, error) 
 		if err != nil {
 			continue
 		}
-		r := ScheduledRule{ID: id, Enabled: e.Fields[rulelife.FieldEnabled] == "true", MayHoldAccepted: true}
+		r := ScheduledRule{ID: id, Enabled: e.Fields[rulelife.FieldEnabled] == "true", MayExpire: isContinuous(models.PeriodType(e.Fields[rulePeriodType]))}
 		if raw := e.Fields[ruleSchedule]; raw != "" {
 			if err := json.Unmarshal([]byte(raw), &r.Schedule); err != nil {
 				r.Schedule, r.ScheduleErr = nil, fmt.Errorf("decode the schedule: %w", err)
@@ -329,8 +336,8 @@ func (s *PortService) ActiveRules(ctx context.Context) ([]ScheduledRule, error) 
 		if d.err != nil && r.ScheduleErr == nil {
 			r.ScheduleErr = fmt.Errorf("read the start of its window: %w", d.err)
 		}
-		if c, known := counts[e.Key]; known {
-			r.MayHoldAccepted = c[alertlife.AssetAccepted] > 0
+		if c, known := counts[e.Key]; known && c[alertlife.AssetAccepted] == 0 {
+			r.MayExpire = false
 		}
 		out = append(out, r)
 	}

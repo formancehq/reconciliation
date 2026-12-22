@@ -459,7 +459,7 @@ func (s *PortService) ResolveAlert(ctx context.Context, id uuid.UUID, req *Resol
 		_, err = alertlife.Resolve(ctx, s.cs, a) // the rule is gone: nothing to evaluate
 		return s.actOn(ctx, e.Key, err)
 	}
-	if rule.PeriodType != models.PeriodTypeContinuous && rule.PeriodType != "" {
+	if !isContinuous(rule.PeriodType) {
 		_, err = alertlife.Resolve(ctx, s.cs, a)
 		return s.actOn(ctx, e.Key, err)
 	}
@@ -512,7 +512,7 @@ func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *Accept
 		a.Extra[alertResolveActor] = encodeJSON(actor)
 	}
 	_, err = alertlife.Accept(ctx, s.cs, a, alertlife.AcceptOptions{
-		Continuous: rule.PeriodType == models.PeriodTypeContinuous || rule.PeriodType == "",
+		Continuous: isContinuous(rule.PeriodType),
 		ExpiresAt:  req.ExpiresAt, UpTo: req.Mode == alertlife.AcceptUpTo, Limit: req.Limit, MarginBps: req.MarginBps,
 	})
 	return s.actOn(ctx, e.Key, err)

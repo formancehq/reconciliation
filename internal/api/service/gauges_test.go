@@ -80,7 +80,7 @@ func TestPortGaugePath(t *testing.T) {
 	require.NoError(t, err)
 	sweep := map[uuid.UUID]bool{}
 	for _, r := range active {
-		sweep[r.ID] = r.MayHoldAccepted
+		sweep[r.ID] = r.MayExpire
 	}
 	assert.Equal(t, map[uuid.UUID]bool{open.ID: false, acked.ID: false, accepted.ID: true}, sweep)
 
@@ -92,6 +92,30 @@ func TestPortGaugePath(t *testing.T) {
 	counts, err := f.svc.AlertCountsByRule(ctx, []uuid.UUID{accepted.ID})
 	require.NoError(t, err)
 	assert.Equal(t, models.AlertCounts{Open: 1}, counts[accepted.ID])
+}
+
+// An acceptance on a periodic rule has no expiresAt, so the scheduler never
+// sweeps that rule, whatever its gauge counts: such acceptances pile up over
+// the periods, and every wake used to read them all.
+func TestPortAPeriodicRuleIsNeverSwept(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	r, err := f.svc.CreateRule(ctx, &CreateRuleRequest{
+		Name: "daily", TemplateKind: models.TemplateBalanceEquation, PeriodType: models.PeriodTypeDaily,
+		TemplateSpec: paritySpec(t, "sub", "control", `{"$match":{"address":"a"}}`, nil), Severity: models.SeverityHigh,
+	})
+	require.NoError(t, err)
+	f.evaluate(r.ID)
+	_, err = f.svc.AcceptAlert(ctx, f.onlyAlert(r.ID).ID, &AcceptAlertRequest{Note: "known"})
+	require.NoError(t, err)
+
+	for name, cs := range map[string]controlstate.Store{"gauges": gaugeState{f.cs}, "listing": f.cs} {
+		f.svc.cs = cs
+		rules, err := f.svc.ActiveRules(ctx)
+		require.NoError(t, err, name)
+		require.Len(t, rules, 1, name)
+		assert.False(t, rules[0].MayExpire, name)
+	}
 }
 
 // The alert list filters by status (RESOLVED includes accepted alerts),

@@ -241,7 +241,7 @@ flowchart LR
   before it accepts and takes no lock on it: an acceptance that crosses a deletion lands, and the alert
   stays accepted, as if the acceptance had come just before the deletion.
 - **Expiry** does not wait for a failure. On every tick, the scheduler runs
-  `alertlife.ExpireAcceptances` for every rule whose gauge counts an accepted alert: it reopens
+  `alertlife.ExpireAcceptances` for every continuous rule whose gauge counts an accepted alert: it reopens
   the accepted alerts past their `expiresAt`, reason `acceptance_expired`. The reopened alert keeps
   the fields of its episode: severity, labels, evidence and evaluation. Nothing else runs it: with
   no scheduler enabled, an expired acceptance reopens only on a failing evaluation. A deletion of the rule may cross the

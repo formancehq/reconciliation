@@ -33,19 +33,21 @@ poll interval has passed, whichever comes first (`nextWake`). A rule due at
 poll, which could fall up to an interval later. A timer that fires before the
 wall clock reaches the instant sleeps the rest (`sleepUntil`). A rule created,
 changed or turned on since the previous wake is seen at the next poll, so its
-first firing can still run up to one interval late. On each wake:
+first firing can still run up to one interval late. On each wake, for each
+rule that is not still running from an earlier one:
 
 1. It lists the rules that are not deleted, on or off
    (`PortService.ActiveRules`, one list on `state=active`). The same call reads
-   each rule's sequence and gauge: the last tick captured, and whether the rule
-   holds an accepted alert.
-2. For a rule whose gauge counts an accepted alert
-   (`ScheduledRule.MayHoldAccepted`), it reopens the accepted alerts whose
+   each rule's sequence and gauge: the last tick captured, and whether an
+   acceptance of the rule can expire.
+2. For a continuous rule whose gauge counts an accepted alert
+   (`ScheduledRule.MayExpire`), it reopens the accepted alerts whose
    `expiresAt` has passed (`ExpireAcceptances`, reason `acceptance_expired`).
    This runs for rules that are off too, never for a deleted rule. After its last
    write, the sweep reads the rule again: if a deletion landed meanwhile, it
    closes the rule's alerts as the deletion does. A rule with no accepted
-   alert costs no sweep.
+   alert costs no sweep, nor does a periodic rule: its acceptances have no
+   `expiresAt`.
 3. A rule that is on, and whose stored schedule does not decode or whose
    creation date or last captured tick does not read back, is reported in the
    logs on every wake and is not evaluated: a start read as year 1 would be a window of two thousand
@@ -59,6 +61,14 @@ first firing can still run up to one interval late. On each wake:
    rule turned back on after a year, or a scheduler back after a long outage,
    does not step through every firing it missed. If one came due, it runs
    `EvaluateScheduled`, which runs `tick.Commit` with `alertlife.TickPlan`.
+
+**One run at a time per rule.** A wake skips a rule whose sweep or evaluation
+has not finished, so a read slower than the poll interval is not started again
+on every wake. Nothing is lost: the window starts at the last captured tick, so
+the first wake after the run ends evaluates the latest firing missed meanwhile.
+The guard is in memory, so it covers one scheduler. Run now and a second
+replica can still read beside it, and the sequence keeps one capture per tick
+(`TestTick_DoesNotStartARuleStillRunning`).
 
 **Tick name and read time.** The cron instant names the tick (`lastTick`), so
 every scheduler names the same one. The evaluation itself is dated by the

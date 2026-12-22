@@ -72,6 +72,10 @@ type Scheduler struct {
 	// inFlight counts the evaluations started by tick and not yet finished, so a
 	// stopping scheduler can wait for them instead of cancelling them mid-write.
 	inFlight sync.WaitGroup
+
+	// running holds the IDs of the rules whose goroutine has not finished, so a
+	// wake does not start a second one beside it.
+	running sync.Map
 }
 
 // New builds a Scheduler. interval is the poll interval: the longest the
@@ -192,7 +196,9 @@ type TickService interface {
 // tick evaluates every rule that came due in (last, now], for the cron
 // instant it came due at, not for the wall clock, so two replicas that run the
 // same tick name the same one and only one capture lands. Every rule that is
-// not deleted, on or off, has its expired acceptances reopened.
+// not deleted, on or off, has its expired acceptances reopened. A rule still
+// running from an earlier wake is skipped: the window of a later wake starts at
+// its last captured tick, so the latest firing it missed runs then.
 //
 // It returns the rules it listed, and false when the list failed.
 func (s *Scheduler) tick(ctx context.Context, last, now time.Time) ([]service.ScheduledRule, bool) {
@@ -203,10 +209,15 @@ func (s *Scheduler) tick(ctx context.Context, last, now time.Time) ([]service.Sc
 		return nil, false
 	}
 	for _, r := range rules {
+		if _, busy := s.running.LoadOrStore(r.ID, struct{}{}); busy {
+			s.logger.Debugf("scheduler: rule %s is still running from an earlier wake", r.ID)
+			continue
+		}
 		s.inFlight.Add(1)
 		go func() {
 			defer s.inFlight.Done()
-			if r.MayHoldAccepted {
+			defer s.running.Delete(r.ID)
+			if r.MayExpire {
 				if n, err := ts.ExpireAcceptances(ctx, r.ID); err != nil {
 					s.logger.Errorf("scheduler: expire acceptances of rule %s: %s", r.ID, err)
 				} else if n > 0 {
