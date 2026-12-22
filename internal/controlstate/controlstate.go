@@ -4,8 +4,8 @@
 // The service builds a UnitOfWork and an adapter commits it in one atomic
 // call. The Ledger v3 adapter maps it to one ApplyBatch. The draft Ledger
 // key-value store (ledger PR #2487) has no compare-and-swap and no listing,
-// so a key-value adapter keeps preconditions, moves and bumps on ledger
-// accounts and only moves Fields and Live values to Put, in the same Apply.
+// so a key-value adapter keeps preconditions and moves on ledger accounts and
+// only moves Fields to Put, in the same Apply.
 // That adapter must store the version inside each value, so that a Load
 // which reads accounts and values separately can detect a torn read. The
 // switch replaces an adapter and leaves the service untouched (RFC 0022,
@@ -71,9 +71,6 @@ type Entry struct {
 	// Balances holds the entity's units per asset, other than its version:
 	// a status unit (OPEN, ACK, ACCEPTED) or a counter (OCC). Nil when empty.
 	Balances map[string]int64
-	// Live holds the fields a Bump sets without changing the version, such
-	// as lastSeenAt. Nil when empty.
-	Live map[string]string
 }
 
 // Exists reports whether the entity exists.
@@ -93,8 +90,7 @@ func (s Snapshot) Get(k Key) Entry {
 // Precondition requires an entity to be at a version when the unit of work
 // commits. Version Absent requires the entity not to exist. It comes with a
 // Write of the same key: the write is what takes the next version, so a check
-// of an entity the unit does not write is refused (Validate). To depend on
-// an alert's status without writing it, see Bump.Hold.
+// of an entity the unit does not write is refused (Validate).
 type Precondition struct {
 	Key     Key
 	Version Version
@@ -117,21 +113,6 @@ type Write struct {
 	Key    Key
 	Fields map[string]string
 	Move   map[string]int64
-}
-
-// Bump adds to a counter of an entity and sets live fields, without changing
-// its version, so a concurrent write on the same entity does not conflict.
-// An evaluation uses it for an alert's occurrences and lastSeenAt.
-type Bump struct {
-	Key  Key
-	Add  map[string]int64  // asset -> positive amount
-	Live map[string]string // fields set as they are
-	// Hold, when set, is an asset the entity must hold at least one unit of
-	// when the unit of work commits, or it fails with ErrConflict. It proves
-	// a status without its version: an occurrence holds the alert's status
-	// unit, so a resolution that took it makes the evaluation re-plan, while
-	// a write that keeps it (a snooze, a note) does not.
-	Hold string
 }
 
 // Record is an immutable fact committed with the unit of work, such as a
@@ -158,7 +139,6 @@ type UnitOfWork struct {
 	IdempotencyKey string
 	Expect         []Precondition
 	Put            []Write
-	Bumps          []Bump
 	Records        []Record
 	// Claim, when set, commits an idempotency marker with the unit of work:
 	// the unit lands with its marker, or neither does. A marker whose Ref
@@ -173,7 +153,7 @@ func (u UnitOfWork) Validate() error {
 	if u.IdempotencyKey == "" {
 		return fmt.Errorf("%w: empty idempotency key", ErrInvalid)
 	}
-	if len(u.Put) == 0 && len(u.Records) == 0 && len(u.Bumps) == 0 && u.Claim == nil {
+	if len(u.Put) == 0 && len(u.Records) == 0 && u.Claim == nil {
 		return fmt.Errorf("%w: nothing to commit", ErrInvalid)
 	}
 	if u.Claim != nil {
@@ -212,38 +192,6 @@ func (u UnitOfWork) Validate() error {
 			}
 		}
 	}
-	bumped := make(map[Key]bool, len(u.Bumps))
-	for _, b := range u.Bumps {
-		if err := validKey(b.Key); err != nil {
-			return err
-		}
-		if bumped[b.Key] {
-			return fmt.Errorf("%w: two bumps of %s", ErrInvalid, b.Key)
-		}
-		bumped[b.Key] = true
-		if len(b.Add) == 0 {
-			return fmt.Errorf("%w: bump of %s adds nothing", ErrInvalid, b.Key)
-		}
-		for asset, d := range b.Add {
-			if err := validAsset(asset); err != nil {
-				return err
-			}
-			if d <= 0 {
-				return fmt.Errorf("%w: bump of %s by %d on %s", ErrInvalid, asset, d, b.Key)
-			}
-		}
-		if b.Hold != "" {
-			if err := validAsset(b.Hold); err != nil {
-				return err
-			}
-			// Adapters order a held bump differently against a write to the
-			// same entity (memstate checks the state before the unit, the
-			// ledger after the write), so the combination is refused.
-			if written[b.Key] {
-				return fmt.Errorf("%w: bump of %s holds a status the same unit writes", ErrInvalid, b.Key)
-			}
-		}
-	}
 	// The version a write takes is the check: a ledger refuses a version
 	// already taken, and has no check of a version nobody writes.
 	for k := range expected {
@@ -278,8 +226,8 @@ func (u UnitOfWork) Versions() Versions {
 }
 
 // VersionAsset is the asset a Ledger adapter counts versions in, and
-// RecordAsset the one its record transactions post. Neither can be moved or
-// bumped directly.
+// RecordAsset the one its record transactions post. Neither can be moved
+// directly.
 const (
 	VersionAsset = "V"
 	RecordAsset  = "CSR"

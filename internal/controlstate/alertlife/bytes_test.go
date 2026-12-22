@@ -52,7 +52,7 @@ func TestOccurrencesPastTheByteBudgetWait(t *testing.T) {
 	assert.Equal(t, 40, sum.Occurred)
 	assert.Positive(t, sum.Skipped, "past the budget, occurrences wait")
 	assert.Less(t, sum.Skipped, 40, "the budget still records some")
-	assert.Len(t, uow.Bumps, 40-sum.Skipped)
+	assert.Len(t, uow.Put, 1+40-sum.Skipped, "the sequence, then the occurrences")
 	assert.LessOrEqual(t, uow.Bytes(), budget)
 	assert.Equal(t, fmt.Sprint(sum.Skipped), uow.Records[0].Fields["occurrencesSkipped"])
 

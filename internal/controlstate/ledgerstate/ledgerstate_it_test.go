@@ -117,17 +117,20 @@ func TestIntegration_ReconChart(t *testing.T) {
 	})
 	assert.Equal(t, map[string]string{"V": "-4", "OPEN": "-1", "OCC": "-1"}, gauge())
 
-	commit(controlstate.UnitOfWork{Bumps: []controlstate.Bump{{Key: alert, Add: map[string]int64{"OCC": 1}, Live: map[string]string{"lastSeenAt": "t2"}}}})
+	commit(controlstate.UnitOfWork{
+		Expect: []controlstate.Precondition{controlstate.Expect(load(alert))},
+		Put:    []controlstate.Write{{Key: alert, Fields: map[string]string{"status": "open", "rule": rid, "period": "2026-11", "lastSeenAt": "t2"}, Move: map[string]int64{"OCC": 1}}},
+	})
 	a := load(alert)
-	assert.Equal(t, controlstate.Version(1), a.Version, "a bump keeps the version")
+	assert.Equal(t, controlstate.Version(2), a.Version, "an occurrence takes a version")
 	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 2}, a.Balances)
-	assert.Equal(t, "t2", a.Live["lastSeenAt"])
+	assert.Equal(t, "t2", a.Fields["lastSeenAt"])
 
 	commit(controlstate.UnitOfWork{
 		Expect: []controlstate.Precondition{controlstate.Expect(a)},
 		Put:    []controlstate.Write{{Key: alert, Fields: map[string]string{"status": "ack"}, Move: map[string]int64{"OPEN": -1, "ACK": 1}}},
 	})
-	assert.Equal(t, map[string]string{"V": "-5", "OPEN": "0", "ACK": "-1", "OCC": "-2"}, gauge())
+	assert.Equal(t, map[string]string{"V": "-6", "OPEN": "0", "ACK": "-1", "OCC": "-2"}, gauge())
 
 	acct, err := ledgertest.GetAccount(ctx, client, name, "alert:rule:"+rid+":per:2026-11:fp:9c4e1a7b3f20d5e8")
 	require.NoError(t, err)
@@ -315,7 +318,7 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 	assert.Equal(t, 1, evaluate(usd("-50"), nil).Opened)
 	assert.Equal(t, 1, evaluate(usd("-50"), nil).Occurred)
 	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 2}, alert().Balances)
-	assert.Equal(t, controlstate.Version(1), alert().Version)
+	assert.Equal(t, controlstate.Version(2), alert().Version)
 
 	_, err = alertlife.Ack(ctx, store, action())
 	require.NoError(t, err)

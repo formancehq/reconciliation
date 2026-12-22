@@ -29,7 +29,7 @@ func (r *refusingStore) refuses(uow controlstate.UnitOfWork) bool {
 			return true
 		}
 	}
-	return len(uow.Bumps) > 0
+	return false
 }
 
 func (r *refusingStore) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {

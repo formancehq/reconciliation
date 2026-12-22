@@ -39,10 +39,10 @@ type alertResponse struct {
 	Labels           map[string]string  `json:"labels,omitempty"`
 	CreatedAt        time.Time          `json:"createdAt"`
 	UpdatedAt        time.Time          `json:"updatedAt"`
-	// Version is the alert's version on the control ledger. It changes with
-	// the alert's lifecycle only: an occurrence is a bump that keeps it, so a
-	// concurrent evaluation does not invalidate an operator's action. It is
-	// the alert's ETag; send it back quoted in If-Match.
+	// Version is the alert's version on the control ledger. Every change takes
+	// a new one: a transition, a snooze, and an occurrence, whose evidence or
+	// amount differs from the last one. A failure that reports the same gap
+	// again keeps it. It is the alert's ETag; send it back quoted in If-Match.
 	Version string `json:"version"`
 }
 

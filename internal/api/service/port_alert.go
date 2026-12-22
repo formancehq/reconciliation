@@ -24,8 +24,8 @@ import (
 // Alert fields the service keeps besides alertlife's, through Outcome.Extra
 // (data alerts), Run.Meta (meta-alerts) and Action.Extra (actions).
 const (
-	alertSeverity     = "severity"
-	alertLabels       = "labels"
+	alertSeverity     = alertlife.FieldSeverity
+	alertLabels       = alertlife.FieldLabels
 	alertEvaluation   = "evaluationId"
 	alertAckNote      = "ackNote"
 	alertActor        = "actor"
@@ -40,15 +40,6 @@ const (
 var episodeFields = []string{
 	alertlife.FieldEvidence, alertSeverity, alertLabels, alertEvaluation,
 	alertlife.CapPlannedTransitions, alertlife.CapMaxTransitions, alertlife.CapPlannedBytes, alertlife.CapMaxBytes,
-}
-
-// current returns a field of the alert's current episode: its live value
-// when an occurrence wrote it since the alert last opened, else its field.
-func current(e controlstate.Entry, k string) string {
-	if v, ok := e.Live[k]; ok && alertlife.LiveCurrent(e) {
-		return v
-	}
-	return e.Fields[k]
 }
 
 func actorOf(raw string) (*models.Actor, error) {
@@ -80,17 +71,17 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 		StateVersion: uint64(e.Version),
 	}
 	a.LastSeenAt = d.stamp(alertlife.FieldOpenedAt, f[alertlife.FieldOpenedAt])
-	if seen := d.stamp(alertlife.LiveLastSeenAt, e.Live[alertlife.LiveLastSeenAt]); seen.After(a.LastSeenAt) {
+	if seen := d.stamp(alertlife.FieldLastSeenAt, f[alertlife.FieldLastSeenAt]); seen.After(a.LastSeenAt) {
 		a.LastSeenAt = seen
 	}
-	a.LastEvaluationID = d.uuid(alertEvaluation, current(e, alertEvaluation))
-	a.Evidence = d.raw(alertlife.FieldEvidence, current(e, alertlife.FieldEvidence))
+	a.LastEvaluationID = d.uuid(alertEvaluation, f[alertEvaluation])
+	a.Evidence = d.raw(alertlife.FieldEvidence, f[alertlife.FieldEvidence])
 	if a.Fingerprint == alertlife.MetaCap && a.PeriodID == alertlife.MetaPeriod {
 		a.Cap = &models.AlertCap{
-			PlannedTransitions: d.number(alertlife.CapPlannedTransitions, current(e, alertlife.CapPlannedTransitions)),
-			MaxTransitions:     d.number(alertlife.CapMaxTransitions, current(e, alertlife.CapMaxTransitions)),
-			PlannedBytes:       d.number(alertlife.CapPlannedBytes, current(e, alertlife.CapPlannedBytes)),
-			MaxBytes:           d.number(alertlife.CapMaxBytes, current(e, alertlife.CapMaxBytes)),
+			PlannedTransitions: d.number(alertlife.CapPlannedTransitions, f[alertlife.CapPlannedTransitions]),
+			MaxTransitions:     d.number(alertlife.CapMaxTransitions, f[alertlife.CapMaxTransitions]),
+			PlannedBytes:       d.number(alertlife.CapPlannedBytes, f[alertlife.CapPlannedBytes]),
+			MaxBytes:           d.number(alertlife.CapMaxBytes, f[alertlife.CapMaxBytes]),
 		}
 	}
 	d.json(alertLabels, f[alertLabels], &a.Labels)
@@ -276,7 +267,7 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 }
 
 // ListAlertEvents returns one page of the alert's activity records, newest
-// first. An occurrence records an alert.occurred activity on its bump, so it
+// first. An occurrence records an alert.occurred activity on its write, so it
 // reads as a fail event. The changes view keeps the transitions, which carry
 // notable=true, and hides the occurrences on the ledger.
 func (s *PortService) ListAlertEvents(ctx context.Context, alertID uuid.UUID, q store.GetAlertEventsQuery) (*bunpaginate.Cursor[models.AlertEvent], error) {

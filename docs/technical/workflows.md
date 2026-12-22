@@ -112,7 +112,7 @@ sequenceDiagram
   sources were read and what the evaluation found, it builds the capture, which claims the next
   version of the sequence, and every alert transition. They commit together, so there is no state
   where the capture exists and the alerts did not move, or the reverse.
-- **Conflicts re-plan.** Every transition except an occurrence expects the alert's version. If the
+- **Conflicts re-plan.** Every transition, an occurrence included, expects the alert's version. If the
   rule, its sequence or an alert moved meanwhile, the commit conflicts, and the evaluation loads,
   reads the sources and plans again (5 attempts). The idempotency key hashes the versions
   read, so a re-plan never reuses a rejected key. It also hashes the evaluation ID, time and trigger,
@@ -163,15 +163,15 @@ The API shows `ACCEPTED` as `RESOLVED` with `resolution.kind = "accepted_by_busi
 
 | Result \ alert | None | Open or acknowledged | Resolved | Accepted |
 |---|---|---|---|---|
-| Fail | Open (`OPEN +1`, `OCC +1`) | Occurrence: `OCC +1`, `lastSeenAt`, latest evidence; the version stays. Nothing when unchanged | Reopen, reason `failed_again` | Occurrence while the amount stays within what was accepted and `expiresAt` is ahead, nothing when unchanged; otherwise reopen, `amount_changed` or `acceptance_expired` |
+| Fail | Open (`OPEN +1`, `OCC +1`) | Occurrence: `OCC +1`, `lastSeenAt`, latest evidence and amount. Nothing when unchanged | Reopen, reason `failed_again` | Occurrence while the amount stays within what was accepted and `expiresAt` is ahead, nothing when unchanged; otherwise reopen, `amount_changed` or `acceptance_expired` |
 | Pass | Nothing | Resolve `auto`, the unit goes back | Nothing | Resolve `auto` |
 
-**An unchanged failure writes nothing.** A failure whose evidence and amount equal those of the
-alert's latest occurrence, or of its opening when it has none in this episode, records no occurrence,
-no activity record and no event (`alertlife.Unchanged`). The capture counts it in
-`occurrencesUnchanged`. `lastSeenAt` and `occurrenceCount` then say when the failure last changed,
+**An unchanged failure writes nothing.** A failure whose evidence and amount equal the ones the
+alert holds records no occurrence, no version, no activity record and no event
+(`alertlife.Unchanged`). The capture counts it in `occurrencesUnchanged`. `lastSeenAt` and `occurrenceCount` then say when the failure last changed,
 and the captures say that it is still there. A template whose evidence moves on every run, a read
-time for instance, still records an occurrence each time.
+time for instance, still records an occurrence each time. A meta-alert carries no evidence to compare,
+so every run that fails the same way records an occurrence on it.
 
 An open, acknowledged or accepted alert of the period that the evaluation no longer reports is
 resolved with `not_reported`: after a rule change that renamed its sources, the gap did not pass,
@@ -183,16 +183,13 @@ it left the result. Alerts of other periods never move.
 - **Status units.** An alert holds one unit of `OPEN`, `ACK` or `ACCEPTED`, posted from the rule's
   gauge `pool:rule:{id}`; a transition moves it, and a resolved alert holds none. Giving back a
   unit the alert does not hold fails the whole batch, so two transitions cannot both close it.
-- **Versions.** Every transition except an occurrence expects the alert's version and takes the
+- **Versions.** Every transition, an occurrence included, expects the alert's version and takes the
   next one. A concurrent transition makes the commit conflict instead of being overwritten.
-- **Occurrences** add `OCC` and set live fields without a new version, so an acknowledgement
-  written meanwhile still lands. The live fields carry `episode`, the `openedAt` the occurrence counted
-  on; they belong to the current episode only when it matches (`alertlife.LiveCurrent`). The API reads
-  the evidence and the evaluation from them, but the severity and labels from the alert's fields,
-  written when it opened: a rule edit of its severity or labels reaches an alert when it next opens,
-  and the indexed `severity` filter agrees with what the alert shows. An occurrence also proves that the alert still holds its status
-  unit: a resolution or acceptance written while the evaluation read the sources makes the commit
-  conflict, and the re-plan reopens the alert.
+- **Occurrences** add `OCC` and replace the evidence, the amount, the evaluation and `lastSeenAt`.
+  They keep what people wrote on the alert (acknowledgement, acceptance, snooze) and its severity and
+  labels, written when it opened: a rule edit of its severity or labels reaches an alert when it next
+  opens. A resolution or acceptance written while the evaluation read the sources makes the commit
+  conflict, and the re-plan reopens the alert or applies the acceptance.
 - **Records.** Every transition, occurrences included, writes an `activity` record on the alert in
   the same unit of work, with an event ID (UUIDv7). `GET /alerts/{id}/events` reads them, and the
   relay publishes them (§8).
@@ -245,8 +242,7 @@ flowchart LR
 - **Expiry** does not wait for a failure. On every tick, the scheduler runs
   `alertlife.ExpireAcceptances` for every rule whose gauge counts an accepted alert: it reopens
   the accepted alerts past their `expiresAt`, reason `acceptance_expired`. The reopened alert keeps
-  the fields of its episode: severity, labels, evidence and evaluation, the
-  latest occurrence's when it wrote them. Startup recovery runs it too. A deletion of the rule may cross the
+  the fields of its episode: severity, labels, evidence and evaluation. Startup recovery runs it too. A deletion of the rule may cross the
   sweep, which would leave the alerts it reopens open behind the deletion's own sweep. So the expiry
   reads the rule again after its last write, and closes the alerts of a deleted rule
   (`rule_deleted`): such an alert records a reopening, then a resolution. If that fails, the next

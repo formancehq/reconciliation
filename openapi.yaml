@@ -1748,7 +1748,7 @@ components:
       properties:
         version:
           type: string
-          description: The alert's version, also its `ETag` (quoted). It changes with the lifecycle only (status, acknowledgement, resolution, snooze); another occurrence of the same failure keeps it. Send it quoted in `If-Match` on an alert action.
+          description: The alert's version, also its `ETag` (quoted). A status change, a snooze and an evaluation that finds another gap each take a new one. An evaluation that finds the same gap again keeps it; a meta-alert takes one on every run that fails the same way. Send it quoted in `If-Match` on an alert action.
         id: { type: string, format: uuid }
         ruleID: { type: string, format: uuid }
         fingerprint: { type: string }

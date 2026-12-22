@@ -24,7 +24,6 @@ type entity struct {
 	version  controlstate.Version
 	fields   map[string]string
 	balances map[string]int64
-	live     map[string]string
 }
 
 type outcome struct {
@@ -73,7 +72,7 @@ func (s *Store) Load(ctx context.Context, keys ...controlstate.Key) (controlstat
 	snap := make(controlstate.Snapshot, len(keys))
 	for _, k := range keys {
 		e := s.entities[k]
-		snap[k] = controlstate.Entry{Key: k, Version: e.version, Fields: maps.Clone(e.fields), Balances: nonEmpty(e.balances), Live: maps.Clone(e.live)}
+		snap[k] = controlstate.Entry{Key: k, Version: e.version, Fields: maps.Clone(e.fields), Balances: nonEmpty(e.balances)}
 	}
 	return snap, nil
 }
@@ -170,12 +169,6 @@ func (s *Store) apply(uow controlstate.UnitOfWork) error {
 			return fmt.Errorf("%w: %s is at version %d, expected %d", controlstate.ErrConflict, p.Key, got, p.Version)
 		}
 	}
-	// A bump's hold is checked against the state before this unit of work.
-	for _, b := range uow.Bumps {
-		if b.Hold != "" && s.entities[b.Key].balances[b.Hold] < 1 {
-			return fmt.Errorf("%w: %s holds no %s", controlstate.ErrConflict, b.Key, b.Hold)
-		}
-	}
 	// Check every move before writing anything: a unit given back must be held.
 	for _, w := range uow.Put {
 		for asset, d := range w.Move {
@@ -197,26 +190,7 @@ func (s *Store) apply(uow controlstate.UnitOfWork) error {
 			version:  prev.version + 1,
 			fields:   maps.Clone(w.Fields),
 			balances: balances,
-			live:     prev.live,
 		}
-	}
-	for _, b := range uow.Bumps {
-		e := s.entities[b.Key]
-		e.balances = maps.Clone(e.balances)
-		if e.balances == nil {
-			e.balances = map[string]int64{}
-		}
-		for asset, d := range b.Add {
-			e.balances[asset] += d
-		}
-		e.live = maps.Clone(e.live)
-		for k, v := range b.Live {
-			if e.live == nil {
-				e.live = map[string]string{}
-			}
-			e.live[k] = v
-		}
-		s.entities[b.Key] = e
 	}
 	if uow.Claim != nil {
 		s.seq++ // the marker's position
@@ -330,7 +304,7 @@ func (s *Store) List(ctx context.Context, kind string, match map[string]string) 
 			}
 		}
 		if matches {
-			out = append(out, controlstate.Entry{Key: k, Version: e.version, Fields: maps.Clone(e.fields), Balances: nonEmpty(e.balances), Live: maps.Clone(e.live)})
+			out = append(out, controlstate.Entry{Key: k, Version: e.version, Fields: maps.Clone(e.fields), Balances: nonEmpty(e.balances)})
 		}
 	}
 	return out, nil
@@ -365,15 +339,13 @@ func fingerprint(uow controlstate.UnitOfWork) ([sha256.Size]byte, error) {
 	}
 	expect := slices.SortedFunc(slices.Values(uow.Expect), func(a, b controlstate.Precondition) int { return byKey(a.Key, b.Key) })
 	put := slices.SortedFunc(slices.Values(uow.Put), func(a, b controlstate.Write) int { return byKey(a.Key, b.Key) })
-	bumps := slices.SortedFunc(slices.Values(uow.Bumps), func(a, b controlstate.Bump) int { return byKey(a.Key, b.Key) })
 	// encoding/json sorts map keys, so equal fields encode equally.
 	b, err := json.Marshal(struct {
 		Expect  []controlstate.Precondition
 		Put     []controlstate.Write
-		Bumps   []controlstate.Bump
 		Records []controlstate.Record
 		Claim   *controlstate.Claim
-	}{expect, put, bumps, uow.Records, uow.Claim})
+	}{expect, put, uow.Records, uow.Claim})
 	if err != nil {
 		return [sha256.Size]byte{}, fmt.Errorf("fingerprint: %w", err)
 	}

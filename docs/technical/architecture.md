@@ -138,22 +138,21 @@ external and read-only to it. The layout is one account per entity (RFC 0022):
   evaluation, adds one transaction to each evaluation.
 - **Status.** An alert holds one unit of `OPEN`, `ACK` or `ACCEPTED`; a transition moves it. A
   resolved alert holds none. Giving back a unit the alert does not hold fails the whole batch.
-- **Occurrences.** An occurrence posts `OCC` and sets live metadata without a new version, so it
-  never makes a person's action conflict. The live metadata names its episode (the `openedAt` it
-  counted on). The occurrence also proves that the alert still holds the status unit the evaluation
-  read (the occurrence guard): if an acknowledgement, a resolution or an acceptance lands first, the
-  evaluation conflicts and re-plans.
+- **Occurrences.** An occurrence is a repeat failure whose evidence or amount changed. It is a write
+  like the others: a new version, one more `OCC`, and the new evidence, amount and `lastSeenAt` among
+  the alert's fields. If a person's action lands first, the evaluation conflicts and re-plans. If the
+  occurrence lands first, an action based on the previous gap conflicts.
 - **Gauges.** `−balance(pool:rule:{id}, OPEN)` counts the rule's open alerts, and so on for each
   status: the rules list reads its counts in one call.
 - **Records.** A capture, a rule change and each alert transition are records, found by the
-  indexed transaction metadata `cs_subject`. A record rides on its subject's write or bump when there
-  is one, so state and history commit together. Otherwise it has a transaction of its own, which
+  indexed transaction metadata `cs_subject`. A record rides on its subject's write when there is
+  one, so state and history commit together. Otherwise it has a transaction of its own, which
   posts `[CSR 1]`.
 - **Units of work.** An evaluation commits its capture and every alert transition in one batch.
   Its idempotency key hashes the versions read and the intent (evaluation ID, time and trigger), so a
   retransmit is deduplicated and a concurrent writer loses on the version reference instead.
 
-The programs (`cs_write`, `cs_bump`, `cs_bump_hold`, `cs_record`) are stored Numscript,
+The programs (`cs_write`, `cs_record`) are stored Numscript,
 in [`ledgerstate/scripts.go`](../../internal/controlstate/ledgerstate/scripts.go); the chart is in
 [`layout.go`](../../internal/controlstate/ledgerstate/layout.go).
 

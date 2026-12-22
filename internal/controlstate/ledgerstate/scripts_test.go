@@ -12,7 +12,7 @@ import (
 )
 
 // evaluationUOW is a typical evaluation: the capture on the sequence, one
-// alert transition and twenty occurrences with their hold.
+// alert transition and twenty occurrences.
 func evaluationUOW() controlstate.UnitOfWork {
 	rule := "0193c5a2-7f2b-7c3e-9f00-2a6b4c8d1e7f"
 	seq := controlstate.Key{Kind: KindEval, ID: rule}
@@ -22,7 +22,9 @@ func evaluationUOW() controlstate.UnitOfWork {
 		Put:     []controlstate.Write{{Key: seq, Fields: map[string]string{"last": "capture"}}, {Key: moving, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"ACCEPTED": -1, "OPEN": 1, "OCC": 1}}},
 		Records: []controlstate.Record{{Kind: "capture", Subject: seq, Fields: map[string]string{"verdict": "fail"}}}}
 	for i := range 20 {
-		u.Bumps = append(u.Bumps, controlstate.Bump{Key: controlstate.Key{Kind: KindAlert, ID: alertID(rule, "continuous", fmt.Sprintf("%016x", i))}, Add: map[string]int64{"OCC": 1}, Hold: "OPEN"})
+		k := controlstate.Key{Kind: KindAlert, ID: alertID(rule, "continuous", fmt.Sprintf("%016x", i))}
+		u.Expect = append(u.Expect, controlstate.Precondition{Key: k, Version: 1})
+		u.Put = append(u.Put, controlstate.Write{Key: k, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"OCC": 1}})
 	}
 	return u
 }

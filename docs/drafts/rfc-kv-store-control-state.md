@@ -95,12 +95,11 @@ The re-implementation must keep the K/V store a drop-in change. Four rules apply
        IdempotencyKey string         // from business identity and the versions read
        Expect         []Precondition // a key at a version, or a key that is absent
        Put            []Write        // new values
-       Bumps          []Bump         // commutative adds and live fields, no version change
        Records        []Record       // immutable capture and activity records
    }
    ```
 
-   A `Bump` adds to an entity's counters and sets its live fields without claiming a new version. An occurrence is a bump: it counts a repeat failure and does not conflict with an acknowledgement or a snooze. Its `Hold` asset makes it prove that the alert still holds its status unit, so a resolution written meanwhile makes the evaluation re-plan.
+   An occurrence, a repeat failure whose gap changed, is a `Write` like the others: it takes the alert's next version and adds to its counter. An action based on the previous gap conflicts, and a resolution written meanwhile makes the evaluation re-plan.
 
    The port, its in-memory reference adapter, the Ledger v3 adapter and the contract suite of rule 4 live in `internal/controlstate`, `internal/controlstate/memstate`, `internal/controlstate/ledgerstate` and `internal/controlstate/controlstatetest`. The Ledger v3 adapter passes the suite against a live ledger (`TestIntegration_ControlStateContract`).
 

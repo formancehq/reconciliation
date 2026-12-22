@@ -8,13 +8,9 @@
 //     transaction reference <entity>:v<n+1>. A reference is unique for the life
 //     of the ledger, so a writer that read an outdated version gets
 //     AlreadyExists. The fields go to account metadata in the same transaction.
-//   - A move posts one unit of a status asset between the gauge and the
-//     entity. Giving back a unit the entity does not hold fails on
+//   - A move posts units of a status asset (OPEN) or a counter (OCC) between
+//     the gauge and the entity. Giving back a unit the entity does not hold fails on
 //     insufficient funds, so the move also proves the status it leaves.
-//   - A bump posts to a counter (OCC) and sets live metadata, without V. A
-//     bump that holds a status first posts one unit of it from the entity to
-//     itself: nothing moves, and an entity that holds none has insufficient
-//     funds.
 //   - A record is transaction metadata: on the transaction of its subject's
 //     write when there is one, otherwise on a transaction of its own that
 //     posts one unit from the gauge to itself.
@@ -56,7 +52,6 @@ const (
 	metaSubject       = "cs_subject"
 	metaRecordKind    = ledgerschema.RecordMetaKind
 	metaRecordFields  = ledgerschema.RecordMetaFields
-	liveMetaPrefix    = "live."
 	idempotencyPrefix = "cs2:"
 )
 
@@ -320,14 +315,6 @@ func entryOf(k controlstate.Key, acct *commonpb.Account) (controlstate.Entry, er
 			return e, fmt.Errorf("load %s: fields: %w", k, err)
 		}
 	}
-	for mk, v := range md {
-		if name, ok := strings.CutPrefix(mk, liveMetaPrefix); ok {
-			if e.Live == nil {
-				e.Live = map[string]string{}
-			}
-			e.Live[name] = v
-		}
-	}
 	return e, nil
 }
 
@@ -391,13 +378,12 @@ func byKey(a, b controlstate.Key) int {
 }
 
 // requests builds the batch: one transaction per write, in key order,
-// then one per bump, in key order, then one per record not merged into its
-// subject's write, in the order given.
+// then one per record not merged into its subject's write, in the order given.
 //
-// Bumps and records carry a reference derived from the unit of work's key.
+// Those records carry a reference derived from the unit of work's key.
 // A replay inside the ledger's idempotency window returns the first outcome;
 // a replay after it hits the reference and fails with ErrConflict instead of
-// adding the counter or the record twice.
+// adding the record twice.
 //
 // It also returns, for each record, the index of the request that carries it.
 func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*servicepb.Request, []int, error) {
@@ -407,17 +393,11 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 	for _, w := range uow.Put {
 		writes[w.Key] = w
 	}
-	bumped := make(map[controlstate.Key]bool, len(uow.Bumps))
-	for _, b := range uow.Bumps {
-		bumped[b.Key] = true
-	}
-	// The first record about a written or bumped key rides on that key's
-	// transaction: an occurrence's event lands with its bump, at no extra
-	// transaction.
+	// The first record about a written key rides on that key's transaction: an
+	// alert's event lands with its write, at no extra transaction.
 	merged := map[controlstate.Key]int{}
 	for i, r := range uow.Records {
-		_, written := writes[r.Subject]
-		if written || bumped[r.Subject] {
+		if _, written := writes[r.Subject]; written {
 			if _, done := merged[r.Subject]; !done {
 				merged[r.Subject] = i
 			}
@@ -463,51 +443,6 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 			vars = nil
 		}
 		s.setScript(payload, "cs_write", vars, writeScript(addr, gauge, w.Move))
-		out = append(out, s.apply(payload))
-	}
-
-	for _, b := range slices.SortedFunc(slices.Values(uow.Bumps), func(a, b controlstate.Bump) int { return byKey(a.Key, b.Key) }) {
-		addr, err := s.layout.Address(b.Key)
-		if err != nil {
-			return nil, nil, err
-		}
-		gauge, err := s.layout.Gauge(b.Key)
-		if err != nil {
-			return nil, nil, err
-		}
-		live := make(map[string]string, len(b.Live))
-		for k, v := range b.Live {
-			live[liveMetaPrefix+k] = v
-		}
-		script := bumpScript(addr, gauge, b.Add)
-		program := "cs_bump"
-		vars, fits := bumpVars(addr, gauge, b.Add)
-		if b.Hold != "" {
-			script = holdScript(addr, b.Hold) + script
-			program = "cs_bump_hold"
-			vars["hold"] = b.Hold + " 1"
-		}
-		if !fits {
-			vars = nil
-		}
-		txMeta := s.txMeta(b.Key)
-		if _, written := writes[b.Key]; !written {
-			if i, ok := merged[b.Key]; ok {
-				if err := s.addRecord(txMeta, uow.Records[i]); err != nil {
-					return nil, nil, err
-				}
-				recIdx[i] = len(out)
-			}
-		}
-		payload := &servicepb.CreateTransactionPayload{
-			Reference: fmt.Sprintf("%s:%d", uowRef, extra),
-			Metadata:  commonpb.MetadataFromMap(txMeta),
-		}
-		s.setScript(payload, program, vars, script)
-		extra++
-		if len(live) > 0 {
-			payload.AccountMetadata = map[string]*commonpb.MetadataMap{addr: {Values: commonpb.MetadataFromMap(live)}}
-		}
 		out = append(out, s.apply(payload))
 	}
 
@@ -584,21 +519,6 @@ func writeScript(entity, gauge string, move map[string]int64) string {
 		}
 	}
 	return b.String()
-}
-
-func bumpScript(entity, gauge string, add map[string]int64) string {
-	var b strings.Builder
-	for _, a := range slices.Sorted(maps.Keys(add)) {
-		b.WriteString(send(a, uint64(add[a]), gauge+" allowing unbounded overdraft", entity))
-	}
-	return b.String()
-}
-
-// holdScript proves that the entity holds a unit of asset without moving it:
-// it posts the unit from the entity to itself, which fails on insufficient
-// funds when the entity holds none.
-func holdScript(entity, asset string) string {
-	return send(asset, 1, entity, entity)
 }
 
 // encode stores fields as one JSON value. encoding/json sorts map keys, so

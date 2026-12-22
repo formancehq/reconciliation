@@ -319,13 +319,11 @@ func claimedKey(key, ref string) string {
 }
 
 // claimSubject is the entity the marker of a unit of work hangs on: its
-// first write, else its first bump, record or precondition.
+// first write, else its first record or precondition.
 func claimSubject(uow UnitOfWork) (Key, bool) {
 	switch {
 	case len(uow.Put) > 0:
 		return uow.Put[0].Key, true
-	case len(uow.Bumps) > 0:
-		return uow.Bumps[0].Key, true
 	case len(uow.Records) > 0:
 		return uow.Records[0].Subject, true
 	case len(uow.Expect) > 0:

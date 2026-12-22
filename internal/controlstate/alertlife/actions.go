@@ -1,7 +1,6 @@
 package alertlife
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -274,9 +273,6 @@ func Accept(ctx context.Context, cs controlstate.ControlState, a Action, opts Ac
 		f["acceptedBy"], f["acceptedAt"], f["note"] = a.Actor, a.At.UTC().Format(time.RFC3339Nano), a.Note
 		// The amount accepted is the latest one the alert saw.
 		f[FieldAcceptedAmount] = e.Fields[FieldAmount]
-		if last := e.Live[LiveLastAmount]; last != "" && LiveCurrent(e) {
-			f[FieldAcceptedAmount] = last
-		}
 		limit, err := opts.Ceiling(f[FieldAcceptedAmount])
 		if err != nil {
 			return nil, err
@@ -476,21 +472,13 @@ func expireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time
 			slices.SortFunc(expired, func(a, b controlstate.Entry) int { return strings.Compare(a.Key.ID, b.Key.ID) })
 			uow := controlstate.UnitOfWork{}
 			for _, e := range expired {
-				amt := e.Fields[FieldAmount]
-				if LiveCurrent(e) {
-					amt = cmp.Or(e.Live[LiveLastAmount], amt)
-				}
 				carried := map[string]string{}
 				for _, k := range keep {
-					v, ok := e.Fields[k]
-					if lv, live := e.Live[k]; live && LiveCurrent(e) {
-						v, ok = lv, true
-					}
-					if ok {
+					if v, ok := e.Fields[k]; ok {
 						carried[k] = v
 					}
 				}
-				f := Reopened(e, stamp, ReasonAcceptanceExpiry, amt, carried)
+				f := Reopened(e, stamp, ReasonAcceptanceExpiry, e.Fields[FieldAmount], carried)
 				FitAlert(f)
 				uow.Expect = append(uow.Expect, controlstate.Expect(e))
 				uow.Put = append(uow.Put, controlstate.Write{Key: e.Key, Fields: f, Move: map[string]int64{AssetAccepted: -1, AssetOpen: 1}})

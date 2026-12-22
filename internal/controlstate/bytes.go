@@ -13,16 +13,13 @@ import "encoding/json"
 const MaxUnitBytes = 768 << 10
 
 // Bytes returns an upper bound of the metadata an adapter writes for the
-// unit of work: every field, live field and claim field, encoded, plus what
-// each entry costs besides its fields (the keys that name and index it).
+// unit of work: every field and claim field, encoded, plus what each
+// entry costs besides its fields (the keys that name and index it).
 // The Ledger adapter's tests hold it to this bound.
 func (u UnitOfWork) Bytes() int {
 	n := 0
 	for _, w := range u.Put {
 		n += WriteBytes(w)
-	}
-	for _, b := range u.Bumps {
-		n += BumpBytes(b)
 	}
 	for _, r := range u.Records {
 		n += RecordBytes(r)
@@ -41,15 +38,6 @@ func WriteBytes(w Write) int {
 	// The key names the entity a second time, and the fields a list filters
 	// on are copied beside the fields: identifiers, all shorter than the key.
 	return 4*entryBytes(w.Key) + encodedBytes(w.Fields)
-}
-
-// BumpBytes is what a bump adds to Bytes.
-func BumpBytes(b Bump) int {
-	n := entryBytes(b.Key)
-	for k, v := range b.Live {
-		n += fieldBytes + len(k) + len(v)
-	}
-	return n
 }
 
 // RecordBytes is what a record adds to Bytes.

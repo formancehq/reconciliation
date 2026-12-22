@@ -208,12 +208,17 @@ func scenarioLifecycle(s *seed, r rules) {
 	g = getAlert(id)
 	check("unchanged: count 1, version unchanged", g.s("occurrenceCount") == "1" && g.s("version") == v1, "count %s version %s (was %s)", g.s("occurrenceCount"), g.s("version"), v1)
 
-	errCode("ack with a stale If-Match", call("POST", "/alerts/"+id+"/ack", map[string]any{"note": "x"}, "If-Match", `"999"`), 409, "CONFLICT")
+	s.send("held:main", "USD/2", 1, "")
+	evaluateUntil("the gap moves", r.eq, "fail")
+	g = getAlert(id)
+	v2 := g.s("version")
+	check("a gap that moved: count 2, a new version", g.s("occurrenceCount") == "2" && v2 != v1, "count %s version %s (was %s)", g.s("occurrenceCount"), v2, v1)
+	errCode("ack on the gap read before it moved", call("POST", "/alerts/"+id+"/ack", map[string]any{"note": "x"}, "If-Match", `"`+v1+`"`), 409, "CONFLICT")
 	errCode("ack with by", call("POST", "/alerts/"+id+"/ack", map[string]any{"by": "me"}), 400, "VALIDATION")
-	ack := call("POST", "/alerts/"+id+"/ack", map[string]any{"note": "looking"}, "If-Match", `"`+v1+`"`)
+	ack := call("POST", "/alerts/"+id+"/ack", map[string]any{"note": "looking"}, "If-Match", `"`+v2+`"`)
 	if status("ack", ack, 200) {
 		check("ack: ACKNOWLEDGED, actor anonymous", ack.s("status") == "ACKNOWLEDGED" && fmt.Sprint(get(ack.JSON, "ack", "actor", "source")) == "anonymous", "%s", trunc(ack.Raw))
-		check("ack: ETag moves", ack.Header.Get("ETag") != `"`+v1+`"`, "%s", ack.Header.Get("ETag"))
+		check("ack: ETag moves", ack.Header.Get("ETag") != `"`+v2+`"`, "%s", ack.Header.Get("ETag"))
 	}
 	errCode("ack twice", call("POST", "/alerts/"+id+"/ack", map[string]any{}), 409, "INVALID_TRANSITION")
 
@@ -234,7 +239,7 @@ func scenarioLifecycle(s *seed, r rules) {
 
 	errCode("resolve while the gap is still there", call("POST", "/alerts/"+id+"/resolve", map[string]any{"note": "fixed?"}), 409, "INVALID_TRANSITION")
 	oldTx := uint64(1)
-	fix := s.send("owed:main", "USD/2", 50, "fix-"+id[:8])
+	fix := s.send("owed:main", "USD/2", 51, "fix-"+id[:8])
 	errCode("resolve citing a transaction older than the episode", call("POST", "/alerts/"+id+"/resolve", map[string]any{
 		"transactionRefs": []any{map[string]any{"ledger": s.data, "transactionID": oldTx}}}), 409, "TRANSACTION_REF_MISMATCH")
 	errCode("resolve citing a ledger the rule does not read", call("POST", "/alerts/"+id+"/resolve", map[string]any{

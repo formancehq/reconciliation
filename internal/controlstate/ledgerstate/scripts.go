@@ -53,8 +53,8 @@ const maxSlots = 2
 const padding = assetVersion + " 0"
 
 // programs are the adapter's Numscript programs, by name. Each one does what
-// its inline counterpart does (writeScript, bumpScript, holdScript,
-// the record self-posting).
+// its inline counterpart does (writeScript, the record
+// self-posting).
 var programs = map[string]string{
 	"cs_write": `vars {
 	account $entity
@@ -81,41 +81,6 @@ send $in1 (
 	destination = $entity
 )
 send $in2 (
-	source = $gauge allowing unbounded overdraft
-	destination = $entity
-)
-`,
-	"cs_bump": `vars {
-	account $entity
-	account $gauge
-	monetary $add1
-	monetary $add2
-}
-send $add1 (
-	source = $gauge allowing unbounded overdraft
-	destination = $entity
-)
-send $add2 (
-	source = $gauge allowing unbounded overdraft
-	destination = $entity
-)
-`,
-	"cs_bump_hold": `vars {
-	account $entity
-	account $gauge
-	monetary $hold
-	monetary $add1
-	monetary $add2
-}
-send $hold (
-	source = $entity
-	destination = $entity
-)
-send $add1 (
-	source = $gauge allowing unbounded overdraft
-	destination = $entity
-)
-send $add2 (
 	source = $gauge allowing unbounded overdraft
 	destination = $entity
 )
@@ -158,11 +123,6 @@ func slots(vars map[string]string, prefix string, amounts map[string]int64, posi
 func writeVars(entity, gauge string, move map[string]int64) (map[string]string, bool) {
 	v := map[string]string{"entity": entity, "gauge": gauge}
 	return v, slots(v, "out", move, false) && slots(v, "in", move, true)
-}
-
-func bumpVars(entity, gauge string, add map[string]int64) (map[string]string, bool) {
-	v := map[string]string{"entity": entity, "gauge": gauge}
-	return v, slots(v, "add", add, true)
 }
 
 // setScript puts on the payload either the inline script or the program and

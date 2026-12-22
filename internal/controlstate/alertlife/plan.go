@@ -10,7 +10,7 @@
 // For each fingerprint of the evaluated period:
 //
 //	result \ alert   none    open or ack        resolved   accepted
-//	fail             open    occurrence (bump)  reopen     occurrence while the amount is the
+//	fail             open    occurrence         reopen     occurrence while the amount is the
 //	                                                       one accepted and expiresAt is ahead,
 //	                                                       otherwise reopen
 //	pass             -       auto-resolve       -          resolve
@@ -18,14 +18,13 @@
 // An open, acknowledged or accepted alert of the period that the evaluation
 // no longer reports counts as a pass. Alerts of other periods never move.
 //
-// An occurrence is a bump: it adds OCC and sets lastSeenAt without changing
-// the alert's version, so an acknowledgement written meanwhile still lands.
-// A failure that reports the evidence and amount of the alert's last
-// occurrence records none: nothing moved, so nothing is written and no event
-// goes out.
-// Every other transition expects the alert's version and moves its status
-// unit, so a concurrent action makes the commit conflict instead of being
-// overwritten.
+// An occurrence replaces the alert's evidence, amount and lastSeenAt, and adds
+// OCC. A failure that reports the evidence and amount the alert already holds
+// records none: nothing moved, so nothing is written and no event goes out.
+// Every transition, an occurrence included, expects the alert's version and
+// takes the next one. A concurrent action makes the commit conflict instead
+// of being overwritten, and an action based on the gap read before an
+// occurrence conflicts too.
 //
 // A failed read or evaluation moves no data alert: the capture records the
 // error and the meta-alert evaluation.failed opens, or takes an occurrence.
@@ -92,12 +91,13 @@ const (
 	// limit or a margin; without it the ceiling is the amount accepted.
 	FieldAcceptLimit     = "acceptLimit"
 	FieldAcceptMarginBps = "acceptMarginBps"
-	LiveLastSeenAt       = "lastSeenAt"
-	LiveLastAmount       = "lastAmount"
-	LiveLastEvent        = "lastEvent"
-	LiveLastEvaluation   = "lastEvaluation"
-	// LiveEpisode is the openedAt of the episode an occurrence belongs to.
-	LiveEpisode = "episode"
+	// FieldLastSeenAt is the time of the alert's last occurrence; absent
+	// until the alert has one since it last opened.
+	FieldLastSeenAt = "lastSeenAt"
+	// FieldSeverity and FieldLabels are the rule's when the alert opened or
+	// last reopened: an occurrence keeps them.
+	FieldSeverity = "severity"
+	FieldLabels   = "labels"
 )
 
 // Resolutions and reopen reasons the planner writes.
@@ -120,6 +120,10 @@ const (
 	MetaEvaluationFailed = "evaluation.failed"
 	MetaCap              = "alert.cap"
 )
+
+// actionOccurred is the action of an occurrence: a repeat failure whose
+// evidence or amount changed.
+const actionOccurred = "alert.occurred"
 
 // DefaultMaxTransitions bounds the alert writes of one evaluation: opens,
 // reopens and resolutions. Occurrences have their own bound.
@@ -151,9 +155,8 @@ const (
 // templates.GapAmount); empty when the template has none.
 //
 // Extra holds what the caller keeps about a failure, such as its evidence:
-// written to the alert's fields when it opens or reopens, and to its live
-// fields on an occurrence, under the same names. A live value is current only
-// when the alert's lastSeenAt is not before its openedAt (LiveCurrent).
+// written to the alert's fields when it opens or reopens, and over them on an
+// occurrence, except FieldSeverity and FieldLabels, which an occurrence keeps.
 type Outcome struct {
 	Fingerprint string
 	Passed      bool
@@ -286,21 +289,6 @@ func AlertUUID(k controlstate.Key) string {
 	return uuid.NewSHA1(alertNamespace, []byte(k.ID)).String()
 }
 
-// LiveCurrent reports whether the alert's live fields belong to its current
-// episode. Live fields outlive a reopen, which writes fresh fields, so an
-// occurrence stamps the episode it counted on: the openedAt it read. Comparing
-// times instead would be wrong when an evaluation's instant is earlier than a
-// reopen committed before it. Live fields written before the episode stamp
-// existed fall back to that time comparison.
-func LiveCurrent(e controlstate.Entry) bool {
-	if ep, ok := e.Live[LiveEpisode]; ok {
-		return ep == e.Fields[FieldOpenedAt]
-	}
-	seen, err1 := time.Parse(time.RFC3339Nano, e.Live[LiveLastSeenAt])
-	opened, err2 := time.Parse(time.RFC3339Nano, e.Fields[FieldOpenedAt])
-	return err1 == nil && (err2 != nil || !seen.Before(opened))
-}
-
 // MetaKeys returns the keys of the rule's two meta-alerts.
 func MetaKeys(ruleID string) []controlstate.Key {
 	return []controlstate.Key{AlertKey(ruleID, MetaPeriod, MetaEvaluationFailed), AlertKey(ruleID, MetaPeriod, MetaCap)}
@@ -367,7 +355,7 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 		// The summary counts data alerts only: a meta-alert is not a finding.
 		p.fail(meta(MetaEvaluationFailed), MetaPeriod, Outcome{Fingerprint: MetaEvaluationFailed, Extra: metaExtra(run, map[string]string{"error": msg, FieldFailedStage: stage})}, &Summary{})
 	} else {
-		data := &planner{run: p.run, at: p.at, deferBumps: true, deferResolves: true}
+		data := &planner{run: p.run, at: p.at, deferOccurrences: true, deferResolves: true}
 		byKey := map[controlstate.Key]controlstate.Entry{}
 		for _, a := range st.Alerts {
 			byKey[a.Key] = a
@@ -418,7 +406,7 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 			})}, &Summary{})
 		} else {
 			dataSum.Deferred = data.flushResolves(p.run.MaxTransitions-transitions, budget-planned, &dataSum)
-			dataSum.Skipped = data.flushBumps(p.run.MaxOccurrences, budget-data.uow.Bytes())
+			dataSum.Skipped = data.flushOccurrences(p.run.MaxOccurrences, budget-data.uow.Bytes())
 			p.merge(data)
 			sum.Opened, sum.Occurred, sum.Reopened = dataSum.Opened, dataSum.Occurred, dataSum.Reopened
 			sum.Resolved, sum.Kept, sum.Skipped = dataSum.Resolved, dataSum.Kept, dataSum.Skipped
@@ -494,7 +482,7 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	p.uow.Expect = append([]controlstate.Precondition{controlstate.Expect(st.Seq)}, p.uow.Expect...)
 	p.uow.Put = append([]controlstate.Write{{Key: st.Seq.Key, Fields: seqFields}}, p.uow.Put...)
 	p.uow.Records = append([]controlstate.Record{{Kind: "capture", Subject: st.Seq.Key, Fields: capture}}, p.uow.Records...)
-	p.uow.IdempotencyKey = idempotencyKey(run, p.uow, p.observed)
+	p.uow.IdempotencyKey = idempotencyKey(run, p.uow)
 	return p.uow, sum, nil
 }
 
@@ -506,7 +494,7 @@ func (p *planner) notable(previous, verdict string) bool {
 	if verdict != previous {
 		return true
 	}
-	return slices.ContainsFunc(p.transitions, func(t CapturedTransition) bool { return t.Action != "alert.occurred" })
+	return slices.ContainsFunc(p.transitions, func(t CapturedTransition) bool { return t.Action != actionOccurred })
 }
 
 // checkOutcomes refuses what the planner cannot plan: a fingerprint
@@ -527,17 +515,12 @@ func checkOutcomes(outcomes []Outcome) error {
 	return nil
 }
 
-// idempotencyKey derives the key from the rule, every version the plan
-// expects, and the version of every alert it only bumps. A conflict on a
-// bump's hold means that alert moved, so a re-plan after any conflict, which
-// loaded at least one newer version, never reuses the key of the rejected
-// attempt.
-func idempotencyKey(run Run, uow controlstate.UnitOfWork, observed []string) string {
+// idempotencyKey derives the key from the rule and every version the plan
+// expects. A re-plan after a conflict loaded at least one newer version, so it
+// never reuses the key of the rejected attempt.
+func idempotencyKey(run Run, uow controlstate.UnitOfWork) string {
 	h := sha256.New()
 	_, _ = fmt.Fprint(h, versionsHash(uow)) // a hash never fails to write
-	for _, o := range slices.Sorted(slices.Values(observed)) {
-		_, _ = fmt.Fprint(h, ";", o)
-	}
 	// The run's own identity goes in too: two evaluations that read the same
 	// versions (two Run now, a Run now and a resolve) are two intents, so the
 	// second gets a version conflict and re-plans, never a reused key.
@@ -560,14 +543,12 @@ type planner struct {
 	uow controlstate.UnitOfWork
 	// transitions lists the alert transitions, for the capture.
 	transitions []CapturedTransition
-	// observed lists each bumped alert at the version it was read.
-	observed []string
 	// stillFailing is set when the alert of run.Resolve failed again.
 	stillFailing bool
-	// deferBumps holds occurrences in deferred until flushBumps picks the
-	// ones this evaluation records.
-	deferBumps bool
-	deferred   []deferredBump
+	// deferOccurrences holds occurrences in deferred until flushOccurrences
+	// picks the ones this evaluation records.
+	deferOccurrences bool
+	deferred         []deferredOccurrence
 	// deferResolves holds resolutions in resolves until flushResolves picks
 	// the ones this evaluation writes. A person's resolution never waits.
 	deferResolves bool
@@ -591,14 +572,11 @@ func (p *planner) flushResolves(limit, maxBytes int, sum *Summary) int {
 		if i >= limit {
 			return len(pending) - i
 		}
-		puts, records, transitions := len(p.uow.Put), len(p.uow.Records), len(p.transitions)
 		p.pass(d.e, d.resolution, sum)
-		used += controlstate.WriteBytes(p.uow.Put[puts]) + controlstate.RecordBytes(p.uow.Records[records])
+		used += p.lastWriteBytes()
 		if used > maxBytes {
-			// Past the budget: take this resolution back, it waits with the
-			// rest.
-			p.uow.Put, p.uow.Records, p.transitions = p.uow.Put[:puts], p.uow.Records[:records], p.transitions[:transitions]
-			p.uow.Expect = p.uow.Expect[:len(p.uow.Expect)-1]
+			// Past the budget: this resolution waits with the rest.
+			p.takeBack()
 			sum.Resolved--
 			return len(pending) - i
 		}
@@ -606,20 +584,35 @@ func (p *planner) flushResolves(limit, maxBytes int, sum *Summary) int {
 	return 0
 }
 
-type deferredBump struct {
+// lastWriteBytes is what the last planned write and its record add to
+// UnitOfWork.Bytes.
+func (p *planner) lastWriteBytes() int {
+	return controlstate.WriteBytes(p.uow.Put[len(p.uow.Put)-1]) + controlstate.RecordBytes(p.uow.Records[len(p.uow.Records)-1])
+}
+
+// takeBack removes the last planned write, with all that write added.
+func (p *planner) takeBack() {
+	p.uow.Expect = p.uow.Expect[:len(p.uow.Expect)-1]
+	p.uow.Put = p.uow.Put[:len(p.uow.Put)-1]
+	p.uow.Records = p.uow.Records[:len(p.uow.Records)-1]
+	p.transitions = p.transitions[:len(p.transitions)-1]
+}
+
+type deferredOccurrence struct {
 	e controlstate.Entry
 	o Outcome
 }
 
-// flushBumps records at most limit deferred occurrences, within maxBytes as
+// flushOccurrences records at most limit deferred occurrences, within maxBytes as
 // UnitOfWork.Bytes measures them, the alerts seen longest ago first, and
 // returns how many it skipped. A skipped alert keeps its status and is
-// counted by a later run; it is not held during this one, so a resolution
-// written meanwhile lands, and the next failing run reopens the alert.
-func (p *planner) flushBumps(limit, maxBytes int) int {
+// counted by a later run; this one does not expect its version, so a
+// resolution written meanwhile lands, and the next failing run reopens the
+// alert.
+func (p *planner) flushOccurrences(limit, maxBytes int) int {
 	pending := p.deferred
-	p.deferred, p.deferBumps = nil, false
-	slices.SortStableFunc(pending, func(a, b deferredBump) int {
+	p.deferred, p.deferOccurrences = nil, false
+	slices.SortStableFunc(pending, func(a, b deferredOccurrence) int {
 		if c := lastSeen(a.e).Compare(lastSeen(b.e)); c != 0 {
 			return c
 		}
@@ -627,14 +620,11 @@ func (p *planner) flushBumps(limit, maxBytes int) int {
 	})
 	used := 0
 	for i, d := range pending[:min(len(pending), limit)] {
-		bumps, records, transitions, observed := len(p.uow.Bumps), len(p.uow.Records), len(p.transitions), len(p.observed)
-		p.bump(d.e, d.o)
-		used += controlstate.BumpBytes(p.uow.Bumps[bumps]) + controlstate.RecordBytes(p.uow.Records[records])
+		p.occur(d.e, d.o)
+		used += p.lastWriteBytes()
 		if used > maxBytes {
-			// Past the budget: take this occurrence back, it waits with the
-			// rest.
-			p.uow.Bumps, p.uow.Records = p.uow.Bumps[:bumps], p.uow.Records[:records]
-			p.transitions, p.observed = p.transitions[:transitions], p.observed[:observed]
+			// Past the budget: this occurrence waits with the rest.
+			p.takeBack()
 			return len(pending) - i
 		}
 	}
@@ -644,7 +634,7 @@ func (p *planner) flushBumps(limit, maxBytes int) int {
 // lastSeen is when the alert was last seen failing: its last occurrence, or
 // its opening; the zero time when neither parses.
 func lastSeen(e controlstate.Entry) time.Time {
-	for _, v := range []string{e.Live[LiveLastSeenAt], e.Fields[FieldOpenedAt]} {
+	for _, v := range []string{e.Fields[FieldLastSeenAt], e.Fields[FieldOpenedAt]} {
 		if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
 			return t
 		}
@@ -655,10 +645,8 @@ func lastSeen(e controlstate.Entry) time.Time {
 func (p *planner) merge(o *planner) {
 	p.uow.Expect = append(p.uow.Expect, o.uow.Expect...)
 	p.uow.Put = append(p.uow.Put, o.uow.Put...)
-	p.uow.Bumps = append(p.uow.Bumps, o.uow.Bumps...)
 	p.uow.Records = append(p.uow.Records, o.uow.Records...)
 	p.transitions = append(p.transitions, o.transitions...)
-	p.observed = append(p.observed, o.observed...)
 }
 
 // capturedEvidence encodes the evidence of every outcome that carries one,
@@ -688,19 +676,6 @@ func capturedEvidence(outcomes []Outcome) (string, bool) {
 	return string(b), err == nil
 }
 
-// unitOf is the status unit an alert in the given status holds.
-func unitOf(status string) string {
-	switch status {
-	case StatusOpen:
-		return AssetOpen
-	case StatusAck:
-		return AssetAck
-	case StatusAccepted:
-		return AssetAccepted
-	}
-	return ""
-}
-
 func status(e controlstate.Entry) string {
 	if !e.Exists() {
 		return ""
@@ -709,17 +684,24 @@ func status(e controlstate.Entry) string {
 }
 
 // write expects the alert as loaded, replaces its fields, moves its units and
-// records the transition with its event ID.
+// records the transition with its event ID, on the write's own transaction:
+// the event feed finds every one there, whatever the capture lists.
 func (p *planner) write(e controlstate.Entry, fields map[string]string, move map[string]int64, transition string) {
 	event := p.run.NewEventID()
 	FitAlert(fields)
 	p.uow.Expect = append(p.uow.Expect, controlstate.Expect(e))
 	p.uow.Put = append(p.uow.Put, controlstate.Write{Key: e.Key, Fields: fields, Move: move})
-	// Every transition is a change of the alert; an occurrence (bump) is not,
-	// so the alert's changes view hides the occurrences.
 	activity := map[string]string{
 		"action": transition, "at": p.at, "event": event, "fromVersion": fmt.Sprint(e.Version),
-		"fromStatus": status(e), "toStatus": fields[FieldStatus], rulelife.FieldNotable: "true",
+		"fromStatus": status(e), "toStatus": fields[FieldStatus],
+	}
+	if transition == actionOccurred {
+		if v := fields[FieldAmount]; v != "" {
+			activity["amount"] = v
+		}
+	} else {
+		// The changes view of the alert's timeline hides the occurrences.
+		activity[rulelife.FieldNotable] = "true"
 	}
 	if p.run.EvaluationID != "" {
 		activity["evaluation"] = p.run.EvaluationID
@@ -744,52 +726,28 @@ func (p *planner) write(e controlstate.Entry, fields map[string]string, move map
 	p.transitions = append(p.transitions, ct)
 }
 
-func (p *planner) bump(e controlstate.Entry, o Outcome) {
-	if p.deferBumps {
-		p.deferred = append(p.deferred, deferredBump{e: e, o: o})
+// occur records a repeat failure whose evidence or amount changed. It is a
+// write like the others: the alert takes a new version, so an action based on
+// the gap read before conflicts, and an action that lands while the evaluation
+// reads the sources makes it re-plan. The alert keeps its status and what
+// people wrote on it.
+func (p *planner) occur(e controlstate.Entry, o Outcome) {
+	if p.deferOccurrences {
+		p.deferred = append(p.deferred, deferredOccurrence{e: e, o: o})
 		return
 	}
-	live := maps.Clone(o.Extra)
-	if live == nil {
-		live = map[string]string{}
+	f := maps.Clone(e.Fields)
+	for k, v := range o.Extra {
+		if k != FieldSeverity && k != FieldLabels {
+			f[k] = v
+		}
 	}
-	live[LiveLastSeenAt] = p.at
-	live[LiveEpisode] = e.Fields[FieldOpenedAt]
+	f[FieldLastSeenAt] = p.at
+	delete(f, FieldAmount) // the amount of this failure, or none
 	if o.Amount != "" {
-		live[LiveLastAmount] = o.Amount
+		f[FieldAmount] = o.Amount
 	}
-	// The occurrence's event ID, persisted with it: the publisher names the
-	// UPDATED_ALERT event after it, and a restore keeps it.
-	event := p.run.NewEventID()
-	live[LiveLastEvent] = event
-	if p.run.EvaluationID != "" {
-		live[LiveLastEvaluation] = p.run.EvaluationID
-	}
-	p.transitions = append(p.transitions, CapturedTransition{
-		Action: "alert.occurred", AlertID: e.Fields[FieldID], Fingerprint: e.Fields[FieldFingerprint], Period: e.Fields[FieldPeriod],
-		From: status(e), To: status(e), Event: event,
-	})
-	// The occurrence holds the alert's status unit (RFC 0022 guard, measured
-	// 2026-12-01): a resolution or an acceptance written while the evaluation
-	// read the sources gave it back, so the commit conflicts and the re-plan
-	// reopens the alert instead of counting an occurrence on a closed one. A
-	// snooze or an acknowledgement keeps the unit or moves it: an ack makes the
-	// evaluation re-plan once, and both land.
-	p.uow.Bumps = append(p.uow.Bumps, controlstate.Bump{Key: e.Key, Add: map[string]int64{AssetOcc: 1}, Live: live, Hold: unitOf(status(e))})
-	// The occurrence's activity rides on the bump's own transaction: the event
-	// feed finds every occurrence there, whatever the capture lists.
-	activity := map[string]string{
-		"action": "alert.occurred", "at": p.at, "event": event, "fromVersion": fmt.Sprint(e.Version),
-		"fromStatus": status(e), "toStatus": status(e),
-	}
-	if o.Amount != "" {
-		activity["amount"] = o.Amount
-	}
-	if p.run.EvaluationID != "" {
-		activity["evaluation"] = p.run.EvaluationID
-	}
-	p.uow.Records = append(p.uow.Records, controlstate.Record{Kind: "activity", Subject: e.Key, Fields: activity})
-	p.observed = append(p.observed, fmt.Sprintf("%s@%d", e.Key, e.Version))
+	p.write(e, f, map[string]int64{AssetOcc: 1}, actionOccurred)
 }
 
 // reopened returns the fields of an alert that opens again: what identifies
@@ -856,7 +814,7 @@ func (p *planner) fail(e controlstate.Entry, period string, o Outcome, sum *Summ
 			sum.Unchanged++
 			return
 		}
-		p.bump(e, o)
+		p.occur(e, o)
 		sum.Occurred++
 	case StatusAccepted:
 		if reason := p.acceptanceEnds(e, o); reason != "" {
@@ -869,7 +827,7 @@ func (p *planner) fail(e controlstate.Entry, period string, o Outcome, sum *Summ
 			sum.Unchanged++
 			return
 		}
-		p.bump(e, o)
+		p.occur(e, o)
 	default: // resolved
 		p.write(e, p.reopened(e, o, ReasonFailedAgain), map[string]int64{AssetOpen: 1, AssetOcc: 1}, "alert.reopened")
 		sum.Reopened++
@@ -885,11 +843,11 @@ func Unchanged(e controlstate.Entry, o Outcome) bool {
 	if !ok {
 		return false
 	}
-	before, amount := e.Fields[FieldEvidence], e.Fields[FieldAmount]
-	if e.Live[LiveLastSeenAt] != "" && LiveCurrent(e) {
-		before, amount = e.Live[FieldEvidence], e.Live[LiveLastAmount]
-	}
-	return evidence == before && o.Amount == amount
+	// FitAlert may have summarized the evidence the alert keeps; the summary
+	// carries the digest of the whole.
+	before := e.Fields[FieldEvidence]
+	same := evidence == before || TruncateEvidence(evidence, shrunkEvidenceBytes) == before
+	return same && o.Amount == e.Fields[FieldAmount]
 }
 
 // acceptanceEnds returns why an accepted alert reopens on this failure, or

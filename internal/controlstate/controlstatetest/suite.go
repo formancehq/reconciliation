@@ -6,7 +6,7 @@
 // ledger in the 2026-10-07 review:
 //
 //   - a repeat failure that overwrites an acknowledgement (StaleVersion and
-//     BumpHoldGuardsTheStatus);
+//     OccurrenceTakesAVersion);
 //   - two evaluations that open the same alert twice (CreateIfAbsent and
 //     ConcurrentCreates);
 //   - overlapping evaluations of one rule (ConcurrentEvaluationsOfOneRule).
@@ -65,7 +65,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"LoadReturnsCopies", testLoadReturnsCopies},
 		{"CommitReturnsNewVersions", testCommitReturnsNewVersions},
 		{"StatusMoveGuardsTheStatus", testStatusMoveGuardsTheStatus},
-		{"BumpKeepsTheVersion", testBumpKeepsTheVersion},
+		{"OccurrenceTakesAVersion", testOccurrenceTakesAVersion},
 		{"RuleChangeInvalidatesEvaluation", testRuleChangeInvalidatesEvaluation},
 		{"RuleChangeRetriesPastEvaluation", testRuleChangeRetriesPastEvaluation},
 		{"TwoSchedulersCommitATickOnce", testTwoSchedulersCommitATickOnce},
@@ -82,7 +82,6 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"RecordsFilterOnAField", testRecordsFilterOnAField},
 		{"RecordsBetweenTimes", testRecordsBetweenTimes},
 		{"RecordsBetweenSequences", testRecordsBetweenSequences},
-		{"BumpHoldGuardsTheStatus", testBumpHoldGuardsTheStatus},
 		{"ReceiptNamesTheRecords", testReceiptNamesTheRecords},
 		{"FeedReadsRecordsInCommitOrder", testFeedReadsRecordsInCommitOrder},
 		{"ClaimLandsWithTheWrite", testClaimLandsWithTheWrite},
@@ -414,14 +413,6 @@ func testInvalidUnitOfWork(t *testing.T, s Store) {
 		"record without kind": {
 			Records: []controlstate.Record{{Subject: a}},
 		},
-		"held bump on a key the unit writes": {
-			Expect: []controlstate.Precondition{controlstate.ExpectAbsent(a)},
-			Put:    []controlstate.Write{put(a)},
-			Bumps:  []controlstate.Bump{{Key: a, Add: map[string]int64{"OCC": 1}, Hold: "OPEN"}},
-		},
-		"held bump that adds nothing": {
-			Bumps: []controlstate.Bump{{Key: a, Hold: "OPEN"}},
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			key := newIdemKey()
@@ -540,28 +531,32 @@ func testStatusMoveGuardsTheStatus(t *testing.T, s Store) {
 	assert.Equal(t, map[string]int64{"ACK": 1}, got.Balances)
 }
 
-// A repeat failure bumps the alert's occurrences without changing its
-// version, so an acknowledgement planned on the version read still commits.
-func testBumpKeepsTheVersion(t *testing.T, s Store) {
+// A repeat failure whose gap moved writes the alert and adds to its counter.
+// It takes a version, so an acknowledgement planned on the version read before
+// conflicts, and one that lands first makes the occurrence conflict. A later
+// write keeps the counter.
+func testOccurrenceTakesAVersion(t *testing.T, s Store) {
 	k := newKey("alert")
 	readByOperator := create(t, s, k, map[string]string{"status": "open"})
-
-	for i := range 2 {
-		require.NoError(t, commitErr(t.Context(), s, controlstate.UnitOfWork{
-			IdempotencyKey: newIdemKey(),
-			Bumps:          []controlstate.Bump{{Key: k, Add: map[string]int64{"OCC": 1}, Live: map[string]string{"lastSeenAt": strconv.Itoa(i)}}},
-		}))
+	occurrence := func(e controlstate.Entry, amount string) controlstate.UnitOfWork {
+		u := replace(e, map[string]string{"status": "open", "amount": amount})
+		u.Put[0].Move = map[string]int64{"OCC": 1}
+		return u
 	}
-	bumped := load(t, s, k)
-	assert.Equal(t, controlstate.Version(1), bumped.Version)
-	assert.Equal(t, map[string]int64{"OCC": 2}, bumped.Balances)
-	assert.Equal(t, "1", bumped.Live["lastSeenAt"])
 
-	require.NoError(t, commitErr(t.Context(), s, replace(readByOperator, map[string]string{"status": "ack"})))
+	require.NoError(t, commitErr(t.Context(), s, occurrence(readByOperator, "-1")))
+	require.NoError(t, commitErr(t.Context(), s, occurrence(load(t, s, k), "-2")))
+	moved := load(t, s, k)
+	assert.Equal(t, controlstate.Version(3), moved.Version)
+	assert.Equal(t, map[string]int64{"OCC": 2}, moved.Balances)
+	assert.Equal(t, "-2", moved.Fields["amount"])
+
+	require.ErrorIs(t, commitErr(t.Context(), s, replace(readByOperator, map[string]string{"status": "ack"})), controlstate.ErrConflict)
+	require.NoError(t, commitErr(t.Context(), s, replace(moved, map[string]string{"status": "ack"})))
+	require.ErrorIs(t, commitErr(t.Context(), s, occurrence(moved, "-3")), controlstate.ErrConflict, "the acknowledgement landed first")
 	got := load(t, s, k)
-	assert.Equal(t, controlstate.Version(2), got.Version)
-	assert.Equal(t, map[string]int64{"OCC": 2}, got.Balances, "a write keeps the counters")
-	assert.Equal(t, "1", got.Live["lastSeenAt"], "a write keeps the live fields")
+	assert.Equal(t, map[string]string{"status": "ack"}, got.Fields)
+	assert.Equal(t, map[string]int64{"OCC": 2}, got.Balances, "a write keeps the counters, a refused one adds nothing")
 }
 
 // ruleChange is the unit of work of a rule update (RFC 0022, option B): it
@@ -843,10 +838,9 @@ func testDeleteClosesTheRuleAlerts(t *testing.T, s Store) {
 	acked := openAlert(t, s, id, "ack", map[string]int64{"ACK": 1})
 	accepted := openAlert(t, s, id, "accepted", map[string]int64{"ACCEPTED": 1})
 	otherOpen := openAlert(t, s, other, "open", map[string]int64{"OPEN": 1})
-	require.NoError(t, commitErr(t.Context(), s, controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Bumps:          []controlstate.Bump{{Key: open, Add: map[string]int64{"OCC": 3}}},
-	}))
+	occurrences := replace(load(t, s, open), load(t, s, open).Fields)
+	occurrences.Put[0].Move = map[string]int64{"OCC": 3}
+	require.NoError(t, commitErr(t.Context(), s, occurrences))
 
 	_, err := rulelife.CloseAlerts(t.Context(), s, id, deletedAt, 3)
 	require.ErrorIs(t, err, controlstate.ErrInvalid, "a live rule's alerts are not swept")
@@ -1185,44 +1179,6 @@ func testRecordsBetweenSequences(t *testing.T, s Store) {
 	assert.Empty(t, none)
 }
 
-// testBumpHoldGuardsTheStatus: an occurrence that holds the alert's status
-// unit lands while the alert keeps it, also across a write that keeps it, and
-// fails with ErrConflict once a resolution gave it back. The failed unit of
-// work writes nothing, not even its record.
-func testBumpHoldGuardsTheStatus(t *testing.T, s Store) {
-	ctx := t.Context()
-	k := newKey("alert")
-	require.NoError(t, commitErr(ctx, s, controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(k)},
-		Put:            []controlstate.Write{{Key: k, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"OPEN": 1}}},
-	}))
-	occurrence := func() controlstate.UnitOfWork {
-		return controlstate.UnitOfWork{
-			IdempotencyKey: newIdemKey(),
-			Bumps:          []controlstate.Bump{{Key: k, Add: map[string]int64{"OCC": 1}, Hold: "OPEN"}},
-			Records:        []controlstate.Record{{Kind: "capture", Subject: k, Fields: map[string]string{"verdict": "fail"}}},
-		}
-	}
-	require.NoError(t, commitErr(ctx, s, occurrence()))
-	opened := load(t, s, k)
-	require.NoError(t, commitErr(ctx, s, replace(opened, map[string]string{"status": "open", "snoozed": "true"})))
-	require.NoError(t, commitErr(ctx, s, occurrence()), "a write that keeps the unit keeps the occurrence valid")
-
-	snoozed := load(t, s, k)
-	require.NoError(t, commitErr(ctx, s, controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.Expect(snoozed)},
-		Put:            []controlstate.Write{{Key: k, Fields: map[string]string{"status": "resolved"}, Move: map[string]int64{"OPEN": -1}}},
-	}))
-	err := commitErr(ctx, s, occurrence())
-	require.ErrorIs(t, err, controlstate.ErrConflict, "the resolution took the unit")
-	got := load(t, s, k)
-	assert.Equal(t, int64(2), got.Balances["OCC"], "the failed occurrence added nothing")
-	assert.Zero(t, got.Balances["OPEN"])
-	assert.Len(t, records(t, s, k), 2, "nor recorded anything")
-}
-
 // testReceiptNamesTheRecords: a receipt gives the position of each record, as
 // Records reads it back, without a read; a replay says it is one and gives
 // the same positions.
@@ -1258,7 +1214,7 @@ func testReceiptNamesTheRecords(t *testing.T, s Store) {
 
 // testFeedReadsRecordsInCommitOrder: the feed returns every record, of every
 // subject, oldest first, after a sequence, with its subject. A record about a
-// bumped key lands with the bump (the occurrence's event), and the receipt
+// written key lands with the write (the occurrence's event), and the receipt
 // names it like any other. The store may be shared, so the scenario keeps
 // only its own subjects.
 func testFeedReadsRecordsInCommitOrder(t *testing.T, s Store) {
@@ -1278,7 +1234,8 @@ func testFeedReadsRecordsInCommitOrder(t *testing.T, s Store) {
 	require.Len(t, first.Records, 1)
 	second, err := controlstate.CommitReceipt(ctx, s, controlstate.UnitOfWork{
 		IdempotencyKey: newIdemKey(),
-		Bumps:          []controlstate.Bump{{Key: alert, Add: map[string]int64{"OCC": 1}, Hold: "OPEN"}},
+		Expect:         []controlstate.Precondition{controlstate.Expect(load(t, s, alert))},
+		Put:            []controlstate.Write{{Key: alert, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"OCC": 1}}},
 		Records: []controlstate.Record{
 			{Kind: "capture", Subject: rule, Fields: map[string]string{"event": "capture"}},
 			{Kind: "activity", Subject: alert, Fields: map[string]string{"event": "occurred"}},
@@ -1286,7 +1243,6 @@ func testFeedReadsRecordsInCommitOrder(t *testing.T, s Store) {
 	})
 	require.NoError(t, err)
 	require.Len(t, second.Records, 2)
-	assert.Equal(t, controlstate.Version(1), load(t, s, alert).Version, "the record on a bump writes no version")
 
 	mine := func(after uint64, limit int) []controlstate.Recorded {
 		t.Helper()

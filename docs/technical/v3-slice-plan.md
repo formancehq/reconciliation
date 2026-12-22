@@ -35,14 +35,14 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 ### S3, EN-2753: Numscript library and provisioner
 
-- **Take:** `ledgerstate/scripts.go` (the programs `cs_write`, `cs_bump`, `cs_bump_hold`, `cs_record`, saved at a pinned version and run by reference); `Store.Provision` (account types, metadata types, indexes, scripts, additive); `ledgerstate/ownership.go` (`Claim`: the ledger created `STRICT` with `reconciliation.control = rfc0022/v1` in the same command, a ledger without it refused).
+- **Take:** `ledgerstate/scripts.go` (the programs `cs_write` and `cs_record`, saved at a pinned version and run by reference); `Store.Provision` (account types, metadata types, indexes, scripts, additive); `ledgerstate/ownership.go` (`Claim`: the ledger created `STRICT` with `reconciliation.control = rfc0022/v1` in the same command, a ledger without it refused).
 - **Tests:** `scripts_test.go`, `TestIntegration_BenchScriptModes` (inline, vars and stored post the same), `ownership_test.go`, `TestIntegration_ClaimControlLedger`.
-- **Ticket predates the spike:** the guards. Not `kept`, not `oneof`, not a per-rule token: a write claims the next version by transaction reference, a status move fails when the unit is missing, an occurrence posts the status unit from the alert to itself, and nothing checks an entity the unit does not write. The ticket's "stamp the schema version in the initial metadata" is the ownership marker.
+- **Ticket predates the spike:** the guards. Not `kept`, not `oneof`, not a per-rule token: a write claims the next version by transaction reference, a status move fails when the unit is missing, an occurrence is a write like the others, and nothing checks an entity the unit does not write. The ticket's "stamp the schema version in the initial metadata" is the ownership marker.
 - **Not in the spike:** comparing a stored script's content when its version already exists (`SaveNumscript` ignores `AlreadyExists`).
 
 ### S4, EN-2754: domain contract and ControlState port
 
-- **Take:** `internal/controlstate/controlstate.go` (`Load`, `Commit(UnitOfWork)`, `Receipt`, `Bump.Hold`, `Lister.ListPage`, `RecordReader`, `Feeder`, errors `ErrConflict`, `ErrKeyReused`, `ErrInvalid`, `ErrUnavailable`, `ErrRejected`); `memstate` (the reference adapter); `controlstatetest/suite.go` (33 scenarios); `internal/models`; `internal/engine` (resolvers and limits, no CEL since `897bed30`).
+- **Take:** `internal/controlstate/controlstate.go` (`Load`, `Commit(UnitOfWork)`, `Receipt`, `Lister.ListPage`, `RecordReader`, `Feeder`, errors `ErrConflict`, `ErrKeyReused`, `ErrInvalid`, `ErrUnavailable`, `ErrRejected`); `memstate` (the reference adapter); `controlstatetest/suite.go` (33 scenarios); `internal/models`; `internal/engine` (resolvers and limits, no CEL since `897bed30`).
 - **Tests:** the contract suite on memory (`memstate`) and on Ledger `main` in each script mode (`TestIntegration_ControlStateContract`), `TestIntegration_RejectedBatchFreesItsReferences`.
 - **Ticket predates the spike:** `ErrBusinessRule` (422). RFC 0022 has no 422: a business-rule breach is `VALIDATION`, a forbidden action `INVALID_TRANSITION` (409).
 
@@ -67,7 +67,7 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 ### S9, EN-2759, and S10, EN-2760: alert store and captures
 
-- **Take:** `internal/controlstate/alertlife` (`plan.go`: open, occurrence with hold, reopen, auto-resolve, `not_reported`, meta-alerts; `actions.go`: ack, resolve, checked resolve, accept with ceiling, snooze, expiry sweep; `evidence.go`: truncation with `evidenceTruncated` and `evidenceDigest`); `api/service/port_alert.go`, `port_refs.go` (checked transaction references).
+- **Take:** `internal/controlstate/alertlife` (`plan.go`: open, occurrence, reopen, auto-resolve, `not_reported`, meta-alerts; `actions.go`: ack, resolve, checked resolve, accept with ceiling, snooze, expiry sweep; `evidence.go`: truncation with `evidenceTruncated` and `evidenceDigest`); `api/service/port_alert.go`, `port_refs.go` (checked transaction references).
 - **Tests:** `alertlife_test.go` (the reproduced races and the lifecycle audit), `race_test.go`, `TestIntegration_ReconAlertLifecycle`, `TestIntegration_ReconCheckedResolveAndExpiry`, `TestIntegration_ReconOversizedEvidenceCommits`, `TestPortResolveChecksTransactionRefs`.
 - **Ticket predates the spike:** a reference on `(rule, period, fingerprint, generation)` and closes through `oneof`. Status is an asset on the alert account, moved by each transition; the alert's own version reference guards it.
 

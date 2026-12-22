@@ -249,8 +249,11 @@ Send it back in `If-Match` on `PATCH /rules/{id}`, `DELETE /rules/{id}` and the 
   new amount, resolves the reopened alert. A client that acts on what it displayed, the console
   included, sends the version it read in `If-Match`.
 - A tag that is not a version never matches.
-- An occurrence (a repeat failure) does not change an alert's version, so an action based on a
-  read made before it still lands.
+- An evaluation that finds the same gap again writes nothing on the alert, so its version stays. One
+  that finds another gap (the evidence or the amount changed) is an occurrence and takes a new
+  version: an action based on the previous read answers `409`, so nobody accepts an amount they did
+  not see. The client reads the alert again and decides on the current gap. A meta-alert has no gap to
+  compare: every run that fails the same way takes a new version of it.
 
 ### Idempotency-Key
 
@@ -701,7 +704,7 @@ view, open and acknowledged.
 }
 ```
 
-- `version` is the alert's ETag. An occurrence does not change it.
+- `version` is the alert's ETag. Every change takes a new one, an occurrence included.
 - `evidence`, `ack`, `resolution`, `snooze` and `labels` are absent when the alert has none, never
   `null`. A meta-alert has no `evidence`: read the capture its `lastEvaluationID` names.
 - `occurrenceCount` counts the failures of this alert across its reopens **within its period**
@@ -742,7 +745,7 @@ every transaction ID the API returns. `notify` is always
 
 `view=changes` keeps the transitions and hides the occurrences (`payload.action = "alert.occurred"`),
 on the control ledger: every transition record carries `notable=true`, an occurrence does not. A
-long-open alert takes one occurrence per failing evaluation, so its changes stay on the first page;
+long-open alert takes one occurrence each time its gap moves, so its changes stay on the first page;
 the alert's `occurrenceCount` still counts them. The cursor carries the view. Any other `view`
 answers `400`.
 
@@ -970,7 +973,7 @@ without `isReopen`). `payload` holds the raw record, whose statuses are the stor
 
 Order an alert's events by `event.transactionID`; the event ID is for identity only. `alertVersion`
 is the version when the event was published, not when it happened: two events published together
-carry the same one, and an occurrence does not change it. Reconciliation does not suppress repeats or honor snoozes when it
+carry the same one. Reconciliation does not suppress repeats or honor snoozes when it
 publishes: a consumer does, from the `UPDATED_ALERT` events and the alert's `snooze` (see
 [notification-suppression.md](../archive/notification-suppression.md)).
 

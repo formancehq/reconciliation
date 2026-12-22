@@ -93,9 +93,9 @@ func TestOpenOccurAndAutoResolve(t *testing.T) {
 	sum = f.eval(fail("usd", "-70"))
 	assert.Equal(t, 1, sum.Occurred)
 	a = f.alert("usd")
-	assert.Equal(t, controlstate.Version(1), a.Version, "an occurrence keeps the version")
+	assert.Equal(t, controlstate.Version(2), a.Version, "an occurrence takes a version")
 	assert.Equal(t, int64(2), a.Balances["OCC"])
-	assert.Equal(t, "-70", a.Live[alertlife.LiveLastAmount])
+	assert.Equal(t, "-70", a.Fields[alertlife.FieldAmount])
 
 	sum = f.eval(pass("usd"))
 	assert.Equal(t, alertlife.Summary{Verdict: "pass", Resolved: 1, Transitions: 1, Notable: true}, sum)
@@ -236,12 +236,11 @@ func TestIfMatch(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
 	read := f.alert("a")
-	f.eval(fail("a", "-1")) // an occurrence: same version
 
 	act := f.action("a")
 	act.IfMatch = read.Version
 	_, err := alertlife.Ack(t.Context(), f.s, act)
-	require.NoError(t, err, "an occurrence does not make the action conflict")
+	require.NoError(t, err)
 
 	act = f.action("a")
 	act.IfMatch = read.Version
@@ -301,9 +300,9 @@ func TestAckDuringAnEvaluationKeepsBoth(t *testing.T) {
 }
 
 // Race: a person resolves an alert, without the check, while an evaluation
-// that still finds it failing reads the sources. Without the hold, the
-// occurrence landed on the resolved alert and the reopen waited for the next
-// run. With it, the commit conflicts and the re-plan reopens the alert now.
+// that still finds it failing reads the sources. The
+// occurrence expects the version it read, so the commit conflicts and the
+// re-plan reopens the alert now.
 func TestResolveDuringAFailingEvaluationReopens(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
@@ -324,18 +323,20 @@ func TestResolveDuringAFailingEvaluationReopens(t *testing.T) {
 	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 2}, a.Balances)
 }
 
-// An occurrence carries its own event ID, persisted on the alert, and the
-// capture lists it.
+// An occurrence carries its own event ID, and the capture lists it under the
+// ID its activity has.
 func TestOccurrenceCarriesAnEventID(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
 	f.eval(fail("a", "-1"))
-	a := f.alert("a")
-	_, err := uuid.Parse(a.Live[alertlife.LiveLastEvent])
+	page, _, err := f.s.Records(t.Context(), f.alert("a").Key, controlstate.RecordQuery{Kind: "activity"}, "", 1)
+	require.NoError(t, err)
+	event := page[0].Fields["event"]
+	_, err = uuid.Parse(event)
 	require.NoError(t, err)
 	last := captures(t, f)[1]
 	assert.Contains(t, last["transitions"], `"action":"alert.occurred"`)
-	assert.Contains(t, last["transitions"], a.Live[alertlife.LiveLastEvent])
+	assert.Contains(t, last["transitions"], event)
 }
 
 // An occurrence also records an activity with its event ID, on the alert, so
@@ -350,10 +351,11 @@ func TestOccurrenceRecordsItsEvent(t *testing.T) {
 	require.Len(t, page, 2, "opened, then occurred")
 	got := page[0].Fields
 	assert.Equal(t, "alert.occurred", got["action"])
-	assert.Equal(t, a.Live[alertlife.LiveLastEvent], got["event"])
+	assert.NotEmpty(t, got["event"])
 	assert.Equal(t, alertlife.StatusOpen, got["fromStatus"])
 	assert.Equal(t, alertlife.StatusOpen, got["toStatus"])
-	assert.Equal(t, "1", got["fromVersion"], "an occurrence keeps the version")
+	assert.Equal(t, "1", got["fromVersion"])
+	assert.Equal(t, controlstate.Version(2), a.Version)
 	assert.Equal(t, "-2", got["amount"])
 	assert.Equal(t, "alert.opened", page[1].Fields["action"])
 }
@@ -786,7 +788,7 @@ func TestExpiredAcceptanceKeepsTheEpisodeFields(t *testing.T) {
 		return o
 	}
 	f.eval(withExtra(`{"residual":"-1","n":1}`))
-	f.eval(withExtra(`{"residual":"-1","n":2}`)) // an occurrence: live fields
+	f.eval(withExtra(`{"residual":"-1","n":2}`)) // an occurrence
 	soon := f.clock.Add(10 * time.Minute)
 	_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
 	require.NoError(t, err)
@@ -802,24 +804,17 @@ func TestExpiredAcceptanceKeepsTheEpisodeFields(t *testing.T) {
 	assert.Empty(t, a.Fields["acceptedBy"], "the acceptance goes")
 }
 
-// Whether live fields belong to the current episode follows the episode the
-// occurrence counted on, not the clock: an evaluation whose instant is
-// earlier than the reopen it builds on still counts.
-func TestLiveFieldsFollowTheEpisodeNotTheClock(t *testing.T) {
+// A reopened alert was last seen when it opened again: the occurrences of its
+// previous episode no longer count, nor does their time.
+func TestAReopenForgetsTheLastOccurrence(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-100"))
+	f.eval(fail("a", "-200"))
+	require.NotEmpty(t, f.alert("a").Fields[alertlife.FieldLastSeenAt])
 	f.eval(pass("a"))
-	f.eval(fail("a", "-100")) // reopened: a new episode
-	reopened := f.alert("a").Fields[alertlife.FieldOpenedAt]
-
-	early := alertlife.Run{RuleID: f.rule, Period: period, At: t0, Trigger: "manual"}
-	_, err := alertlife.Evaluate(t.Context(), f.s, early, func(context.Context, []string) ([]alertlife.Outcome, error) {
-		return []alertlife.Outcome{fail("a", "-100")}, nil
-	}, 3)
-	require.NoError(t, err)
-	a := f.alert("a")
-	require.Equal(t, reopened, a.Live[alertlife.LiveEpisode])
-	assert.True(t, alertlife.LiveCurrent(a), "an occurrence stamped before the reopen's time still belongs to it")
+	f.eval(fail("a", "-100"))
+	assert.NotContains(t, f.alert("a").Fields, alertlife.FieldLastSeenAt)
+	assert.Equal(t, "-100", f.alert("a").Fields[alertlife.FieldAmount])
 }
 
 // A capture whose listed transitions alone pass CaptureBytes keeps fewer of

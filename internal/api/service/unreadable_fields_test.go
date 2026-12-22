@@ -36,8 +36,8 @@ func TestAStoredValueThatDoesNotReadBackIsAnError(t *testing.T) {
 	}
 	alert := map[string]string{alertlife.FieldID: id.String(), alertlife.FieldRule: ruleID.String(),
 		alertlife.FieldStatus: alertlife.StatusAck, alertlife.FieldOpenedAt: stamp, "ackBy": "ops", "ackAt": stamp}
-	alertRead := func(f, live map[string]string) error {
-		_, err := alertOf(controlstate.Entry{Key: controlstate.Key{Kind: "alert", ID: "a"}, Fields: f, Live: live})
+	alertRead := func(f map[string]string) error {
+		_, err := alertOf(controlstate.Entry{Key: controlstate.Key{Kind: "alert", ID: "a"}, Fields: f})
 		return err
 	}
 	capture := map[string]string{"at": stamp, "pit": stamp, "transitionCount": "2", "evaluation": evaluation}
@@ -56,7 +56,7 @@ func TestAStoredValueThatDoesNotReadBackIsAnError(t *testing.T) {
 	}
 
 	require.NoError(t, ruleRead(rule, seq))
-	require.NoError(t, alertRead(alert, nil))
+	require.NoError(t, alertRead(alert))
 	require.NoError(t, captureRead(capture))
 	require.NoError(t, activityRead("capture", capture))
 	require.NoError(t, activityRead("activity", map[string]string{"at": stamp, "action": "rule.updated"}))
@@ -66,11 +66,11 @@ func TestAStoredValueThatDoesNotReadBackIsAnError(t *testing.T) {
 		"rule createdAt":         ruleRead(with(rule, ruleCreatedAt, bad), seq),
 		"rule updatedAt":         ruleRead(with(rule, ruleUpdatedAt, bad), seq),
 		"rule lastCaptureAt":     ruleRead(rule, with(seq, "lastCaptureAt", bad)),
-		"alert openedAt":         alertRead(with(alert, alertlife.FieldOpenedAt, bad), nil),
-		"alert ackAt":            alertRead(with(alert, "ackAt", bad), nil),
-		"alert rule":             alertRead(with(alert, alertlife.FieldRule, bad), nil),
-		"alert lastSeenAt":       alertRead(alert, map[string]string{alertlife.LiveLastSeenAt: bad}),
-		"alert evaluation":       alertRead(with(alert, alertEvaluation, bad), nil),
+		"alert openedAt":         alertRead(with(alert, alertlife.FieldOpenedAt, bad)),
+		"alert ackAt":            alertRead(with(alert, "ackAt", bad)),
+		"alert rule":             alertRead(with(alert, alertlife.FieldRule, bad)),
+		"alert lastSeenAt":       alertRead(with(alert, alertlife.FieldLastSeenAt, bad)),
+		"alert evaluation":       alertRead(with(alert, alertEvaluation, bad)),
 		"capture at":             captureRead(with(capture, "at", bad)),
 		"capture pit":            captureRead(with(capture, "pit", bad)),
 		"capture transitions":    captureRead(with(capture, "transitionCount", "two")),

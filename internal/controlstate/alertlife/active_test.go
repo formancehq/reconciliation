@@ -2,6 +2,8 @@ package alertlife_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,6 +44,22 @@ func TestAnUnchangedFailureRecordsNothing(t *testing.T) {
 	// A failure with no evidence cannot be compared: it records an occurrence.
 	f.eval(fail("b", "-1"))
 	assert.Equal(t, 1, f.eval(fail("b", "-1")).Occurred)
+}
+
+// An alert with many large fields keeps a summary of its evidence. The same
+// failure again is still recognized, and records nothing.
+func TestAnUnchangedFailureOnSummarizedEvidence(t *testing.T) {
+	f := newFixture(t)
+	big := func(n int) alertlife.Outcome {
+		o := seen("a", "-50", fmt.Sprintf(`{"n":%d,"rows":%q}`, n, strings.Repeat("x", 3000)))
+		o.Extra["a"], o.Extra["b"], o.Extra["c"] = strings.Repeat("a", 4000), strings.Repeat("b", 4000), strings.Repeat("c", 4000)
+		return o
+	}
+	f.eval(big(1))
+	require.Contains(t, f.alert("a").Fields[alertlife.FieldEvidence], "evidenceDigest")
+	assert.Equal(t, 1, f.eval(big(1)).Unchanged)
+	assert.Equal(t, 1, f.eval(big(2)).Occurred, "the digest tells two summaries apart")
+	assert.Equal(t, 1, f.eval(big(2)).Unchanged)
 }
 
 // An acknowledged and an accepted alert follow the same rule; the acceptance

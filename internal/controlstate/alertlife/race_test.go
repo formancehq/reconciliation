@@ -2,6 +2,7 @@ package alertlife_test
 
 import (
 	"context"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -214,4 +215,65 @@ func TestAnAcceptanceWrittenDuringAnUnchangedEvaluationLands(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, sum.Unchanged)
 	assert.Equal(t, alertlife.StatusAccepted, f.alert("a").Fields[alertlife.FieldStatus])
+}
+
+// A person accepts the gap they read. An occurrence that moved it takes a new
+// version, so the acceptance conflicts instead of covering an amount the
+// person never saw. The other actions follow the same rule.
+func TestAnActionOnAGapThatMovedConflicts(t *testing.T) {
+	f := newFixture(t)
+	f.eval(seen("a", "-100", `{"balance":"-100"}`))
+	read := f.alert("a").Version
+	f.eval(seen("a", "-100", `{"balance":"-100"}`))
+	assert.Equal(t, read, f.alert("a").Version, "an unchanged failure keeps the version")
+	f.eval(seen("a", "-5000000", `{"balance":"-5000000"}`))
+	assert.Equal(t, read+1, f.alert("a").Version)
+
+	expires := f.clock.Add(time.Hour)
+	accept := func(version controlstate.Version) error {
+		a := f.action("a")
+		a.IfMatch = version
+		_, err := alertlife.Accept(t.Context(), f.s, a, alertlife.AcceptOptions{Continuous: true, ExpiresAt: &expires})
+		return err
+	}
+	require.ErrorIs(t, accept(read), controlstate.ErrConflict)
+	assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus])
+	require.NoError(t, accept(read+1))
+	assert.Equal(t, "-5000000", f.alert("a").Fields[alertlife.FieldAcceptedAmount])
+}
+
+// The gap moves between the read and the commit of an action sent without a
+// version: the action conflicts instead of applying to the new gap.
+func TestAnActionLosesToAnOccurrenceThatLandsFirst(t *testing.T) {
+	f := newFixture(t)
+	f.eval(seen("a", "-100", `{"balance":"-100"}`))
+	rs := &racingStore{Store: f.s}
+	rs.before = func() { f.eval(seen("a", "-200", `{"balance":"-200"}`)) }
+	expires := f.clock.Add(time.Hour)
+	_, err := alertlife.Accept(t.Context(), rs, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &expires})
+	require.ErrorIs(t, err, controlstate.ErrConflict)
+	assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus])
+}
+
+// An occurrence keeps what a person wrote on the alert, and the severity and
+// labels it opened with; it replaces the evidence, the amount and the time.
+func TestAnOccurrenceKeepsWhatItDoesNotReplace(t *testing.T) {
+	f := newFixture(t)
+	with := func(amount, evidence, severity string) alertlife.Outcome {
+		o := seen("a", amount, evidence)
+		o.Extra["severity"], o.Extra["labels"] = severity, `{"s":"`+severity+`"}`
+		return o
+	}
+	f.eval(with("-100", `{"n":1}`, "high"))
+	_, err := alertlife.Ack(t.Context(), f.s, f.action("a"))
+	require.NoError(t, err)
+	before := f.alert("a")
+	f.eval(with("-200", `{"n":2}`, "low"))
+
+	want := maps.Clone(before.Fields)
+	want[alertlife.FieldAmount], want[alertlife.FieldEvidence] = "-200", `{"n":2}`
+	want[alertlife.FieldLastSeenAt] = f.alert("a").Fields[alertlife.FieldLastSeenAt]
+	assert.NotEmpty(t, want[alertlife.FieldLastSeenAt])
+	assert.Equal(t, want, f.alert("a").Fields)
+	assert.Equal(t, map[string]int64{"ACK": 1, "OCC": 2}, f.alert("a").Balances)
 }

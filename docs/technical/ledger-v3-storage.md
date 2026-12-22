@@ -77,14 +77,14 @@ Every asset has precision zero. A unit counts something; it is never money.
 | `OPEN` | an alert transition | The alert is open | Open alerts of the rule |
 | `ACK` | an alert transition | The alert is acknowledged | Acknowledged alerts |
 | `ACCEPTED` | an alert transition | The alert is accepted | Accepted alerts |
-| `OCC` | an open, a reopen on a failure, an occurrence (a bump) | Failing runs of this alert | Occurrences of the rule |
+| `OCC` | an open, a reopen on a failure, an occurrence | Failing runs of this alert | Occurrences of the rule |
 | `CSR` | a record on a transaction of its own, or an `Idempotency-Key` marker | Nothing: it posts from the gauge to the gauge | None (the posting nets to zero) |
 
 An alert holds one unit of `OPEN`, `ACK` or `ACCEPTED`. A resolved alert holds none. A transition
 gives back the unit it leaves and takes the unit it enters, so giving back a unit the alert does not
 hold fails the batch on insufficient funds. That is the status guard.
 
-`V` and `CSR` belong to the adapter: the port refuses a unit of work that moves or bumps them
+`V` and `CSR` belong to the adapter: the port refuses a unit of work that moves them
 (`controlstate.validAsset`). Other asset names follow the Ledger grammar `[A-Z][A-Z0-9]{0,16}`.
 
 **Colors.** The adapter reads only the uncolored bucket of each volume (`entryOf` and `Gauges` skip
@@ -94,23 +94,17 @@ reads are different: they sum colors (see [color-of-money.md](./color-of-money.m
 ## Writes
 
 A unit of work (`controlstate.UnitOfWork`) becomes one atomic `ApplyBatch`. It holds preconditions,
-writes (`Put`), bumps and records. Either every transaction commits or none does.
+writes (`Put`) and records. Either every transaction commits or none does.
 
 | Part | Transaction | Reference |
 |---|---|---|
-| Write | Posts `[V 1]` from the gauge to the entity, moves status units, counts `OCC` on an open or a reopen on a failure, sets the account metadata | `<kind>:<id>:v<n+1>` |
-| Bump | Adds `OCC` and sets `live.*` metadata, without a new version | `<idempotency key>:<n>` |
-| Bump with a hold | Same, and first posts the alert's status unit from the alert to itself | `<idempotency key>:<n>` |
-| Record | Transaction metadata on its subject's write or bump, otherwise a transaction of its own | `<idempotency key>:<n>` |
+| Write | Posts `[V 1]` from the gauge to the entity, moves status units, counts `OCC` on an open, a reopen on a failure or an occurrence, sets the account metadata | `<kind>:<id>:v<n+1>` |
+| Record | Transaction metadata on its subject's write, otherwise a transaction of its own | `<idempotency key>:<n>` |
 
 **Version references.** `Recon.Reference` builds the reference from the port key, not from the
 address: `rule:<ruleId>:v3`, `eval:<ruleId>:v12`, `alert:<ruleId>:<period>:<fpHash>:v2`,
 `relay:events:v40`. A reference is unique for the life of the ledger. A writer that read an
 outdated version gets `TRANSACTION_REFERENCE_CONFLICT`, which the adapter returns as `ErrConflict`.
-
-**The hold.** `cs_bump_hold` posts the status unit (`[OPEN 1]`, `[ACK 1]` or `[ACCEPTED 1]`) from the
-alert to itself. Nothing moves, and an alert that no longer holds the unit fails the whole batch with
-`INSUFFICIENT_FUNDS`, which the adapter returns as `ErrConflict`.
 
 **No check without a write.** The version a write takes is the only version check, so a precondition on
 an entity the unit does not write is invalid (`UnitOfWork.Validate`). A deletion that crosses an
@@ -121,7 +115,7 @@ acceptance or an expiry needs no lock on the rule either: see
 control ledger's name, a zero byte and the unit of work's key. Ledger keys are global to the
 cluster, so the ledger name keeps two control ledgers on one cluster apart. A retransmit inside the
 Ledger's idempotency window (24 hours by default) returns the first outcome. After the window, the
-references of bumps and records make the replay fail with `ErrConflict` instead of counting twice.
+references of writes and records make the replay fail with `ErrConflict` instead of counting twice.
 
 **Errors.** `mapError` classifies a refused batch by its Ledger `ErrorInfo` reason:
 `ErrConflict` (re-load and re-plan), `ErrUnavailable` (retry with the same key), `ErrKeyReused`, or
@@ -132,9 +126,6 @@ batch. A read (`mapReadError`) classifies the same transport failure as `ErrUnav
 API answers `503` for it whether it cuts a read or a commit; an `Internal` that carries a reason is the
 Ledger's own error and stays `500`, except the reasons listed in `unavailableReasons`, such as
 `STORAGE_OPERATION_FAILED`. A failed `Gauges` read is classified like the other reads.
-
-**Invalid units.** `UnitOfWork.Validate` refuses, with `ErrInvalid`, a unit that holds a bump on a
-key it also writes: the adapters would order the hold and the write differently.
 
 ### Idempotency-Key markers
 
@@ -171,9 +162,7 @@ the Ledger: changing a program means changing the version.
 
 | Program | Effect |
 |---|---|
-| `cs_write` | Gives back up to two status units, takes `[V 1]`, takes up to two status units |
-| `cs_bump` | Adds up to two counters (`OCC`) from the gauge |
-| `cs_bump_hold` | Posts one status unit from the entity to itself, then adds the counters |
+| `cs_write` | Gives back up to two status units, takes `[V 1]`, takes up to two units (a status, `OCC`) |
 | `cs_record` | Posts `[CSR 1]` from the gauge to itself, to carry the metadata of a record or a marker |
 
 `--control-scripts` chooses how the adapter sends them:
@@ -195,12 +184,6 @@ an inline script in every mode.
 | `cs_fields` | every write | Every field of the entity, as one JSON value |
 | `cs_key` | every write | The port key, `kind/id`, so a list can name the entity it finds |
 | projected fields | every write | One key per projected field, empty when the field is absent |
-| `live.<name>` | bumps | Live values of an occurrence (`lastSeenAt`, `lastAmount`, `lastEvent`, `lastEvaluation`, and the fields it carries, such as evidence) and `episode`: the `openedAt` it counted on |
-
-Live fields belong to the current episode only when their `episode` equals the alert's `openedAt`
-(`alertlife.LiveCurrent`). A reopen writes fresh fields and leaves the old live fields, which then
-no longer count. Comparing times instead would be wrong when an evaluation's instant is earlier than
-a reopen committed before it; live fields with no `episode` fall back to that comparison.
 
 The projected fields (`Recon.Projected`) are the fields lists filter on:
 

@@ -127,7 +127,7 @@ func Commit(ctx context.Context, cs controlstate.ControlState, seq controlstate.
 
 // commitPlan commits a checked plan under the tick's key. The plan's
 // own key goes in too: it hashes every version the plan read, so a re-plan
-// after a conflict that left the sequence alone (a bump whose hold failed)
+// after a conflict that left the sequence alone (an alert that changed)
 // never reuses the rejected key, and a fallback plan never shares the key of
 // the plan it replaces.
 func commitPlan(ctx context.Context, cs controlstate.ControlState, uow controlstate.UnitOfWork, cur controlstate.Entry, seq controlstate.Key, tick, instance string) error {

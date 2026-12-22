@@ -219,12 +219,13 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 
 	same := f.evaluate(r.ID)
 	assert.Equal(t, int64(1), f.onlyAlert(r.ID).OccurrenceCount, "the same gap again records nothing")
+	assert.Equal(t, version, f.onlyAlert(r.ID).StateVersion, "nor takes a version")
 	assert.Equal(t, "1", fmt.Sprint(same.OccurrencesUnchanged))
 	ev2 := f.evaluateMoved(r.ID)
 	a = f.onlyAlert(r.ID)
 	assert.Equal(t, int64(2), a.OccurrenceCount)
-	assert.Equal(t, version, a.StateVersion, "an occurrence keeps the version")
-	assert.Equal(t, ev2.EvaluationID, a.LastEvaluationID, "the live fields follow the latest run")
+	assert.Equal(t, version+1, a.StateVersion, "an occurrence takes a version")
+	assert.Equal(t, ev2.EvaluationID, a.LastEvaluationID, "the alert follows the latest run")
 
 	// The rules list names the last run, so a client links it to its alerts
 	// without reading a capture per rule.
@@ -234,9 +235,9 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	assert.Equal(t, "fail", string(rules.Data[0].LastVerdict))
 	assert.Equal(t, a.LastEvaluationID, rules.Data[0].LastEvaluationID, "the rule and its alert name the same run")
 
-	_, err = f.svc.AckAlert(ifMatchCtx(ctx, version+1), a.ID, &AckAlertRequest{})
-	require.ErrorIs(t, err, ErrConflict)
-	acked, err := f.svc.AckAlert(ifMatchCtx(ctx, version), a.ID, &AckAlertRequest{Note: "looking"})
+	_, err = f.svc.AckAlert(ifMatchCtx(ctx, version), a.ID, &AckAlertRequest{})
+	require.ErrorIs(t, err, ErrConflict, "the gap moved since this version")
+	acked, err := f.svc.AckAlert(ifMatchCtx(ctx, a.StateVersion), a.ID, &AckAlertRequest{Note: "looking"})
 	require.NoError(t, err)
 	assert.Equal(t, models.AlertAcknowledged, acked.Status)
 	require.NotNil(t, acked.Ack)
