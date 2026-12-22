@@ -20,37 +20,27 @@ import (
 
 // TestIntegration_AccountDifferencesQuery proves the read the per-account
 // design (docs/technical/account-differences.md) rests on. Each settlement
-// batch has its own EPHEMERAL account, tagged completed in the request that
+// batch has its own account, tagged completed in the request that
 // books its bank transfer. One account query
 //
 //	address prefix  AND  metadata[status] == completed  AND  has asset EUR/2
 //
-// lists the completed batches that keep a difference.
+// lists the completed batches, the settled ones at zero.
 //
 //	go test -tags it -run TestIntegration_AccountDifferencesQuery ./internal/ledger/...
 //
-// It holds on both purge behaviours of the Ledger, like
-// TestIntegration_OpenItemsQuery: a drained EPHEMERAL account keeps its
-// metadata up to rc.6, and loses it with formancehq/ledger#2779 (EN-2036).
-//
-// What it checks on both:
+// It checks that:
 //
 //   - a read that starts after the booking returned sees the tag and the
 //     balance at once, with no retry (the Ledger's default linearizable read);
-//   - a batch that settles to zero in the tagging request never matches;
+//   - a batch that settled to zero stays in the read, at zero, with its
+//     metadata: the Ledger never drops an account (formancehq/ledger#2842);
 //   - a positive and a negative difference both match, one by one, while their
 //     aggregate nets to zero;
 //   - a batch that is not completed yet does not match;
-//   - a difference written off later leaves the read at the next query, and a
-//     query on its exact address returns no balance for it;
-//   - a NORMAL batch account settled to zero keeps matching.
-//
-// What differs:
-//
-//   - a booking that reaches a batch after it settled to zero matches up to
-//     rc.6, through the tag that was kept. With #2779 it does not match;
-//   - a batch that touches zero between two transfers keeps its reported
-//     amount up to rc.6, and loses it with #2779.
+//   - a difference written off later reads zero at the next query, by the
+//     filter and by its exact address;
+//   - a booking that reaches a batch after it settled to zero shows.
 func TestIntegration_AccountDifferencesQuery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -79,14 +69,7 @@ func TestIntegration_AccountDifferencesQuery(t *testing.T) {
 			Type:       commonpb.MetadataType_METADATA_TYPE_STRING,
 		}},
 		map[string]*commonpb.AccountType{
-			"batch-ephemeral": {
-				Name: "batch-ephemeral", Pattern: "batch:{batch}:incoming",
-				Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL, SegmentTypes: segments,
-			},
-			"batch-normal": {
-				Name: "batch-normal", Pattern: "normal:{batch}:incoming",
-				Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, SegmentTypes: segments,
-			},
+			"batch": {Name: "batch", Pattern: "batch:{batch}:incoming", SegmentTypes: segments},
 		},
 		commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
 	require.NoError(t, client.CreateIndex(ctx, ledgerName,
@@ -155,17 +138,8 @@ func TestIntegration_AccountDifferencesQuery(t *testing.T) {
 	settle(under, 10000, 7500)
 	settle(over, 10000, 12500)
 
-	require.Equal(t, map[string]string{under: "2500", over: "-2500"}, list("batch:"))
-
-	// Which purge this Ledger has: the settled batch keeps its tag, or is gone
-	// as a whole.
-	exactAcct := currentAccount(ctx, t, client, ledgerName, exact)
-	require.Empty(t, exactAcct.GetVolumes())
-	purgesMetadata := exactAcct == nil
-	if !purgesMetadata {
-		require.Contains(t, exactAcct.GetMetadata(), statusKey, "the tag outlives the purge")
-	}
-	t.Logf("a drained EPHEMERAL account loses its metadata: %t", purgesMetadata)
+	require.Equal(t, map[string]string{exact: "0", under: "2500", over: "-2500"}, list("batch:"),
+		"a settled batch stays in the read, at zero")
 
 	agg, err := client.AggregateVolumes(ctx, ledgerName, filterOf("batch:"))
 	require.NoError(t, err)
@@ -179,22 +153,16 @@ func TestIntegration_AccountDifferencesQuery(t *testing.T) {
 	}
 
 	drain(ctx, t, client, ledgerName, under, asset, 2500)
-	require.NotContains(t, list("batch:"), under, "a written-off difference leaves the read")
+	require.Equal(t, "0", list("batch:")[under], "a written-off difference reads zero at the next query")
 
 	// The second read of the design: the exact addresses of the open alerts.
-	// The written-off account is absent or has no balance, never an error.
 	_, reread := queryAccounts(ctx, t, client, ledgerName,
 		schema.FilterAny(schema.FilterAddressExact(under), schema.FilterAddressExact(over)), asset)
-	wantReread := map[string]string{over: "-2500"}
-	if !purgesMetadata {
-		wantReread[under] = "0"
-	}
-	require.Equal(t, wantReread, reread)
+	require.Equal(t, map[string]string{over: "-2500", under: "0"}, reread)
 
 	// A late booking on a batch that settled to zero.
 	writeBalance(ctx, t, client, ledgerName, exact, asset, 300)
-	late, matches := list("batch:")[exact]
-	require.Equal(t, !purgesMetadata, matches, "the late booking matches only through a tag that was kept (balance %q)", late)
+	require.Equal(t, "300", list("batch:")[exact], "a late booking shows, through the tag the account kept")
 
 	// Two transfers: the first brings the batch to zero, the second below it.
 	const split = "batch:split:incoming"
@@ -202,10 +170,7 @@ func TestIntegration_AccountDifferencesQuery(t *testing.T) {
 	drain(ctx, t, client, ledgerName, split, asset, 10000)
 	complete(split, 2500)
 	require.Equal(t, "-2500", list("batch:")[split])
-	_, hasReported := currentAccount(ctx, t, client, ledgerName, split).GetMetadata()[reportedKey]
-	require.Equal(t, !purgesMetadata, hasReported, "the reported amount is lost when the batch touches zero")
-
-	settle("normal:exact:incoming", 10000, 10000)
-	require.Equal(t, map[string]string{"normal:exact:incoming": "0"}, list("normal:"),
-		"a NORMAL account settled to zero keeps its cell")
+	splitAcct, err := ledgertest.GetAccount(ctx, client, ledgerName, split)
+	require.NoError(t, err)
+	require.Contains(t, splitAcct.GetMetadata(), reportedKey, "the reported amount outlives a balance of zero")
 }

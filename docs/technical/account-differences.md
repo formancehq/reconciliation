@@ -1,5 +1,10 @@
 # Design: `account_differences`, a limit checked on each account alone
 
+> **2026-12-22: the Ledger no longer drops accounts at zero.** formancehq/ledger#2842 (`main` `aab8ac072`, for
+> RC.7) removed EPHEMERAL accounts. Settled accounts stay in the read. Verdicts do not change, but the list
+> grows with every settled account unless the query selects on a tag of open accounts. What this page says about
+> EPHEMERAL accounts is history; templates.md is up to date.
+>
 > Status: step 1 is built (2026-12-17); [templates.md](./templates.md#6-account_differences) describes what the
 > code does. Step 2, the file, is not built, and its [open points](#open-points-of-step-2) are not settled.
 > Every decision needed to start step 1 was taken by the owner on 2026-12-16

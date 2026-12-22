@@ -115,8 +115,7 @@ func FilterMetadataExists(key string, includeNull bool) *commonpb.QueryFilter {
 
 // FilterAccountHasAsset matches the accounts that hold a volume cell of asset
 // now (filterexpr: `has asset EUR/2`), a negative balance included. A cell at
-// zero still matches, until the Ledger purges it on an EPHEMERAL account. It
-// needs the account-asset index.
+// zero still matches: the Ledger never drops one. It needs the account-asset index.
 func FilterAccountHasAsset(asset string) (*commonpb.QueryFilter, error) {
 	base, suffix, hasPrecision := strings.Cut(asset, "/")
 	var precision uint64

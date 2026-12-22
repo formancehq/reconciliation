@@ -126,7 +126,7 @@ func TestIntegration_AccountDifferences(t *testing.T) {
 	require.NoError(t, ledgertest.CreateLedger(ctx, client, name, []*commonpb.SetMetadataFieldTypeCommand{{
 		TargetType: commonpb.TargetType_TARGET_TYPE_ACCOUNT, Key: "status", Type: commonpb.MetadataType_METADATA_TYPE_STRING,
 	}}, map[string]*commonpb.AccountType{
-		"batch": {Name: "batch", Pattern: "batch:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL},
+		"batch": {Name: "batch", Pattern: "batch:{id}"},
 	}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
 	require.NoError(t, client.CreateIndex(ctx, name, &servicepb.CreateIndexRequest{Id: commonpb.AccountMetadataIndexID("status")}))
 
@@ -155,7 +155,7 @@ func TestIntegration_AccountDifferences(t *testing.T) {
 	book("batch:within", 1_000_000, 999_000, map[string]string{"reportedAmount": "1000000"})
 	book("batch:unreadable", 1_000_000, 999_999, map[string]string{"reportedAmount": "10000.00"})
 	book("batch:settled", 1_000_000, 1_000_000, map[string]string{"reportedAmount": "1000000"})
-	book("kept", 500, 500, nil) // NORMAL: it keeps its volume at zero
+	book("kept", 500, 500, nil)
 	_, err = client.Apply(ctx, post("world", "batch:other", 5, "USD/2"), ledgertest.AddMetadataRequest(name, "batch:other",
 		map[string]*commonpb.MetadataValue{"status": {Type: &commonpb.MetadataValue_StringValue{StringValue: "completed"}}}))
 	require.NoError(t, err)
@@ -204,27 +204,25 @@ func TestIntegration_AccountDifferences(t *testing.T) {
 			e["withinPositive"], e["withinNegative"], e["abovePositive"], e["aboveNegative"]}
 	}
 
-	// The settled EPHEMERAL batch is not read, and a batch in another asset
-	// neither.
+	// A settled account is read, at zero. A batch in another asset is not.
 	metadata := evaluate(specOf(`{"bps":10,"of":"reportedAmount"}`, ""))
-	require.Equal(t, []any{5, 2, 1, 3, 1, "1000", "0", "2501", "-2500"}, figures(metadata))
+	require.Equal(t, []any{6, 3, 1, 3, 1, "1000", "0", "2501", "-2500"}, figures(metadata))
 	require.False(t, metadata.Passed)
 
 	// The total credited gives the same limits, and reads the fourth batch.
-	require.Equal(t, []any{5, 3, 2, 2, 0, "1001", "0", "2500", "-2500"}, figures(evaluate(specOf(`{"bps":10,"ofVolume":"input"}`, ""))))
-	require.Equal(t, []any{5, 2, 1, 3, 0, "1", "0", "3500", "-2500"}, figures(evaluate(specOf(`{"min":"-500","max":"500"}`, ""))))
+	require.Equal(t, []any{6, 4, 2, 2, 0, "1001", "0", "2500", "-2500"}, figures(evaluate(specOf(`{"bps":10,"ofVolume":"input"}`, ""))))
+	require.Equal(t, []any{6, 3, 1, 3, 0, "1", "0", "3500", "-2500"}, figures(evaluate(specOf(`{"min":"-500","max":"500"}`, ""))))
 
 	_, err = ev.Evaluate(ctx, specOf(`{"max":"0"}`, `,"maxAccountsScanned":4`), eng, resolvers, engine.EvalInput{})
 	require.ErrorContains(t, err, "matched more than 4 accounts", "over the budget is an error")
 
-	// Written off, the two differences leave the read that follows at once.
+	// Written off, the two differences read zero at once.
 	_, err = client.Apply(ctx, post("batch:more", "losses", 2500, "EUR/2"), post("losses", "batch:less", 2500, "EUR/2"))
 	require.NoError(t, err)
-	require.Equal(t, []any{3, 2, 1, 1, 0, "1", "0", "1000", "0"}, figures(evaluate(specOf(`{"min":"-500","max":"500"}`, ""))))
+	require.Equal(t, []any{6, 5, 1, 1, 0, "1", "0", "1000", "0"}, figures(evaluate(specOf(`{"min":"-500","max":"500"}`, ""))))
 
-	// One alert per account. The two written-off batches are EPHEMERAL accounts
-	// drained to zero: the query no longer returns them, and a read of their
-	// exact address finds no funds, so their alerts resolve. A batch with funds
+	// One alert per account. The two written-off batches read zero, so
+	// their alerts resolve. A batch with funds
 	// that the query does not select gives no outcome: its alert resolves as
 	// not_reported.
 	_, err = client.Apply(ctx, post("world", "batch:untagged", 700, "EUR/2"))
@@ -243,7 +241,7 @@ func TestIntegration_AccountDifferences(t *testing.T) {
 	require.False(t, got[fp("batch:within")].Passed, "1,000 is above 500")
 	for _, drained := range []string{"batch:more", "batch:less"} {
 		require.True(t, got[fp(drained)].Passed, drained)
-		t.Logf("%s read by its address: found=%v", drained, got[fp(drained)].Evidence["found"])
+		require.NotContains(t, got[fp(drained)].Evidence, "found", "the query itself returned it")
 	}
 	require.NotContains(t, got, fp("batch:untagged"))
 }

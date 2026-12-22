@@ -1060,8 +1060,8 @@ components:
           type: string
           enum: [input, output]
           description: >-
-            The total credited to the account (`input`) or debited from it (`output`). An EPHEMERAL
-            account that reaches zero starts again from zero.
+            The total credited to the account (`input`) or debited from it (`output`) since it
+            exists. It does not start again when the balance reaches zero.
       example: { bps: 10, of: reportedAmount }
     AccountDifferencesSpec:
       type: object
@@ -1585,7 +1585,7 @@ components:
           type: boolean
           description: >-
             Set when the rule's query no longer returned the account and its address was read. `false`:
-            the Ledger no longer returns it, as for an EPHEMERAL account drained to zero.
+            the Ledger does not know the account.
     EvidenceSummary:
       type: object
       description: >-

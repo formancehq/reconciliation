@@ -45,7 +45,7 @@ func createDayLedger(ctx context.Context, name, holdType, holdPattern string, ke
 	}
 	_, err := apply(ctx, &servicepb.Request{Type: &servicepb.Request_CreateLedger{CreateLedger: &servicepb.CreateLedgerRequest{
 		Name: name, DefaultEnforcementMode: commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT,
-		AccountTypes:  map[string]*commonpb.AccountType{holdType: {Name: holdType, Pattern: holdPattern, Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL}},
+		AccountTypes:  map[string]*commonpb.AccountType{holdType: {Name: holdType, Pattern: holdPattern}},
 		InitialSchema: schema,
 	}}})
 	if err != nil && status.Code(err) != codes.AlreadyExists {

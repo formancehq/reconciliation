@@ -1,5 +1,10 @@
 # Design: `open_items`, a template for items that stay open past their deadline
 
+> **2026-12-22: the Ledger no longer drops accounts at zero.** formancehq/ledger#2842 (`main` `aab8ac072`, for
+> RC.7) removed EPHEMERAL accounts. A released item therefore stays in the read, at zero, on every run. The
+> read budget and the two purge behaviors below assume the opposite: **revise this design before building it.**
+> `TestIntegration_OpenItemsQuery` shows what the read returns now.
+>
 > Status: ⏳ design, not built. Proposed on 2026-12-15 against spike `d8ce1348` and Ledger main
 > `22c7a2047`. It replaces `stale_holds` (last at
 > [`f2456dc4`](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/docs/technical/stale-holds.md))

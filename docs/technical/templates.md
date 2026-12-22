@@ -651,8 +651,8 @@ other, and since no two accounts are compared, the skew between pages moves no v
   its limit or not.
 - A query that matches no account passes, with `accountsRead: 0`. A wrong query looks the same: check that
   number in a preview.
-- A NORMAL account settled to zero keeps its volume and is read on every run. Prefer EPHEMERAL accounts, or
-  change the tag of a closed account.
+- An account settled to zero stays in the Ledger and is read on every run. On a book with one account per
+  batch, change the tag of a closed account and select on it, or the list grows until it passes the budget.
 
 **Verdict of an account**
 
@@ -667,8 +667,9 @@ An unreadable amount fails its own account and not the run: one badly tagged acc
 differences of the others. A negative amount counts by its absolute value. An amount written in major
 units makes the limit too small, so it raises false alerts and never a silent pass.
 
-With `ofVolume`, every credit raises the limit, a correction or a reversed booking included. An EPHEMERAL
-account that reaches zero starts again from zero, so its limit becomes too small.
+With `ofVolume`, every credit raises the limit, a correction or a reversed booking included. The total
+counts since the account exists: on an account reused after it reached zero, it keeps growing and the limit
+becomes too large.
 
 **Fingerprint** — `accounts:<id>|asset:<asset>`. With `alertPer: rule`, the rule gives one outcome, and so
 one alert per period, whatever the number of accounts. It fails when at least one account is above its
@@ -718,8 +719,7 @@ accepted and snoozed alone. The read and the verdict of each account are the sam
 - **One outcome per account of an active alert** (open, acknowledged or accepted) that is read within its
   limit or at zero, passing: its alert resolves as `auto`.
 - **An active alert whose account the query no longer returns** has its exact address read, 100 addresses
-  per read. Zero, or no account returned, passes: the alert resolves as `auto`. An EPHEMERAL account drained
-  to zero is no longer returned. Funds still on the account give no outcome: the account left the
+  per read. Zero, or no account returned, passes: the alert resolves as `auto`. Funds still on the account give no outcome: the account left the
   selection, a tag removed or a query edited, and the alert resolves as `not_reported`. A failed read fails
   the evaluation, and nothing moves. An active alert of another ledger or asset gives no outcome and resolves
   as `not_reported`.

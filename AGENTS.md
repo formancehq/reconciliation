@@ -83,7 +83,7 @@ Before you write or review a page under `docs/`, read `.claude/skills/write-docs
 
 ## Known traps
 
-- Ledger `v3.0.0-rc.7` may break the gRPC contract and discard all state from rc.1 to rc.6 (Ledger `docs/ops/upgrades.md`, "One-time compatibility break in RC.7"). Its protocol revision may stay `40`, so the per-RPC gate may not catch a removed field: move `ledger_it_image` past rc.6 only with `just sync-ledger-proto`, then the integration suite. After a cutover that discards state, `serve` provisions a new, empty control ledger at startup (`provisionV3`): every rule, alert and record is gone, with no error.
+- The Ledger renumbers its protos without always bumping the protocol revision: rc.6 and the RC.7 line both announce `40`. The build follows `main` `33b01bc66`; `serve` refuses an rc.6 Ledger only because its `Discovery` answer decodes without a version. Move `ledger_it_image` only with `just sync-ledger-proto`, then the integration suite. RC.7 needs fresh storage: after it, `serve` provisions a new, empty control ledger at startup (`provisionV3`), so every rule, alert and record is gone, with no error.
 - grpc-go caps `maxAttempts` at 5 unless the dial sets `grpc.WithMaxCallAttempts`. Raising it in `ledger.GRPCRetryPolicy` alone changes nothing (`TestRetryPolicyAttemptsPerCall`).
 - Ledger lists come in entity order only: accounts by address, transactions newest first. There is no server sort by a field (EN-1351), so `GET /alerts` lists in address order and clients sort what they load.
 - golangci-lint shares its cache across worktrees of the module. A finding on a path that does not exist here comes from another worktree: run `golangci-lint cache clean`, then lint again.

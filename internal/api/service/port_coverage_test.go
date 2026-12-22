@@ -526,7 +526,7 @@ func TestPortAccountDifferencesPerAccount(t *testing.T) {
 	assert.Zero(t, again.TransitionCount)
 
 	// batch:less is written off and drops out of the read with batch:drained,
-	// an EPHEMERAL account the Ledger no longer returns; batch:untagged leaves
+	// an account the Ledger does not return; batch:untagged leaves
 	// the query with its funds.
 	f.l.holdings = []engine.Holding{h("batch:more", 3000, 0), h("batch:less", 3000, 3000), h("batch:ok", 100, 0)}
 	f.l.cells = map[string]engine.Holding{"batch:untagged": h("batch:untagged", 1000, 0)}

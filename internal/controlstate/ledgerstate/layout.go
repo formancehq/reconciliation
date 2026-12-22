@@ -164,7 +164,7 @@ const recordNotable = "notable"
 func (Recon) AccountTypes() map[string]*commonpb.AccountType {
 	uuid := map[string]*commonpb.SegmentType{"rule": {Constraint: &commonpb.SegmentType_Uuid{Uuid: &commonpb.UUIDConstraint{}}}}
 	normal := func(name, pattern string, segs map[string]*commonpb.SegmentType) *commonpb.AccountType {
-		return &commonpb.AccountType{Name: name, Pattern: pattern, Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, SegmentTypes: segs}
+		return &commonpb.AccountType{Name: name, Pattern: pattern, SegmentTypes: segs}
 	}
 	alertSegs := map[string]*commonpb.SegmentType{
 		"rule":   uuid["rule"],

@@ -293,12 +293,11 @@ every asset of every account, resolved history included.
 Adding an account type, a field or an index is additive. Removing or retyping one, or changing an
 account type that already holds accounts, needs a migration plan.
 
-## No EPHEMERAL account
+## Accounts at zero stay
 
-The chart has no EPHEMERAL account type. An alert keeps its account when it closes: it gives back
-its status unit and keeps its version, its occurrences and its metadata. What the Ledger removes when
-it purges an EPHEMERAL account therefore does not affect the control ledger. The chart has no
-TRANSIENT account either: every check is an ordinary posting or a transaction reference.
+An alert keeps its account when it closes: it gives back its status unit and keeps its version, its
+occurrences and its metadata. The Ledger keeps every account at zero (formancehq/ledger#2842 removed
+the account types that did not), so nothing in the control ledger ever disappears.
 
 ## Verification
 

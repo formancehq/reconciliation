@@ -16,8 +16,7 @@ type Account struct {
 type Holding struct {
 	Address string
 	// Input is the total credited and Output the total debited since the
-	// account last held nothing: an EPHEMERAL account that reaches zero starts
-	// again from zero.
+	// account exists, whether or not it touched zero.
 	Input, Output *big.Int
 	Metadata      map[string]string
 }

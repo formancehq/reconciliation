@@ -38,7 +38,7 @@ func purgeList(ctx context.Context, args []string) {
 
 	_, err := apply(ctx, &servicepb.Request{Type: &servicepb.Request_CreateLedger{CreateLedger: &servicepb.CreateLedgerRequest{
 		Name: *ledger, DefaultEnforcementMode: commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT,
-		AccountTypes: map[string]*commonpb.AccountType{"hold": {Name: "hold", Pattern: prefix + "{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL}},
+		AccountTypes: map[string]*commonpb.AccountType{"hold": {Name: "hold", Pattern: prefix + "{id}"}},
 	}}})
 	if err != nil && status.Code(err) != codes.AlreadyExists {
 		log.Fatalf("create ledger: %v", err)

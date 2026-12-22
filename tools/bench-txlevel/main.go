@@ -550,7 +550,7 @@ func probe(ctx context.Context) {
 	_, err := svc.Apply(ctx, &servicepb.ApplyRequest{Variant: &servicepb.ApplyRequest_Unsigned{Unsigned: &servicepb.ApplyBatch{
 		Requests: []*servicepb.Request{{Type: &servicepb.Request_CreateLedger{CreateLedger: &servicepb.CreateLedgerRequest{
 			Name: ledger, DefaultEnforcementMode: commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT,
-			AccountTypes: map[string]*commonpb.AccountType{"hold": {Name: "hold", Pattern: "hold:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL}},
+			AccountTypes: map[string]*commonpb.AccountType{"hold": {Name: "hold", Pattern: "hold:{id}"}},
 		}}}},
 	}}})
 	if err != nil {
@@ -985,36 +985,24 @@ func loadMixed(ctx context.Context, args []string) {
 // loadLettering books n PSP payments as lettering, with a hold per payment:
 // an opening transaction world → {prefix}{id} and a lettering transaction
 // {prefix}{id} → psp:main, both carrying payment_ref = id. -noise adds that
-// many unrelated transactions per payment. With -persistence NORMAL the
-// lettered holds stay listed at zero, which is how an address-prefix filter
-// behaves once purged accounts are resolved from the account→tx mappings
-// (EN-2331); EPHEMERAL purges them as in production today. It creates the
+// many unrelated transactions per payment. The
+// lettered holds stay listed at zero. It creates the
 // payment_ref metadata index and the address index, so both ways of finding
 // the flow (metadata presence, hold address prefix) can be read.
 func loadLettering(ctx context.Context, args []string) {
 	fs := flag.NewFlagSet("load-lettering", flag.ExitOnError)
 	ledger := fs.String("ledger", "lett", "")
 	prefix := fs.String("prefix", "psp:hold:", "hold address prefix")
-	persistence := fs.String("persistence", "NORMAL", "hold account persistence: NORMAL or EPHEMERAL")
 	n := fs.Uint64("n", 1_000_000, "payments")
 	noise := fs.Uint64("noise", 0, "unrelated transactions per payment")
 	batch := fs.Int("batch", 500, "payments per Apply batch")
 	workers := fs.Int("workers", 16, "")
 	_ = fs.Parse(args)
 
-	var pers commonpb.AccountTypePersistence
-	switch *persistence {
-	case "NORMAL":
-		pers = commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
-	case "EPHEMERAL":
-		pers = commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL
-	default:
-		log.Fatalf("load-lettering: -persistence must be NORMAL or EPHEMERAL, got %q", *persistence)
-	}
 	_, err := svc.Apply(ctx, &servicepb.ApplyRequest{Variant: &servicepb.ApplyRequest_Unsigned{Unsigned: &servicepb.ApplyBatch{
 		Requests: []*servicepb.Request{{Type: &servicepb.Request_CreateLedger{CreateLedger: &servicepb.CreateLedgerRequest{
 			Name: *ledger, DefaultEnforcementMode: commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT,
-			AccountTypes: map[string]*commonpb.AccountType{"hold": {Name: "hold", Pattern: *prefix + "{id}", Persistence: pers}},
+			AccountTypes: map[string]*commonpb.AccountType{"hold": {Name: "hold", Pattern: *prefix + "{id}"}},
 			InitialSchema: []*commonpb.SetMetadataFieldTypeCommand{
 				{TargetType: commonpb.TargetType_TARGET_TYPE_TRANSACTION, Key: "payment_ref", Type: commonpb.MetadataType_METADATA_TYPE_STRING},
 			},
@@ -1083,8 +1071,8 @@ func loadLettering(ctx context.Context, args []string) {
 	}
 	close(jobs)
 	wg.Wait()
-	fmt.Printf("loaded %d payments (%d tx, %s holds, %d noise tx per payment) on %s in %s\n",
-		*n, done.Load(), *persistence, *noise, *ledger, time.Since(t0).Round(time.Millisecond))
+	fmt.Printf("loaded %d payments (%d tx, %d noise tx per payment) on %s in %s\n",
+		*n, done.Load(), *noise, *ledger, time.Since(t0).Round(time.Millisecond))
 }
 
 // txsCmd reads the transactions with id in (from, to], optionally restricted

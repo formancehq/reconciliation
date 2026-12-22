@@ -502,7 +502,7 @@ func silentHole(ctx context.Context, args []string) {
 
 	_, err := apply(ctx, &servicepb.Request{Type: &servicepb.Request_CreateLedger{CreateLedger: &servicepb.CreateLedgerRequest{
 		Name: *ledger, DefaultEnforcementMode: commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT,
-		AccountTypes: map[string]*commonpb.AccountType{"hold": {Name: "hold", Pattern: holdP + "{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL}},
+		AccountTypes: map[string]*commonpb.AccountType{"hold": {Name: "hold", Pattern: holdP + "{id}"}},
 		InitialSchema: []*commonpb.SetMetadataFieldTypeCommand{
 			{TargetType: commonpb.TargetType_TARGET_TYPE_TRANSACTION, Key: "payment_ref", Type: commonpb.MetadataType_METADATA_TYPE_STRING},
 			{TargetType: commonpb.TargetType_TARGET_TYPE_TRANSACTION, Key: "movement_ref", Type: commonpb.MetadataType_METADATA_TYPE_STRING},

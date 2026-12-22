@@ -2936,8 +2936,8 @@ components:
         Flags held funds whose deadline has passed (`mode: stale`) or is about to (`mode:
         approaching`). A hold is one ledger account with a non-zero balance and a deadline in its
         metadata. The outcome is one alert per asset, with the count of flagged holds, the amount
-        and the oldest deadline. It depends on the Ledger purging drained `EPHEMERAL` accounts
-        (Jira EN-2036).
+        and the oldest deadline. A released hold keeps its account at zero, so it
+        needs a write that takes it out of the selection.
       required:
       - source
       - deadline

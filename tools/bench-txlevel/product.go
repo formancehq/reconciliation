@@ -48,12 +48,11 @@ func loadProduct(ctx context.Context, args []string) {
 	for _, k := range productKeys {
 		schema = append(schema, &commonpb.SetMetadataFieldTypeCommand{TargetType: commonpb.TargetType_TARGET_TYPE_TRANSACTION, Key: k, Type: commonpb.MetadataType_METADATA_TYPE_STRING})
 	}
-	eph := commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL
 	_, err := apply(ctx, &servicepb.Request{Type: &servicepb.Request_CreateLedger{CreateLedger: &servicepb.CreateLedgerRequest{
 		Name: *ledger, DefaultEnforcementMode: commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT,
 		AccountTypes: map[string]*commonpb.AccountType{
-			"invoice": {Name: "invoice", Pattern: "main:hold:invoice:{id}", Persistence: eph},
-			"refund":  {Name: "refund", Pattern: "main:hold:refund:{id}", Persistence: eph},
+			"invoice": {Name: "invoice", Pattern: "main:hold:invoice:{id}"},
+			"refund":  {Name: "refund", Pattern: "main:hold:refund:{id}"},
 		},
 		InitialSchema: schema,
 	}}})

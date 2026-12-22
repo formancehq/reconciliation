@@ -505,8 +505,8 @@ func (spec *AccountDifferencesSpec) accountEvidence(h engine.Holding, v accountV
 }
 
 // recheck reads the exact address of each active alert the query no longer
-// returned. An account that is at zero, or that the ledger no longer returns
-// (an EPHEMERAL account drained to zero), passes: its alert resolves as auto.
+// returned. An account that is at zero, or that the ledger does not
+// know, passes: its alert resolves as auto.
 // An account that still holds funds gives no outcome: it left the rule's
 // selection, a tag removed or the query edited, and its alert resolves as
 // not_reported. A failed read fails the evaluation. An alert of another

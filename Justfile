@@ -98,13 +98,11 @@ tests-integration:
 # Ledger main publishes nightly-<commit> (and vX.Y.Z-dev.N.g<sha>) on every
 # green push to main (its Release-Latest job), so CI can follow main: pick the
 # commit, check `just tests-integration-ephemeral` against it, bump here.
-# A release tag is preferred when one matches main: v3.0.0-rc.6 (adae7b5d0,
-# 2026-12-08) has the code of main f75d690cf (only docs and CI files follow it),
-# protocol 40, and the vendored protos are synced from it; the whole suite,
-# auth and signing included, passed on a native build of the tag on 2026-12-09.
-# RC.7 is announced with a one-time storage break and maybe a new protocol
-# revision: check its changelog before bumping past it.
-ledger_it_image := "ghcr.io/formancehq/ledger:v3.0.0-rc.6"
+# main 33b01bc66 (2026-12-22) carries the RC.7 cutover: renumbered protos under
+# protocol 40, and no EPHEMERAL or TRANSIENT account. The vendored protos are
+# synced from it, and an rc.6 Ledger is refused at startup. Move to the
+# v3.0.0-rc.7 tag when it is out, protos included.
+ledger_it_image := "ghcr.io/formancehq/ledger:nightly-33b01bc66"
 
 # Run the integration suite against throwaway single-node ledgers of the pinned
 # tag, one set per run, on random local ports. Data and WAL live on tmpfs: fast,

@@ -217,7 +217,7 @@ func TestAccountDifferences_ActiveAlertsNoLongerSelected(t *testing.T) {
 	require.NoError(t, err)
 	got := byFingerprint(out)
 	drained := got[accountFP+"batch:drained"]
-	require.True(t, drained.Passed, "an EPHEMERAL account drained to zero is gone: auto")
+	require.True(t, drained.Passed, "an account the Ledger does not know holds nothing: auto")
 	require.Equal(t, false, drained.Evidence["found"])
 	require.Equal(t, "0", drained.Evidence["balance"])
 	require.True(t, got[accountFP+"batch:normal"].Passed, "at zero: auto")
