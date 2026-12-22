@@ -149,15 +149,6 @@ type AlertCounts struct {
 	Accepted     int64 `json:"accepted"`
 }
 
-// AlertCap is what an alert.cap meta-alert reports: the alert writes the last
-// capped evaluation planned, their size, and the bound of each.
-type AlertCap struct {
-	PlannedTransitions int64 `json:"plannedTransitions"`
-	MaxTransitions     int64 `json:"maxTransitions"`
-	PlannedBytes       int64 `json:"plannedBytes"`
-	MaxBytes           int64 `json:"maxBytes"`
-}
-
 type Alert struct {
 	ID          uuid.UUID `json:"id"`
 	RuleID      uuid.UUID `json:"ruleID"`
@@ -174,8 +165,8 @@ type Alert struct {
 	OccurrenceCount  int64           `json:"occurrenceCount"`
 	LastEvaluationID uuid.UUID       `json:"lastEvaluationID"`
 	Evidence         json.RawMessage `json:"evidence,omitempty"`
-	// Cap is set on an alert.cap meta-alert only.
-	Cap        *AlertCap         `json:"cap,omitempty"`
+	// Error is why the last evaluation failed, on evaluation.failed only.
+	Error      string            `json:"error,omitempty"`
 	Ack        *Ack              `json:"ack,omitempty"`
 	Resolution *Resolution       `json:"resolution,omitempty"`
 	Snooze     *Snooze           `json:"snooze,omitempty"`

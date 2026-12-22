@@ -58,9 +58,9 @@ type Capture struct {
 	// alert's last occurrence did: nothing moved, so no occurrence and no
 	// event were recorded for them.
 	OccurrencesUnchanged int `json:"occurrencesUnchanged,omitempty"`
-	// ResolutionsDeferred counts the resolutions past what one evaluation
-	// writes, left to the next evaluations.
-	ResolutionsDeferred int `json:"resolutionsDeferred,omitempty"`
+	// ChangesDeferred counts the resolutions and occurrences past what one
+	// evaluation writes, left to the next evaluations.
+	ChangesDeferred int `json:"changesDeferred,omitempty"`
 	// Notable is true when the evaluation changed the verdict, or opened,
 	// reopened or resolved an alert: the capture a rule's changes view keeps.
 	Notable bool `json:"notable"`

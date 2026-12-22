@@ -46,12 +46,12 @@ func TestRenderersAlwaysExposeAuditFields(t *testing.T) {
 		TransactionID: 1, RuleID: uuid.New(),
 		EvaluationID: uuid.New(), PeriodID: "continuous", TemplateKind: string(models.TemplateBalanceEquation),
 		Verdict: "pass", Trigger: "manual", CapturedAt: now, RuleRevision: "sha256:revision",
-		PIT: now, StartedAt: now, TransitionCount: 3, OccurrencesUnchanged: 2, ResolutionsDeferred: 1,
+		PIT: now, StartedAt: now, TransitionCount: 3, OccurrencesUnchanged: 2, ChangesDeferred: 1,
 	}))
 	require.NoError(t, err)
 	var capture map[string]any
 	require.NoError(t, json.Unmarshal(captureJSON, &capture))
-	for _, field := range []string{"ruleRevision", "pit", "startedAt", "transitionCount", "notable", "occurrencesUnchanged", "resolutionsDeferred"} {
+	for _, field := range []string{"ruleRevision", "pit", "startedAt", "transitionCount", "notable", "occurrencesUnchanged", "changesDeferred"} {
 		require.Contains(t, capture, field)
 	}
 	require.NotContains(t, capture, "result", "the contract names the outcome verdict only")

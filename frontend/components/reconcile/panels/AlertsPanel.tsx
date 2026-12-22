@@ -77,7 +77,6 @@ import {
   type AlertStatus,
   type AlertCaptureEvidenceSelection,
   type Alert,
-  type AlertCap,
   type Capture,
   type AlertEvent,
   type AlertEventsView,
@@ -811,7 +810,7 @@ export function AlertListItem({
         </div>
       </ItemHeader>
       <ItemContent className="min-w-0 gap-0 px-3 py-2.5">
-        {a.cap ? <AlertCapFacts cap={a.cap} /> : <AlertEvidenceSummary evidence={a.evidence} />}
+        {a.error ? <RunFailure error={a.error} /> : <AlertEvidenceSummary evidence={a.evidence} />}
       </ItemContent>
     </Item>
   )
@@ -862,27 +861,12 @@ export function alertEvidenceFacts(evidence: unknown) {
   ].slice(0, 5)
 }
 
-/** An alert.cap alert: what its last capped run planned, against the two bounds. */
-export function AlertCapFacts({ cap }: { cap: AlertCap }) {
-  const facts: Array<[string, string]> = [
-    ["Alert changes planned", cap.plannedTransitions.toLocaleString("en-US")],
-    ["Opens and reopens allowed", cap.maxTransitions.toLocaleString("en-US")],
-    ["Size planned", `${cap.plannedBytes.toLocaleString("en-US")} bytes`],
-    ["Size allowed", `${cap.maxBytes.toLocaleString("en-US")} bytes`],
-  ]
+/** An evaluation.failed alert: the run gave no verdict, and why. */
+function RunFailure({ error }: { error: string }) {
   return (
-    <div className="space-y-2">
-      <p className="text-sm">
-        The run would have opened or reopened more alerts than one run may, so it changed none of them.
-      </p>
-      <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-4">
-        {facts.map(([label, value]) => (
-          <div key={label} className="min-w-0">
-            <dt className="text-[10px] tracking-wide text-muted-foreground uppercase">{label}</dt>
-            <dd className="font-mono text-xs">{value}</dd>
-          </div>
-        ))}
-      </dl>
+    <div className="space-y-1">
+      <p className="text-sm">This run gave no verdict, and it changed no other alert of the rule.</p>
+      <p className="font-mono text-xs break-words text-muted-foreground">{error}</p>
     </div>
   )
 }
@@ -1300,10 +1284,10 @@ function AlertDetail({ alertId }: { alertId: string }) {
             </div>
           )}
 
-          {alert.cap ? (
-            <Section title="Held back">
+          {alert.error ? (
+            <Section title="Why the run failed">
               <Card className="p-3">
-                <AlertCapFacts cap={alert.cap} />
+                <RunFailure error={alert.error} />
                 <p className="mt-2 font-mono text-xs text-muted-foreground" title={alert.lastEvaluationID}>
                   eval {alert.lastEvaluationID.slice(-8)}
                 </p>

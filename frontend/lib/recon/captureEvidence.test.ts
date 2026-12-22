@@ -273,9 +273,9 @@ test("account_differences: the totals by sign, never netted, and one account's o
   )
 })
 
-test("alertEvidenceGap: an alert.cap says what was held back", () => {
-  const cap = { plannedTransitions: 250, maxTransitions: 200, plannedBytes: 10, maxBytes: 100 }
-  assert.equal(alertEvidenceGap({ cap }), "250 alert changes held back")
+test("alertEvidenceGap: evaluation.failed says why the run failed", () => {
+  const error = "too many alerts to open: 250, the maximum is 200 per evaluation"
+  assert.equal(alertEvidenceGap({ error }), error)
 })
 
 test("alertEvidenceGap: the gap of the alert's latest evidence", () => {

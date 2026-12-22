@@ -1190,34 +1190,6 @@ components:
       properties:
         note:
           type: string
-    AlertCap:
-      type: object
-      readOnly: true
-      description: |
-        On an `alert.cap` meta-alert only: what the last capped evaluation planned, and the bounds.
-        An evaluation above either bound moves no other alert of the rule.
-      required:
-      - plannedTransitions
-      - maxTransitions
-      - plannedBytes
-      - maxBytes
-      properties:
-        plannedTransitions:
-          type: integer
-          format: int64
-          description: |
-            Alerts the evaluation would have opened, reopened or resolved. Repeats of an open alert
-            do not count.
-        maxTransitions:
-          type: integer
-          format: int64
-        plannedBytes:
-          type: integer
-          format: int64
-          description: Size of these alert writes, in bytes.
-        maxBytes:
-          type: integer
-          format: int64
     Alert:
       type: object
       required:
@@ -1290,8 +1262,12 @@ components:
           anyOf:
           - $ref: '#/components/schemas/Evidence'
           - $ref: '#/components/schemas/EvidenceSummary'
-        cap:
-          $ref: '#/components/schemas/AlertCap'
+        error:
+          type: string
+          readOnly: true
+          description: |
+            On an `evaluation.failed` meta-alert only: why the last failed evaluation gave no verdict.
+            Not a stable value.
         ack:
           $ref: '#/components/schemas/Ack'
         resolution:
@@ -1671,13 +1647,18 @@ components:
           enum:
           - read
           - evaluate
-          - write
+          - commit
           description: The failing stage when `verdict` is `error`.
         transitionCount:
           type: integer
           description: |
             How many alert transitions the evaluation made. A rule's timeline lists the first 50 at
             most; the rule's alerts hold them all.
+        changesDeferred:
+          type: integer
+          description: |
+            Resolutions and occurrences past what one evaluation writes (200 alerts), left to the
+            next evaluations. Absent when zero.
         notable:
           type: boolean
           description: |

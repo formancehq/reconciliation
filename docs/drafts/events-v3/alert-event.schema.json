@@ -88,24 +88,13 @@
         }
       }
     },
-    "AlertCap": {
-      "type": "object",
-      "description": "On an alert.cap meta-alert only: what the last capped evaluation planned, and the bounds.",
-      "required": ["plannedTransitions", "maxTransitions", "plannedBytes", "maxBytes"],
-      "properties": {
-        "plannedTransitions": { "type": "integer", "minimum": 0 },
-        "maxTransitions": { "type": "integer", "minimum": 0 },
-        "plannedBytes": { "type": "integer", "minimum": 0 },
-        "maxBytes": { "type": "integer", "minimum": 0 }
-      }
-    },
     "Alert": {
       "type": "object",
       "required": ["id", "ruleID", "fingerprint", "periodID", "status", "severity", "firstSeenAt", "lastSeenAt", "occurrenceCount", "lastEvaluationID", "createdAt", "updatedAt"],
       "properties": {
         "id": { "type": "string", "format": "uuid" },
         "ruleID": { "type": "string", "format": "uuid" },
-        "fingerprint": { "type": "string", "description": "asset:USD/2 for a template outcome; evaluation.failed or alert.cap for a meta-alert." },
+        "fingerprint": { "type": "string", "description": "asset:USD/2 for a template outcome; evaluation.failed for a meta-alert." },
         "periodID": { "type": "string", "description": "For example 2026-10, continuous, or meta for a meta-alert." },
         "status": { "$ref": "#/$defs/AlertStatus" },
         "severity": { "$ref": "#/$defs/Severity" },
@@ -117,7 +106,7 @@
           "type": "object",
           "description": "The latest outcome evidence, as in the Evidence schema of the contract. Above 4 KiB it is a summary: evidenceTruncated, evidenceDigest (sha256:...), evidenceBytes, and the top-level scalar fields that fit."
         },
-        "cap": { "$ref": "#/$defs/AlertCap" },
+        "error": { "type": "string", "description": "On evaluation.failed only: why the last failed evaluation gave no verdict. Not a stable value." },
         "ack": { "$ref": "#/$defs/Ack" },
         "resolution": { "$ref": "#/$defs/Resolution" },
         "snooze": { "$ref": "#/$defs/Snooze" },

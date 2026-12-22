@@ -122,7 +122,7 @@ func (s *PortService) run(ruleID uuid.UUID, at time.Time, trigger, tickStamp str
 	evaluation := uuid.Must(uuid.NewV7()).String()
 	return alertlife.Run{
 		RuleID: ruleID.String(), At: at, Trigger: trigger, Tick: tickStamp,
-		MaxTransitions: alertlife.DefaultMaxTransitions, EvaluationID: evaluation,
+		EvaluationID: evaluation,
 		Capture: map[string]string{
 			"pit": stamp(at),
 		},
@@ -206,7 +206,7 @@ func captureOfRun(ruleID uuid.UUID, run alertlife.Run, sum alertlife.Summary, la
 		PeriodID: sum.Period, TemplateKind: run.Capture[captureTemplateKind], Verdict: models.Verdict(sum.Verdict), Trigger: run.Trigger,
 		CapturedAt: last.ended, RuleRevision: run.Capture[captureRuleRevision], PIT: run.At, StartedAt: last.started,
 		TransitionCount: sum.Transitions, Notable: sum.Notable,
-		OccurrencesUnchanged: sum.Unchanged, ResolutionsDeferred: sum.Deferred,
+		OccurrencesUnchanged: sum.Unchanged, ChangesDeferred: sum.Deferred,
 	}
 	c.EvaluationID, _ = uuid.Parse(run.EvaluationID)
 	// The planner's failure wins over the read's: it is what the capture
@@ -218,12 +218,16 @@ func captureOfRun(ruleID uuid.UUID, run alertlife.Run, sum alertlife.Summary, la
 		if errors.As(failure, &se) {
 			c.FailedStage = se.Stage
 		}
-		b, err := marshalErrorEvidence(failure)
-		if err != nil {
-			return nil, err
+		// Too many alerts to open: the sources were read, and the capture
+		// keeps what the evaluation found.
+		if !errors.Is(failure, alertlife.ErrTooManyAlerts) {
+			b, err := marshalErrorEvidence(failure)
+			if err != nil {
+				return nil, err
+			}
+			c.Evidence = b
+			return c, nil
 		}
-		c.Evidence = b
-		return c, nil
 	}
 	b, err := marshalOutcomes(last.outcomes)
 	if err != nil {
@@ -348,11 +352,11 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) (models.Capture, error
 	c := models.Capture{
 		TransactionID: r.Seq, RuleID: ruleID, PeriodID: f["period"], TemplateKind: f[captureTemplateKind],
 		Verdict: models.Verdict(f["verdict"]), Trigger: f["trigger"], CapturedAt: d.stampOf(captureReadEndedAt, "at"), RuleRevision: f[captureRuleRevision],
-		PIT: d.stamp("pit", f["pit"]), StartedAt: d.stampOf(captureReadStartedAt, "at"), Error: f["error"], FailedStage: f[alertlife.FieldFailedStage],
+		PIT: d.stamp("pit", f["pit"]), StartedAt: d.stampOf(captureReadStartedAt, "at"), Error: f[alertlife.FieldError], FailedStage: f[alertlife.FieldFailedStage],
 	}
 	c.TransitionCount = int(d.int("transitionCount"))
 	c.OccurrencesUnchanged = int(d.int("occurrencesUnchanged"))
-	c.ResolutionsDeferred = int(d.int("resolutionsDeferred"))
+	c.ChangesDeferred = int(d.int("changesDeferred"))
 	c.Notable = f[rulelife.FieldNotable] == "true"
 	c.EvaluationID = d.uuid("evaluation", f["evaluation"])
 	switch {

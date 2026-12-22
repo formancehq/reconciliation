@@ -345,23 +345,21 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 
 				<SubHeading id="v3-rec-meta-alerts">Alerts about the check, not the money</SubHeading>
 				<P>
-					Two entries can appear in the inbox that describe the module&apos;s own behaviour rather than a
-					financial break. Both carry a <Code>kind</Code>{' '}label, so notifications can route them
-					somewhere other than the channel your reconciliation breaks go to.
+					One entry in the inbox describes the module&apos;s own behaviour rather than a financial break.
+					Its fingerprint is <Code>evaluation.failed</Code>, so notifications can route it somewhere
+					other than the channel your reconciliation breaks go to.
 				</P>
 				<GuideTable
 					caption="Alerts about the check"
 					columns={['Alert', 'What it means', 'What to do']}
 					rows={[
-						[<strong key="err">evaluation.failed</strong>, 'The check could not run — a resolver timed out, a query failed, a budget ran out. It says nothing about the money.', 'Look at the rule’s configuration and the ledger connection. It clears itself once an evaluation completes. (The earlier store named it engine.error.)'],
-						[<strong key="cap">alert.cap</strong>, 'The check ran and would have opened or reopened more alerts at once than the module allows (200, or a total size), so it changed none of them and raised this instead. The alert shows what was planned and the limits. Occurrences do not count, and neither do resolutions: a run with too many of them leaves the rest to the next runs. The evaluation and its full evidence are still recorded.', 'Open the evaluation it names to see what failed: this is one systemic failure, not hundreds of separate ones. Fix the cause or narrow the rule, and the next run alerts normally.'],
+						[<strong key="err">evaluation.failed</strong>, 'The run gave no verdict: a ledger did not answer, a query failed, a budget ran out, or the run found more than 200 alerts to open at once. The alert says why. No other alert of the rule moved.', 'Read the reason. For a failed read, look at the rule’s configuration and the ledger connection. For too many alerts, the evaluation keeps a summary of what it found: this is one systemic failure, not hundreds of separate ones. Fix the cause or narrow the rule. The alert clears itself once a run completes.'],
 					]}
 				/>
 				<Callout kind="info" title="Why none were opened rather than the first few">
-					An alert resolves itself once its rule stops reporting it. Opening only part of an oversized
-					batch would make the rest look resolved — closing breaks precisely because there were too many
-					of them to report. Withholding the whole batch leaves every alert already open exactly as it
-					was, and nothing is lost from the record: the run and its evidence are still captured.
+					A part of the alerts would look like the whole, and a daily rule checks another day on its next
+					run: the rest might never open. Alerts to resolve or to update never fail a run: what does not
+					fit in one run waits for the next ones.
 				</Callout>
 
 				<SubHeading id="v3-rec-occurrences">Occurrences and evidence</SubHeading>

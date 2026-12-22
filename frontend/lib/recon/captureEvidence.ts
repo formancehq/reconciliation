@@ -207,9 +207,9 @@ export function evidenceGap(evidence: unknown): string | undefined {
   return outcome ? outcomeGap(outcome.evidence) : undefined
 }
 
-/** The gap an alert's latest evidence shows, as its inbox row does; on an alert.cap, what was held back. */
-export function alertEvidenceGap(alert: Pick<Alert, "evidence" | "cap">): string | undefined {
-  if (alert.cap) return `${alert.cap.plannedTransitions} alert changes held back`
+/** The gap an alert's latest evidence shows, as its inbox row does; on evaluation.failed, why the run failed. */
+export function alertEvidenceGap(alert: Pick<Alert, "evidence" | "error">): string | undefined {
+  if (alert.error) return alert.error
   const evidence = alert.evidence
   return evidence && typeof evidence === "object" && !Array.isArray(evidence)
     ? outcomeGap(evidence as unknown as Record<string, unknown>)

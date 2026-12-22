@@ -367,9 +367,9 @@ func TestARepeatOnAnAcceptedAlertIsNotAReopen(t *testing.T) {
 	require.True(t, reopen.IsReopen, "the gap left the acceptance")
 }
 
-// TestACappedEvaluationSaysByHowMuch: the alert.cap meta-alert carries what
-// the evaluation planned and the bounds, and a later capped run updates them.
-func TestACappedEvaluationSaysByHowMuch(t *testing.T) {
+// TestTooManyAlertsSaysHowMany: evaluation.failed says how many alerts the
+// evaluation would have opened, and a later run updates it.
+func TestTooManyAlertsSaysHowMany(t *testing.T) {
 	t.Parallel()
 	contract := loadSchemas(t)
 	h, ledgers := memstateRouter(t)
@@ -404,20 +404,15 @@ func TestACappedEvaluationSaysByHowMuch(t *testing.T) {
 		found := alerts()
 		require.Len(t, found, 1, "no data alert opened")
 		alert := found[0].(map[string]any)
-		require.Equal(t, "alert.cap", alert["fingerprint"])
-		limits, ok := alert["cap"].(map[string]any)
-		require.True(t, ok, "the alert says what was planned: %v", alert)
-		require.InDelta(t, planned, limits["plannedTransitions"], 0)
-		require.InDelta(t, 200, limits["maxTransitions"], 0)
-		require.Positive(t, limits["plannedBytes"])
-		require.InDelta(t, 712<<10, limits["maxBytes"], 0, "the bound that applies, not the whole batch")
+		require.Equal(t, "evaluation.failed", alert["fingerprint"])
+		require.Equal(t, fmt.Sprintf("too many alerts to open: %d, the maximum is 200 per evaluation", planned), alert["error"])
 	}
 
 	ledgers.setAssets(currencies(1))
 	evaluate()
 	found := alerts()
 	require.Len(t, found, 1)
-	require.NotContains(t, found[0], "cap", "a data alert has none")
+	require.NotContains(t, found[0], "error", "a data alert has none")
 }
 
 // TestShippedContractHasNoStrayKey catches a description cut at its comma: in a

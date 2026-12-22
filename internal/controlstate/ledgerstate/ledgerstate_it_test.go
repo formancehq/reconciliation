@@ -412,7 +412,7 @@ func TestIntegration_ReconOversizedEvidenceCommits(t *testing.T) {
 // used to plan more than 1 MiB under both caps: the Ledger refused it on
 // every run, so nothing moved in the period. The planner now records the
 // occurrences that fit and lets the others wait, and alert writes past the
-// budget open alert.cap instead of being refused.
+// budget are recorded as a failed evaluation instead of being refused.
 func TestIntegration_ABusyPeriodFitsOneCommand(t *testing.T) {
 	store, _, _ := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
 	ctx := t.Context()
@@ -443,25 +443,25 @@ func TestIntegration_ABusyPeriodFitsOneCommand(t *testing.T) {
 		sum, err := alertlife.Evaluate(ctx, store, alertlife.Run{RuleID: rid, Period: "continuous", At: at, Trigger: "manual"},
 			func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) { return outs, nil }, 3)
 		require.NoError(t, err)
-		require.NoError(t, sum.Failure, "the batch is not refused")
 		return sum
 	}
 
-	// 200 new failures with 4 KB of evidence: past the budget, alert.cap.
+	// 200 new failures with 4 KB of evidence: past the budget, too many.
 	sum := evaluate(outcomes(200, 4000))
-	assert.True(t, sum.Capped)
-	assert.Equal(t, alertlife.VerdictFail, sum.Verdict)
+	require.ErrorIs(t, sum.Failure, alertlife.ErrTooManyAlerts)
+	assert.Equal(t, alertlife.VerdictError, sum.Verdict)
 
 	// The same 200 alerts open with a small evidence, then fail again with
 	// 4 KB each: the occurrences that fit are recorded, the others wait.
 	sum = evaluate(outcomes(200, 100))
-	require.False(t, sum.Capped)
+	require.NoError(t, sum.Failure)
 	require.Equal(t, 200, sum.Opened)
 	sum = evaluate(outcomes(200, 4000))
+	require.NoError(t, sum.Failure, "the batch is not refused")
 	assert.Equal(t, alertlife.VerdictFail, sum.Verdict)
 	assert.Equal(t, 200, sum.Occurred)
-	assert.Positive(t, sum.Skipped)
-	assert.Less(t, sum.Skipped, 200)
+	assert.Positive(t, sum.Deferred)
+	assert.Less(t, sum.Deferred, 200)
 }
 
 // occurrences reads the count of an alert.

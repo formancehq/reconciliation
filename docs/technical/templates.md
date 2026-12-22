@@ -75,12 +75,12 @@ A `metadata[<key>]` filter needs the target ledger to have declared that key's t
 
 ---
 
-## Alert cap
+## Too many alerts
 
-An evaluation that plans more than 200 opens and reopens, or more metadata than its byte budget, moves no
-data alert and opens the meta-alert `alert.cap`. A rule that fans out over many assets, or
-with one alert per account, can reach it. The bounds and the reasons are in
-[workflows.md §6b](./workflows.md#6b-the-alert-cap--withholding-a-runaway-plan).
+An evaluation that finds more than 200 alerts to open or reopen, or more metadata for them than its byte
+budget, fails: no data alert moves, and `evaluation.failed` says how many there were. A rule that fans out
+over many assets, or with one alert per account, can reach it. The limits and the reasons are in
+[workflows.md §6b](./workflows.md#6b-what-one-evaluation-writes).
 
 ## Evidence size
 
@@ -576,8 +576,8 @@ as `not_reported`. The keys of `bounds` are therefore exactly the assets checked
 - Bounds keys must be valid asset codes, and `*` is rejected as a key — a bound is denominated. A
   mistyped key such as `"usd"` is a `400`: accepted, it would read zero
   forever, and pass whenever zero is within the bound.
-- At most 256 assets. This bounds the *spec*, not the alert stream. The alert cap does that (see
-  [Alert cap](#alert-cap)).
+- At most 256 assets. This bounds the *spec*, not the alert stream. The limit of one evaluation does that (see
+  [Too many alerts](#too-many-alerts)).
 
 **Fingerprint** — `asset:<asset>`. Outcomes are emitted in lexicographic asset order.
 
@@ -750,8 +750,8 @@ limit or a context value ([workflows.md](./workflows.md#3-alert-lifecycle)).
 
 The account's address and its context values are in the alert, its events and the control ledger, which
 keeps them for life. The address is also in the transitions a capture lists, so in the rule's timeline. Changing `alertPer` closes the alerts of the former mode as `not_reported` at the next
-run. Above 200 accounts that cross their limit at once, no alert opens and `alert.cap` opens; resolutions
-spread over several runs ([workflows.md](./workflows.md#6b-the-alert-cap--withholding-a-runaway-plan)).
+run. Above 200 accounts that cross their limit at once, no alert opens and the evaluation fails; resolutions
+spread over several runs ([workflows.md](./workflows.md#6b-what-one-evaluation-writes)).
 
 ---
 

@@ -93,21 +93,17 @@ none when the rule's gauge counts none. `alertlife.LoadFailing` adds the resolve
   guarantee: running April green leaves March's open case exactly as it was.
 
 <a id="3-engine-health-alerts-stay-continuous"></a>
-### 3. Meta-alerts live in the period `meta`
+### 3. The meta-alert lives in the period `meta`
 
-The meta-alerts are operational — "the check couldn't run", not "March didn't
-reconcile" — so they are filed in the reserved period `meta`, whatever the rule's
-period type:
+The meta-alert `evaluation.failed` is operational — "the check gave no verdict", not "March didn't
+reconcile" — so it is filed in the reserved period `meta`, whatever the rule's
+period type. It opens when the sources could not be read or evaluated (resolver
+timeout, budget exceeded, unknown template kind), the planner cannot use the outcomes (a fingerprint
+reported twice, an amount that is not an integer), the evaluation found more alerts to open than one
+run writes, or the control ledger refused the result for good.
 
-- `evaluation.failed`: the sources could not be read or evaluated (resolver
-  timeout, budget exceeded, unknown template kind), the planner cannot use the outcomes (a fingerprint
-  reported twice, an amount that is not an integer), or the control ledger refused the result for good.
-- `alert.cap`: an evaluation planned more opens and reopens than the cap, or more
-  metadata than the planner's byte budget, so no data alert moved.
-
-The next run that completes resolves `evaluation.failed`, whatever its verdict. The
-next run under the cap resolves `alert.cap`. Being outside every reconciliation period,
-they never count against a period's status. No evaluation can use the period
+The next run that completes resolves it, whatever its verdict. Outside every reconciliation period,
+it never counts against a period's status. No evaluation can use the period
 `meta`: the planner refuses it.
 
 ### 4. Period reconciliation status
@@ -117,8 +113,8 @@ A period is **green** when it has no active alert, open or acknowledged. Read it
 is in [api.md](./api.md#get-alerts--list)). Add `ruleID` for one rule. The rules list's `alerts` tally does not answer the
 question, since it counts every period of the rule.
 
-Green does not prove that a check ran: a period that was never evaluated, or whose runs all failed or
-were capped, has no active alert either. Read the period's last capture
+Green does not prove that a check ran: a period that was never evaluated, or whose runs all failed,
+has no active alert either. Read the period's last capture
 (`GET /rules/{id}/captures` filtered on `periodID`) and the rule's alerts in `meta`.
 
 Resolved and accepted alerts do not count against a period, and they stay on record with the

@@ -76,7 +76,7 @@ the control reports green. This compounds with the skew between separate reads o
 collapse absorbs misallocation, and a rule that reads as exact is neither.
 
 Both are **silent false passes**, which is the failure mode worth caring about — unlike the
-accounts budget and the alert cap, nothing goes `ERROR` and no meta-alert opens.
+accounts budget and the limit on alerts, nothing goes `ERROR` and no meta-alert opens.
 
 What is *not* affected, and should not be over-claimed:
 

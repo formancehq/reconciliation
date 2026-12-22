@@ -26,7 +26,7 @@ These pages are authoritative. They describe what the code does now, with no his
 | [architecture.md](./architecture.md) | Packages, layers, the control-ledger data model, concurrency, event delivery |
 | [ledger-v3-storage.md](./ledger-v3-storage.md) | Account types, assets, Numscript programs, metadata, indexes, queries, startup |
 | [api.md](./api.md) | Routes, filters, ETags, `Idempotency-Key`, errors, alert events |
-| [workflows.md](./workflows.md) | Rule and alert lifecycle, meta-alerts, the alert cap, read consistency |
+| [workflows.md](./workflows.md) | Rule and alert lifecycle, the meta-alert, what one evaluation writes, read consistency |
 | [templates.md](./templates.md) | Specs, arithmetic, validation, fingerprints, evidence, tolerance and acceptance |
 | [alert-period-model.md](./alert-period-model.md) | Period derivation and period status |
 | [scheduler.md](./scheduler.md) | Cron firings, several replicas, shutdown |

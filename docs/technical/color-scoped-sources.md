@@ -23,7 +23,7 @@ practice that is the lesser half — a source selects an account set by address 
 and the bucket is a dimension of the *result*, not of the selection.
 
 Two blast-radius notes for whoever picks this up: a per-bucket fan-out multiplies outcomes per
-rule, so a rule reaches the alert cap (`alertlife.DefaultMaxTransitions`) sooner; and step 5 interacts with the wildcard union logic in
+rule, so a rule reaches the limit of one evaluation (`alertlife.DefaultMaxWrites`) sooner; and step 5 interacts with the wildcard union logic in
 `evaluatePerAsset`, not just the source resolver.
 
 ## The trap: unset is not `""`

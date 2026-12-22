@@ -217,7 +217,7 @@ account index the alert list filters on.
 
 A capture is a record of kind `capture` on `eval:rule:{rule}`. A failed evaluation's capture
 carries `error`, cut to 1 KiB (`alertlife.ErrorBytes`), and `failedStage` (`read`, `evaluate`, or
-`commit` when the control ledger refused the plan for good);
+`commit` when the plan opens too many alerts or the control ledger refused it for good);
 the `evaluation.failed` meta-alert keeps the same two fields. A rule change is a record of kind
 `activity` on the same account. An alert transition is a record of kind `activity` on the alert.
 

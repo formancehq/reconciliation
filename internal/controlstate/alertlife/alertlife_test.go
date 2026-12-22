@@ -404,7 +404,7 @@ func TestEvaluationFailedMetaAlert(t *testing.T) {
 	require.NoError(t, err, "a failed read is the evaluation's verdict, not an error of Evaluate")
 	assert.Equal(t, "error", sum.Verdict)
 	assert.Zero(t, sum.Opened+sum.Occurred, "the summary counts data alerts, not evaluation.failed")
-	meta := alertlife.MetaKeys(f.rule)[0]
+	meta := alertlife.MetaKey(f.rule)
 	snap, err := f.s.Load(t.Context(), meta)
 	require.NoError(t, err)
 	assert.Equal(t, alertlife.StatusOpen, snap.Get(meta).Fields[alertlife.FieldStatus])
@@ -424,25 +424,36 @@ func TestEvaluationFailedMetaAlert(t *testing.T) {
 	assert.Equal(t, alertlife.StatusResolved, snap.Get(meta).Fields[alertlife.FieldStatus], "the next successful run resolves it")
 }
 
-func TestTooManyTransitionsOpenAlertCap(t *testing.T) {
+// More alerts to open than one run writes: the evaluation fails and says so,
+// opens none, and keeps what it found. The next one that fits clears it.
+func TestTooManyAlertsFailTheEvaluation(t *testing.T) {
 	f := newFixture(t)
 	run := f.run()
-	run.MaxTransitions = 2
+	run.MaxWrites = 2
 	three := []alertlife.Outcome{fail("a", "-1"), fail("b", "-1"), fail("c", "-1")}
+	for i := range three {
+		three[i].Extra = map[string]string{alertlife.FieldEvidence: `{"residual":"-1"}`}
+	}
 	sum, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) { return three, nil }, 3)
 	require.NoError(t, err)
-	assert.True(t, sum.Capped)
-	assert.Zero(t, sum.Opened+sum.Occurred, "the summary counts data alerts, not alert.cap")
-	assert.False(t, f.alert("a").Exists(), "no data alert moves when the plan is too large")
-	capKey := alertlife.MetaKeys(f.rule)[1]
-	snap, err := f.s.Load(t.Context(), capKey)
+	require.ErrorIs(t, sum.Failure, alertlife.ErrTooManyAlerts)
+	assert.Equal(t, alertlife.VerdictError, sum.Verdict)
+	assert.Zero(t, sum.Opened+sum.Occurred, "the summary counts data alerts, not evaluation.failed")
+	assert.False(t, f.alert("a").Exists(), "no data alert moves")
+
+	const message = "too many alerts to open: 3, the maximum is 2 per evaluation"
+	meta := f.metaAlert(alertlife.MetaEvaluationFailed)
+	assert.Equal(t, message, meta.Fields[alertlife.FieldError])
+	assert.Equal(t, alertlife.StageCommit, meta.Fields[alertlife.FieldFailedStage])
+	_, seq := rulelife.Keys(f.rule)
+	recs, _, err := f.s.Records(t.Context(), seq, controlstate.RecordQuery{}, "", 1)
 	require.NoError(t, err)
-	assert.Equal(t, "3", snap.Get(capKey).Fields[alertlife.FieldAmount], "the meta-alert says how many transitions were planned")
+	assert.Equal(t, message, recs[0].Fields[alertlife.FieldError])
+	assert.Equal(t, "3", recs[0].Fields["failing"])
+	assert.Contains(t, recs[0].Fields[alertlife.FieldEvidence], `"fingerprint":"c"`, "the capture keeps what was found")
 
 	f.eval(fail("a", "-1"))
-	snap, err = f.s.Load(t.Context(), capKey)
-	require.NoError(t, err)
-	assert.Equal(t, alertlife.StatusResolved, snap.Get(capKey).Fields[alertlife.FieldStatus])
+	assert.Equal(t, alertlife.StatusResolved, f.metaAlert(alertlife.MetaEvaluationFailed).Fields[alertlife.FieldStatus])
 }
 
 func TestARuleThatIsOffOrDeletedIsNotEvaluated(t *testing.T) {

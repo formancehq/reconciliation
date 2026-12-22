@@ -39,7 +39,7 @@ const (
 // (Outcome.Extra): a reopen carries them on.
 var episodeFields = []string{
 	alertlife.FieldEvidence, alertSeverity, alertLabels, alertEvaluation,
-	alertlife.CapPlannedTransitions, alertlife.CapMaxTransitions, alertlife.CapPlannedBytes, alertlife.CapMaxBytes,
+	alertlife.FieldError, alertlife.FieldFailedStage,
 }
 
 func actorOf(raw string) (*models.Actor, error) {
@@ -66,7 +66,7 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 	d := &decoder{f: f}
 	a := &models.Alert{
 		ID: id, RuleID: d.uuid(alertlife.FieldRule, f[alertlife.FieldRule]), Fingerprint: f[alertlife.FieldFingerprint], PeriodID: f[alertlife.FieldPeriod],
-		Severity: models.Severity(f[alertSeverity]), OccurrenceCount: d.int(alertlife.FieldOccurrences),
+		Severity: models.Severity(f[alertSeverity]), Error: f[alertlife.FieldError], OccurrenceCount: d.int(alertlife.FieldOccurrences),
 		FirstSeenAt:  d.stampOf(alertlife.FieldFirstSeenAt, alertlife.FieldOpenedAt),
 		StateVersion: uint64(e.Version),
 	}
@@ -76,14 +76,6 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 	}
 	a.LastEvaluationID = d.uuid(alertEvaluation, f[alertEvaluation])
 	a.Evidence = d.raw(alertlife.FieldEvidence, f[alertlife.FieldEvidence])
-	if a.Fingerprint == alertlife.MetaCap && a.PeriodID == alertlife.MetaPeriod {
-		a.Cap = &models.AlertCap{
-			PlannedTransitions: d.number(alertlife.CapPlannedTransitions, f[alertlife.CapPlannedTransitions]),
-			MaxTransitions:     d.number(alertlife.CapMaxTransitions, f[alertlife.CapMaxTransitions]),
-			PlannedBytes:       d.number(alertlife.CapPlannedBytes, f[alertlife.CapPlannedBytes]),
-			MaxBytes:           d.number(alertlife.CapMaxBytes, f[alertlife.CapMaxBytes]),
-		}
-	}
 	d.json(alertLabels, f[alertLabels], &a.Labels)
 	switch f[alertlife.FieldStatus] {
 	case alertlife.StatusOpen:

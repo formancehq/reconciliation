@@ -32,9 +32,9 @@ type captureResponse struct {
 	StartedAt       *time.Time      `json:"startedAt,omitempty"`
 	TransitionCount int             `json:"transitionCount"`
 	Notable         bool            `json:"notable"`
-	// OccurrencesUnchanged and ResolutionsDeferred are absent when zero.
+	// OccurrencesUnchanged and ChangesDeferred are absent when zero.
 	OccurrencesUnchanged int    `json:"occurrencesUnchanged,omitempty"`
-	ResolutionsDeferred  int    `json:"resolutionsDeferred,omitempty"`
+	ChangesDeferred      int    `json:"changesDeferred,omitempty"`
 	Error                string `json:"error,omitempty"`
 	FailedStage          string `json:"failedStage,omitempty"`
 }
@@ -57,7 +57,7 @@ func renderCapture(c *models.Capture) *captureResponse {
 	response.TransitionCount = c.TransitionCount
 	response.Notable = c.Notable
 	response.OccurrencesUnchanged = c.OccurrencesUnchanged
-	response.ResolutionsDeferred = c.ResolutionsDeferred
+	response.ChangesDeferred = c.ChangesDeferred
 	response.Error = c.Error
 	response.FailedStage = c.FailedStage
 	return response

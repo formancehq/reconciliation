@@ -3,7 +3,6 @@ package alertlife_test
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -40,7 +39,7 @@ func (f *fixture) plan(maxBytes int, outcomes ...alertlife.Outcome) (controlstat
 
 // An evaluation commits as one batch, and the Ledger refuses a batch above
 // its metadata limit per command. Occurrences past the byte budget wait for a
-// later run, as they do past MaxOccurrences, instead of the whole batch being
+// later run, as they do past MaxWrites, instead of the whole batch being
 // refused on every run.
 func TestOccurrencesPastTheByteBudgetWait(t *testing.T) {
 	f := newFixture(t)
@@ -48,15 +47,15 @@ func TestOccurrencesPastTheByteBudgetWait(t *testing.T) {
 
 	const budget = 112 << 10 // about 56 KiB for the data alerts
 	uow, sum := f.plan(budget, failingWithEvidence(40, 2000)...)
-	assert.False(t, sum.Capped, "occurrences never cap the plan")
+	require.NoError(t, sum.Failure, "occurrences never fail the evaluation")
 	assert.Equal(t, 40, sum.Occurred)
-	assert.Positive(t, sum.Skipped, "past the budget, occurrences wait")
-	assert.Less(t, sum.Skipped, 40, "the budget still records some")
-	assert.Len(t, uow.Put, 1+40-sum.Skipped, "the sequence, then the occurrences")
+	assert.Positive(t, sum.Deferred, "past the budget, occurrences wait")
+	assert.Less(t, sum.Deferred, 40, "the budget still records some")
+	assert.Len(t, uow.Put, 1+40-sum.Deferred, "the sequence, then the occurrences")
 	assert.LessOrEqual(t, uow.Bytes(), budget)
-	assert.Equal(t, fmt.Sprint(sum.Skipped), uow.Put[0].Record.Fields["occurrencesSkipped"])
+	assert.Equal(t, fmt.Sprint(sum.Deferred), uow.Put[0].Record.Fields["changesDeferred"])
 
-	// The skipped alerts are counted in turn by the next runs.
+	// The deferred alerts are counted in turn by the next runs.
 	run := f.run()
 	run.MaxBytes = budget
 	for k := range 3 {
@@ -73,32 +72,22 @@ func TestOccurrencesPastTheByteBudgetWait(t *testing.T) {
 	}
 }
 
-// Alert writes past the byte budget cap the plan, all or nothing, as they do
-// past MaxTransitions: the capture and alert.cap still commit.
-func TestWritesPastTheByteBudgetCap(t *testing.T) {
+// Opens past the byte budget fail the evaluation, all or nothing, as they do
+// past MaxWrites: the capture and evaluation.failed still commit.
+func TestOpensPastTheByteBudgetFail(t *testing.T) {
 	f := newFixture(t)
 	const budget = 96 << 10
 	uow, sum := f.plan(budget, failingWithEvidence(40, 3000)...)
-	assert.True(t, sum.Capped)
+	require.ErrorIs(t, sum.Failure, alertlife.ErrTooManyAlerts)
 	assert.Zero(t, sum.Opened)
 	assert.LessOrEqual(t, uow.Bytes(), budget)
-	var capAlert *controlstate.Write
-	for i, w := range uow.Put {
-		if w.Key == alertlife.AlertKey(f.rule, alertlife.MetaPeriod, alertlife.MetaCap) {
-			capAlert = &uow.Put[i]
-		}
-	}
-	require.NotNil(t, capAlert, "alert.cap opens")
-	planned, err := strconv.Atoi(capAlert.Fields[alertlife.CapPlannedBytes])
-	require.NoError(t, err)
-	limit, err := strconv.Atoi(capAlert.Fields[alertlife.CapMaxBytes])
-	require.NoError(t, err)
-	assert.Greater(t, planned, limit, "the alert shows the bound that was passed")
-	assert.Less(t, limit, budget, "less what the capture and the meta-alerts keep")
+	require.Len(t, uow.Put, 2, "the sequence with its capture, then evaluation.failed")
+	assert.Equal(t, alertlife.MetaKey(f.rule), uow.Put[1].Key)
+	assert.Regexp(t, `^too many alerts to open: 40 of them take \d+ KiB, the maximum is 40 KiB per evaluation$`, uow.Put[1].Fields[alertlife.FieldError])
 
 	// Under the default budget the same plan fits.
 	uow, sum = f.plan(0, failingWithEvidence(40, 3000)...)
-	assert.False(t, sum.Capped)
+	require.NoError(t, sum.Failure)
 	assert.Equal(t, 40, sum.Opened)
 	assert.LessOrEqual(t, uow.Bytes(), controlstate.MaxUnitBytes)
 }

@@ -95,9 +95,9 @@ func TestContradictoryFiltersMatchNothing(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrInvalidQuery, "an unknown key is refused even when the filter matches nothing")
 }
 
-// An accepted alert.cap whose acceptance expires reopens without an
-// evaluation: its figures are carried on, not read back as zero.
-func TestAnExpiredAcceptanceKeepsTheCapFigures(t *testing.T) {
+// An accepted evaluation.failed whose acceptance expires reopens without an
+// evaluation: its error is carried on. The capture keeps what was found.
+func TestAnExpiredAcceptanceKeepsTheError(t *testing.T) {
 	f := newPortFixture(t)
 	ctx := t.Context()
 	for i := range 201 {
@@ -105,13 +105,16 @@ func TestAnExpiredAcceptanceKeepsTheCapFigures(t *testing.T) {
 		f.l.balances["sub"][asset], f.l.balances["control"][asset] = big.NewInt(2), big.NewInt(1)
 	}
 	r := f.rule(true)
-	f.evaluate(r.ID)
+	c := f.evaluate(r.ID)
+	require.Contains(t, string(c.Evidence), `"fingerprint"`, "the capture returned keeps what was found")
+	caps, err := f.svc.ListCaptures(ctx, r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	require.NoError(t, err)
+	require.Contains(t, string(caps.Data[0].Evidence), `"evidenceDigest"`, "the one recorded keeps a digest: 202 outcomes are past its budget")
 	a := f.onlyAlert(r.ID)
-	require.NotNil(t, a.Cap)
-	want := *a.Cap
-	require.Equal(t, int64(alertlife.DefaultMaxTransitions), want.MaxTransitions)
+	want := "too many alerts to open: 202, the maximum is 200 per evaluation"
+	require.Equal(t, want, a.Error)
 
-	_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "onboarding", ExpiresAt: new(f.clock.Add(time.Hour))})
+	_, err = f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "onboarding", ExpiresAt: new(f.clock.Add(time.Hour))})
 	require.NoError(t, err)
 	f.advance(2 * time.Hour)
 	n, err := f.svc.ExpireAcceptances(ctx, r.ID)
@@ -120,5 +123,5 @@ func TestAnExpiredAcceptanceKeepsTheCapFigures(t *testing.T) {
 
 	a = f.onlyAlert(r.ID)
 	require.Equal(t, models.AlertOpen, a.Status)
-	require.Equal(t, &want, a.Cap)
+	require.Equal(t, want, a.Error)
 }

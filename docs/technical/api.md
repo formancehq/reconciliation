@@ -533,8 +533,8 @@ sources is not an HTTP error: the verdict is `error`, the capture records `error
 five minutes fails the same way (`failedStage` is `read`). `verdict` is the outcome; the
 capture has no separate `result`. `transitionCount` is how many alert transitions the evaluation
 made, `0` when it moved none. `occurrencesUnchanged` counts the failing alerts whose evidence did not
-change, which record no occurrence and send no event; `resolutionsDeferred` the resolutions left to the next runs past the cap
-([workflows.md](./workflows.md#6b-the-alert-cap--withholding-a-runaway-plan)). Each is absent when zero.
+change, which record no occurrence and send no event; `changesDeferred` the resolutions and occurrences left to the next runs, past what one evaluation writes
+([workflows.md](./workflows.md#6b-what-one-evaluation-writes)). Each is absent when zero.
 `notable` is true when the evaluation changed the verdict, or opened,
 reopened or resolved an alert: the evaluations the timeline keeps on `view=changes`. A client knows
 from the response whether that view shows the run, with no read of the timeline.
@@ -600,10 +600,11 @@ readable.
 An outcome's evidence above 4 KiB, and the evidence of a capture above 12 KiB, is a summary (see
 [templates.md](./templates.md#evidence-size)). A capture of an `ERROR` evaluation carries
 `error`, cut to 1 KiB (`alertlife.ErrorBytes`; whole in the response of the evaluation), and `failedStage`: `read` when a ledger read
-failed, `commit` when the control ledger refused the result for good (for example past its
-metadata limits; the result is then replaced by the capture of the refusal), `evaluate` otherwise,
-including outcomes the planner cannot use. The `evaluation.failed` meta-alert does not return these
-two fields: read the capture whose `evaluationID` is the alert's `lastEvaluationID`.
+failed, `commit` when the evaluation found too many alerts to open, or the control ledger refused the
+result for good (for example past its metadata limits; the result is then replaced by the capture of the
+refusal), `evaluate` otherwise, including outcomes the planner cannot use. The `evaluation.failed`
+meta-alert returns the same `error`; the stage is on the capture whose `evaluationID` is the alert's
+`lastEvaluationID`.
 
 #### `GET /rules/{id}/timeline` — rule history
 
@@ -632,20 +633,10 @@ acceptance, a snooze, a resolution without a check, an expired acceptance, a del
 
 An **Alert** is the stable, deduplicated entity for one `(rule, fingerprint, period)` triple — at most one alert per triple. Within a period, a failure after RESOLVED flips status back to OPEN **in place** (same id); the same fingerprint failing in a *new* period is a fresh case (new id). For a rule with `periodType: continuous` there is a single ongoing period, so it behaves as one ongoing case per `(rule, fingerprint)`. The alert's `id` is a name-based UUID of its key, so it does not change on a reopen. See [alert-period-model.md](./alert-period-model.md).
 
-Two **meta-alerts** per rule live in the period `meta`: `evaluation.failed` (the sources could not
-be read or evaluated) and `alert.cap` (an evaluation planned too many alert transitions; see
-[workflows.md §6b](./workflows.md#6b-the-alert-cap--withholding-a-runaway-plan)). The next
-successful run resolves them. They are listed with the data alerts.
-
-An `alert.cap` alert carries `cap`, the figures of the last capped evaluation:
-
-```json
-"cap": { "plannedTransitions": 230, "maxTransitions": 200, "plannedBytes": 148200, "maxBytes": 729088 }
-```
-
-An evaluation is capped when the alerts to open and reopen exceed `maxTransitions`, or their writes exceed
-`maxBytes`. `plannedTransitions` also counts the resolutions held back with them, which never cap an evaluation
-alone; `plannedBytes` does not.
+One **meta-alert** per rule, `evaluation.failed`, lives in the period `meta`: the last evaluation gave no
+verdict. Its `error` says why, for example `too many alerts to open: 230, the maximum is 200 per
+evaluation`; a data alert has no `error`. The next run that completes resolves it. It is listed with the
+data alerts.
 
 #### `GET /alerts` — list
 
@@ -1048,6 +1039,6 @@ Every list endpoint rejects a query parameter that it does not read. The server 
 `unknown query parameter "status": this endpoint reads only cursor, pageSize, and query`. A
 malformed query string, such as `status=%ZZ` or a `;` separator, also returns `400 VALIDATION`.
 
-An evaluation whose plan exceeds the alert cap still answers `200`, but moves no data alert and opens
-the `alert.cap` meta-alert instead. What the cap counts is in
-[workflows.md §6b](./workflows.md#6b-the-alert-cap--withholding-a-runaway-plan).
+An evaluation that finds more than 200 alerts to open or reopen fails the same way: it answers `200` with
+`verdict: "error"` and moves no data alert
+([workflows.md §6b](./workflows.md#6b-what-one-evaluation-writes)).

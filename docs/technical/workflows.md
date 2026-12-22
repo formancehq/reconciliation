@@ -136,8 +136,8 @@ sequenceDiagram
   to one interval late. Missed firings collapse into the latest. See [scheduler.md](./scheduler.md).
 - **Errors.** A read or evaluation failure moves no data alert. The capture records the error and
   its `failedStage` (`read`, `evaluate` or `commit`), and the `evaluation.failed` meta-alert opens (§6).
-- **The cap.** A plan with more opens and reopens than the cap, or more metadata than the byte budget, moves
-  no data alert and opens the `alert.cap` meta-alert. Resolutions past the cap wait for the next runs (§6b).
+- **Too many alerts.** More alerts to open or reopen than one evaluation writes is a failed evaluation
+  too. Resolutions and occurrences past the limit wait for the next runs (§6b).
 
 ---
 
@@ -232,10 +232,10 @@ flowchart LR
 | `POST /accept` | `accepted_by_business` | operator | **required** | — | frozen at acceptance |
 
 - **A manual resolution on a continuous rule** is checked: `alertlife.ResolveCheckedRun` runs an
-  evaluation first. If the gap is still there, nothing is written (`409`). If that evaluation fails
-  or is capped, nothing is written either (`503`). Otherwise the capture of
+  evaluation first. If the gap is still there, nothing is written (`409`). If that evaluation fails,
+  nothing is written either (`503`). Otherwise the capture of
   that evaluation and the resolution land in one unit of work. A periodic rule, a rule that is off,
-  a deleted rule and the meta-alerts are resolved without the check (`alertlife.Resolve`), and so is
+  a deleted rule and the meta-alert are resolved without the check (`alertlife.Resolve`), and so is
   a rule turned off or deleted while the check runs: its commit conflicts, and the retry finds it
   not evaluable.
 - **Transaction references** are checked against the data ledgers before anything is written (see
@@ -320,73 +320,53 @@ A read or template failure (resolver timeout, accounts budget exceeded, a templa
 does not have) is not a *financial* break. It opens the meta-alert `evaluation.failed` instead of
 moving a data alert. The meta-alert is an alert like the others: fingerprint `evaluation.failed`,
 period `meta`, severity `high`, and in its fields the error, cut to 1 KiB (`alertlife.ErrorBytes`),
-and `failedStage`: `read` when a ledger read failed, `commit` when the control ledger refused the
-plan for good, `evaluate` otherwise. A repeat failure is an occurrence. The evaluation returns the
+and `failedStage`: `read` when a ledger read failed, `commit` when the evaluation found too many alerts
+to open (§6b) or the control ledger refused the plan for good, `evaluate` otherwise. The API returns the
+error on the alert. A repeat failure is an occurrence. The evaluation returns the
 verdict `error` and its capture records the error, in the same unit of work. The next run that
 completes, whatever its verdict, resolves the meta-alert (`auto`).
 
-Each rule has two meta-alerts, both in the period `meta`: `evaluation.failed` and `alert.cap`
-(§6b). Being outside any reconciliation period, they never count against a period's status, and
-the evaluation's summary (opened, occurred) counts data alerts only. They are resolved by hand
-without the check.
+`evaluation.failed` is the only meta-alert, one per rule. Outside any reconciliation period, it never
+counts against a period's status, and the evaluation's summary (opened, occurred) counts data alerts
+only. It is resolved by hand without the check.
 
 ---
 
-## 6b. The alert cap — withholding a runaway plan
+## 6b. What one evaluation writes
 
 ```mermaid
 flowchart TB
-    Plan[alertlife.Plan] --> Count{"opens and reopens<br/>> MaxTransitions<br/>or > byte budget?"}
-    Count -- no --> Drive[Commit capture + every transition<br/>resolve alert.cap if open]
-    Count -- yes --> Hold["Commit capture only<br/>no data alert moves"]
-    Hold --> Meta["Open alert.cap meta-alert<br/>period meta<br/>plannedTransitions, maxTransitions,<br/>plannedBytes, maxBytes"]
+    Plan[alertlife.Plan] --> Count{"opens and reopens<br/>> MaxWrites<br/>or > byte budget?"}
+    Count -- yes --> Fail["Failed evaluation<br/>evaluation.failed opens<br/>no data alert moves"]
+    Count -- no --> Drive["Write the opens and reopens,<br/>then the resolutions,<br/>then the occurrences, while they fit"]
+    Drive --> Wait["The rest waits for the next runs<br/>changesDeferred"]
 ```
 
-A fan-out rule — one whose sources declare asset `*`, or `account_differences` with one alert per account —
-turns matched assets or accounts into alerts, and only this cap bounds how many. A rule that
-finds hundreds of new breaks at once is reporting one systemic failure; opening hundreds of tickets
-buries it. One unit of work also has to fit in one ledger batch.
+One evaluation writes at most 200 alerts (`Run.MaxWrites`, `alertlife.DefaultMaxWrites`) and 712 KiB of
+metadata for them, because a unit of work commits as one Ledger batch. The Ledger refuses a batch above
+1 MiB of metadata by default, counted over the whole batch (Ledger `main` `f919af17d`,
+`internal/domain/processing/processor.go:285-288`): 200 opens with 4 KiB of evidence and 20 labels each
+carry 1.18 MB. The planner measures a plan with `UnitOfWork.Bytes`, an upper bound of what the Ledger
+adapter writes, against `controlstate.MaxUnitBytes` (768 KiB), of which it keeps 56 KiB for the capture,
+the sequence and the meta-alert.
 
-So the planner bounds the opens and reopens of a plan, and the metadata they carry. A unit of work commits as one Ledger batch, and the Ledger refuses a batch
-above 1 MiB of metadata by default, counted over the whole batch (Ledger `main` `f919af17d`,
-`internal/domain/processing/processor.go:285-288`): 200 opens with 4 KiB of evidence and 20
-labels each carry 1.18 MB. The planner measures a plan with `UnitOfWork.Bytes`, an upper
-bound of what the Ledger adapter writes, against `controlstate.MaxUnitBytes` (768 KiB), of which
-it keeps 56 KiB for the capture, the sequence and the meta-alerts. If they exceed
-`MaxTransitions` (`alertlife.DefaultMaxTransitions`, 200; 0 means the default) or that byte budget,
-it moves **no** data alert and opens one `alert.cap` meta-alert with the planned count and size and
-both bounds (the count includes the resolutions held back, the size does not), which the API returns as the alert's `cap`. Its `maxBytes` is the part of the budget
-left to the alert writes, 712 KiB. A repeat updates the four figures, and a later run that fits
-resolves the alert.
+- **Opens and reopens are all or nothing.** Past the limit the evaluation fails (`ErrTooManyAlerts`,
+  `failedStage=commit`): no data alert moves, the verdict is `error`, and `evaluation.failed` says how many
+  alerts there were, for example `too many alerts to open: 230, the maximum is 200 per evaluation`. Only a
+  rule that fans out can reach it: sources that declare asset `*`, or `account_differences` with one
+  alert per account. Hundreds of new breaks at once are one systemic failure. Opening the first 200 would
+  look like the whole, and a daily rule checks another day on its next run, so the rest might never open.
+  The capture keeps the evidence, as a summary above its budget. The failure repeats until the cause is
+  fixed or the rule selects less.
+- **The rest waits, and never fails an evaluation.** Resolutions, then occurrences (the alerts seen longest
+  ago first) take the room the opens leave. The others wait, their alerts do not move, and the capture
+  records how many as `changesDeferred`. If they counted against the limit, a period with more active
+  alerts than one run writes would fail on every run, and nothing would open or resolve in it again. A
+  backlog of 1,000 alerts that pass at once closes in five runs
+  (`TestALargeBacklogDrainsOverSeveralRuns`, `TestIntegration_ABusyPeriodFitsOneCommand`).
 
-Four properties are load-bearing:
-
-- **Opens and reopens are all or nothing, never a subset.** Applying part of them would leave the
-  skipped outcomes out of this evaluation, and an alert the evaluation does not report is resolved
-  as `not_reported`: a truncated plan would resolve alerts *because* there were too many problems
-  to report.
-- **Resolutions take what is left.** When the opens and reopens fit, the resolutions fill the rest
-  of the cap and of the byte budget: first the alerts that pass, in fingerprint order, then the ones no longer
-  reported. The others wait for the next runs, which
-  resolve them in turn, and the capture records `resolutionsDeferred`. A deferred alert keeps its
-  status during the run. A backlog of 1,000 alerts that pass at once closes in five runs, with no
-  `alert.cap` (`TestALargeBacklogDrainsOverSeveralRuns`). A checked manual resolution is never
-  deferred.
-- **Occurrences do not count.** If they did, a period with more open alerts than the cap would stay
-  capped for good: a run can record an occurrence on every open alert, so nothing would open or resolve in it
-  again. Occurrences have their own bound, `MaxOccurrences`
-  (`alertlife.DefaultMaxOccurrences`, 200): past it, the alerts seen longest ago get theirs, the
-  others wait for a later run, and the capture records `occurrencesSkipped`. The occurrences also
-  take only what is left of the byte budget once the writes are planned: past it they wait in the
-  same way. A skipped alert is not held during that run, so a resolution written meanwhile lands,
-  and the next failing run reopens it. Without the byte budget, the Ledger would refuse a busy
-  period's batch (`METADATA_LIMIT_EXCEEDED`) on every run, and nothing would move in the period
-  (`TestIntegration_ABusyPeriodFitsOneCommand`).
-- **The evaluation is unaffected.** The capture is written with its real verdict (`fail`, not
-  `error`), its evidence and `capped=true`.
-
-A manual resolution whose checking evaluation plans more than the cap is refused (`503`): nothing
-is written.
+A manual resolution never waits. When the evaluation that checks it has too many alerts to open, it is
+refused (`503`) and nothing is written.
 
 The accounts budget (`MaxAccountsScanned`, 50 000) is another bound: it counts the accounts listed for
 `account_metadata` sources and by `account_differences`, whose `maxAccountsScanned` can lower it. An aggregate

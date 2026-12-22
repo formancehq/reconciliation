@@ -117,7 +117,7 @@ func busyPlans(t *testing.T) map[string]controlstate.UnitOfWork {
 			st.Alerts = append(st.Alerts, controlstate.Entry{Key: k, Version: 1, Fields: f, Balances: map[string]int64{"OPEN": 1}})
 		}
 		run := alertlife.Run{RuleID: rule, Period: "continuous", At: at, Trigger: "scheduled", EvaluationID: "0193c5a2-0000-7000-8000-000000000001",
-			MaxTransitions: 1000, MaxOccurrences: 1000}
+			MaxWrites: 1000}
 		uow, _, err := alertlife.Plan(run, st, outs, nil)
 		require.NoError(t, err)
 		plans[fmt.Sprintf("%d opens, %d occurrences, %d B evidence", c.opens, c.occurs, c.evidence)] = uow
