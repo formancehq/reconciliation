@@ -702,12 +702,17 @@ func scenarioScheduler(s *seed, sk *sink) {
 		return
 	}
 	// A cron rule every minute fires without anyone asking.
-	r := call("GET", "/rules?query="+q(`{"$match":{"name":"bounds every minute"}}`), nil)
-	if len(data(r)) != 1 {
+	r := call("GET", "/rules?pageSize=100", nil)
+	var id string
+	for _, rule := range data(r) {
+		if rule["name"] == "bounds every minute" {
+			id = rule["id"].(string)
+		}
+	}
+	if id == "" {
 		check("find the cron rule", false, "%s", trunc(r.Raw))
 		return
 	}
-	id := data(r)[0]["id"].(string)
 	s.send("bounds:main", "USD/2", 5000, "") // past max 5000
 	start := time.Now()
 	var tick map[string]any

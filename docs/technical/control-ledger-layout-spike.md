@@ -293,7 +293,7 @@ On 2026-12-01 the service and the console moved to the port. `internal/api/servi
 | `POST /rules` | `rulelife.Create`: the rule and its sequence, one unit of work; `rule.created` carries the revision and a snapshot. |
 | `PATCH /rules/{id}` | `rulelife.Update`, a rule change (option B) with `If-Match` checked in the write. An edit that changes nothing writes nothing. Turning a rule on or off is an edit like the others. |
 | `DELETE /rules/{id}` | `rulelife.Delete`, then the `CloseAlerts` sweep. |
-| `GET /rules` | One list on `state=active`, then the page's sequences in one `Load` (last evaluation); counts from the gauges in one read (`ledgerstate.Store.Gauges`). |
+| `GET /rules` | One page of the list on `state=active`, newest first, then the page's sequences (last evaluation) and alert counts in one `Load`. |
 | `POST /rules/{id}/evaluate` | `alertlife.Evaluate`: the capture and every alert transition in one unit of work. Since 2026-12-02 it returns that capture, and takes no `at`. |
 | `GET /rules/{id}/captures` | The capture records on the rule's sequence, newest first or oldest first (`order`), narrowed by period, verdict and a range of control-ledger transactions (`afterTransactionID`, `beforeTransactionID`). |
 | `GET /rules/{id}/timeline` | Every record on the sequence: rule changes, and each capture followed by the alert transitions it lists, under the evaluation's correlation ID. Filters `view`, `category`, `periodID`, `verdict`, `startTime` and `endTime`, all on the ledger (see [Timeline filters](#timeline-filters)). |
