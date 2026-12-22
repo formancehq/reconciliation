@@ -79,7 +79,7 @@ func TestIntegration_LeastPrivilegeScopes(t *testing.T) {
 	_, err = rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString(), nil)
 	require.NoError(t, err)
 	run := alertlife.Run{RuleID: rid, Period: "continuous", At: time.Now(), Trigger: "manual"}
-	sum, err := alertlife.Evaluate(ctx, store, run, func(context.Context, []string) ([]alertlife.Outcome, error) {
+	sum, err := alertlife.Evaluate(ctx, store, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		return []alertlife.Outcome{{Fingerprint: "asset:USD/2", Amount: "-500"}}, nil
 	}, 3)
 	require.NoError(t, err)
@@ -96,7 +96,7 @@ func TestIntegration_LeastPrivilegeScopes(t *testing.T) {
 	runtime := authLedger(t, "runtime", ledgerauth.RuntimeScopes)
 	rstore := ledgerstate.New(runtime, name, ledgerstate.Recon{})
 	run.At = time.Now()
-	_, err = alertlife.Evaluate(ctx, rstore, run, func(context.Context, []string) ([]alertlife.Outcome, error) {
+	_, err = alertlife.Evaluate(ctx, rstore, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		return []alertlife.Outcome{{Fingerprint: "asset:USD/2", Amount: "-500"}}, nil
 	}, 3)
 	require.NoError(t, err, "an evaluation needs only the runtime scopes")

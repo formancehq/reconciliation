@@ -63,14 +63,14 @@ func TestConcurrentEvaluationsReplanInsteadOfReusingTheKey(t *testing.T) {
 	rs.before = func() {
 		run := f.run()
 		run.EvaluationID = "eval-first"
-		_, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context, []string) ([]alertlife.Outcome, error) {
+		_, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 			return []alertlife.Outcome{fail("a", "-1")}, nil
 		}, 3)
 		require.NoError(t, err)
 	}
 	run := f.run()
 	run.EvaluationID = "eval-second"
-	sum, err := alertlife.Evaluate(t.Context(), rs, run, func(context.Context, []string) ([]alertlife.Outcome, error) {
+	sum, err := alertlife.Evaluate(t.Context(), rs, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		return []alertlife.Outcome{fail("a", "-1")}, nil
 	}, 3)
 	require.NoError(t, err)
@@ -176,13 +176,13 @@ func TestAnAlertOpenedMeanwhileIsNotOpenedTwice(t *testing.T) {
 	f := newFixture(t)
 	rs := &racingStore{Store: f.s}
 	rs.before = func() {
-		_, err := alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context, []string) ([]alertlife.Outcome, error) {
+		_, err := alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 			return []alertlife.Outcome{seen("a", "-1", `{"balance":"-1"}`)}, nil
 		}, 3)
 		require.NoError(t, err)
 	}
 	reads := 0
-	sum, err := alertlife.Evaluate(t.Context(), rs, f.run(), func(context.Context, []string) ([]alertlife.Outcome, error) {
+	sum, err := alertlife.Evaluate(t.Context(), rs, f.run(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		reads++
 		return []alertlife.Outcome{seen("a", "-2", `{"balance":"-2"}`)}, nil
 	}, 3)
@@ -204,7 +204,7 @@ func TestAnAcceptanceWrittenDuringAnUnchangedEvaluationLands(t *testing.T) {
 		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &expires})
 		require.NoError(t, err)
 	}
-	sum, err := alertlife.Evaluate(t.Context(), rs, f.run(), func(context.Context, []string) ([]alertlife.Outcome, error) {
+	sum, err := alertlife.Evaluate(t.Context(), rs, f.run(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		return []alertlife.Outcome{seen("a", "-1", `{"balance":"-1"}`)}, nil
 	}, 3)
 	require.NoError(t, err)

@@ -58,7 +58,7 @@ sequenceDiagram
 - The template validates the spec in Go. Nothing parses or stores an expression
   ([ADR-006](../prd/adr-006-templates-without-cel.md)).
 - Every later rule change (`PATCH`, `DELETE`) also claims the next version of the sequence
-  (option B), so every capture sits after the configuration it used.
+  (option B), so every capture follows the configuration it used, with no other change in between.
 
 ---
 
@@ -114,7 +114,8 @@ sequenceDiagram
   where the capture exists and the alerts did not move, or the reverse.
 - **Conflicts re-plan.** Every transition, an occurrence included, expects the alert's version. If the
   rule, its sequence or an alert moved meanwhile, the commit conflicts, and the evaluation loads,
-  reads the sources and plans again (5 attempts). The idempotency key hashes the versions
+  reads the sources and plans again (5 attempts). Every attempt reads the rule with its sequence or
+  after it, so a rule changed meanwhile is judged on its new definition, never on the old one. The idempotency key hashes the versions
   read, so a re-plan never reuses a rejected key. It also hashes the evaluation ID, time and trigger,
   so two evaluations never share one.
 - **The capture** is a record on the sequence: verdict, trigger, rule revision, PIT, period, and

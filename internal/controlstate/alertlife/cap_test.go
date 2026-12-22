@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 )
@@ -17,7 +18,7 @@ func (f *fixture) evalWith(maxTransitions, maxOccurrences int, outcomes ...alert
 	f.t.Helper()
 	run := f.run()
 	run.MaxTransitions, run.MaxOccurrences = maxTransitions, maxOccurrences
-	sum, err := alertlife.Evaluate(f.t.Context(), f.s, run, func(context.Context, []string) ([]alertlife.Outcome, error) {
+	sum, err := alertlife.Evaluate(f.t.Context(), f.s, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		return outcomes, nil
 	}, 3)
 	require.NoError(f.t, err)

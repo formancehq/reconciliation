@@ -61,7 +61,7 @@ func TestOccurrencesPastTheByteBudgetWait(t *testing.T) {
 	run.MaxBytes = budget
 	for k := range 3 {
 		// The evidence moves on every run: an unchanged one records nothing.
-		_, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context, []string) ([]alertlife.Outcome, error) {
+		_, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 			return failingWithEvidence(40, 2001+k), nil
 		}, 3)
 		require.NoError(t, err)

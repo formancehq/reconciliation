@@ -48,7 +48,7 @@ func TestResolveCheckedWhenTheRuleStopsDuringTheCheck(t *testing.T) {
 			f := newFixture(t)
 			f.eval(fail("a", "-1"))
 			rs := &racingStore{Store: f.s, before: func() { require.NoError(t, stop(f)) }}
-			_, err := alertlife.ResolveCheckedRun(t.Context(), rs, f.action("a"), func(context.Context, []string) ([]alertlife.Outcome, error) {
+			_, err := alertlife.ResolveCheckedRun(t.Context(), rs, f.action("a"), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 				return nil, nil
 			}, 3, alertlife.Run{})
 			require.NoError(t, err)

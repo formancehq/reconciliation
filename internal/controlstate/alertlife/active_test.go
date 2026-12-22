@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 )
 
@@ -89,7 +90,7 @@ func TestAnEvaluationReadsTheActiveAlertsOnly(t *testing.T) {
 	f.eval(fail("b", "-1"), fail("c", "-1")) // a resolves
 
 	var active []string
-	sum, err := alertlife.Evaluate(t.Context(), f.s, f.run(), func(_ context.Context, a []string) ([]alertlife.Outcome, error) {
+	sum, err := alertlife.Evaluate(t.Context(), f.s, f.run(), func(_ context.Context, _ controlstate.Entry, a []string) ([]alertlife.Outcome, error) {
 		active = a
 		return []alertlife.Outcome{fail("a", "-2"), fail("c", "-1")}, nil
 	}, 3)
@@ -108,7 +109,7 @@ func TestARunGivesTheCaptureItsEvidence(t *testing.T) {
 	f := newFixture(t)
 	run := f.run()
 	run.Capture = map[string]string{alertlife.FieldEvidence: `{"accountsAbove":2}`}
-	_, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context, []string) ([]alertlife.Outcome, error) {
+	_, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		return []alertlife.Outcome{seen("a", "-1", `{"account":"x"}`), seen("b", "-1", `{"account":"y"}`)}, nil
 	}, 3)
 	require.NoError(t, err)

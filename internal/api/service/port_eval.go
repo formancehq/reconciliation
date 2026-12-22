@@ -24,20 +24,34 @@ import (
 	"github.com/formancehq/reconciliation/internal/templates"
 )
 
-// evalResult is what the last read of an evaluation found, for the response.
+// evalResult is what the last attempt of an evaluation found, for the
+// response, and the rule it evaluated.
 type evalResult struct {
+	rule     *models.Rule
 	outcomes []templates.Outcome
 	err      error
 	started  time.Time
 	ended    time.Time
 }
 
-// evaluator reads the sources and runs the rule's template. It runs again on
-// every attempt of a re-plan; last keeps what the latest attempt found, and
-// capture, the run's capture fields, takes the read's start and end, which
-// the planner writes into the capture after the read.
-func (s *PortService) evaluator(ctx context.Context, rule *models.Rule, last *evalResult, capture map[string]string) alertlife.Evaluator {
-	return func(ctx context.Context, active []string) ([]alertlife.Outcome, error) {
+// evaluator reads the sources and runs the template of the rule as each
+// attempt loaded it, so a rule changed meanwhile is judged on its new
+// definition. last keeps what the latest attempt found. run's capture and
+// meta-alert fields take the rule evaluated and the read's start and end,
+// which the planner writes after the read.
+func (s *PortService) evaluator(run alertlife.Run, last *evalResult) alertlife.Evaluator {
+	capture := run.Capture
+	return func(ctx context.Context, entry controlstate.Entry, active []string) ([]alertlife.Outcome, error) {
+		id, err := uuid.Parse(run.RuleID)
+		if err != nil {
+			return nil, err
+		}
+		rule, err := ruleOf(id, entry, controlstate.Entry{})
+		if err != nil {
+			return nil, &alertlife.StageError{Stage: alertlife.StageEvaluate, Err: err}
+		}
+		describeRule(run, rule)
+		delete(capture, alertlife.FieldEvidence) // a previous attempt's
 		started := s.now()
 		var outcomes []templates.Outcome
 		ev, err := s.templates.Get(rule.TemplateKind)
@@ -59,25 +73,22 @@ func (s *PortService) evaluator(ctx context.Context, rule *models.Rule, last *ev
 			}
 		}
 		ended := s.now()
-		if capture != nil {
-			capture[captureReadStartedAt], capture[captureReadEndedAt] = stamp(started), stamp(ended)
-		}
+		capture[captureReadStartedAt], capture[captureReadEndedAt] = stamp(started), stamp(ended)
 		if last != nil {
-			*last = evalResult{outcomes: outcomes, err: err, started: started, ended: ended}
+			*last = evalResult{rule: rule, outcomes: outcomes, err: err, started: started, ended: ended}
 		}
 		if err != nil {
 			return nil, err
 		}
 		out := make([]alertlife.Outcome, 0, len(outcomes))
 		// A summary outcome opens no alert: its evidence is the capture's.
-		delete(capture, alertlife.FieldEvidence)
 		var summaries []map[string]any
 		for _, o := range outcomes {
 			if o.Summary {
 				summaries = append(summaries, map[string]any{"fingerprint": o.Fingerprint, "passed": o.Passed, "evidence": o.Evidence})
 				continue
 			}
-			extra := map[string]string{alertlife.FieldEvidence: encodeJSON(o.Evidence)}
+			extra := map[string]string{alertlife.FieldEvidence: encodeJSON(o.Evidence), alertEvaluation: run.EvaluationID}
 			if !o.Passed {
 				extra[alertSeverity] = string(rule.Severity)
 				if len(rule.Labels) > 0 {
@@ -86,7 +97,7 @@ func (s *PortService) evaluator(ctx context.Context, rule *models.Rule, last *ev
 			}
 			out = append(out, alertlife.Outcome{Fingerprint: o.Fingerprint, Passed: o.Passed, Amount: templates.GapAmount(o.Evidence), Extra: extra})
 		}
-		if summaries != nil && capture != nil {
+		if summaries != nil {
 			capture[alertlife.FieldEvidence] = encodeJSON(summaries)
 		}
 		return out, nil
@@ -100,26 +111,23 @@ func (s *PortService) run(rule *models.Rule, at time.Time, trigger, tickStamp st
 		RuleID: rule.ID.String(), Period: rule.PeriodType.PeriodID(at), At: at, Trigger: trigger, Tick: tickStamp,
 		MaxTransitions: alertlife.DefaultMaxTransitions, EvaluationID: evaluation,
 		Capture: map[string]string{
-			"templateKind": string(rule.TemplateKind), "ruleRevision": rule.Revision, "pit": stamp(at),
+			"pit": stamp(at),
 		},
 		Meta: map[string]string{
 			alertSeverity: string(models.SeverityHigh), alertEvaluation: evaluation,
 		},
 	}
-	if len(rule.Labels) > 0 {
-		run.Meta[alertLabels] = encodeJSON(rule.Labels)
-	}
+	describeRule(run, rule)
 	return run
 }
 
-// withEvaluationID adds the evaluation ID to every outcome's alert fields.
-func withEvaluationID(eval alertlife.Evaluator, id string) alertlife.Evaluator {
-	return func(ctx context.Context, active []string) ([]alertlife.Outcome, error) {
-		out, err := eval(ctx, active)
-		for i := range out {
-			out[i].Extra[alertEvaluation] = id
-		}
-		return out, err
+// describeRule writes what a run keeps of the rule it evaluates: the template
+// and the revision on its capture, the labels on its meta-alerts.
+func describeRule(run alertlife.Run, rule *models.Rule) {
+	run.Capture["templateKind"], run.Capture["ruleRevision"] = string(rule.TemplateKind), rule.Revision
+	delete(run.Meta, alertLabels)
+	if len(rule.Labels) > 0 {
+		run.Meta[alertLabels] = encodeJSON(rule.Labels)
 	}
 }
 
@@ -136,13 +144,13 @@ func (s *PortService) EvaluateRule(ctx context.Context, id uuid.UUID, req Evalua
 	}
 	run := s.run(rule, s.now(), cmp.Or(req.Trigger, TriggerManual), "")
 	controlstate.AnnotateClaim(ctx, ClaimEvaluationField, run.EvaluationID)
-	var last evalResult
-	sum, err := alertlife.Evaluate(ctx, s.cs, run, withEvaluationID(s.evaluator(ctx, rule, &last, run.Capture), run.EvaluationID), s.attempts)
+	last := evalResult{rule: rule}
+	sum, err := alertlife.Evaluate(ctx, s.cs, run, s.evaluator(run, &last), s.attempts)
 	if err != nil {
 		return nil, portErr(err)
 	}
 	s.committed()
-	return captureOfRun(rule, run, sum, last)
+	return captureOfRun(run, sum, last)
 }
 
 // Capture fields of the read: when the evaluation started and finished
@@ -179,7 +187,8 @@ func (r *readTracker) ListHoldings(ctx context.Context, ledger string, query jso
 
 // captureOfRun is the capture an evaluation committed, as POST
 // /rules/{id}/evaluate returns it (RFC 0022: "Evaluate returns a capture").
-func captureOfRun(rule *models.Rule, run alertlife.Run, sum alertlife.Summary, last evalResult) (*models.Capture, error) {
+func captureOfRun(run alertlife.Run, sum alertlife.Summary, last evalResult) (*models.Capture, error) {
+	rule := last.rule
 	c := &models.Capture{
 		TransactionID: sum.CaptureSeq, RuleID: rule.ID,
 		PeriodID: run.Period, TemplateKind: string(rule.TemplateKind), Verdict: models.Verdict(sum.Verdict), Trigger: run.Trigger,
@@ -239,7 +248,7 @@ func (s *PortService) EvaluateScheduled(ctx context.Context, id uuid.UUID, at ti
 	run := s.run(rule, s.now(), TriggerScheduled, stampTick)
 	_, seqKey := rulelife.Keys(rule.ID.String())
 	out, err := tick.Commit(ctx, s.cs, seqKey, stampTick, s.instance,
-		alertlife.TickPlan(s.cs, run, withEvaluationID(s.evaluator(ctx, rule, nil, run.Capture), run.EvaluationID)), s.attempts,
+		alertlife.TickPlan(s.cs, run, s.evaluator(run, nil)), s.attempts,
 		alertlife.TickFallback(s.cs, run))
 	if err == nil {
 		s.committed()

@@ -82,7 +82,7 @@ func TestUnusableOutcomesAreRecordedAsAFailure(t *testing.T) {
 func TestARefusedPlanIsRecordedAsAFailure(t *testing.T) {
 	f := newFixture(t)
 	rs := &refusingStore{Store: f.s, kind: controlstate.ErrRejected}
-	sum, err := alertlife.Evaluate(t.Context(), rs, f.run(), func(context.Context, []string) ([]alertlife.Outcome, error) {
+	sum, err := alertlife.Evaluate(t.Context(), rs, f.run(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		return []alertlife.Outcome{fail("a", "-1")}, nil
 	}, 3)
 	require.NoError(t, err)
@@ -106,7 +106,7 @@ func TestARefusedCheckedResolutionWritesNothing(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
 	rs := &refusingStore{Store: f.s, kind: controlstate.ErrRejected}
-	_, err := alertlife.ResolveCheckedRun(t.Context(), rs, f.action("a"), func(context.Context, []string) ([]alertlife.Outcome, error) {
+	_, err := alertlife.ResolveCheckedRun(t.Context(), rs, f.action("a"), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		return []alertlife.Outcome{pass("a")}, nil
 	}, 3, alertlife.Run{})
 	require.ErrorIs(t, err, controlstate.ErrRejected)
@@ -122,7 +122,7 @@ func TestARefusedTickIsRecordedOnce(t *testing.T) {
 	run := f.run()
 	run.Trigger, run.Tick = "scheduled", "2026-11-30T10:05:00Z"
 	_, seq := rulelife.Keys(f.rule)
-	eval := func(context.Context, []string) ([]alertlife.Outcome, error) {
+	eval := func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		return []alertlife.Outcome{fail("a", "-1")}, nil
 	}
 

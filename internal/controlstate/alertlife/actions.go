@@ -68,8 +68,8 @@ const MaxAcceptance = 90 * 24 * time.Hour
 type Action struct {
 	Key controlstate.Key
 	// IfMatch is the alert version the person read; Absent skips the check.
-	// An occurrence does not change the version, so a repeat failure
-	// written meanwhile does not make the action conflict.
+	// An occurrence takes a version, so an action based on the gap read
+	// before it conflicts.
 	IfMatch controlstate.Version
 	Actor   string // from the caller's token
 	Note    string

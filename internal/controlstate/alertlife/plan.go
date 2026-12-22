@@ -227,6 +227,10 @@ type CapturedTransition struct {
 
 // State is what the planner needs, loaded before the sources are read.
 type State struct {
+	// Rule is read with the sequence or after it, never before: a rule change
+	// takes the next version of both, so a plan made on an older definition
+	// than the one its capture would follow conflicts.
+	Rule   controlstate.Entry
 	Seq    controlstate.Entry
 	Alerts []controlstate.Entry // the rule's alerts in the evaluated period
 	Meta   map[string]controlstate.Entry
@@ -929,11 +933,12 @@ func (p *planner) pass(e controlstate.Entry, resolution string, sum *Summary) {
 	sum.Resolved++
 }
 
-// Evaluator reads the sources and evaluates the rule's template. active holds
+// Evaluator reads the sources and evaluates the template of rule, the rule as
+// this attempt loaded it: a retry may get a newer definition. active holds
 // the fingerprints of the alerts of the period that are open, acknowledged or
 // accepted, sorted: a template that reports only failures uses them to report
 // the alerts it can resolve.
-type Evaluator func(ctx context.Context, active []string) ([]Outcome, error)
+type Evaluator func(ctx context.Context, rule controlstate.Entry, active []string) ([]Outcome, error)
 
 // activeStatuses are the statuses of an alert that an evaluation can move.
 var activeStatuses = []string{StatusOpen, StatusAck, StatusAccepted}
@@ -983,18 +988,18 @@ func LoadFailing(ctx context.Context, s rulelife.Store, run Run, st State, outco
 	return st, nil
 }
 
-// Load reads the state of one evaluation: the sequence and the meta-alerts
+// Load reads the state of one evaluation: the rule, its sequence and the meta-alerts
 // in one Load, the period's active alerts in one List per status. A resolved
 // alert is read only when the evaluation finds it failing (LoadFailing).
 func Load(ctx context.Context, s rulelife.Store, ruleID, period string) (State, error) {
-	_, seqKey := rulelife.Keys(ruleID)
-	keys := append([]controlstate.Key{seqKey}, MetaKeys(ruleID)...)
-	snap, err := s.Load(ctx, keys...)
+	ruleKey, seqKey := rulelife.Keys(ruleID)
+	metaKeys := MetaKeys(ruleID)
+	snap, err := s.Load(ctx, append([]controlstate.Key{ruleKey, seqKey}, metaKeys...)...)
 	if err != nil {
 		return State{}, err
 	}
-	st := State{Seq: snap.Get(seqKey), Meta: map[string]controlstate.Entry{
-		MetaEvaluationFailed: snap.Get(keys[1]), MetaCap: snap.Get(keys[2]),
+	st := State{Rule: snap.Get(ruleKey), Seq: snap.Get(seqKey), Meta: map[string]controlstate.Entry{
+		MetaEvaluationFailed: snap.Get(metaKeys[0]), MetaCap: snap.Get(metaKeys[1]),
 	}}
 	for _, status := range activeStatuses {
 		found, err := s.List(ctx, rulelife.KindAlert, map[string]string{FieldRule: ruleID, FieldPeriod: period, FieldStatus: status})
@@ -1022,7 +1027,7 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 		if err := rulelife.Evaluable(st.Seq); err != nil {
 			return Summary{}, err
 		}
-		outcomes, evalErr := eval(ctx, st.Active())
+		outcomes, evalErr := eval(ctx, st.Rule, st.Active())
 		if evalErr == nil {
 			if st, err = LoadFailing(ctx, s, run, st, outcomes); err != nil {
 				return Summary{}, err
@@ -1064,7 +1069,7 @@ func TickPlan(s rulelife.Store, run Run, eval Evaluator) tick.Plan {
 			return controlstate.UnitOfWork{}, err
 		}
 		st.Seq = seq
-		outcomes, evalErr := eval(ctx, st.Active())
+		outcomes, evalErr := eval(ctx, st.Rule, st.Active())
 		if evalErr == nil {
 			if st, err = LoadFailing(ctx, s, run, st, outcomes); err != nil {
 				return controlstate.UnitOfWork{}, err
