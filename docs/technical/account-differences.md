@@ -392,8 +392,8 @@ No branch of this repository writes to object storage (checked on 2026-12-16).
 | Part | State |
 |---|---|
 | Path layout, gzipped NDJSON, retention, presigned links | Specified in ADR-005 and [transaction-level-results.md](./transaction-level-results.md) |
-| Writing and hashing a file | A benchmark, on the local disk: `tools/bench-txlevel/files.go` |
-| Reading | `tools/lettering-duckdb`, and a Results tab on `feat/lettering-results-ui` that reads test data |
+| Writing and hashing a file | A benchmark, on the local disk: [`tools/bench-txlevel/files.go`](https://github.com/formancehq/reconciliation/blob/49dcbc10/tools/bench-txlevel/files.go), removed since |
+| Reading | [`tools/lettering-duckdb`](https://github.com/formancehq/reconciliation/tree/49dcbc10/tools/lettering-duckdb), removed since, and a Results tab on `feat/lettering-results-ui` that reads test data |
 | S3 and Azure drivers | In the Ledger only, `internal/infra/backup` (MIT). An internal package: copied, not imported |
 | Bucket settings for Reconciliation in the Operator | None (Operator `e5154c7f`) |
 

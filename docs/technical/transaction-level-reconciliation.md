@@ -910,8 +910,9 @@ laptop.
   plus 0.05 % extra ids.
 - There is no replication and no network. Read the absolute numbers as a lower bound and the ratios
   as the finding.
-- The bench is [`tools/bench-txlevel`](../../tools/bench-txlevel/README.md), a Go client over
-  recon's vendored `internal/ledgerpb`. Its README gives the exact commands to reproduce every
+- The bench is [`tools/bench-txlevel`](https://github.com/formancehq/reconciliation/blob/49dcbc10/tools/bench-txlevel/README.md), a Go client over
+  recon's vendored `internal/ledgerpb`. It left the tree on 2026-12-22, until this work starts; the
+  link is its last version, which follows Ledger `main` `33b01bc66`. Its README gives the exact commands to reproduce every
   figure below.
 - **Which builds purge accounts.** `0b4676d97`, `a08f99bc3` and `9e1e10aac` predate the full purge
   of `38c6eef55`. The later builds here (`7dd615dba`, and the facts read at `03d8792b5` and

@@ -636,7 +636,8 @@ latest current run's row next to the live one (ADR-005 decision 30). The files a
 questions about a day or a period.
 
 **Internal tooling.** The team validates and analyses result files with
-[`tools/lettering-duckdb`](./lettering-duckdb.md): ready-made queries and checks, tested on §10.
+[`tools/lettering-duckdb`](https://github.com/formancehq/reconciliation/blob/49dcbc10/docs/technical/lettering-duckdb.md): ready-made queries and checks,
+tested on §10. The tool left the tree on 2026-12-22, until this work starts; the link is its last version.
 
 A few standalone examples follow, on the worked example; the paths are relative to the rule's
 prefix.

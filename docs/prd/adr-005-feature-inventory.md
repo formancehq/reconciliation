@@ -12,7 +12,7 @@ through the decisions below, and every section reference was checked again again
 - the design doc: `docs/technical/transaction-level-reconciliation.md`
 - the results reference: `docs/technical/transaction-level-results.md`
 - the workflows doc, §9: `docs/technical/workflows.md`
-- the DuckDB tool doc: `docs/technical/lettering-duckdb.md`
+- the DuckDB tool doc, `docs/technical/lettering-duckdb.md` at [`49dcbc10`](https://github.com/formancehq/reconciliation/blob/49dcbc10/docs/technical/lettering-duckdb.md)
 
 ## Decisions taken
 
