@@ -19,7 +19,9 @@ info:
       There is no 422: a business rule broken by the input is `VALIDATION`, and an action the current
       state forbids is `INVALID_TRANSITION`.
     - **Optimistic concurrency.** A rule or an alert carries an integer `version`, returned as
-      `ETag`. Writes accept `If-Match` and answer 409 `CONFLICT` on a stale version.
+      `ETag`. Writes accept `If-Match` and answer 409 `CONFLICT` on a stale version. An evaluation
+      that finds another gap on an alert takes a new version of it, so an action based on the
+      previous gap answers 409.
     - **Paths.** Routes carry no version prefix in `v3.0.0`, and `/_healthcheck` and `/_info` sit at
       the root (decided 2026-12-03). A `/v3/` prefix, as Ledger v3 and Payments v3 use, is left for a
       later minor.
@@ -28,11 +30,9 @@ info:
       write, so the same key with the same request never runs again, even after a lost response,
       for at least 24 hours. A replay answers `Idempotent-Replay: true` with the operation's
       success status and what the request acted on as it is now, read like a `GET`: a change made
-      since shows, and an entity deleted since answers 404. A request that writes nothing records
-      its answer when it is final: a success with nothing to change, replayed like a write, or a
-      refusal by the current state (`INVALID_TRANSITION`, `TRANSACTION_REF_MISMATCH`, `CONFLICT` on
-      a stale `If-Match`), replayed word for word. Its validation, authentication, not-found and
-      5xx answers are not recorded: a retry runs again.
+      since shows, and an entity deleted since answers 404. A success with nothing to change is
+      replayed like a write. A refusal or an error is not recorded: the same request with the same
+      key runs again.
     - **Actor.** Alert actions record the caller's identity from its token. Requests carry no `by`.
     - **Request IDs.** Every request has an identifier: the caller's `X-Request-ID` when valid (at
       most 128 characters), otherwise one the server generates. Every response carries it, on
@@ -456,9 +456,8 @@ paths:
         The alert's append-only event log, newest first: every evaluation that moved it and every
         action taken on it. Each event names the control-ledger transaction that recorded it.
 
-        `view=changes` keeps the transitions and hides the occurrences, the repeat failures of an
-        alert already open, on the control ledger: a long-open alert counts one per failing
-        evaluation.
+        `view=changes` keeps the transitions and hides the occurrences on the control ledger: a
+        long-open alert takes one each time an evaluation finds another gap.
 
         Requires `reconciliation:read`.
       parameters:
@@ -929,7 +928,7 @@ components:
       schema:
         type: string
     IdempotentReplay:
-      description: '`true` when the response answers a replay of an earlier request with the same `Idempotency-Key`: the entity as it is now, or the refusal that request recorded.'
+      description: '`true` when the response answers a replay of an earlier request with the same `Idempotency-Key`: the entity as it is now.'
       schema:
         type: boolean
   responses:
@@ -1246,8 +1245,10 @@ components:
           minimum: 1
           readOnly: true
           description: |
-            Increases by one on every transition and every snooze change. An occurrence of the same
-            failure keeps it. Returned as the `ETag` of the alert.
+            Increases by one on every transition, every snooze change and every occurrence, so an
+            action based on a previous gap answers 409 `CONFLICT`. An evaluation that finds the same
+            gap again keeps it. A meta-alert has no gap to compare: every evaluation that fails the
+            same way increases it. Returned as the `ETag` of the alert.
         ruleID:
           type: string
           format: uuid
@@ -1271,13 +1272,16 @@ components:
           type: string
           format: date-time
           description: |
-            The last evaluation that found the failure. A repeat failure is an occurrence: it adds
-            to `occurrenceCount` and updates `lastSeenAt`, the evidence and `lastEvaluationID`, and
-            leaves the version.
+            The last failure recorded on the alert. A failure with another evidence or gap is an
+            occurrence: it adds to `occurrenceCount`, updates `lastSeenAt`, the evidence and
+            `lastEvaluationID`, and takes a new version. A failure with the same evidence and gap
+            writes nothing on the alert: the rule's `lastEvaluatedAt` says when it was last checked.
         occurrenceCount:
           type: integer
           format: int64
-          description: Number of failing evaluations of this alert.
+          description: |
+            Failures recorded on this alert: its opening, its occurrences and its reopenings on a
+            failure. An evaluation that finds the same gap again is not counted.
         lastEvaluationID:
           type: string
           format: uuid
