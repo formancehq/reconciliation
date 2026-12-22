@@ -21,7 +21,7 @@ func TestAcceptingAnAlertOfADeletedRuleIsAnInvalidTransition(t *testing.T) {
 	f.evaluate(r.ID)
 	a := f.onlyAlert(r.ID)
 	// The deletion, without its sweep.
-	_, err := rulelife.Delete(ctx, f.cs, nil, r.ID.String(), controlstate.Absent, f.now().Format(time.RFC3339), 3)
+	_, err := rulelife.Delete(ctx, f.cs, nil, r.ID.String(), controlstate.Absent, f.now().Format(time.RFC3339), 3, nil)
 	require.NoError(t, err)
 
 	_, err = f.svc.GetAlert(ctx, a.ID)

@@ -143,6 +143,10 @@ func (s *PortService) CreateRule(ctx context.Context, req *CreateRuleRequest) (*
 	if err := s.base.validateQueries(ctx, ev, req.TemplateSpec); err != nil {
 		return nil, err
 	}
+	_, actor, err := resolveActor(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("create: %w", err)
+	}
 	now := s.now()
 	r := &models.Rule{
 		ID: uuid.Must(uuid.NewV7()), Name: req.Name, TemplateKind: req.TemplateKind,
@@ -153,7 +157,7 @@ func (s *PortService) CreateRule(ctx context.Context, req *CreateRuleRequest) (*
 	r.Revision = ruleRevision(r)
 	controlstate.AnnotateClaim(ctx, ClaimRuleField, r.ID.String())
 	versions, err := rulelife.Create(ctx, s.cs, r.ID.String(), ruleFields(r), map[string]string{
-		"at": stamp(now), "revision": r.Revision, "snapshot": ruleSnapshot(r),
+		"at": stamp(now), "revision": r.Revision, "snapshot": ruleSnapshot(r), recordActor: encodeJSON(actor),
 	})
 	if err != nil {
 		return nil, portErr(err)
@@ -237,6 +241,10 @@ func (s *PortService) ListRules(ctx context.Context, q store.Page[store.Expressi
 // PatchRule edits a rule in one rule change (option B), with the request's
 // If-Match checked in the write. An edit that changes nothing writes nothing.
 func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.RulePatch) (*models.Rule, error) {
+	_, actor, err := resolveActor(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("change: %w", err)
+	}
 	current, snap, err := s.readRule(ctx, id)
 	if err != nil {
 		return nil, err
@@ -300,6 +308,7 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 	next.UpdatedAt = now
 	activity := map[string]string{
 		"revision": next.Revision, "previousRevision": current.Revision, "snapshot": ruleSnapshot(&next),
+		recordActor: encodeJSON(actor),
 	}
 	fields := ruleFields(&next)
 	versions, err := rulelife.Update(ctx, s.cs, snap, id.String(), fields, expected, stamp(now), s.attempts, activity)
@@ -336,6 +345,10 @@ func (s *PortService) DeleteRule(ctx context.Context, id uuid.UUID) error {
 // second read that failed would have turned a deleted rule into one never
 // created, and a replayed DELETE, which finishes the sweep, into a 404.
 func (s *PortService) deleteRule(ctx context.Context, id uuid.UUID) (bool, error) {
+	_, actor, err := resolveActor(ctx)
+	if err != nil {
+		return false, fmt.Errorf("delete: %w", err)
+	}
 	_, snap, err := s.readRule(ctx, id)
 	if errors.Is(err, store.ErrNotFound) && snap != nil {
 		ruleKey, _ := rulelife.Keys(id.String())
@@ -346,7 +359,7 @@ func (s *PortService) deleteRule(ctx context.Context, id uuid.UUID) (bool, error
 	if err != nil {
 		return false, err
 	}
-	if _, err := rulelife.Delete(ctx, s.cs, snap, id.String(), ifMatch(ctx), stamp(s.now()), s.attempts); err != nil {
+	if _, err := rulelife.Delete(ctx, s.cs, snap, id.String(), ifMatch(ctx), stamp(s.now()), s.attempts, map[string]string{recordActor: encodeJSON(actor)}); err != nil {
 		return false, portErr(err)
 	}
 	return true, nil

@@ -138,6 +138,8 @@ sequenceDiagram
   its `failedStage` (`read`, `evaluate` or `commit`), and the `evaluation.failed` meta-alert opens (§6).
 - **Too many alerts.** More alerts to open or reopen than one evaluation writes is a failed evaluation
   too. Resolutions and occurrences past the limit wait for the next runs (§6b).
+- **Who asked.** A rule change and an evaluation on demand record the subject of the caller's token
+  (`actor`). A scheduled evaluation records none.
 
 ---
 

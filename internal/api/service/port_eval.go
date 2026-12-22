@@ -161,7 +161,12 @@ func describeRule(run alertlife.Run, rule *models.Rule) {
 // claims the next version of the rule's sequence, and every alert transition.
 // A conflict re-reads the state and the sources (alertlife.Evaluate).
 func (s *PortService) EvaluateRule(ctx context.Context, id uuid.UUID, req EvaluateRuleRequest) (*models.Capture, error) {
+	_, actor, err := resolveActor(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("evaluate: %w", err)
+	}
 	run := s.run(id, s.now(), cmp.Or(req.Trigger, TriggerManual), "")
+	run.Capture[recordActor] = encodeJSON(actor)
 	controlstate.AnnotateClaim(ctx, ClaimEvaluationField, run.EvaluationID)
 	var last evalResult
 	sum, err := alertlife.Evaluate(ctx, s.cs, run, s.evaluator(run, &last), s.attempts)
@@ -181,6 +186,10 @@ const (
 	captureReadStartedAt = "readStartedAt"
 	captureReadEndedAt   = "readEndedAt"
 )
+
+// recordActor holds who made a rule change or asked for an evaluation, on the
+// record of either: a models.Actor. A scheduled evaluation has none.
+const recordActor = "actor"
 
 // Capture fields that describe the rule evaluated.
 const (
@@ -216,12 +225,16 @@ func (r *readTracker) ListHoldings(ctx context.Context, ledger string, query jso
 // captureOfRun is the capture an evaluation committed, as POST
 // /rules/{id}/evaluate returns it (RFC 0022: "Evaluate returns a capture").
 func captureOfRun(ruleID uuid.UUID, run alertlife.Run, sum alertlife.Summary, last evalResult) (*models.Capture, error) {
+	actor, err := actorOf(run.Capture[recordActor])
+	if err != nil {
+		return nil, err
+	}
 	c := &models.Capture{
 		TransactionID: sum.CaptureSeq, RuleID: ruleID,
 		PeriodID: sum.Period, TemplateKind: run.Capture[captureTemplateKind], Verdict: models.Verdict(sum.Verdict), Trigger: run.Trigger,
 		CapturedAt: last.ended, RuleRevision: run.Capture[captureRuleRevision], PIT: run.At, StartedAt: last.started,
 		TransitionCount: sum.Transitions, Notable: sum.Notable,
-		OccurrencesUnchanged: sum.Unchanged, ChangesDeferred: sum.Deferred,
+		OccurrencesUnchanged: sum.Unchanged, ChangesDeferred: sum.Deferred, Actor: actor,
 	}
 	c.EvaluationID, _ = uuid.Parse(run.EvaluationID)
 	// The planner's failure wins over the read's: it is what the capture
@@ -373,6 +386,7 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) (models.Capture, error
 	c.OccurrencesUnchanged = int(d.int("occurrencesUnchanged"))
 	c.ChangesDeferred = int(d.int("changesDeferred"))
 	c.Notable = f[rulelife.FieldNotable] == "true"
+	c.Actor = d.actor(recordActor)
 	c.EvaluationID = d.uuid("evaluation", f["evaluation"])
 	switch {
 	case f[alertlife.FieldEvidence] != "":
@@ -517,6 +531,9 @@ func activitiesOf(ruleID uuid.UUID, r controlstate.Recorded) ([]models.RuleActiv
 		}
 		if p := f["previousRevision"]; p != "" {
 			payload["previousRevision"] = p
+		}
+		if actor := d.actor(recordActor); actor != nil {
+			payload["actor"] = actor
 		}
 		a.Payload = json.RawMessage(encodeJSON(payload))
 		if d.err != nil {

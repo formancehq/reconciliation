@@ -153,9 +153,10 @@ func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fi
 //
 // A rule that moved since ifMatch fails with ErrConflict: the caller answers
 // 409. A sequence that moved alone, because an evaluation committed in
-// between, is re-read and the deletion retried, up to maxAttempts.
-func Delete(ctx context.Context, cs controlstate.ControlState, read controlstate.Snapshot, ruleID string, ifMatch controlstate.Version, at string, maxAttempts int) (controlstate.Versions, error) {
-	return changeWith(ctx, cs, read, ruleID, ifMatch, at, maxAttempts, "rule.deleted", nil, func(rule, seq map[string]string) bool {
+// between, is re-read and the deletion retried, up to maxAttempts. activity is
+// added to the activity record, for example who deleted the rule.
+func Delete(ctx context.Context, cs controlstate.ControlState, read controlstate.Snapshot, ruleID string, ifMatch controlstate.Version, at string, maxAttempts int, activity map[string]string) (controlstate.Versions, error) {
+	return changeWith(ctx, cs, read, ruleID, ifMatch, at, maxAttempts, "rule.deleted", activity, func(rule, seq map[string]string) bool {
 		rule[FieldState] = StateDeleted
 		rule[FieldEnabled] = "false"
 		rule[FieldDeletedAt] = at

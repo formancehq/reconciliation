@@ -58,6 +58,8 @@ type Capture struct {
 	// alert's last occurrence did: nothing moved, so no occurrence and no
 	// event were recorded for them.
 	OccurrencesUnchanged int `json:"occurrencesUnchanged,omitempty"`
+	// Actor is who asked for the evaluation; nil on a scheduled one.
+	Actor *Actor `json:"actor,omitempty"`
 	// ChangesDeferred counts the resolutions and occurrences past what one
 	// evaluation writes, left to the next evaluations.
 	ChangesDeferred int `json:"changesDeferred,omitempty"`

@@ -47,7 +47,7 @@ func TestAnAcceptanceThatCrossesItsRuleDeletionStaysAccepted(t *testing.T) {
 	a := f.onlyAlert(r.ID)
 
 	racing := &deleteBeforeAccept{Store: f.cs, delete: func() {
-		_, err := rulelife.Delete(ctx, f.cs, nil, r.ID.String(), controlstate.Absent, f.now().Format(time.RFC3339), 3)
+		_, err := rulelife.Delete(ctx, f.cs, nil, r.ID.String(), controlstate.Absent, f.now().Format(time.RFC3339), 3, nil)
 		require.NoError(t, err)
 	}}
 	res := engine.Resolvers{Ledger: f.l}

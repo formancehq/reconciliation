@@ -1185,6 +1185,20 @@ components:
           format: date-time
         note:
           type: string
+    Actor:
+      type: object
+      required:
+      - source
+      description: Who changed a rule or asked for an evaluation, and how far that identity can be trusted.
+      properties:
+        subject:
+          type: string
+          description: The subject of the caller's token, when `source` is `token`.
+        source:
+          type: string
+          enum:
+          - token
+          - anonymous
     AckAlertRequest:
       type: object
       properties:
@@ -1654,6 +1668,10 @@ components:
           description: |
             How many alert transitions the evaluation made. A rule's timeline lists the first 50 at
             most; the rule's alerts hold them all.
+        actor:
+          allOf:
+          - $ref: '#/components/schemas/Actor'
+          description: Who asked for the evaluation. Absent on a scheduled one.
         changesDeferred:
           type: integer
           description: |
@@ -1751,7 +1769,7 @@ components:
           type: object
           additionalProperties: true
           description: |
-            A rule change: the rule's `snapshot` and its `previousRevision`. An evaluation: its
+            A rule change: the rule's `snapshot`, its `actor` and its `previousRevision`. An evaluation: its
             `Capture`. An alert transition: `alertID`, `prevStatus`, `newStatus` and `payload`
             (`fingerprint`, `periodID`, `resolution`).
     RuleActivitiesCursorResponse:

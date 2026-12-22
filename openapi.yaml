@@ -714,7 +714,7 @@ components:
         recordedAt: { type: string, format: date-time }
         payload:
           description: >-
-            For a rule change, the rule's `snapshot`, and `previousRevision` on an update. For
+            For a rule change, the rule's `snapshot`, its `actor`, and `previousRevision` on an update. For
             `evaluation.completed`, the `Capture`. For an alert transition, `alertID`, `prevStatus`,
             `newStatus`, and a nested `payload` with `fingerprint`, `periodID` and `resolution`.
           type: object
@@ -1811,6 +1811,9 @@ components:
             The failures that reported the same evidence and gap as their alert's last occurrence.
             Nothing moved, so the evaluation recorded no occurrence and sent no event for them. Absent
             when there are none.
+        actor:
+          allOf: [{ $ref: '#/components/schemas/Actor' }]
+          description: Who asked for the evaluation. Absent on a scheduled one.
         changesDeferred:
           type: integer
           description: >-

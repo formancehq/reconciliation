@@ -535,7 +535,8 @@ five minutes fails the same way (`failedStage` is `read`). `verdict` is the outc
 capture has no separate `result`. `transitionCount` is how many alert transitions the evaluation
 made, `0` when it moved none. `occurrencesUnchanged` counts the failing alerts whose evidence did not
 change, which record no occurrence and send no event; `changesDeferred` the resolutions and occurrences left to the next runs, past what one evaluation writes
-([workflows.md](./workflows.md#6b-what-one-evaluation-writes)). Each is absent when zero.
+([workflows.md](./workflows.md#6b-what-one-evaluation-writes)). Each is absent when zero. `actor` is who asked for the
+evaluation, absent on a scheduled one.
 `notable` is true when the evaluation changed the verdict, or opened,
 reopened or resolved an alert: the evaluations the timeline keeps on `view=changes`. A client knows
 from the response whether that view shows the run, with no read of the timeline.
@@ -904,7 +905,7 @@ Every item uses a common envelope:
 
 | `category` | `kind` | `payload` |
 |---|---|---|
-| `rule` | `rule.created`, `rule.updated`, `rule.deleted` | `snapshot` of the rule, `previousRevision` on an update |
+| `rule` | `rule.created`, `rule.updated`, `rule.deleted` | `snapshot` of the rule, `actor` (who made the change), `previousRevision` on an update |
 | `evaluation` | `evaluation.completed` | the capture |
 | `alert` | `alert.opened`, `alert.occurred`, `alert.reopened`, `alert.auto_resolved`, `alert.resolved` | `alertID`, `prevStatus`, `newStatus`, and a nested `payload` with `fingerprint`, `periodID` and `resolution` (empty when the transition is not a resolution) |
 

@@ -59,7 +59,7 @@ func TestDeleteStopsEvaluationsAndIsFinal(t *testing.T) {
 	s := memstate.New()
 	id := newRule(t, s)
 	ruleKey, seqKey := rulelife.Keys(id)
-	_, err := rulelife.Delete(t.Context(), s, nil, id, controlstate.Absent, at, 3)
+	_, err := rulelife.Delete(t.Context(), s, nil, id, controlstate.Absent, at, 3, nil)
 	require.NoError(t, err)
 	rule := load(t, s, ruleKey)
 	assert.True(t, rulelife.Deleted(rule))
@@ -67,7 +67,7 @@ func TestDeleteStopsEvaluationsAndIsFinal(t *testing.T) {
 	assert.Equal(t, at, rule.Fields[rulelife.FieldDeletedAt])
 	assert.ErrorIs(t, rulelife.Evaluable(load(t, s, seqKey)), rulelife.ErrNotFound)
 
-	_, err = rulelife.Delete(t.Context(), s, nil, id, controlstate.Absent, at, 3)
+	_, err = rulelife.Delete(t.Context(), s, nil, id, controlstate.Absent, at, 3, nil)
 	assert.ErrorIs(t, err, rulelife.ErrNotFound)
 	_, err = controlstatetest.SetEnabled(t.Context(), s, id, true, controlstate.Absent, at)
 	assert.ErrorIs(t, err, rulelife.ErrNotFound, "a deleted rule cannot be turned back on")
@@ -80,7 +80,7 @@ func TestChangesCheckIfMatch(t *testing.T) {
 	v := load(t, s, ruleKey).Version
 	_, err := rulelife.Update(t.Context(), s, nil, id, map[string]string{"name": "x"}, v+1, at, 3, nil)
 	require.ErrorIs(t, err, controlstate.ErrConflict)
-	_, err = rulelife.Delete(t.Context(), s, nil, id, v+1, at, 3)
+	_, err = rulelife.Delete(t.Context(), s, nil, id, v+1, at, 3, nil)
 	require.ErrorIs(t, err, controlstate.ErrConflict)
 	assert.False(t, rulelife.Deleted(load(t, s, ruleKey)), "nothing written")
 
@@ -135,7 +135,7 @@ func TestAChangeRetriesWhenOnlyTheSequenceMoved(t *testing.T) {
 	id := newRule(t, s)
 	ruleKey, seqKey := rulelife.Keys(id)
 	v := load(t, s, ruleKey).Version
-	_, err := rulelife.Delete(t.Context(), &seqRacer{Store: s, seq: seqKey, t: t}, nil, id, v, at, 3)
+	_, err := rulelife.Delete(t.Context(), &seqRacer{Store: s, seq: seqKey, t: t}, nil, id, v, at, 3, nil)
 	require.NoError(t, err)
 	assert.True(t, rulelife.Deleted(load(t, s, ruleKey)))
 	assert.True(t, rulelife.Deleted(load(t, s, seqKey)))
@@ -157,7 +157,7 @@ func TestCloseAlertsResolvesOpenAndAcknowledgedOnly(t *testing.T) {
 	ack := putAlert(t, s, id, "a2", rulelife.StatusAck, rulelife.AssetAck)
 	accepted := putAlert(t, s, id, "a3", "accepted", "ACCEPTED")
 	foreign := putAlert(t, s, other, "b1", "open", rulelife.AssetOpen)
-	_, err := rulelife.Delete(t.Context(), s, nil, id, controlstate.Absent, at, 3)
+	_, err := rulelife.Delete(t.Context(), s, nil, id, controlstate.Absent, at, 3, nil)
 	require.NoError(t, err)
 
 	n, err := rulelife.CloseAlerts(t.Context(), s, id, at, 3)
@@ -205,7 +205,7 @@ func TestSweepCrossesPages(t *testing.T) {
 	assert.Equal(t, []int{rulelife.BatchSize, rulelife.BatchSize, 7}, pages)
 	assert.Len(t, seen, total)
 
-	_, err = rulelife.Delete(t.Context(), s, nil, id, controlstate.Absent, at, 3)
+	_, err = rulelife.Delete(t.Context(), s, nil, id, controlstate.Absent, at, 3, nil)
 	require.NoError(t, err)
 	n, err := rulelife.CloseAlerts(t.Context(), s, id, at, 3)
 	require.NoError(t, err)
@@ -242,7 +242,7 @@ func TestCloseAlertsReadsOnlyActiveAlerts(t *testing.T) {
 	putAlert(t, spy.Store, id, "x1", "accepted", "ACCEPTED")
 	open := putAlert(t, spy.Store, id, "o1", rulelife.StatusOpen, rulelife.AssetOpen)
 	ack := putAlert(t, spy.Store, id, "k1", rulelife.StatusAck, rulelife.AssetAck)
-	_, err := rulelife.Delete(t.Context(), spy.Store, nil, id, controlstate.Absent, at, 3)
+	_, err := rulelife.Delete(t.Context(), spy.Store, nil, id, controlstate.Absent, at, 3, nil)
 	require.NoError(t, err)
 
 	n, err := rulelife.CloseAlerts(t.Context(), spy, id, at, 3)

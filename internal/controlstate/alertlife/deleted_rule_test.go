@@ -19,7 +19,7 @@ import (
 func TestResolveCheckedOnADeletedRuleSkipsTheCheck(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
-	_, err := rulelife.Delete(t.Context(), f.s, nil, f.rule, controlstate.Absent, f.clock.Format(time.RFC3339), 3)
+	_, err := rulelife.Delete(t.Context(), f.s, nil, f.rule, controlstate.Absent, f.clock.Format(time.RFC3339), 3, nil)
 	require.NoError(t, err)
 	f.reads = 0
 	_, err = f.checkedResolve(nil, nil)
@@ -36,7 +36,7 @@ func TestResolveCheckedOnADeletedRuleSkipsTheCheck(t *testing.T) {
 func TestResolveCheckedWhenTheRuleStopsDuringTheCheck(t *testing.T) {
 	for name, stop := range map[string]func(f *fixture) error{
 		"deleted": func(f *fixture) error {
-			_, err := rulelife.Delete(t.Context(), f.s, nil, f.rule, controlstate.Absent, f.clock.Format(time.RFC3339), 3)
+			_, err := rulelife.Delete(t.Context(), f.s, nil, f.rule, controlstate.Absent, f.clock.Format(time.RFC3339), 3, nil)
 			return err
 		},
 		"turned off": func(f *fixture) error {

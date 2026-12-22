@@ -111,7 +111,7 @@ func TestAnExpiryBehindADeletionReopensNothing(t *testing.T) {
 	stamp := at.UTC().Format(time.RFC3339Nano)
 	rs := &racingStore{Store: f.s}
 	rs.before = func() {
-		_, err := rulelife.Delete(t.Context(), f.s, nil, f.rule, controlstate.Absent, stamp, 3)
+		_, err := rulelife.Delete(t.Context(), f.s, nil, f.rule, controlstate.Absent, stamp, 3, nil)
 		require.NoError(t, err)
 		_, err = rulelife.CloseAlerts(t.Context(), f.s, f.rule, stamp, 3)
 		require.NoError(t, err)
@@ -144,7 +144,7 @@ func TestADeletionBehindAnExpiryClosesTheAlert(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 1, n)
 	}
-	_, err = rulelife.Delete(t.Context(), rs, nil, f.rule, controlstate.Absent, stamp, 3)
+	_, err = rulelife.Delete(t.Context(), rs, nil, f.rule, controlstate.Absent, stamp, 3, nil)
 	require.NoError(t, err)
 	_, err = rulelife.CloseAlerts(t.Context(), f.s, f.rule, stamp, 3)
 	require.NoError(t, err)

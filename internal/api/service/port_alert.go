@@ -460,6 +460,7 @@ func (s *PortService) ResolveAlert(ctx context.Context, id uuid.UUID, req *Resol
 		return s.actOn(alertlife.Resolve(ctx, s.cs, a))
 	}
 	run := s.run(rule.ID, a.At, "resolve", "")
+	run.Capture[recordActor] = encodeJSON(actor)
 	_, err = alertlife.ResolveCheckedRun(ctx, s.cs, a, s.evaluator(run, nil), s.attempts, run)
 	return s.readBack(ctx, e.Key, err)
 }

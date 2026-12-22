@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -18,6 +20,69 @@ import (
 	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/formancehq/reconciliation/internal/templates"
 )
+
+// The timeline names who created, changed, ran and deleted a rule. A scheduled
+// evaluation names nobody.
+func TestTheTimelineNamesWhoActed(t *testing.T) {
+	f := newPortFixture(t)
+	as := func(who string) context.Context { return WithSubject(t.Context(), who) }
+
+	rule, err := f.svc.CreateRule(as("alice"), &CreateRuleRequest{
+		Name: "parity", TemplateKind: models.TemplateBalanceEquation, TemplateSpec: paritySpec(t, "sub", "control", `"q"`, nil),
+	})
+	require.NoError(t, err)
+	name := "renamed"
+	_, err = f.svc.PatchRule(as("bob"), rule.ID, store.RulePatch{Name: &name})
+	require.NoError(t, err)
+	capture, err := f.svc.EvaluateRule(as("carol"), rule.ID, EvaluateRuleRequest{})
+	require.NoError(t, err)
+	require.NotNil(t, capture.Actor)
+	assert.Equal(t, "carol", capture.Actor.Subject, "the answer of the evaluation")
+	_, err = f.svc.EvaluateScheduled(t.Context(), rule.ID, f.now())
+	require.NoError(t, err)
+	require.NoError(t, f.svc.DeleteRule(as("dave"), rule.ID))
+
+	page, err := f.svc.ListRuleActivities(t.Context(), rule.ID, store.Page[store.RuleActivitiesFilters]{})
+	require.NoError(t, err)
+	got := map[string]string{}
+	for _, a := range page.Data {
+		if a.Category == "alert" {
+			continue
+		}
+		var payload struct {
+			Trigger string        `json:"trigger"`
+			Actor   *models.Actor `json:"actor"`
+		}
+		require.NoError(t, json.Unmarshal(a.Payload, &payload))
+		who := ""
+		if payload.Actor != nil {
+			who = string(payload.Actor.Source) + " " + payload.Actor.Subject
+		}
+		got[strings.TrimSpace(a.Kind+" "+payload.Trigger)] = who
+	}
+	assert.Equal(t, map[string]string{
+		"rule.created": "token alice", "rule.updated": "token bob", "rule.deleted": "token dave",
+		"evaluation.completed manual": "token carol", "evaluation.completed scheduled": "",
+	}, got)
+}
+
+// With authentication on, a token that names nobody changes and runs nothing.
+func TestARuleActionNeedsASubject(t *testing.T) {
+	f := newPortFixture(t)
+	rule := f.rule(true)
+	ctx := WithAuthEnforced(t.Context())
+	name := "renamed"
+
+	_, err := f.svc.CreateRule(ctx, &CreateRuleRequest{
+		Name: "parity", TemplateKind: models.TemplateBalanceEquation, TemplateSpec: paritySpec(t, "sub", "control", `"q"`, nil),
+	})
+	require.ErrorIs(t, err, ErrValidation)
+	_, err = f.svc.PatchRule(ctx, rule.ID, store.RulePatch{Name: &name})
+	require.ErrorIs(t, err, ErrValidation)
+	_, err = f.svc.EvaluateRule(ctx, rule.ID, EvaluateRuleRequest{})
+	require.ErrorIs(t, err, ErrValidation)
+	require.ErrorIs(t, f.svc.DeleteRule(ctx, rule.ID), ErrValidation)
+}
 
 // The address of a Ledger that does not answer stays in the logs: not in the
 // capture, the alert, their records or a preview.

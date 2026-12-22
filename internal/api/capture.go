@@ -30,6 +30,8 @@ type captureResponse struct {
 	StartedAt       *time.Time      `json:"startedAt,omitempty"`
 	TransitionCount int             `json:"transitionCount"`
 	Notable         bool            `json:"notable"`
+	// Actor is absent on a scheduled evaluation.
+	Actor *models.Actor `json:"actor,omitempty"`
 	// OccurrencesUnchanged and ChangesDeferred are absent when zero.
 	OccurrencesUnchanged int    `json:"occurrencesUnchanged,omitempty"`
 	ChangesDeferred      int    `json:"changesDeferred,omitempty"`
@@ -54,6 +56,7 @@ func renderCapture(c *models.Capture) *captureResponse {
 	response.StartedAt = &c.StartedAt
 	response.TransitionCount = c.TransitionCount
 	response.Notable = c.Notable
+	response.Actor = c.Actor
 	response.OccurrencesUnchanged = c.OccurrencesUnchanged
 	response.ChangesDeferred = c.ChangesDeferred
 	response.Error = c.Error

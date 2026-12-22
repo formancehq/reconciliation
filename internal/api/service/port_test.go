@@ -438,7 +438,7 @@ func TestPortRecoverFinishesCutDeletions(t *testing.T) {
 
 	// A crash between the deletion and its sweep: the rule is deleted, its
 	// alert is still open.
-	_, err = rulelife.Delete(ctx, f.cs, nil, deleted.ID.String(), 0, stamp(f.now()), 3)
+	_, err = rulelife.Delete(ctx, f.cs, nil, deleted.ID.String(), 0, stamp(f.now()), 3, nil)
 	require.NoError(t, err)
 	assert.Equal(t, models.AlertOpen, f.onlyAlert(deleted.ID).Status)
 	f.advance(2 * time.Hour)
