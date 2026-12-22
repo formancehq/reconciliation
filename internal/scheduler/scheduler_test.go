@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -307,6 +308,69 @@ func (f *slowRuleSvc) EvaluateScheduled(ctx context.Context, id uuid.UUID, at ti
 
 func (f *slowRuleSvc) sweptOf(id uuid.UUID) []uuid.UUID {
 	return slices.DeleteFunc(f.sweptIDs(), func(s uuid.UUID) bool { return s != id })
+}
+
+// A call to the service that never answers ends after runTimeout: a hung run
+// would otherwise hold its rule back, and a hung list the whole scheduler,
+// until a restart.
+func TestRun_GoesOnAfterACallThatHangs(t *testing.T) {
+	t.Parallel()
+
+	for _, hang := range []string{"list", "sweep", "evaluate"} {
+		t.Run(hang, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := rule(true, cronSched("* * * * *"))
+				svc := &hangingOnceSvc{fakeTickSvc: fakeTickSvc{rules: []service.ScheduledRule{r}}, hang: hang}
+				s := New(svc, time.Minute, testLogger())
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan struct{})
+				go func() { defer close(done); s.Run(ctx) }()
+
+				time.Sleep(runTimeout - time.Second)
+				require.Empty(t, svc.evaluatedAt(r.ID), "the call still hangs")
+				time.Sleep(3 * time.Minute)
+				require.NotEmpty(t, svc.evaluatedAt(r.ID), "the rule runs again")
+				cancel()
+				<-done
+			})
+		})
+	}
+}
+
+// hangingOnceSvc never answers the first call of one kind.
+type hangingOnceSvc struct {
+	fakeTickSvc
+	hang string
+	once sync.Once
+}
+
+func (f *hangingOnceSvc) call(ctx context.Context, kind string) (err error) {
+	if kind == f.hang {
+		f.once.Do(func() { <-ctx.Done(); err = ctx.Err() })
+	}
+	return err
+}
+
+func (f *hangingOnceSvc) ActiveRules(ctx context.Context) ([]service.ScheduledRule, error) {
+	if err := f.call(ctx, "list"); err != nil {
+		return nil, err
+	}
+	return f.fakeTickSvc.ActiveRules(ctx)
+}
+
+func (f *hangingOnceSvc) ExpireAcceptances(ctx context.Context, id uuid.UUID) (int, error) {
+	if err := f.call(ctx, "sweep"); err != nil {
+		return 0, err
+	}
+	return f.fakeTickSvc.ExpireAcceptances(ctx, id)
+}
+
+func (f *hangingOnceSvc) EvaluateScheduled(ctx context.Context, id uuid.UUID, at time.Time) (tick.Outcome, error) {
+	if err := f.call(ctx, "evaluate"); err != nil {
+		return 0, err
+	}
+	return f.fakeTickSvc.EvaluateScheduled(ctx, id, at)
 }
 
 // The expiry sweep runs only for a rule whose gauge counts an accepted alert.

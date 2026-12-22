@@ -86,8 +86,8 @@ Templates are typed Go ([ADR-006](../prd/adr-006-templates-without-cel.md)). At 
 and **rule change** the template validates its spec in Go. An evaluation reads each source once, live
 (ADR-003). Nothing parses, stores or evaluates an expression. The `Engine`
 carries the resolvers and the limits: `MaxAccountsScanned` caps how many accounts one evaluation
-may list for its `account_metadata` sources. `MaxWallClock` is declared, and nothing applies it: an
-evaluation has no time limit of its own.
+may list for its `account_metadata` sources. The service bounds the
+evaluation itself to five minutes (`EvaluationTimeout`, [scheduler.md](./scheduler.md#how-it-works)).
 
 The templates use exact `big.Int` / `big.Rat` arithmetic on integers in minor units.
 `balance_equation` evaluates a signed integer-coefficient sum; `source_consensus` evaluates the

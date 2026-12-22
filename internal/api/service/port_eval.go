@@ -24,6 +24,11 @@ import (
 	"github.com/formancehq/reconciliation/internal/templates"
 )
 
+// EvaluationTimeout bounds one attempt of an evaluation to read its sources
+// and compute. Past it, the evaluation fails as a failed read: a capture and
+// evaluation.failed, not a rule that hangs in silence.
+const EvaluationTimeout = 5 * time.Minute
+
 // evalResult is what the last attempt of an evaluation found, for the
 // response, and the rule it evaluated.
 type evalResult struct {
@@ -63,7 +68,12 @@ func (s *PortService) evaluator(run alertlife.Run, last *evalResult) alertlife.E
 			if resolvers.Ledger != nil {
 				resolvers.Ledger = reads
 			}
-			outcomes, err = ev.Evaluate(ctx, rule.TemplateSpec, s.engine, resolvers, engine.EvalInput{PIT: started, Active: active})
+			readCtx, cancel := context.WithTimeout(ctx, EvaluationTimeout)
+			outcomes, err = ev.Evaluate(readCtx, rule.TemplateSpec, s.engine, resolvers, engine.EvalInput{PIT: started, Active: active})
+			if err != nil && ctx.Err() == nil && errors.Is(readCtx.Err(), context.DeadlineExceeded) {
+				err = fmt.Errorf("the evaluation did not finish within %s: %w", EvaluationTimeout, err)
+			}
+			cancel()
 			if err != nil {
 				stage := alertlife.StageEvaluate
 				if reads.failed {

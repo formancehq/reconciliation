@@ -50,12 +50,18 @@ import (
 // GRACE_PERIOD cuts the drain at the budget (the OnStop hook in module.go).
 //
 // It is a shutdown budget, not a bound derived from how long an evaluation may
-// take: there is no evaluation-level wall clock to match. engine.Limits
-// .MaxWallClock is not applied by the templates, which compute in Go and read
-// through resolvers.Ledger on the caller's context (ADR-006 removed the CEL
-// kernel). Past the grace the work context is cancelled, because the process is
+// take, which is service.EvaluationTimeout. Past the grace the work context is cancelled, because the process is
 // going down either way and an unbounded wait would hang shutdown.
 const defaultShutdownGrace = 10 * time.Second
+
+// runTimeout bounds each call the scheduler waits for: the list of rules, and
+// the sweep and evaluation of one rule together. A rule still running is not
+// started again, so a call that never answers would hold it back until a
+// restart. Past the bound, the run is canceled, logged, and tried again at
+// the next wake. It is above service.EvaluationTimeout, which bounds the
+// source reads and records their failure, so only a control ledger that does
+// not answer, or a run that starts over several times, reaches it.
+const runTimeout = 2 * service.EvaluationTimeout
 
 // Scheduler periodically fires due cron-scheduled rule evaluations.
 type Scheduler struct {
@@ -107,7 +113,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 
 	s.logger.Infof("reconciliation scheduler started (poll %s, wakes on each cron firing)", s.interval)
 	last := s.now()
-	rules, err := s.svc.ActiveRules(ctx)
+	rules, err := s.listRules(ctx)
 	if err != nil {
 		s.logger.Errorf("scheduler: list rules: %s", err)
 	}
@@ -203,7 +209,7 @@ type TickService interface {
 // It returns the rules it listed, and false when the list failed.
 func (s *Scheduler) tick(ctx context.Context, last, now time.Time) ([]service.ScheduledRule, bool) {
 	ts := s.svc
-	rules, err := ts.ActiveRules(ctx)
+	rules, err := s.listRules(ctx)
 	if err != nil {
 		s.logger.Errorf("scheduler: list rules: %s", err)
 		return nil, false
@@ -217,6 +223,8 @@ func (s *Scheduler) tick(ctx context.Context, last, now time.Time) ([]service.Sc
 		go func() {
 			defer s.inFlight.Done()
 			defer s.running.Delete(r.ID)
+			ctx, cancel := context.WithTimeout(ctx, runTimeout)
+			defer cancel()
 			if r.MayExpire {
 				if n, err := ts.ExpireAcceptances(ctx, r.ID); err != nil {
 					s.logger.Errorf("scheduler: expire acceptances of rule %s: %s", r.ID, err)
@@ -255,6 +263,13 @@ func (s *Scheduler) tick(ctx context.Context, last, now time.Time) ([]service.Sc
 		}()
 	}
 	return rules, true
+}
+
+// listRules lists the rules within runTimeout: the loop waits for the answer.
+func (s *Scheduler) listRules(ctx context.Context) ([]service.ScheduledRule, error) {
+	ctx, cancel := context.WithTimeout(ctx, runTimeout)
+	defer cancel()
+	return s.svc.ActiveRules(ctx)
 }
 
 func cronExpr(sched *models.Schedule) string {

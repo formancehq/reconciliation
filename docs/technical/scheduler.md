@@ -70,6 +70,18 @@ The guard is in memory, so it covers one scheduler. Run now and a second
 replica can still read beside it, and the sequence keeps one capture per tick
 (`TestTick_DoesNotStartARuleStillRunning`).
 
+**Time limits.** An evaluation has five minutes to read its sources and compute
+(`service.EvaluationTimeout`). Past them it is a failed read: an `ERROR` capture
+(`failedStage=read`) and the `evaluation.failed` meta-alert. The limit also
+applies to Run now and to the check of a resolution. The scheduler gives ten
+minutes to each call it waits for (`runTimeout`): the list of rules, and the
+sweep and evaluation of one rule together. Only a control ledger that does not
+answer, or a run that starts over several times, reaches it. The run is then
+canceled and logged, writes nothing, and is tried again at the next wake.
+Without these limits, a call that never answers would hold its rule back until
+a restart (`TestRun_GoesOnAfterACallThatHangs`,
+`TestPortAnEvaluationThatHangsIsRecordedAsAFailedRead`).
+
 **Tick name and read time.** The cron instant names the tick (`lastTick`), so
 every scheduler names the same one. The evaluation itself is dated by the
 service's clock, which is when the sources are read: its capture records that
@@ -176,11 +188,10 @@ cuts the drain when the budget runs out; the hook logs it. An evaluation killed
 past that loses its tick, not its state: its commit is all or nothing.
 
 The grace is a *shutdown* budget, not a bound on how long an evaluation may run.
-The templates do not apply `engine.Limits.MaxWallClock`: they compute in Go and
-read through `resolvers.Ledger` on the caller's context.
+That bound is `EvaluationTimeout`.
 
 ## Current limits
 
-- An evaluation has no time bound end to end.
+- The time limits are constants, not settings.
 - A tick starts one goroutine per rule with no concurrency limit, so N rules that share a midnight
   cron start N evaluations at once.
