@@ -6,13 +6,12 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 )
 
 // scriptsVersion pins the stored programs. A version is immutable in the
 // ledger: change a program, change this version.
-const scriptsVersion = "1.2.0"
+const scriptsVersion = "1.3.0"
 
 // padding fills an unused slot of cs_write: zero of V, which posts nothing.
 const padding = assetVersion + " 0"
@@ -22,22 +21,16 @@ const padding = assetVersion + " 0"
 // variables. The batch carries no script text, and the audit names the program.
 //
 // cs_write gives back the units the write moves out, takes the next version,
-// then takes the units it moves in. It has controlstate.MaxMoves slots each way.
+// then takes the units it moves in: one asset each way.
 // cs_record posts from the gauge to itself, to carry metadata.
 var programs = map[string]string{
 	"cs_write": `vars {
 	account $entity
 	account $gauge
-	monetary $out1
-	monetary $out2
-	monetary $in1
-	monetary $in2
+	monetary $out
+	monetary $in
 }
-send $out1 (
-	source = $entity
-	destination = $gauge
-)
-send $out2 (
+send $out (
 	source = $entity
 	destination = $gauge
 )
@@ -45,11 +38,7 @@ send [V 1] (
 	source = $gauge allowing unbounded overdraft
 	destination = $entity
 )
-send $in1 (
-	source = $gauge allowing unbounded overdraft
-	destination = $entity
-)
-send $in2 (
+send $in (
 	source = $gauge allowing unbounded overdraft
 	destination = $entity
 )
@@ -64,34 +53,18 @@ send [CSR 1] (
 `,
 }
 
-// slots fills the variables prefix1..prefixN, N being controlstate.MaxMoves,
-// from the assets of amounts with the given sign, in asset order so that a
-// replay is byte-equal. UnitOfWork.Validate refuses a write with more.
-func slots(vars map[string]string, prefix string, amounts map[string]int64, positive bool) {
-	i := 0
-	for _, a := range slices.Sorted(maps.Keys(amounts)) {
-		d := amounts[a]
-		if (d > 0) != positive {
-			continue
-		}
-		if d < 0 {
-			d = -d
-		}
-		i++
-		vars[fmt.Sprintf("%s%d", prefix, i)] = fmt.Sprintf("%s %d", a, d)
-	}
-	for i < controlstate.MaxMoves {
-		i++
-		vars[fmt.Sprintf("%s%d", prefix, i)] = padding
-	}
-}
-
 // writeScript references the program that moves the entity to its next
-// version, with the units it gives back and takes.
+// version, with the unit it gives back and the unit it takes.
+// UnitOfWork.Validate refuses a write that moves more than one asset one way.
 func writeScript(entity, gauge string, move map[string]int64) *servicepb.ScriptReference {
-	vars := map[string]string{"entity": entity, "gauge": gauge}
-	slots(vars, "out", move, false)
-	slots(vars, "in", move, true)
+	vars := map[string]string{"entity": entity, "gauge": gauge, "out": padding, "in": padding}
+	for asset, d := range move {
+		if d < 0 {
+			vars["out"] = fmt.Sprintf("%s %d", asset, -d)
+		} else {
+			vars["in"] = fmt.Sprintf("%s %d", asset, d)
+		}
+	}
 	return &servicepb.ScriptReference{Name: "cs_write", Version: scriptsVersion, Vars: vars}
 }
 

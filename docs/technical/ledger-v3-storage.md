@@ -77,12 +77,14 @@ Every asset has precision zero. A unit counts something; it is never money.
 | `OPEN` | an alert transition | The alert is open | Open alerts of the rule |
 | `ACK` | an alert transition | The alert is acknowledged | Acknowledged alerts |
 | `ACCEPTED` | an alert transition | The alert is accepted | Accepted alerts |
-| `OCC` | an open, a reopen on a failure, an occurrence | Failing runs of this alert | Occurrences of the rule |
 | `CSR` | a record on a transaction of its own, or an `Idempotency-Key` marker | Nothing: it posts from the gauge to the gauge | None (the posting nets to zero) |
 
 An alert holds one unit of `OPEN`, `ACK` or `ACCEPTED`. A resolved alert holds none. A transition
 gives back the unit it leaves and takes the unit it enters, so giving back a unit the alert does not
 hold fails the batch on insufficient funds. That is the status guard.
+
+The number of occurrences is not an asset. It is the alert's `occurrences` field, written with the
+amount: every occurrence takes the alert's version, so two writers never count from the same value.
 
 `V` and `CSR` belong to the adapter: the port refuses a unit of work that moves them
 (`controlstate.validAsset`). Other asset names follow the Ledger grammar `[A-Z][A-Z0-9]{0,16}`.
@@ -98,7 +100,7 @@ writes (`Put`) and records. Either every transaction commits or none does.
 
 | Part | Transaction | Reference |
 |---|---|---|
-| Write | Posts `[V 1]` from the gauge to the entity, moves status units, counts `OCC` on an open, a reopen on a failure or an occurrence, sets the account metadata | `<kind>:<id>:v<n+1>` |
+| Write | Posts `[V 1]` from the gauge to the entity, moves the status unit, sets the account metadata | `<kind>:<id>:v<n+1>` |
 | Record | Transaction metadata on its subject's write, otherwise a transaction of its own | `<idempotency key>:<n>` |
 
 **Version references.** `Recon.Reference` builds the reference from the port key, not from the
@@ -157,19 +159,19 @@ the control ledger (`controlstate/claim.go`, `ledgerstate/claim.go`).
 
 ### Stored programs
 
-The programs are in `ledgerstate/scripts.go`, pinned at version `1.2.0`. A version is immutable in
+The programs are in `ledgerstate/scripts.go`, pinned at version `1.3.0`. A version is immutable in
 the Ledger: changing a program means changing the version.
 
 | Program | Effect |
 |---|---|
-| `cs_write` | Gives back up to two status units, takes `[V 1]`, takes up to two units (a status, `OCC`) |
+| `cs_write` | Gives back the status unit the entity leaves, takes `[V 1]`, takes the status unit it enters |
 | `cs_record` | Posts `[CSR 1]` from the gauge to itself, to carry the metadata of a record or a marker |
 
 `Provision` saves the programs in the ledger's Numscript library. Each transaction names a program
 and its variables, so the batch carries no script text.
 
-`cs_write` has two slots each way (`controlstate.MaxMoves`). `UnitOfWork.Validate` refuses a write
-that gives back or takes more assets than that.
+`cs_write` moves one asset each way; an unused side posts zero of `V`. `UnitOfWork.Validate` refuses a
+write that gives back, or takes, more than one.
 
 ## Metadata
 

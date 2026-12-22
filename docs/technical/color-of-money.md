@@ -98,7 +98,7 @@ Reconciliation's own state on the control ledger is unaffected:
 
 - Every posting the v3 control store emits is **uncolored**. The layout is one account per
   entity: each rule, sequence and alert account holds `V` (its version), and an alert also
-  holds its status unit (`OPEN`, `ACK` or `ACCEPTED`) and `OCC`, all posted from the rule's gauge `pool:rule:{id}`;
+  holds its status unit (`OPEN`, `ACK` or `ACCEPTED`), all posted from the rule's gauge `pool:rule:{id}`;
   record transactions post `CSR` from the gauge to itself. All of it lives in the `""` bucket
   (see [ledger-v3-storage.md](./ledger-v3-storage.md)).
 - The control store reads **only the uncolored bucket**. `entryOf` and `Gauges` in

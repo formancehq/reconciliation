@@ -164,7 +164,7 @@ The API shows `ACCEPTED` as `RESOLVED` with `resolution.kind = "accepted_by_busi
 
 | Result \ alert | None | Open or acknowledged | Resolved | Accepted |
 |---|---|---|---|---|
-| Fail | Open (`OPEN +1`, `OCC +1`) | Occurrence: `OCC +1`, `lastSeenAt`, latest evidence and amount. Nothing when unchanged | Reopen, reason `failed_again` | Occurrence while the amount stays within what was accepted and `expiresAt` is ahead, nothing when unchanged; otherwise reopen, `amount_changed` or `acceptance_expired` |
+| Fail | Open (`OPEN +1`), `occurrences` = 1 | Occurrence: `occurrences` +1, `lastSeenAt`, latest evidence and amount. Nothing when unchanged | Reopen, reason `failed_again`, `occurrences` +1 | Occurrence while the amount stays within what was accepted and `expiresAt` is ahead, nothing when unchanged; otherwise reopen, `amount_changed` or `acceptance_expired` |
 | Pass | Nothing | Resolve `auto`, the unit goes back | Nothing | Resolve `auto` |
 
 **An unchanged failure writes nothing.** A failure whose evidence and amount equal the ones the
@@ -186,7 +186,7 @@ it left the result. Alerts of other periods never move.
   unit the alert does not hold fails the whole batch, so two transitions cannot both close it.
 - **Versions.** Every transition, an occurrence included, expects the alert's version and takes the
   next one. A concurrent transition makes the commit conflict instead of being overwritten.
-- **Occurrences** add `OCC` and replace the evidence, the amount, the evaluation and `lastSeenAt`.
+- **Occurrences** add one to the alert's `occurrences` field and replace the evidence, the amount, the evaluation and `lastSeenAt`.
   They keep what people wrote on the alert (acknowledgement, acceptance, snooze) and its severity and
   labels, written when it opened: a rule edit of its severity or labels reaches an alert when it next
   opens. A resolution or acceptance written while the evaluation read the sources makes the commit
@@ -273,7 +273,7 @@ consumer concern (the Webhooks module, a future digest).
 
 | | What Reconciliation records | Who suppresses |
 |---|---|---|
-| **Repeat** (a failure on an alert that is open, acknowledged or accepted) | when the evidence or the amount changed, an `OCC` bump with the latest evidence, and an `alert.occurred` record → `UPDATED_ALERT`; nothing when unchanged (§3) | Reconciliation for an unchanged repeat; the consumer for the others |
+| **Repeat** (a failure on an alert that is open, acknowledged or accepted) | when the evidence or the amount changed, an occurrence with the latest evidence, and an `alert.occurred` record → `UPDATED_ALERT`; nothing when unchanged (§3) | Reconciliation for an unchanged repeat; the consumer for the others |
 | **Snooze** | `snooze` fields (until, by, at, note) on the alert, and an `alert.snoozed` / `alert.unsnoozed` record | the consumer (honor `snooze.until`) |
 
 ```mermaid

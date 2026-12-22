@@ -75,7 +75,7 @@ func TestConcurrentEvaluationsReplanInsteadOfReusingTheKey(t *testing.T) {
 	}, 3)
 	require.NoError(t, err)
 	assert.Equal(t, 0, sum.Opened, "the first evaluation opened it; the re-plan counts an occurrence")
-	assert.Equal(t, int64(2), f.alert("a").Balances[alertlife.AssetOcc])
+	assert.Equal(t, int64(2), occurrences(f.alert("a")))
 }
 
 // The expiry sweep loses its write to a concurrent evaluation that resolves
@@ -190,7 +190,8 @@ func TestAnAlertOpenedMeanwhileIsNotOpenedTwice(t *testing.T) {
 	assert.Equal(t, 2, reads, "the conflict made it read again")
 	assert.Zero(t, sum.Opened)
 	assert.Equal(t, 1, sum.Occurred)
-	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 2}, f.alert("a").Balances)
+	assert.Equal(t, map[string]int64{"OPEN": 1}, f.alert("a").Balances)
+	assert.Equal(t, int64(2), occurrences(f.alert("a")))
 }
 
 // An unchanged failure writes nothing, so it holds nothing: an acceptance
@@ -251,7 +252,8 @@ func TestAnActionLosesToAnOccurrenceThatLandsFirst(t *testing.T) {
 }
 
 // An occurrence keeps what a person wrote on the alert, and the severity and
-// labels it opened with; it replaces the evidence, the amount and the time.
+// labels it opened with; it replaces the evidence, the amount and
+// the time, and counts.
 func TestAnOccurrenceKeepsWhatItDoesNotReplace(t *testing.T) {
 	f := newFixture(t)
 	with := func(amount, evidence, severity string) alertlife.Outcome {
@@ -267,8 +269,9 @@ func TestAnOccurrenceKeepsWhatItDoesNotReplace(t *testing.T) {
 
 	want := maps.Clone(before.Fields)
 	want[alertlife.FieldAmount], want[alertlife.FieldEvidence] = "-200", `{"n":2}`
+	want[alertlife.FieldOccurrences] = "2"
 	want[alertlife.FieldLastSeenAt] = f.alert("a").Fields[alertlife.FieldLastSeenAt]
 	assert.NotEmpty(t, want[alertlife.FieldLastSeenAt])
 	assert.Equal(t, want, f.alert("a").Fields)
-	assert.Equal(t, map[string]int64{"ACK": 1, "OCC": 2}, f.alert("a").Balances)
+	assert.Equal(t, map[string]int64{"ACK": 1}, f.alert("a").Balances)
 }

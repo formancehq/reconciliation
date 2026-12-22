@@ -19,7 +19,7 @@
 // no longer reports counts as a pass. Alerts of other periods never move.
 //
 // An occurrence replaces the alert's evidence, amount and lastSeenAt, and adds
-// OCC. A failure that reports the evidence and amount the alert already holds
+// one to its occurrences. A failure that reports the evidence and amount the alert already holds
 // records none: nothing moved, so nothing is written and no event goes out.
 // Every transition, an occurrence included, expects the alert's version and
 // takes the next one. A concurrent action makes the commit conflict instead
@@ -45,6 +45,7 @@ import (
 	"maps"
 	"math/big"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -62,12 +63,11 @@ const (
 	StatusAccepted = "accepted"
 )
 
-// Status units and the occurrence counter.
+// Status units.
 const (
 	AssetOpen     = rulelife.AssetOpen
 	AssetAck      = rulelife.AssetAck
 	AssetAccepted = "ACCEPTED"
-	AssetOcc      = "OCC"
 )
 
 // Alert fields. id, status, rule, period and fingerprint are projected.
@@ -94,6 +94,9 @@ const (
 	// FieldLastSeenAt is the time of the alert's last occurrence; absent
 	// until the alert has one since it last opened.
 	FieldLastSeenAt = "lastSeenAt"
+	// FieldOccurrences counts the failures recorded on the alert since it was
+	// created: its opening, its occurrences and its reopenings on a failure.
+	FieldOccurrences = "occurrences"
 	// FieldSeverity and FieldLabels are the rule's when the alert opened or
 	// last reopened: an occurrence keeps them.
 	FieldSeverity = "severity"
@@ -751,17 +754,31 @@ func (p *planner) occur(e controlstate.Entry, o Outcome) {
 	if o.Amount != "" {
 		f[FieldAmount] = o.Amount
 	}
-	p.write(e, f, map[string]int64{AssetOcc: 1}, actionOccurred)
+	countOccurrence(f)
+	p.write(e, f, nil, actionOccurred)
 }
 
-// reopened returns the fields of an alert that opens again: what identifies
-// it stays, the previous resolution and acceptance go.
+// countOccurrence adds one to the count of f. A count that does not read back
+// is left as it is: reading the alert reports it.
+func countOccurrence(f map[string]string) {
+	n, err := strconv.ParseInt(cmp.Or(f[FieldOccurrences], "0"), 10, 64)
+	if err == nil {
+		f[FieldOccurrences] = strconv.FormatInt(n+1, 10)
+	}
+}
+
+// reopened returns the fields of an alert that opens again on a failure: what
+// identifies it stays, the previous resolution and acceptance go, and the
+// failure counts.
 func (p *planner) reopened(e controlstate.Entry, o Outcome, reason string) map[string]string {
-	return Reopened(e, p.at, reason, o.Amount, o.Extra)
+	f := Reopened(e, p.at, reason, o.Amount, o.Extra)
+	countOccurrence(f)
+	return f
 }
 
 // Reopened returns the fields of an alert that opens again at the given time:
-// its identity (id, rule, period, fingerprint, firstSeenAt) stays, extra is
+// its identity (id, rule, period, fingerprint, firstSeenAt) and its count of
+// occurrences stay, extra is
 // written over it, and the previous acknowledgement, resolution and
 // acceptance go.
 func Reopened(e controlstate.Entry, at, reason, amount string, extra map[string]string) map[string]string {
@@ -769,7 +786,7 @@ func Reopened(e controlstate.Entry, at, reason, amount string, extra map[string]
 	if f == nil {
 		f = map[string]string{}
 	}
-	for _, k := range []string{FieldID, FieldRule, FieldPeriod, FieldFingerprint, FieldFirstSeenAt} {
+	for _, k := range []string{FieldID, FieldRule, FieldPeriod, FieldFingerprint, FieldFirstSeenAt, FieldOccurrences} {
 		if v, ok := e.Fields[k]; ok {
 			f[k] = v
 		}
@@ -811,7 +828,8 @@ func (p *planner) fail(e controlstate.Entry, period string, o Outcome, sum *Summ
 		if o.Amount != "" {
 			f[FieldAmount] = o.Amount
 		}
-		p.write(e, f, map[string]int64{AssetOpen: 1, AssetOcc: 1}, "alert.opened")
+		countOccurrence(f)
+		p.write(e, f, map[string]int64{AssetOpen: 1}, "alert.opened")
 		sum.Opened++
 	case StatusOpen, StatusAck:
 		if Unchanged(e, o) {
@@ -822,7 +840,7 @@ func (p *planner) fail(e controlstate.Entry, period string, o Outcome, sum *Summ
 		sum.Occurred++
 	case StatusAccepted:
 		if reason := p.acceptanceEnds(e, o); reason != "" {
-			p.write(e, p.reopened(e, o, reason), map[string]int64{AssetAccepted: -1, AssetOpen: 1, AssetOcc: 1}, "alert.reopened")
+			p.write(e, p.reopened(e, o, reason), map[string]int64{AssetAccepted: -1, AssetOpen: 1}, "alert.reopened")
 			sum.Reopened++
 			return
 		}
@@ -833,7 +851,7 @@ func (p *planner) fail(e controlstate.Entry, period string, o Outcome, sum *Summ
 		}
 		p.occur(e, o)
 	default: // resolved
-		p.write(e, p.reopened(e, o, ReasonFailedAgain), map[string]int64{AssetOpen: 1, AssetOcc: 1}, "alert.reopened")
+		p.write(e, p.reopened(e, o, ReasonFailedAgain), map[string]int64{AssetOpen: 1}, "alert.reopened")
 		sum.Reopened++
 	}
 }

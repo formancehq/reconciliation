@@ -69,7 +69,7 @@ func TestOccurrencesPastTheByteBudgetWait(t *testing.T) {
 		run.MaxBytes = budget
 	}
 	for i := range 40 {
-		assert.GreaterOrEqual(t, f.alert(fmt.Sprintf("fp-%04d", i)).Balances[alertlife.AssetOcc], int64(2), "fp-%04d was counted", i)
+		assert.GreaterOrEqual(t, occurrences(f.alert(fmt.Sprintf("fp-%04d", i))), int64(2), "fp-%04d was counted", i)
 	}
 }
 

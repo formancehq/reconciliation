@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -103,25 +104,26 @@ func TestIntegration_ReconChart(t *testing.T) {
 	})
 	commit(controlstate.UnitOfWork{
 		Expect:  []controlstate.Precondition{controlstate.Expect(load(eval)), controlstate.ExpectAbsent(alert)},
-		Put:     []controlstate.Write{{Key: eval, Fields: map[string]string{"lastVerdict": "fail"}}, {Key: alert, Fields: map[string]string{"status": "open", "rule": rid, "period": "2026-11"}, Move: map[string]int64{"OPEN": 1, "OCC": 1}}},
+		Put:     []controlstate.Write{{Key: eval, Fields: map[string]string{"lastVerdict": "fail"}}, {Key: alert, Fields: map[string]string{"status": "open", "rule": rid, "period": "2026-11", "occurrences": "1"}, Move: map[string]int64{"OPEN": 1}}},
 		Records: []controlstate.Record{{Kind: "capture", Subject: eval, Fields: map[string]string{"verdict": "fail"}}},
 	})
-	assert.Equal(t, map[string]string{"V": "-4", "OPEN": "-1", "OCC": "-1"}, gauge())
+	assert.Equal(t, map[string]string{"V": "-4", "OPEN": "-1"}, gauge())
 
 	commit(controlstate.UnitOfWork{
 		Expect: []controlstate.Precondition{controlstate.Expect(load(alert))},
-		Put:    []controlstate.Write{{Key: alert, Fields: map[string]string{"status": "open", "rule": rid, "period": "2026-11", "lastSeenAt": "t2"}, Move: map[string]int64{"OCC": 1}}},
+		Put:    []controlstate.Write{{Key: alert, Fields: map[string]string{"status": "open", "rule": rid, "period": "2026-11", "lastSeenAt": "t2", "occurrences": "2"}}},
 	})
 	a := load(alert)
 	assert.Equal(t, controlstate.Version(2), a.Version, "an occurrence takes a version")
-	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 2}, a.Balances)
+	assert.Equal(t, map[string]int64{"OPEN": 1}, a.Balances)
+	assert.Equal(t, int64(2), occurrences(a))
 	assert.Equal(t, "t2", a.Fields["lastSeenAt"])
 
 	commit(controlstate.UnitOfWork{
 		Expect: []controlstate.Precondition{controlstate.Expect(a)},
 		Put:    []controlstate.Write{{Key: alert, Fields: map[string]string{"status": "ack"}, Move: map[string]int64{"OPEN": -1, "ACK": 1}}},
 	})
-	assert.Equal(t, map[string]string{"V": "-6", "OPEN": "0", "ACK": "-1", "OCC": "-2"}, gauge())
+	assert.Equal(t, map[string]string{"V": "-6", "OPEN": "0", "ACK": "-1"}, gauge())
 
 	acct, err := ledgertest.GetAccount(ctx, client, name, "alert:rule:"+rid+":per:2026-11:fp:9c4e1a7b3f20d5e8")
 	require.NoError(t, err)
@@ -310,7 +312,8 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 
 	assert.Equal(t, 1, evaluate(usd("-50"), nil).Opened)
 	assert.Equal(t, 1, evaluate(usd("-50"), nil).Occurred)
-	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 2}, alert().Balances)
+	assert.Equal(t, map[string]int64{"OPEN": 1}, alert().Balances)
+	assert.Equal(t, int64(2), occurrences(alert()))
 	assert.Equal(t, controlstate.Version(2), alert().Version)
 
 	_, err = alertlife.Ack(ctx, store, action())
@@ -342,7 +345,7 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 	}
 	a := alert()
 	assert.Equal(t, alertlife.StatusResolved, a.Fields[alertlife.FieldStatus])
-	assert.Equal(t, int64(4), a.Balances["OCC"], "occurrences: two runs, one kept, one reopen")
+	assert.Equal(t, int64(4), occurrences(a), "occurrences: two runs, one kept, one reopen")
 }
 
 // TestIntegration_ReconCheckedResolveAndExpiry checks, on the STRICT chart,
@@ -388,7 +391,8 @@ func TestIntegration_ReconCheckedResolveAndExpiry(t *testing.T) {
 	assert.Equal(t, 1, n)
 	b := load("b")
 	assert.Equal(t, alertlife.StatusOpen, b.Fields[alertlife.FieldStatus])
-	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 2}, b.Balances, "the checked resolution was a real evaluation: b failed once more")
+	assert.Equal(t, map[string]int64{"OPEN": 1}, b.Balances, "the checked resolution was a real evaluation: b failed once more")
+	assert.Equal(t, int64(2), occurrences(b))
 }
 
 // TestIntegration_Discover reads the protocol and the cluster policy before
@@ -483,4 +487,10 @@ func TestIntegration_ABusyPeriodFitsOneCommand(t *testing.T) {
 	assert.Equal(t, 200, sum.Occurred)
 	assert.Positive(t, sum.Skipped)
 	assert.Less(t, sum.Skipped, 200)
+}
+
+// occurrences reads the count of an alert.
+func occurrences(e controlstate.Entry) int64 {
+	n, _ := strconv.ParseInt(e.Fields[alertlife.FieldOccurrences], 10, 64)
+	return n
 }

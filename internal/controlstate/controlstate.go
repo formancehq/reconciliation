@@ -69,7 +69,7 @@ type Entry struct {
 	Version Version
 	Fields  map[string]string // nil when the entity is absent
 	// Balances holds the entity's units per asset, other than its version:
-	// a status unit (OPEN, ACK, ACCEPTED) or a counter (OCC). Nil when empty.
+	// the unit of an alert's status (OPEN, ACK, ACCEPTED). Nil when empty.
 	Balances map[string]int64
 }
 
@@ -102,11 +102,6 @@ func Expect(e Entry) Precondition { return Precondition{Key: e.Key, Version: e.V
 // ExpectAbsent builds the precondition that k does not exist.
 func ExpectAbsent(k Key) Precondition { return Precondition{Key: k, Version: Absent} }
 
-// MaxMoves is how many assets one write gives back, and takes, at most. The
-// largest transition reopens an accepted alert: it gives back ACCEPTED and
-// takes OPEN and OCC.
-const MaxMoves = 2
-
 // Write replaces the fields of an entity. Its key must carry a precondition
 // in the same unit of work, so every write proves the state it replaces.
 //
@@ -114,7 +109,7 @@ const MaxMoves = 2
 // a unit, -1 gives one back. A unit the entity does not hold cannot be given
 // back: the unit of work then fails with ErrConflict. A status transition is
 // a move, so it also proves the status it leaves. A write gives back at most
-// MaxMoves assets and takes at most MaxMoves.
+// one asset and takes at most one.
 type Write struct {
 	Key    Key
 	Fields map[string]string
@@ -203,8 +198,8 @@ func (u UnitOfWork) Validate() error {
 				return fmt.Errorf("%w: zero move of %s on %s", ErrInvalid, asset, w.Key)
 			}
 		}
-		if in > MaxMoves || out > MaxMoves {
-			return fmt.Errorf("%w: write to %s moves more than %d assets one way", ErrInvalid, w.Key, MaxMoves)
+		if in > 1 || out > 1 {
+			return fmt.Errorf("%w: write to %s moves more than one asset one way", ErrInvalid, w.Key)
 		}
 	}
 	// The version a write takes is the check: a ledger refuses a version

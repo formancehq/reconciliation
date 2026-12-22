@@ -71,6 +71,7 @@ func TestAStoredValueThatDoesNotReadBackIsAnError(t *testing.T) {
 		"alert rule":             alertRead(with(alert, alertlife.FieldRule, bad)),
 		"alert lastSeenAt":       alertRead(with(alert, alertlife.FieldLastSeenAt, bad)),
 		"alert evaluation":       alertRead(with(alert, alertEvaluation, bad)),
+		"alert occurrences":      alertRead(with(alert, alertlife.FieldOccurrences, "two")),
 		"capture at":             captureRead(with(capture, "at", bad)),
 		"capture pit":            captureRead(with(capture, "pit", bad)),
 		"capture transitions":    captureRead(with(capture, "transitionCount", "two")),

@@ -66,7 +66,7 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 	d := &decoder{f: f}
 	a := &models.Alert{
 		ID: id, RuleID: d.uuid(alertlife.FieldRule, f[alertlife.FieldRule]), Fingerprint: f[alertlife.FieldFingerprint], PeriodID: f[alertlife.FieldPeriod],
-		Severity: models.Severity(f[alertSeverity]), OccurrenceCount: e.Balances[alertlife.AssetOcc],
+		Severity: models.Severity(f[alertSeverity]), OccurrenceCount: d.int(alertlife.FieldOccurrences),
 		FirstSeenAt:  d.stampOf(alertlife.FieldFirstSeenAt, alertlife.FieldOpenedAt),
 		StateVersion: uint64(e.Version),
 	}

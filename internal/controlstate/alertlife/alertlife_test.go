@@ -87,14 +87,15 @@ func TestOpenOccurAndAutoResolve(t *testing.T) {
 	assert.Equal(t, alertlife.Summary{Verdict: "fail", Opened: 1, Transitions: 1, Notable: true}, sum)
 	a := f.alert("usd")
 	assert.Equal(t, alertlife.StatusOpen, a.Fields[alertlife.FieldStatus])
-	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 1}, a.Balances)
+	assert.Equal(t, map[string]int64{"OPEN": 1}, a.Balances)
+	assert.Equal(t, int64(1), occurrences(a))
 	assert.False(t, f.alert("eur").Exists(), "a pass opens nothing")
 
 	sum = f.eval(fail("usd", "-70"))
 	assert.Equal(t, 1, sum.Occurred)
 	a = f.alert("usd")
 	assert.Equal(t, controlstate.Version(2), a.Version, "an occurrence takes a version")
-	assert.Equal(t, int64(2), a.Balances["OCC"])
+	assert.Equal(t, int64(2), occurrences(a))
 	assert.Equal(t, "-70", a.Fields[alertlife.FieldAmount])
 
 	sum = f.eval(pass("usd"))
@@ -102,7 +103,8 @@ func TestOpenOccurAndAutoResolve(t *testing.T) {
 	a = f.alert("usd")
 	assert.Equal(t, alertlife.StatusResolved, a.Fields[alertlife.FieldStatus])
 	assert.Equal(t, alertlife.ResolutionAuto, a.Fields[alertlife.FieldResolution])
-	assert.Equal(t, map[string]int64{"OCC": 2}, a.Balances, "the unit went back, occurrences stay")
+	assert.Empty(t, a.Balances, "the unit went back, occurrences stay")
+	assert.Equal(t, int64(2), occurrences(a))
 }
 
 func TestAFingerprintNoLongerReportedResolves(t *testing.T) {
@@ -136,7 +138,8 @@ func TestAResolvedAlertReopensOnTheNextFailure(t *testing.T) {
 	assert.Equal(t, alertlife.StatusOpen, a.Fields[alertlife.FieldStatus])
 	assert.Equal(t, alertlife.ReasonFailedAgain, a.Fields[alertlife.FieldReopenReason])
 	assert.Empty(t, a.Fields[alertlife.FieldResolution], "the previous resolution goes")
-	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 2}, a.Balances)
+	assert.Equal(t, map[string]int64{"OPEN": 1}, a.Balances)
+	assert.Equal(t, int64(2), occurrences(a))
 }
 
 // The third race the 2026-10-07 review reproduced: an accepted alert must not
@@ -153,7 +156,8 @@ func TestAcceptanceWindow(t *testing.T) {
 		assert.Equal(t, 1, sum.Kept)
 		a := f.alert("a")
 		assert.Equal(t, alertlife.StatusAccepted, a.Fields[alertlife.FieldStatus])
-		assert.Equal(t, map[string]int64{"ACCEPTED": 1, "OCC": 2}, a.Balances)
+		assert.Equal(t, map[string]int64{"ACCEPTED": 1}, a.Balances)
+		assert.Equal(t, int64(2), occurrences(a))
 	})
 	t.Run("another amount reopens", func(t *testing.T) {
 		f := newFixture(t)
@@ -164,7 +168,8 @@ func TestAcceptanceWindow(t *testing.T) {
 		a := f.alert("a")
 		assert.Equal(t, alertlife.StatusOpen, a.Fields[alertlife.FieldStatus])
 		assert.Equal(t, alertlife.ReasonAmountChanged, a.Fields[alertlife.FieldReopenReason])
-		assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 2}, a.Balances, "the ACCEPTED unit went back")
+		assert.Equal(t, map[string]int64{"OPEN": 1}, a.Balances, "the ACCEPTED unit went back")
+		assert.Equal(t, int64(2), occurrences(a))
 	})
 	t.Run("the opposite sign reopens", func(t *testing.T) {
 		f := newFixture(t)
@@ -209,7 +214,8 @@ func TestActionsFollowTheLifecycle(t *testing.T) {
 
 	_, err := alertlife.Ack(t.Context(), f.s, f.action("a"))
 	require.NoError(t, err)
-	assert.Equal(t, map[string]int64{"ACK": 1, "OCC": 1}, f.alert("a").Balances)
+	assert.Equal(t, map[string]int64{"ACK": 1}, f.alert("a").Balances)
+	assert.Equal(t, int64(1), occurrences(f.alert("a")))
 	_, err = alertlife.Ack(t.Context(), f.s, f.action("a"))
 	require.ErrorIs(t, err, alertlife.ErrInvalidTransition, "already acknowledged")
 
@@ -296,7 +302,8 @@ func TestAckDuringAnEvaluationKeepsBoth(t *testing.T) {
 	assert.Equal(t, 2, f.reads, "one re-plan")
 	a := f.alert("a")
 	assert.Equal(t, alertlife.StatusAck, a.Fields[alertlife.FieldStatus])
-	assert.Equal(t, map[string]int64{"ACK": 1, "OCC": 2}, a.Balances)
+	assert.Equal(t, map[string]int64{"ACK": 1}, a.Balances)
+	assert.Equal(t, int64(2), occurrences(a))
 }
 
 // Race: a person resolves an alert, without the check, while an evaluation
@@ -320,7 +327,8 @@ func TestResolveDuringAFailingEvaluationReopens(t *testing.T) {
 	a := f.alert("a")
 	assert.Equal(t, alertlife.StatusOpen, a.Fields[alertlife.FieldStatus])
 	assert.Equal(t, alertlife.ReasonFailedAgain, a.Fields[alertlife.FieldReopenReason])
-	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 2}, a.Balances)
+	assert.Equal(t, map[string]int64{"OPEN": 1}, a.Balances)
+	assert.Equal(t, int64(2), occurrences(a))
 }
 
 // An occurrence carries its own event ID, and the capture lists it under the
@@ -401,7 +409,7 @@ func TestEvaluationFailedMetaAlert(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, alertlife.StatusOpen, snap.Get(meta).Fields[alertlife.FieldStatus])
 	assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus], "no data alert moves on an error")
-	assert.Equal(t, int64(1), f.alert("a").Balances["OCC"])
+	assert.Equal(t, int64(1), occurrences(f.alert("a")))
 
 	_, seq := rulelife.Keys(f.rule)
 	rs, _, err := f.s.Records(t.Context(), seq, controlstate.RecordQuery{}, "", 1)
@@ -637,7 +645,8 @@ func TestExpireAcceptances(t *testing.T) {
 	a := f.alert("a")
 	assert.Equal(t, alertlife.StatusOpen, a.Fields[alertlife.FieldStatus])
 	assert.Equal(t, alertlife.ReasonAcceptanceExpiry, a.Fields[alertlife.FieldReopenReason])
-	assert.Equal(t, map[string]int64{"OPEN": 1, "OCC": 1}, a.Balances)
+	assert.Equal(t, map[string]int64{"OPEN": 1}, a.Balances)
+	assert.Equal(t, int64(1), occurrences(a))
 	assert.Equal(t, alertlife.StatusAccepted, f.alert("b").Fields[alertlife.FieldStatus])
 
 	n, err = alertlife.ExpireAcceptances(t.Context(), f.s, f.rule, now, 3)
@@ -740,7 +749,8 @@ func TestAckDuringAScheduledTick(t *testing.T) {
 	}), 3)
 	require.NoError(t, err)
 	assert.Equal(t, tick.Committed, out)
-	assert.Equal(t, map[string]int64{"ACK": 1, "OCC": 2}, f.alert("a").Balances)
+	assert.Equal(t, map[string]int64{"ACK": 1}, f.alert("a").Balances)
+	assert.Equal(t, int64(2), occurrences(f.alert("a")))
 }
 
 // Evidence above its byte budget is replaced, deterministically, by a summary
@@ -916,4 +926,10 @@ func TestAlertTransitionsAreNotable(t *testing.T) {
 		got = append(got, notable[i].Fields["action"])
 	}
 	assert.Equal(t, changes, got, "the changes view keeps the transitions only")
+}
+
+// occurrences reads the count of an alert.
+func occurrences(e controlstate.Entry) int64 {
+	n, _ := strconv.ParseInt(e.Fields[alertlife.FieldOccurrences], 10, 64)
+	return n
 }

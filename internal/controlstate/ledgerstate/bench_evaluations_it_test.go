@@ -46,7 +46,7 @@ func TestIntegration_BenchEvaluations(t *testing.T) {
 			require.NoError(t, err)
 			rules[w] = r
 		}
-		cycle := []map[string]int64{{"OPEN": 1, "OCC": 1}, {"OPEN": -1, "ACK": 1}, {"ACK": -1}}
+		cycle := []map[string]int64{{"OPEN": 1}, {"OPEN": -1, "ACK": 1}, {"ACK": -1}}
 		var lat latencies
 		errs := make(chan error, workers)
 		start := time.Now()
@@ -62,7 +62,7 @@ func TestIntegration_BenchEvaluations(t *testing.T) {
 							{Kind: "activity", Subject: r.moving, Fields: map[string]string{"action": "x"}}}}
 					for _, a := range r.alerts {
 						uow.Expect = append(uow.Expect, controlstate.Precondition{Key: a, Version: v})
-						uow.Put = append(uow.Put, controlstate.Write{Key: a, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"OCC": 1}})
+						uow.Put = append(uow.Put, controlstate.Write{Key: a, Fields: map[string]string{"status": "open", "occurrences": fmt.Sprint(i + 2)}})
 					}
 					s := time.Now()
 					if _, err := store.Commit(ctx, uow); err != nil {

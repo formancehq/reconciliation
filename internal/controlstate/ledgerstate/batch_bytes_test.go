@@ -110,11 +110,11 @@ func busyPlans(t *testing.T) map[string]controlstate.UnitOfWork {
 			}
 			k := alertlife.AlertKey(rule, "continuous", fp)
 			f := map[string]string{"id": alertlife.AlertUUID(k), "status": "open", "rule": rule, "period": "continuous", "fingerprint": fp,
-				"openedAt": at.Add(-time.Hour).Format(time.RFC3339Nano), "firstSeenAt": at.Add(-time.Hour).Format(time.RFC3339Nano), "amount": "-100"}
+				"openedAt": at.Add(-time.Hour).Format(time.RFC3339Nano), "firstSeenAt": at.Add(-time.Hour).Format(time.RFC3339Nano), "amount": "-100", "occurrences": "1"}
 			for name, v := range extra {
 				f[name] = v
 			}
-			st.Alerts = append(st.Alerts, controlstate.Entry{Key: k, Version: 1, Fields: f, Balances: map[string]int64{"OPEN": 1, "OCC": 1}})
+			st.Alerts = append(st.Alerts, controlstate.Entry{Key: k, Version: 1, Fields: f, Balances: map[string]int64{"OPEN": 1}})
 		}
 		run := alertlife.Run{RuleID: rule, Period: "continuous", At: at, Trigger: "scheduled", EvaluationID: "0193c5a2-0000-7000-8000-000000000001",
 			MaxTransitions: 1000, MaxOccurrences: 1000}

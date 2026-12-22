@@ -398,13 +398,13 @@ func testInvalidUnitOfWork(t *testing.T, s Store) {
 			Expect: []controlstate.Precondition{controlstate.ExpectAbsent(b), {Key: a, Version: 1}},
 			Put:    []controlstate.Write{put(b)},
 		},
-		"three assets taken": {
+		"two assets taken": {
 			Expect: []controlstate.Precondition{controlstate.ExpectAbsent(a)},
-			Put:    []controlstate.Write{{Key: a, Move: map[string]int64{"A": 1, "B": 1, "C": 1}}},
+			Put:    []controlstate.Write{{Key: a, Move: map[string]int64{"A": 1, "B": 1}}},
 		},
-		"three assets given back": {
+		"two assets given back": {
 			Expect: []controlstate.Precondition{{Key: a, Version: 1}},
-			Put:    []controlstate.Write{{Key: a, Move: map[string]int64{"A": -1, "B": -1, "C": -1}}},
+			Put:    []controlstate.Write{{Key: a, Move: map[string]int64{"A": -1, "B": -1}}},
 		},
 		"two preconditions on one key": {
 			Expect: []controlstate.Precondition{controlstate.ExpectAbsent(a), {Key: a, Version: 1}},
@@ -539,32 +539,28 @@ func testStatusMoveGuardsTheStatus(t *testing.T, s Store) {
 	assert.Equal(t, map[string]int64{"ACK": 1}, got.Balances)
 }
 
-// A repeat failure whose gap moved writes the alert and adds to its counter.
+// A repeat failure whose gap moved writes the alert, its count included.
 // It takes a version, so an acknowledgement planned on the version read before
-// conflicts, and one that lands first makes the occurrence conflict. A later
-// write keeps the counter.
+// conflicts, and one that lands first makes the occurrence conflict.
 func testOccurrenceTakesAVersion(t *testing.T, s Store) {
 	k := newKey("alert")
 	readByOperator := create(t, s, k, map[string]string{"status": "open"})
-	occurrence := func(e controlstate.Entry, amount string) controlstate.UnitOfWork {
-		u := replace(e, map[string]string{"status": "open", "amount": amount})
-		u.Put[0].Move = map[string]int64{"OCC": 1}
-		return u
+	occurrence := func(e controlstate.Entry, amount, count string) controlstate.UnitOfWork {
+		return replace(e, map[string]string{"status": "open", "amount": amount, "occurrences": count})
 	}
 
-	require.NoError(t, commitErr(t.Context(), s, occurrence(readByOperator, "-1")))
-	require.NoError(t, commitErr(t.Context(), s, occurrence(load(t, s, k), "-2")))
+	require.NoError(t, commitErr(t.Context(), s, occurrence(readByOperator, "-1", "2")))
+	require.NoError(t, commitErr(t.Context(), s, occurrence(load(t, s, k), "-2", "3")))
 	moved := load(t, s, k)
 	assert.Equal(t, controlstate.Version(3), moved.Version)
-	assert.Equal(t, map[string]int64{"OCC": 2}, moved.Balances)
-	assert.Equal(t, "-2", moved.Fields["amount"])
+	assert.Equal(t, map[string]string{"status": "open", "amount": "-2", "occurrences": "3"}, moved.Fields)
+	assert.Empty(t, moved.Balances, "a count is a field, not a unit")
 
 	require.ErrorIs(t, commitErr(t.Context(), s, replace(readByOperator, map[string]string{"status": "ack"})), controlstate.ErrConflict)
 	require.NoError(t, commitErr(t.Context(), s, replace(moved, map[string]string{"status": "ack"})))
-	require.ErrorIs(t, commitErr(t.Context(), s, occurrence(moved, "-3")), controlstate.ErrConflict, "the acknowledgement landed first")
+	require.ErrorIs(t, commitErr(t.Context(), s, occurrence(moved, "-3", "4")), controlstate.ErrConflict, "the acknowledgement landed first")
 	got := load(t, s, k)
 	assert.Equal(t, map[string]string{"status": "ack"}, got.Fields)
-	assert.Equal(t, map[string]int64{"OCC": 2}, got.Balances, "a write keeps the counters, a refused one adds nothing")
 }
 
 // ruleChange is the unit of work of a rule update (RFC 0022, option B): it
@@ -846,9 +842,9 @@ func testDeleteClosesTheRuleAlerts(t *testing.T, s Store) {
 	acked := openAlert(t, s, id, "ack", map[string]int64{"ACK": 1})
 	accepted := openAlert(t, s, id, "accepted", map[string]int64{"ACCEPTED": 1})
 	otherOpen := openAlert(t, s, other, "open", map[string]int64{"OPEN": 1})
-	occurrences := replace(load(t, s, open), load(t, s, open).Fields)
-	occurrences.Put[0].Move = map[string]int64{"OCC": 3}
-	require.NoError(t, commitErr(t.Context(), s, occurrences))
+	counted := load(t, s, open)
+	counted.Fields["occurrences"] = "3"
+	require.NoError(t, commitErr(t.Context(), s, replace(counted, counted.Fields)))
 
 	_, err := rulelife.CloseAlerts(t.Context(), s, id, deletedAt, 3)
 	require.ErrorIs(t, err, controlstate.ErrInvalid, "a live rule's alerts are not swept")
@@ -870,7 +866,7 @@ func testDeleteClosesTheRuleAlerts(t *testing.T, s Store) {
 		assert.Zero(t, e.Balances["OPEN"]+e.Balances["ACK"], "the status unit went back to the gauge")
 		assert.Len(t, records(t, s, k), 1, "the resolution is in the alert's history")
 	}
-	assert.Equal(t, map[string]int64{"OCC": 3}, load(t, s, open).Balances, "occurrences stay")
+	assert.Equal(t, "3", load(t, s, open).Fields["occurrences"], "occurrences stay")
 	assert.Equal(t, "accepted", load(t, s, accepted).Fields[rulelife.FieldStatus])
 	assert.Equal(t, "open", load(t, s, otherOpen).Fields[rulelife.FieldStatus], "another rule's alert is untouched")
 
@@ -1243,7 +1239,7 @@ func testFeedReadsRecordsInCommitOrder(t *testing.T, s Store) {
 	second, err := s.Commit(ctx, controlstate.UnitOfWork{
 		IdempotencyKey: newIdemKey(),
 		Expect:         []controlstate.Precondition{controlstate.Expect(load(t, s, alert))},
-		Put:            []controlstate.Write{{Key: alert, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"OCC": 1}}},
+		Put:            []controlstate.Write{{Key: alert, Fields: map[string]string{"status": "open", "occurrences": "2"}}},
 		Records: []controlstate.Record{
 			{Kind: "capture", Subject: rule, Fields: map[string]string{"event": "capture"}},
 			{Kind: "activity", Subject: alert, Fields: map[string]string{"event": "occurred"}},

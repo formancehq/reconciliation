@@ -87,7 +87,7 @@ func FitAlert(f map[string]string) {
 // its status and the amounts the planner compares.
 var identityField = map[string]bool{
 	FieldID: true, FieldRule: true, FieldPeriod: true, FieldFingerprint: true, FieldStatus: true,
-	FieldOpenedAt: true, FieldFirstSeenAt: true, FieldAmount: true, FieldAcceptedAmount: true, FieldLastSeenAt: true,
+	FieldOpenedAt: true, FieldFirstSeenAt: true, FieldAmount: true, FieldAcceptedAmount: true, FieldLastSeenAt: true, FieldOccurrences: true,
 	FieldAcceptMode: true, FieldAcceptLimit: true, FieldExpiresAt: true, FieldResolution: true,
 }
 

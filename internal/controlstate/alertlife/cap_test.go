@@ -119,7 +119,7 @@ func (f *fixture) openAlerts() []string {
 func TestSkippedOccurrencesRotate(t *testing.T) {
 	f := newFixture(t)
 	f.evalWith(10, 10, failing(4)...)
-	occ := func(fp string) int64 { return f.alert(fp).Balances[alertlife.AssetOcc] }
+	occ := func(fp string) int64 { return occurrences(f.alert(fp)) }
 	for range 2 {
 		f.evalWith(10, 2, failing(4)...)
 	}

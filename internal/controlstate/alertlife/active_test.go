@@ -31,7 +31,7 @@ func TestAnUnchangedFailureRecordsNothing(t *testing.T) {
 	assert.Equal(t, 1, sum.Unchanged)
 	assert.Zero(t, sum.Occurred)
 	assert.Zero(t, sum.Transitions, "no occurrence, so no event")
-	assert.Equal(t, int64(1), f.alert("a").Balances[alertlife.AssetOcc])
+	assert.Equal(t, int64(1), occurrences(f.alert("a")))
 	assert.Equal(t, "1", captures(t, f)[1]["occurrencesUnchanged"])
 
 	sum = f.eval(seen("a", "-50", `{"balance":"-50","network":"visa"}`))
@@ -40,7 +40,7 @@ func TestAnUnchangedFailureRecordsNothing(t *testing.T) {
 	assert.Equal(t, 1, sum.Occurred, "the amount moved")
 	sum = f.eval(seen("a", "-60", `{"balance":"-50","network":"visa"}`))
 	assert.Equal(t, 1, sum.Unchanged, "compared with the last occurrence, not the opening")
-	assert.Equal(t, int64(3), f.alert("a").Balances[alertlife.AssetOcc])
+	assert.Equal(t, int64(3), occurrences(f.alert("a")))
 
 	// A failure with no evidence cannot be compared: it records an occurrence.
 	f.eval(fail("b", "-1"))
@@ -76,7 +76,7 @@ func TestAnUnchangedFailureOnAnAcceptedAlert(t *testing.T) {
 	assert.Equal(t, 1, sum.Kept)
 	assert.Equal(t, 1, sum.Unchanged)
 	assert.Equal(t, alertlife.StatusAccepted, f.alert("a").Fields[alertlife.FieldStatus])
-	assert.Equal(t, int64(1), f.alert("a").Balances[alertlife.AssetOcc])
+	assert.Equal(t, int64(1), occurrences(f.alert("a")))
 
 	sum = f.eval(seen("a", "-70", `{"balance":"-70"}`))
 	assert.Equal(t, 1, sum.Reopened, "a larger gap still ends the acceptance")
@@ -100,7 +100,7 @@ func TestAnEvaluationReadsTheActiveAlertsOnly(t *testing.T) {
 	assert.Zero(t, sum.Opened)
 	assert.Equal(t, 1, sum.Resolved, "b")
 	assert.Equal(t, alertlife.ReasonFailedAgain, f.alert("a").Fields[alertlife.FieldReopenReason])
-	assert.Equal(t, int64(2), f.alert("a").Balances[alertlife.AssetOcc])
+	assert.Equal(t, int64(2), occurrences(f.alert("a")))
 }
 
 // A run may give the capture an evidence of its own, of a fixed size, in place

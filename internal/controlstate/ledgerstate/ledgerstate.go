@@ -8,7 +8,7 @@
 //     transaction reference <entity>:v<n+1>. A reference is unique for the life
 //     of the ledger, so a writer that read an outdated version gets
 //     AlreadyExists. The fields go to account metadata in the same transaction.
-//   - A move posts units of a status asset (OPEN) or a counter (OCC) between
+//   - A move posts units of a status asset (OPEN) between
 //     the gauge and the entity. Giving back a unit the entity does not hold fails on
 //     insufficient funds, so the move also proves the status it leaves.
 //   - A record is transaction metadata: on the transaction of its subject's
@@ -17,7 +17,7 @@
 //
 // The gauge is the overdraft source of every posting. Its negative balances
 // are counts: with the reconciliation layout, one gauge per rule gives the
-// rule's open, acknowledged and accepted alerts and its occurrences.
+// rule's open, acknowledged and accepted alerts.
 package ledgerstate
 
 import (
