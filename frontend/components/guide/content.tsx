@@ -398,7 +398,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 						[<strong key="acknowledge">Acknowledge</strong>, 'You are investigating', 'Marks the break as being worked. It stays active, and counted as in progress, while the rule keeps failing; notifications keep flowing'],
 						[<strong key="resolve">Resolve</strong>, 'The break is fixed', 'Closes it. On a continuous rule the rule runs again first: if the gap is still there, the alert stays open and the page says so. A note is optional. Adding the booking transactions records it as fixed by booking: each is checked before the alert closes'],
 						[<strong key="accept">Accept</strong>, 'It is a known, tolerated difference', 'Closes it as accepted by the business. You choose what stays accepted (see below); a gap outside it reopens the alert. A continuous alert needs an end date (30 days by default, 90 at most); a periodic alert\'s acceptance ends with its period. A note is required'],
-						[<strong key="snooze">Snooze / Unsnooze</strong>, 'You are waiting on something (e.g. a bank file)', 'Mutes notifications until a future time you set, then lifts the mute. The alert itself stays active. Closing the alert ends the snooze, so an alert that reopens is never muted by an old one'],
+						[<strong key="snooze">Snooze / Unsnooze</strong>, 'You are waiting on something (e.g. a bank file)', 'Mutes notifications until a time you set, 90 days ahead at most, then lifts the mute. The alert itself stays active. Closing the alert ends the snooze, so an alert that reopens is never muted by an old one'],
 					]}
 				/>
 				<P>
@@ -406,7 +406,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					actions. The action form shows how many alerts will be changed. Every action records who acted, from
 					the signed-in token (<Code>anonymous</Code>{' '}when the server runs without authentication), and a
 					note: required to accept, optional otherwise. Acceptance also
-					needs an end date on a continuous alert, and snooze a future time. Resolve can cite the booking
+					needs an end date on a continuous alert, and snooze a time within 90 days. Resolve can cite the booking
 					transactions that fixed the break, comma-separated: <Code>ledger#id</Code>{' '}for a transaction ID, or{' '}
 					<Code>ledger@reference</Code>{' '}for its reference (the ledger needs a reference index for that). Each
 					one must exist, not be reverted, sit on one of the rule&apos;s ledgers and be committed after the alert

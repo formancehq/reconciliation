@@ -301,8 +301,8 @@ flowchart LR
 
 **Rules**
 
-- **Snooze** needs an open or acknowledged alert (`409` otherwise) and a **future** `until`
-  (`400` otherwise). Re-snoozing overwrites the window. It takes the alert's version, so an action
+- **Snooze** needs an open or acknowledged alert (`409` otherwise) and a **future** `until`,
+  90 days ahead at most (`400` otherwise). Re-snoozing overwrites the window. It takes the alert's version, so an action
   based on a read made before it conflicts.
 - **Every closing transition clears the snooze** in the same write: a resolution by a person or by
   a run, an acceptance, and the deletion sweep. A reopened alert is never muted by an old snooze.

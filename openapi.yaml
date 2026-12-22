@@ -1933,7 +1933,7 @@ components:
       type: object
       required: [until]
       properties:
-        until: { type: string, format: date-time }
+        until: { type: string, format: date-time, description: 'In the future, 90 days ahead at most.' }
         note: { type: string, maxLength: 1024, description: At most 1024 bytes. }
     UnsnoozeAlertRequest:
       type: object

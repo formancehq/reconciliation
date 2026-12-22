@@ -64,6 +64,11 @@ func (e *TransitionError) Unwrap() error { return ErrInvalidTransition }
 // MaxAcceptance is the longest acceptance of an alert of a continuous rule.
 const MaxAcceptance = 90 * 24 * time.Hour
 
+// MaxSnooze is the longest snooze. Without a bound, a date meant as "for
+// ever" can leave the years RFC 3339 writes once in UTC, and the alert it is
+// stored on would never read back.
+const MaxSnooze = 90 * 24 * time.Hour
+
 // Action is what a person does on an alert.
 type Action struct {
 	Key controlstate.Key
@@ -401,8 +406,8 @@ func moved(balances, move map[string]int64) map[string]int64 {
 // snooze conflicts. A snooze ends at its time, by Unsnooze, or when the alert
 // closes (rulelife.SnoozeFields); a reopened alert starts unmuted.
 func Snooze(ctx context.Context, cs controlstate.ControlState, a Action, until time.Time) (controlstate.Entry, error) {
-	if !until.After(a.At) {
-		return controlstate.Entry{}, badRequest("a snooze must end in the future")
+	if !until.After(a.At) || until.Sub(a.At) > MaxSnooze {
+		return controlstate.Entry{}, badRequest("until must be in the future, %d days ahead at most", MaxSnooze/(24*time.Hour))
 	}
 	return act(ctx, cs, a, "alert.snoozed", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
 		if _, err := liveUnit(e, "snoozed"); err != nil {

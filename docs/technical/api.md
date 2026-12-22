@@ -864,9 +864,9 @@ is (see [`DELETE /rules/{id}`](#delete-rulesid)).
 { "until": "2026-06-25T18:00:00Z", "note": "migration in flight" }
 ```
 
-Records a mute until `until`, which must be in the future (`400 VALIDATION` otherwise). The alert
-keeps its status, keeps failing and **keeps counting against period-green**. A consumer honors the
-window: Reconciliation still publishes the alert's events (see [Events](#events)). Re-snoozing
+Records a mute until `until`, which must be in the future, 90 days ahead at most (`400 VALIDATION`
+otherwise). The alert keeps its status, keeps failing and **keeps counting against period-green**. A
+consumer honors the window: Reconciliation still publishes the alert's events (see [Events](#events)). Re-snoozing
 overwrites the window. Only an open or acknowledged alert can be snoozed: a resolved or accepted
 one returns `409 INVALID_TRANSITION`.
 

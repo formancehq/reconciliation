@@ -518,9 +518,6 @@ func (s *PortService) SnoozeAlert(ctx context.Context, id uuid.UUID, req *Snooze
 	if req == nil {
 		return nil, fmt.Errorf("%w: snooze: request is required", ErrValidation)
 	}
-	if req.Until.IsZero() || !req.Until.After(s.now()) {
-		return nil, fmt.Errorf("%w: snooze: 'until' must be in the future", ErrValidation)
-	}
 	if err := checkNote("snooze", req.Note); err != nil {
 		return nil, err
 	}

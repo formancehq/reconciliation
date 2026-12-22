@@ -40,7 +40,7 @@ type AcceptAlertRequest struct {
 }
 
 // SnoozeAlertRequest is the body of POST /alerts/{id}/snooze. `until` is the
-// instant the mute lifts; it must be in the future. The alert stays OPEN and
+// instant the mute lifts: in the future, alertlife.MaxSnooze ahead at most. The alert stays OPEN and
 // keeps counting against period-green — only its notifications are silenced.
 type SnoozeAlertRequest struct {
 	Until time.Time `json:"until"`

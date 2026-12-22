@@ -1742,10 +1742,10 @@ export function AlertActionDialog({
   // its period, and the server refuses a date for it.
   const continuousTargets = targets.filter((t) => (t.periodID ?? "continuous") === "continuous")
   const askUntil = kind === "accept" && continuousTargets.length > 0
-  const acceptWithinWindow =
-    !askUntil ||
-    (isFuture(acceptUntil) &&
-      new Date(acceptUntil).getTime() <= Date.now() + 90 * 24 * 3600 * 1000)
+  // The server's bound on both dates.
+  const withinWindow = (v: string) =>
+    isFuture(v) && new Date(v).getTime() <= Date.now() + 90 * 24 * 3600 * 1000
+  const acceptWithinWindow = !askUntil || withinWindow(acceptUntil)
   // A limit is typed in major units of the one alert's asset, on its gap's side.
   const single = n === 1 ? targets[0] : undefined
   const singleAsset = assetOfFingerprint(single?.fingerprint)
@@ -1772,7 +1772,7 @@ export function AlertActionDialog({
             ? singleGap
             : undefined
   const acceptTermsValid = kind !== "accept" || (limitValid && marginValid)
-  const untilFuture = (kind !== "snooze" || isFuture(until)) && acceptWithinWindow
+  const untilFuture = (kind !== "snooze" || withinWindow(until)) && acceptWithinWindow
   const valid = (!noteRequired || !!note.trim()) && untilFuture && acceptTermsValid
   const verb =
     kind === "ack"
@@ -2044,7 +2044,7 @@ export function AlertActionDialog({
               />
               {!untilFuture && (
                 <p className="text-xs text-destructive-foreground">
-                  Must be in the future.
+                  Pick a date in the future, within 90 days.
                 </p>
               )}
             </div>

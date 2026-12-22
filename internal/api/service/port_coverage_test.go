@@ -13,6 +13,7 @@ import (
 
 	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
 
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
@@ -84,6 +85,17 @@ func TestPortSnoozeAndUnsnooze(t *testing.T) {
 
 	_, err := f.svc.SnoozeAlert(ctx, a.ID, &SnoozeAlertRequest{Until: f.clock.Add(-time.Minute)})
 	require.ErrorIs(t, err, ErrValidation, "until must be in the future")
+	_, err = f.svc.SnoozeAlert(ctx, a.ID, &SnoozeAlertRequest{})
+	require.ErrorIs(t, err, ErrValidation, "until is required")
+	// "For ever", written in a time zone west of UTC, is the year 10000 in UTC:
+	// RFC 3339 cannot write it, and the alert would never read back.
+	_, err = f.svc.SnoozeAlert(ctx, a.ID, &SnoozeAlertRequest{Until: time.Date(9999, 12, 31, 23, 59, 59, 0, time.FixedZone("", -5*3600))})
+	require.ErrorIs(t, err, ErrValidation)
+	_, err = f.svc.SnoozeAlert(ctx, a.ID, &SnoozeAlertRequest{Until: f.clock.Add(alertlife.MaxSnooze + time.Hour)})
+	require.ErrorIs(t, err, ErrValidation)
+	listed, err := f.svc.ListAlerts(ctx, store.Page[store.Expression]{})
+	require.NoError(t, err, "a refused snooze leaves the list readable")
+	require.Len(t, listed.Data, 1)
 	_, err = f.svc.SnoozeAlert(ctx, a.ID, nil)
 	require.ErrorIs(t, err, ErrValidation)
 
