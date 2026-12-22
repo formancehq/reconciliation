@@ -631,7 +631,6 @@ func testTwoSchedulersCommitATickOnce(t *testing.T, s Store) {
 	for _, r := range records(t, s, seq) {
 		if r.Kind == "capture" {
 			captures++
-			assert.Equal(t, tk, r.Fields["tick"])
 		}
 	}
 	assert.Equal(t, 1, captures, "one capture for the tick")

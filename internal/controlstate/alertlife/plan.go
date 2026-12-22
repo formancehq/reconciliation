@@ -393,11 +393,7 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (Planned, Summar
 	}
 	maps.Copy(capture, map[string]string{
 		"verdict": sum.Verdict, "period": run.Period, "at": p.at, "trigger": run.Trigger,
-		"failing": fmt.Sprint(failing), "outcomes": fmt.Sprint(len(outcomes)),
 	})
-	if run.Tick != "" {
-		capture["tick"] = run.Tick
-	}
 	if evalErr != nil {
 		capture[FieldError], capture[FieldFailedStage] = errorFacts(evalErr)
 	}

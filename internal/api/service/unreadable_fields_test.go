@@ -39,7 +39,7 @@ func TestAStoredValueThatDoesNotReadBackIsAnError(t *testing.T) {
 		_, err := alertOf(controlstate.Entry{Key: controlstate.Key{Kind: "alert", ID: "a"}, Fields: f})
 		return err
 	}
-	capture := map[string]string{"at": stamp, "pit": stamp, "transitionCount": "2", "evaluation": evaluation}
+	capture := map[string]string{"at": stamp, "transitionCount": "2", "evaluation": evaluation}
 	captureRead := func(f map[string]string) error {
 		_, err := captureOf(ruleID, controlstate.Recorded{Record: controlstate.Record{Kind: "capture", Fields: f}})
 		return err
@@ -74,7 +74,6 @@ func TestAStoredValueThatDoesNotReadBackIsAnError(t *testing.T) {
 		"alert evaluation":       alertRead(with(alert, alertEvaluation, bad)),
 		"alert occurrences":      alertRead(with(alert, alertlife.FieldOccurrences, "two")),
 		"capture at":             captureRead(with(capture, "at", bad)),
-		"capture pit":            captureRead(with(capture, "pit", bad)),
 		"capture transitions":    captureRead(with(capture, "transitionCount", "two")),
 		"capture evaluation":     captureRead(with(capture, "evaluation", bad)),
 		"timeline at":            activityRead("activity", map[string]string{"at": bad, "action": "rule.updated"}),

@@ -449,7 +449,6 @@ func TestTooManyAlertsFailTheEvaluation(t *testing.T) {
 	recs, _, err := f.s.Records(t.Context(), seq, controlstate.RecordQuery{}, "", 1)
 	require.NoError(t, err)
 	assert.Equal(t, message, recs[0].Fields[alertlife.FieldError])
-	assert.Equal(t, "3", recs[0].Fields["failing"])
 	assert.Contains(t, recs[0].Fields[alertlife.FieldEvidence], `"fingerprint":"c"`, "the capture keeps what was found")
 
 	f.eval(fail("a", "-1"))
@@ -966,12 +965,12 @@ func TestEvaluateTickGivesUpOnASequenceThatKeepsMoving(t *testing.T) {
 	f := newFixture(t)
 	run := f.run()
 	run.Tick = "2026-11-30T10:15:00Z"
+	others := 0
 	_, err := alertlife.EvaluateTick(t.Context(), f.s, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		f.eval()
+		others++
 		return nil, nil
 	}, 3)
 	require.ErrorIs(t, err, alertlife.ErrExhausted)
-	for _, c := range capturesOf(t, f.s, f.rule) {
-		assert.Empty(t, c.Fields["tick"])
-	}
+	assert.Len(t, capturesOf(t, f.s, f.rule), others)
 }

@@ -337,7 +337,6 @@ func TestARuleChangeBetweenTwoBatchesReadsAgain(t *testing.T) {
 	assert.ElementsMatch(t, []string{"fp-0000", "fp-0001"}, f.openAlerts())
 	recs := capturesOf(t, f.s, f.rule)
 	require.Len(t, recs, 1)
-	assert.Equal(t, "2", recs[0].Fields["failing"])
 	assert.Equal(t, "6", recs[0].Fields["transitionCount"], "every alert this evaluation moved")
 }
 

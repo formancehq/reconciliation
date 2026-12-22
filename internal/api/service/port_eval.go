@@ -137,9 +137,7 @@ func (s *PortService) run(ruleID uuid.UUID, at time.Time, trigger, tickStamp str
 		MaxAlerts: func(rule controlstate.Entry) int {
 			return templates.MaxAlerts(models.TemplateKind(rule.Fields[ruleTemplate]), json.RawMessage(rule.Fields[ruleSpec]))
 		},
-		Capture: map[string]string{
-			"pit": stamp(at),
-		},
+		Capture: map[string]string{},
 		Meta: map[string]string{
 			alertSeverity: string(models.SeverityHigh), alertEvaluation: evaluation,
 		},
@@ -378,7 +376,7 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) (models.Capture, error
 	c := models.Capture{
 		TransactionID: r.Seq, RuleID: ruleID, PeriodID: f["period"], TemplateKind: f[captureTemplateKind],
 		Verdict: models.Verdict(f["verdict"]), Trigger: f["trigger"], CapturedAt: d.stampOf(captureReadEndedAt, "at"), RuleRevision: f[captureRuleRevision],
-		PIT: d.stamp("pit", f["pit"]), StartedAt: d.stampOf(captureReadStartedAt, "at"), Error: f[alertlife.FieldError], FailedStage: f[alertlife.FieldFailedStage],
+		PIT: d.stamp("at", f["at"]), StartedAt: d.stampOf(captureReadStartedAt, "at"), Error: f[alertlife.FieldError], FailedStage: f[alertlife.FieldFailedStage],
 	}
 	c.TransitionCount = int(d.int("transitionCount"))
 	c.OccurrencesUnchanged = int(d.int("occurrencesUnchanged"))
