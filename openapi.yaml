@@ -7,8 +7,7 @@ paths:
     get:
       summary: Get server info
       operationId: getServerInfo
-      tags:
-        - reconciliation
+      tags: [reconciliation.v3]
       responses:
         '200':
           $ref: '#/components/responses/ServerInfo'
@@ -22,7 +21,7 @@ paths:
     post:
       summary: Create a rule
       operationId: createRule
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody: { $ref: '#/components/requestBodies/Rule' }
       responses:
@@ -38,7 +37,7 @@ paths:
     get:
       summary: List rules
       operationId: listRules
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       parameters:
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/Cursor'
@@ -76,7 +75,7 @@ paths:
         result ERROR, as the same failure on a saved rule would be an ERROR
         evaluation.
       operationId: previewRule
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       requestBody:
         required: true
         content:
@@ -96,7 +95,7 @@ paths:
     get:
       summary: Get a rule
       operationId: getRule
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       responses:
         '200': { $ref: '#/components/responses/Rule' }
         default: { $ref: '#/components/responses/ErrorResponse' }
@@ -106,7 +105,7 @@ paths:
       summary: Patch a rule
       description: Changing the operation requires both `templateKind` and its matching typed `templateSpec`.
       operationId: patchRule
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       parameters: [{ $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody: { $ref: '#/components/requestBodies/RulePatch' }
       responses:
@@ -126,7 +125,7 @@ paths:
       summary: Delete a rule definition while preserving its audit history
       description: Deletes the rule, then resolves its open and acknowledged alerts (`rule_deleted`). Deleting a rule already deleted answers `204` and finishes a sweep left pending. An unknown rule answers `404`.
       operationId: deleteRule
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       parameters: [{ $ref: '#/components/parameters/IfMatch' }]
       responses:
         '204': { $ref: '#/components/responses/NoContent' }
@@ -151,7 +150,7 @@ paths:
     post:
       summary: Evaluate a rule now
       operationId: evaluateRule
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       parameters: [{ $ref: '#/components/parameters/RuleID' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
         required: false
@@ -167,11 +166,7 @@ paths:
               schema: { type: string, enum: ['true'] }
           content:
             application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data: { $ref: '#/components/schemas/Capture' }
+              schema: { $ref: '#/components/schemas/CaptureResponse' }
         '409':
           description: The rule is turned off (`INVALID_TRANSITION`). Turn it on to evaluate it. `CONFLICT` when another evaluation of the rule replaced this one before it was complete, or when it lost every race to concurrent writes; the answer carries no `ETag`. Also `IDEMPOTENCY_KEY_REUSED` when the `Idempotency-Key` was used for another request.
           content:
@@ -186,7 +181,7 @@ paths:
     get:
       summary: List a rule's immutable evaluation captures
       operationId: listRuleCaptures
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       parameters:
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/Cursor'
@@ -233,7 +228,7 @@ paths:
         evaluations whose verdict differs from the previous one or that
         opened, reopened or resolved an alert.
       operationId: listRuleTimeline
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       parameters:
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/Cursor'
@@ -282,7 +277,7 @@ paths:
         fingerprint, as the control ledger lists them, not by time. Each page
         is one read on the control ledger; there is no `previous` cursor.
       operationId: listAlerts
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       parameters:
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/Cursor'
@@ -316,7 +311,7 @@ paths:
     get:
       summary: Get an alert
       operationId: getAlert
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       responses:
         '200': { $ref: '#/components/responses/Alert' }
         default: { $ref: '#/components/responses/ErrorResponse' }
@@ -335,7 +330,7 @@ paths:
         `transactionID` of its control-ledger write for audit-chain resolution.
         `view=changes` keeps the transitions and hides the occurrences (a
         repeat failure of an open, acknowledged or accepted alert, whose gap changed), on the control ledger.
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       parameters:
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/Cursor'
@@ -354,7 +349,7 @@ paths:
     post:
       summary: Acknowledge an alert
       operationId: ackAlert
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
         required: true
@@ -372,7 +367,7 @@ paths:
     post:
       summary: Resolve an alert (fixed_by_booking)
       operationId: resolveAlert
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
         required: true
@@ -402,7 +397,7 @@ paths:
         stored, so nothing says what an acceptance covers. Its `evaluation.failed` alert can, and so
         can each alert of a rule with one alert per account, which covers that account's balance.
       operationId: acceptAlert
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
         required: true
@@ -420,7 +415,7 @@ paths:
     post:
       summary: Snooze an alert's notifications until a future instant
       operationId: snoozeAlert
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
         required: true
@@ -438,7 +433,7 @@ paths:
     post:
       summary: Lift an alert snooze early
       operationId: unsnoozeAlert
-      tags: [reconciliation]
+      tags: [reconciliation.v3]
       parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
         required: false
@@ -453,6 +448,17 @@ paths:
         - Authorization: [reconciliation:write]
 
 components:
+  securitySchemes:
+    Authorization:
+      type: oauth2
+      description: A bearer token of the Stack's Auth service. Without `--auth-enabled`, the module reads no token.
+      flows:
+        clientCredentials:
+          tokenUrl: /api/auth/oauth/token
+          refreshUrl: /api/auth/oauth/token
+          scopes:
+            reconciliation:read: Read the rules, their captures and timelines, and the alerts.
+            reconciliation:write: Everything `reconciliation:read` gives, and every write.
   parameters:
     PageSize:
       name: pageSize
@@ -887,6 +893,7 @@ components:
             - { type: integer, format: int64, minimum: 1 }
     BalanceEquationSpec:
       type: object
+      additionalProperties: false
       description: Checks `abs(sum(coefficient * balance)) <= tolerances[asset]` for sources declaring the same asset; an asset without an entry is checked exactly.
       required: [sources, terms]
       properties:
@@ -927,6 +934,7 @@ components:
         - $ref: '#/components/schemas/TargetRateBounds'
     ExchangeRateBoundsSpec:
       type: object
+      additionalProperties: false
       description: Checks the exact signed quote-major-units per base-major-unit rate using integer cross-multiplication.
       required: [sources, baseSource, quoteSource, rate]
       properties:
@@ -941,6 +949,7 @@ components:
         rate: { $ref: '#/components/schemas/ExchangeRate' }
     SourceConsensusSpec:
       type: object
+      additionalProperties: false
       description: Checks that every source is present and `max(balance) - min(balance) <= tolerances[asset]` for one shared asset; an asset without an entry is checked exactly.
       required: [sources]
       properties:
@@ -953,6 +962,7 @@ components:
         tolerances: { $ref: '#/components/schemas/Tolerances' }
     CoverageRatioBoundsSpec:
       type: object
+      additionalProperties: false
       description: Checks the exact ratio of two signed, same-asset portfolios against inclusive bounds.
       required: [sources, numeratorTerms, denominatorTerms, ratio]
       properties:
@@ -987,6 +997,7 @@ components:
         max: { $ref: '#/components/schemas/SignedIntegerString' }
     BalanceBoundsSpec:
       type: object
+      additionalProperties: false
       description: |
         Asserts that one named source's balance stays inside inclusive per-asset
         limits.
@@ -1062,6 +1073,7 @@ components:
       example: { bps: 10, of: reportedAmount }
     AccountDifferencesSpec:
       type: object
+      additionalProperties: false
       description: |
         Checks that each account of one set is within its limit, each one alone. An account at
         +2,500 and an account at -2,500 are two differences: they never cancel out.
@@ -1443,10 +1455,16 @@ components:
         denominator: { $ref: '#/components/schemas/SignedIntegerString' }
     EffectiveRateBounds:
       type: object
+      description: The bounds the evaluation applied. Those derived from a target and a tolerance are exact, with up to 22 fractional digits.
       required: [min, max]
       properties:
-        min: { $ref: '#/components/schemas/PositiveDecimalString' }
-        max: { $ref: '#/components/schemas/PositiveDecimalString' }
+        min: { $ref: '#/components/schemas/EffectiveBoundString' }
+        max: { $ref: '#/components/schemas/EffectiveBoundString' }
+    EffectiveBoundString:
+      type: string
+      pattern: '^(0|[1-9][0-9]*)(\.[0-9]{1,22})?$'
+      description: A positive plain-decimal value with at most 22 fractional digits.
+      example: "1.0989"
     ExchangeRateBoundsEvidence:
       type: object
       description: "When the rate is undefined, `undefinedReason` is set, and `observedRate` and `excursionBps` are omitted."
@@ -1627,7 +1645,7 @@ components:
       additionalProperties: true
     EvaluationError:
       type: object
-      description: What an evaluation that ended in an error carries instead of outcomes.
+      description: What an evaluation that ended in an error carries when it has no outcome.
       required: [error]
       properties:
         error: { type: string }
@@ -1846,12 +1864,17 @@ components:
           type: boolean
           description: True when the evaluation changed the rule's verdict, or opened, reopened or resolved an alert, the evaluations the timeline's `view=changes` keeps.
         evidence:
-          description: 'One outcome per fingerprint, passes included. With `alertPer: account`, a stored capture holds the summary only. An `EvaluationError` when `verdict` is `error`.'
+          description: 'One outcome per fingerprint, passes included. With `alertPer: account`, a stored capture holds the summary only. When `verdict` is `error`, an `EvaluationError`, except when the evaluation found more alerts than `maxAlerts`: it keeps what it found.'
           oneOf:
             - type: array
               items: { $ref: '#/components/schemas/Outcome' }
             - $ref: '#/components/schemas/EvidenceSummary'
             - $ref: '#/components/schemas/EvaluationError'
+    CaptureResponse:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: '#/components/schemas/Capture' }
     CapturesCursorResponse:
       type: object
       required: [cursor]

@@ -1442,6 +1442,7 @@ components:
             $ref: '#/components/schemas/BalanceBoundsSpec'
     BalanceBoundsSpec:
       type: object
+      additionalProperties: false
       description: |
         Asserts that one named source's balance stays inside inclusive per-asset limits.
         The keys of `bounds` are exactly the assets checked: an asset named there that
@@ -1558,6 +1559,7 @@ components:
             $ref: '#/components/schemas/BalanceEquationSpec'
     BalanceEquationSpec:
       type: object
+      additionalProperties: false
       description: |
         Checks `abs(sum(coefficient * balance)) <= tolerance` for sources declaring the
         same asset. An absent source reads zero.
@@ -1967,6 +1969,7 @@ components:
             $ref: '#/components/schemas/CoverageRatioBoundsSpec'
     CoverageRatioBoundsSpec:
       type: object
+      additionalProperties: false
       description: |
         Checks the exact ratio of two signed portfolios of the same asset against inclusive bounds.
         A source that reports nothing fails the control, and a negative denominator fails as
@@ -2000,14 +2003,22 @@ components:
           $ref: '#/components/schemas/ExchangeRate'
     EffectiveRateBounds:
       type: object
+      description: |
+        The bounds the evaluation applied. Those derived from a target and a tolerance are exact, with
+        up to 22 fractional digits.
       required:
       - min
       - max
       properties:
         min:
-          $ref: '#/components/schemas/PositiveDecimalString'
+          $ref: '#/components/schemas/EffectiveBoundString'
         max:
-          $ref: '#/components/schemas/PositiveDecimalString'
+          $ref: '#/components/schemas/EffectiveBoundString'
+    EffectiveBoundString:
+      type: string
+      pattern: '^(0|[1-9][0-9]*)(\.[0-9]{1,22})?$'
+      description: A plain decimal with at most 22 fractional digits. No sign, no exponent.
+      example: '1.0989'
     ErrorResponse:
       type: object
       required:
@@ -2191,6 +2202,7 @@ components:
             $ref: '#/components/schemas/ExchangeRateBoundsSpec'
     ExchangeRateBoundsSpec:
       type: object
+      additionalProperties: false
       description: |
         Checks the exact rate, in quote major units per base major unit, against inclusive bounds,
         with integer cross-multiplication. A source that reports nothing fails the control.
@@ -2832,6 +2844,7 @@ components:
             $ref: '#/components/schemas/SourceConsensusSpec'
     SourceConsensusSpec:
       type: object
+      additionalProperties: false
       description: |
         Checks that every source holds the asset and that `max(balance) - min(balance)
         <= tolerance`. An absent source fails the check as a missing source. On a tie,

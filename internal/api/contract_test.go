@@ -83,6 +83,56 @@ func (denyAll) AuthenticateOnControlPlane(*http.Request) (auth.ControlPlaneAgent
 	return nil, errors.New("denied")
 }
 
+// TestShippedContractNamesWhatClientsGenerate: every operation carries the tag
+// that names the SDK's group, and the security scheme the operations use is
+// declared with the scopes they need.
+func TestShippedContractNamesWhatClientsGenerate(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(shippedContract)
+	require.NoError(t, err)
+	var doc struct {
+		Paths      map[string]map[string]yaml.Node `yaml:"paths"`
+		Components struct {
+			SecuritySchemes map[string]struct {
+				Type  string `yaml:"type"`
+				Flows struct {
+					ClientCredentials struct {
+						TokenURL string            `yaml:"tokenUrl"`
+						Scopes   map[string]string `yaml:"scopes"`
+					} `yaml:"clientCredentials"`
+				} `yaml:"flows"`
+			} `yaml:"securitySchemes"`
+		} `yaml:"components"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &doc))
+	for path, items := range doc.Paths {
+		for method, node := range items {
+			if method == "parameters" {
+				continue
+			}
+			var op struct {
+				Tags     []string              `yaml:"tags"`
+				Security []map[string][]string `yaml:"security"`
+			}
+			require.NoError(t, node.Decode(&op))
+			assert.Equal(t, []string{"reconciliation.v3"}, op.Tags, "%s %s", method, path)
+			for _, requirement := range op.Security {
+				for name, scopes := range requirement {
+					scheme, ok := doc.Components.SecuritySchemes[name]
+					if !assert.True(t, ok, "%s %s: the scheme %s is declared", method, path, name) {
+						continue
+					}
+					assert.Equal(t, "oauth2", scheme.Type)
+					assert.NotEmpty(t, scheme.Flows.ClientCredentials.TokenURL)
+					for _, scope := range scopes {
+						assert.Contains(t, scheme.Flows.ClientCredentials.Scopes, scope, "%s %s", method, path)
+					}
+				}
+			}
+		}
+	}
+}
+
 // TestContractScopesMatchTheMethodRule: the scopes openapi.yaml declares are
 // the ones go-libs enforces. With --auth-check-scopes (the Operator's default
 // in a Stack with Auth), a GET needs reconciliation:read or :write and any

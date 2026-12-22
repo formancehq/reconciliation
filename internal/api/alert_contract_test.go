@@ -133,6 +133,14 @@ func (c schemaChecker) fits(t *testing.T, s map[string]any, v any) bool {
 	return s["type"] == "object"
 }
 
+// request checks a request body against a schema of the contract.
+func (c schemaChecker) request(t *testing.T, schema, body string) {
+	t.Helper()
+	var v any
+	require.NoError(t, json.Unmarshal([]byte(body), &v))
+	c.check(t, schema, map[string]any{"$ref": "#/components/schemas/" + schema}, v)
+}
+
 func (c schemaChecker) check(t *testing.T, path string, s map[string]any, v any) {
 	t.Helper()
 	s = c.resolve(t, s)
@@ -149,6 +157,11 @@ func (c schemaChecker) check(t *testing.T, path string, s map[string]any, v any)
 			v = int(n) // as YAML reads the enum
 		}
 		require.Contains(t, enum, v, "%s: the contract lists the value", path)
+	}
+	if text, isString := v.(string); isString {
+		if pattern, ok := s["pattern"].(string); ok {
+			require.Regexp(t, pattern, text, "%s: the value has the form the contract gives", path)
+		}
 	}
 	switch v := v.(type) {
 	case map[string]any:
@@ -178,8 +191,10 @@ func (c schemaChecker) check(t *testing.T, path string, s map[string]any, v any)
 }
 
 // TestAnswersMatchTheShippedContract: the module info, and for each template
-// the rule, its preview, its captures, its timeline and its alert's events,
-// answer only what openapi.yaml declares.
+// the rule, its preview, its evaluation, its captures, its timeline and its
+// alert's events, answer only what openapi.yaml declares. The requests sent are
+// the contract's too: a definition fits one variant of each oneOf, whether it
+// creates a rule, previews one or edits one.
 func TestAnswersMatchTheShippedContract(t *testing.T) {
 	t.Parallel()
 	c := loadSchemas(t)
@@ -189,7 +204,7 @@ func TestAnswersMatchTheShippedContract(t *testing.T) {
 	specs := map[string]string{
 		"balance_equation":            `{` + sources + `,"terms":[{"source":"sub","coefficient":1},{"source":"control","coefficient":-1}]}`,
 		"source_consensus":            `{` + sources + `}`,
-		"exchange_rate_bounds":        `{` + sources + `,"baseSource":"sub","quoteSource":"control","rate":{"target":"2","toleranceBps":10}}`,
+		"exchange_rate_bounds":        `{` + sources + `,"baseSource":"sub","quoteSource":"control","rate":{"target":"1.999999999999999999","toleranceBps":1}}`,
 		"coverage_ratio_bounds":       `{` + sources + `,"numeratorTerms":[{"source":"control","coefficient":1}],"denominatorTerms":[{"source":"sub","coefficient":1}],"ratio":{"min":"1","max":"2"}}`,
 		"balance_bounds":              `{"source":{"id":"sub","ledger":"sub","query":{"$match":{"address":"a"}},"asset":"USD/2"},"bounds":{"USD/2":{"min":"1000"}}}`,
 		"account_differences":         `{"accounts":{"id":"batches","ledger":"sub","query":{"$match":{"address":"batch:*"}},"asset":"USD/2"},"limit":{"bps":10,"of":"reported"},"contextKeys":["network","day"],"maxAccountsScanned":100}`,
@@ -231,12 +246,17 @@ func TestAnswersMatchTheShippedContract(t *testing.T) {
 			answer(t, h, http.MethodGet, "/_info", "", "ServerInfo", http.StatusOK)
 
 			definition := `"templateKind":"` + kind + `","templateSpec":` + spec
+			c.request(t, "RuleRequest", `{"name":"r","labels":{"team":"ops"},`+definition+`}`)
+			c.request(t, "RulePreviewRequest", `{`+definition+`}`)
+			c.request(t, "RulePatchRequest", `{`+definition+`}`)
+			c.request(t, "RulePatchRequest", `{"templateSpec":`+spec+`}`)
 			preview := answer(t, h, http.MethodPost, "/rules/preview", `{`+definition+`}`, "RulePreviewResponse", http.StatusOK)
 			require.Equal(t, "FAIL", preview["data"].(map[string]any)["result"])
 
 			rule := answer(t, h, http.MethodPost, "/rules", `{"name":"r","labels":{"team":"ops"},`+definition+`}`, "RuleResponse", http.StatusCreated)
 			id, _ := rule["data"].(map[string]any)["id"].(string)
-			require.Equal(t, http.StatusOK, do(t, h, http.MethodPost, "/rules/"+id+"/evaluate", `{}`).Code)
+			evaluated := answer(t, h, http.MethodPost, "/rules/"+id+"/evaluate", `{}`, "CaptureResponse", http.StatusOK)
+			require.Equal(t, "fail", evaluated["data"].(map[string]any)["verdict"])
 
 			items(t, answer(t, h, http.MethodGet, "/rules", "", "RulesCursorResponse", http.StatusOK))
 			items(t, answer(t, h, http.MethodGet, "/rules/"+id+"/captures", "", "CapturesCursorResponse", http.StatusOK))
@@ -254,6 +274,57 @@ func TestAnswersMatchTheShippedContract(t *testing.T) {
 				items(t, answer(t, h, http.MethodGet, "/rules/"+id+"/timeline", "", "RuleActivitiesCursorResponse", http.StatusOK))
 			}
 			items(t, answer(t, h, http.MethodGet, "/alerts/"+alertID+"/events", "", "AlertEventsCursorResponse", http.StatusOK))
+		})
+	}
+}
+
+// TestErrorCapturesMatchTheShippedContract: an evaluation that cannot read
+// answers the error alone, and one that finds more alerts than the rule allows
+// answers the error and what it found, as the captures list does.
+func TestErrorCapturesMatchTheShippedContract(t *testing.T) {
+	t.Parallel()
+	c := loadSchemas(t)
+	const definition = `"name":"batches","templateKind":"account_differences","templateSpec":{
+		"accounts":{"id":"batches","ledger":"sub","query":{"$match":{"address":"batch:*"}},"asset":"USD/2"},"limit":{"max":"0"},"alertPer":"account",`
+	for name, tc := range map[string]struct {
+		limits, stage string
+		found         bool
+	}{
+		"more accounts than the budget":    {`"maxAccountsScanned":1}`, "read", false},
+		"more alerts than the rule allows": {`"maxAlerts":1}`, "commit", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, l := memstateRouter(t)
+			l.hold(
+				engine.Holding{Address: "batch:a", Input: big.NewInt(100), Output: new(big.Int)},
+				engine.Holding{Address: "batch:b", Input: big.NewInt(70), Output: new(big.Int)},
+			)
+			created := do(t, h, http.MethodPost, "/rules", `{`+definition+tc.limits+`}`)
+			require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+			var rule sharedapi.BaseResponse[ruleResponse]
+			sharedapi.Decode(t, created.Body, &rule)
+			path := "/rules/" + rule.Data.ID
+
+			for _, answer := range []struct{ method, path, schema string }{
+				{http.MethodPost, path + "/evaluate", "CaptureResponse"},
+				{http.MethodGet, path + "/captures", "CapturesCursorResponse"},
+			} {
+				rec := do(t, h, answer.method, answer.path, "")
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				var out map[string]any
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+				c.check(t, answer.schema, map[string]any{"$ref": "#/components/schemas/" + answer.schema}, out)
+				capture, ok := out["data"].(map[string]any)
+				if !ok {
+					capture = out["cursor"].(map[string]any)["data"].([]any)[0].(map[string]any)
+				}
+				require.Equal(t, "error", capture["verdict"])
+				require.Equal(t, tc.stage, capture["failedStage"])
+				require.NotEmpty(t, capture["error"])
+				_, found := capture["evidence"].([]any)
+				require.Equal(t, tc.found, found, "%s: %v", answer.path, capture["evidence"])
+			}
 		})
 	}
 }
