@@ -74,7 +74,7 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 ### S11, EN-2761: one evaluation, one atomic batch
 
 - **Take:** `alertlife.Evaluate` and `Plan` (capture and every transition in one unit of work, re-plan on conflict); `api/service/port_eval.go`.
-- **Tests:** `TestConcurrentEvaluationsReplanInsteadOfReusingTheKey`, `TestPortEvaluationAndAlertLifecycle`, `TestPortAcceptanceAndExpiry`.
+- **Tests:** `TestConcurrentEvaluationsReplan`, `TestPortEvaluationAndAlertLifecycle`, `TestPortAcceptanceAndExpiry`.
 - **Ticket predates the spike:** the key. It derives from the versions read and the evaluation's own identity (ID, time, trigger), never from versions alone (`371b26eb`): two writers on the same versions must conflict on the version reference, not share a key.
 
 ### S12, EN-2762: HTTP API and boot

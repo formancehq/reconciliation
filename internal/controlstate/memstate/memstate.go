@@ -26,7 +26,7 @@ type entity struct {
 
 type outcome struct {
 	versions controlstate.Versions
-	records  []uint64
+	records  map[controlstate.Key]uint64
 	claim    uint64
 	err      error
 }
@@ -88,30 +88,20 @@ func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (contro
 	defer s.mu.Unlock()
 
 	if prev, seen := s.outcomes[key]; seen {
-		return controlstate.Receipt{Versions: maps.Clone(prev.versions), Records: slices.Clone(prev.records), Claim: prev.claim, Replayed: true}, prev.err
+		return controlstate.Receipt{Versions: maps.Clone(prev.versions), Records: maps.Clone(prev.records), Claim: prev.claim, Replayed: true}, prev.err
 	}
 
 	var versions controlstate.Versions
 	var claim uint64
-	// The marker comes first, as in a ledger batch: its position precedes
-	// the records' (apply takes it).
-	first := s.seq
-	err := s.apply(uow)
-	var records []uint64
+	records, err := s.apply(uow)
 	if err == nil {
 		versions = uow.Versions()
 		if uow.Claim != nil {
-			first++
-			claim = first
-			s.claims[uow.Claim.Ref] = controlstate.Claimed{Ref: uow.Claim.Ref, Seq: claim, Fields: maps.Clone(uow.Claim.Fields)}
-			s.bySeq[claim] = uow.Claim.Ref
-		}
-		for i := range uow.Records {
-			records = append(records, first+uint64(i)+1)
+			claim = s.claims[uow.Claim.Ref].Seq
 		}
 	}
 	s.outcomes[key] = outcome{versions: versions, records: records, claim: claim, err: err}
-	return controlstate.Receipt{Versions: maps.Clone(versions), Records: slices.Clone(records), Claim: claim}, err
+	return controlstate.Receipt{Versions: maps.Clone(versions), Records: maps.Clone(records), Claim: claim}, err
 }
 
 // LookupClaim implements controlstate.ClaimStore.
@@ -142,27 +132,34 @@ func (s *Store) ReadClaim(ctx context.Context, seq uint64) (controlstate.Claimed
 	return c, nil
 }
 
-// apply checks every precondition, then writes. The caller holds s.mu.
-func (s *Store) apply(uow controlstate.UnitOfWork) error {
+// apply checks every write, then writes, and returns the position of each
+// record. The caller holds s.mu.
+func (s *Store) apply(uow controlstate.UnitOfWork) (map[controlstate.Key]uint64, error) {
 	if uow.Claim != nil {
 		if held, ok := s.claims[uow.Claim.Ref]; ok {
-			return &controlstate.ClaimedError{Ref: uow.Claim.Ref, Seq: held.Seq}
+			return nil, &controlstate.ClaimedError{Ref: uow.Claim.Ref, Seq: held.Seq}
 		}
 	}
-	for _, p := range uow.Expect {
-		if got := s.entities[p.Key].version; got != p.Version {
-			return fmt.Errorf("%w: %s is at version %d, expected %d", controlstate.ErrConflict, p.Key, got, p.Version)
-		}
-	}
-	// Check every move before writing anything: a unit given back must be held.
+	// Check everything before writing anything.
 	for _, w := range uow.Put {
+		if got := s.entities[w.Key].version; got != w.Version {
+			return nil, fmt.Errorf("%w: %s is at version %d, expected %d", controlstate.ErrConflict, w.Key, got, w.Version)
+		}
 		for asset, d := range w.Move {
 			if got := s.entities[w.Key].balances[asset]; got+d < 0 {
-				return fmt.Errorf("%w: %s holds %d %s, cannot give back %d", controlstate.ErrConflict, w.Key, got, asset, -d)
+				return nil, fmt.Errorf("%w: %s holds %d %s, cannot give back %d", controlstate.ErrConflict, w.Key, got, asset, -d)
 			}
 		}
 	}
-	for _, w := range uow.Put {
+	// In the order of a ledger batch: the marker, then the writes by key.
+	if c := uow.Claim; c != nil {
+		s.seq++
+		s.claims[c.Ref] = controlstate.Claimed{Ref: c.Ref, Seq: s.seq, Fields: maps.Clone(c.Fields)}
+		s.bySeq[s.seq] = c.Ref
+	}
+	now := time.Now()
+	records := map[controlstate.Key]uint64{}
+	for _, w := range uow.Sorted() {
 		prev := s.entities[w.Key]
 		balances := maps.Clone(prev.balances)
 		for asset, d := range w.Move {
@@ -176,17 +173,15 @@ func (s *Store) apply(uow controlstate.UnitOfWork) error {
 			fields:   maps.Clone(w.Fields),
 			balances: balances,
 		}
+		if w.Record != nil {
+			s.seq++
+			records[w.Key] = s.seq
+			s.records[w.Key] = append(s.records[w.Key], controlstate.Recorded{
+				Record: controlstate.Record{Kind: w.Record.Kind, Fields: maps.Clone(w.Record.Fields)}, Subject: w.Key, Seq: s.seq, At: now,
+			})
+		}
 	}
-	if uow.Claim != nil {
-		s.seq++ // the marker's position
-	}
-	now := time.Now()
-	for _, r := range uow.Records {
-		r.Fields = maps.Clone(r.Fields)
-		s.seq++
-		s.records[r.Subject] = append(s.records[r.Subject], controlstate.Recorded{Record: r, Seq: s.seq, At: now})
-	}
-	return nil
+	return records, nil
 }
 
 // DefaultPageSize is the page size of ListPage and Records when the caller

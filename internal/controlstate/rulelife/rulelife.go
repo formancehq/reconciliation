@@ -133,14 +133,14 @@ func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fi
 	if f[FieldEnabled] != "false" {
 		f[FieldEnabled] = "true"
 	}
-	receipt, err := cs.Commit(ctx, controlstate.UnitOfWork{
-		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(rule), controlstate.ExpectAbsent(seq)},
-		Put: []controlstate.Write{
-			{Key: rule, Fields: f},
-			{Key: seq, Fields: map[string]string{FieldState: StateActive, FieldEnabled: f[FieldEnabled], "last": "rule.created"}},
+	receipt, err := cs.Commit(ctx, controlstate.UnitOfWork{Put: []controlstate.Write{
+		{Key: rule, Fields: f},
+		{
+			Key:    seq,
+			Fields: map[string]string{FieldState: StateActive, FieldEnabled: f[FieldEnabled], "last": "rule.created"},
+			Record: &controlstate.Record{Kind: "activity", Fields: activityFields(activity, map[string]string{"action": "rule.created"})},
 		},
-		Records: []controlstate.Record{{Kind: "activity", Subject: seq, Fields: activityFields(activity, map[string]string{"action": "rule.created"})}},
-	})
+	}})
 	return receipt.Versions, err
 }
 
@@ -229,13 +229,11 @@ func changeWith(ctx context.Context, cs controlstate.ControlState, read controls
 		}
 		seqFields["last"] = action
 
-		receipt, err := cs.Commit(ctx, controlstate.UnitOfWork{
-			Expect: []controlstate.Precondition{controlstate.Expect(rule), controlstate.Expect(seq)},
-			Put:    []controlstate.Write{{Key: ruleKey, Fields: ruleFields}, {Key: seqKey, Fields: seqFields}},
-			Records: []controlstate.Record{{Kind: "activity", Subject: seqKey, Fields: activityFields(activity, map[string]string{
-				"action": action, "at": at, "ruleVersion": fmt.Sprint(rule.Version),
-			})}},
-		})
+		claim := seq.Write(seqFields)
+		claim.Record = &controlstate.Record{Kind: "activity", Fields: activityFields(activity, map[string]string{
+			"action": action, "at": at, "ruleVersion": fmt.Sprint(rule.Version),
+		})}
+		receipt, err := cs.Commit(ctx, controlstate.UnitOfWork{Put: []controlstate.Write{rule.Write(ruleFields), claim}})
 		if errors.Is(err, controlstate.ErrConflict) {
 			continue // the rule or the sequence moved: the next load tells which
 		}
@@ -371,15 +369,16 @@ func resolveBatch(at string, batch []controlstate.Entry) controlstate.UnitOfWork
 				move[asset] = -n
 			}
 		}
-		uow.Expect = append(uow.Expect, controlstate.Expect(a))
-		uow.Put = append(uow.Put, controlstate.Write{Key: a.Key, Fields: fields, Move: move})
+		w := a.Write(fields)
+		w.Move = move
 		// Like every alert transition, it carries its event ID, so the relay
 		// publishes RESOLVED_ALERT for an alert a deletion closed.
-		uow.Records = append(uow.Records, controlstate.Record{Kind: "activity", Subject: a.Key, Fields: map[string]string{
+		w.Record = &controlstate.Record{Kind: "activity", Fields: map[string]string{
 			"action": "alert.resolved", "resolution": ResolutionRuleDeleted, "at": at,
 			"event": uuid.Must(uuid.NewV7()).String(), "fromVersion": fmt.Sprint(a.Version),
 			"fromStatus": a.Fields[FieldStatus], "toStatus": StatusResolved, FieldNotable: "true",
-		}})
+		}}
+		uow.Put = append(uow.Put, w)
 	}
 	return uow
 }

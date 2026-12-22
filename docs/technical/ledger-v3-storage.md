@@ -77,7 +77,7 @@ Every asset has precision zero. A unit counts something; it is never money.
 | `OPEN` | an alert transition | The alert is open | Open alerts of the rule |
 | `ACK` | an alert transition | The alert is acknowledged | Acknowledged alerts |
 | `ACCEPTED` | an alert transition | The alert is accepted | Accepted alerts |
-| `CSR` | a record on a transaction of its own, or an `Idempotency-Key` marker | Nothing: it posts from the gauge to the gauge | None (the posting nets to zero) |
+| `CSR` | an `Idempotency-Key` marker | Nothing: it posts from the gauge to the gauge | None (the posting nets to zero) |
 
 An alert holds one unit of `OPEN`, `ACK` or `ACCEPTED`. A resolved alert holds none. A transition
 gives back the unit it leaves and takes the unit it enters, so giving back a unit the alert does not
@@ -95,32 +95,33 @@ reads are different: they sum colors (see [color-of-money.md](./color-of-money.m
 
 ## Writes
 
-A unit of work (`controlstate.UnitOfWork`) becomes one atomic `ApplyBatch`. It holds preconditions,
-writes (`Put`) and records. Either every transaction commits or none does.
+A unit of work (`controlstate.UnitOfWork`) becomes one atomic `ApplyBatch`. It holds
+writes (`Put`): each names the entity, the version read, the new fields, the status move and, when the
+change has a history entry, its record. Either every transaction commits or none does.
 
 | Part | Transaction | Reference |
 |---|---|---|
 | Write | Posts `[V 1]` from the gauge to the entity, moves the status unit, sets the account metadata | `<kind>:<id>:v<n+1>` |
-| Record | Transaction metadata on its subject's write, otherwise a transaction of its own | `<idempotency key>:<n>` |
+| Record | Metadata on the transaction of its write | The write's |
 
 **Version references.** `Recon.Reference` builds the reference from the port key, not from the
 address: `rule:<ruleId>:v3`, `eval:<ruleId>:v12`, `alert:<ruleId>:<period>:<fpHash>:v2`,
 `relay:events:v40`. A reference is unique for the life of the ledger. A writer that read an
 outdated version gets `TRANSACTION_REFERENCE_CONFLICT`, which the adapter returns as `ErrConflict`.
 
-**No check without a write.** The version a write takes is the only version check, so a precondition on
-an entity the unit does not write is invalid (`UnitOfWork.Validate`). A deletion that crosses an
+**No check without a write.** The version a write takes is the only version check, so a unit of work
+cannot check an entity it does not write. A deletion that crosses an
 acceptance or an expiry needs no lock on the rule either: see
 [workflows.md](./workflows.md#3-alert-lifecycle).
 
 **Idempotency keys.** The key sent to the Ledger is `cs2:` followed by the hex SHA-256 of the
 control ledger's name, a zero byte and the hash of the unit of work's content
-(`UnitOfWork.ContentKey`: the versions expected, the writes, the records and the claim). No caller
+(`UnitOfWork.ContentKey`: the writes, with the versions they replace and their records, and the claim). No caller
 builds a key. Two intents differ by content, since each carries its own event or evaluation ID, and a
 re-plan expects newer versions. Ledger keys are global to the
 cluster, so the ledger name keeps two control ledgers on one cluster apart. A retransmit inside the
 Ledger's idempotency window (24 hours by default) returns the first outcome. After the window, the
-references of writes and records make the replay fail with `ErrConflict` instead of counting twice.
+references of the writes make the replay fail with `ErrConflict` instead of counting twice.
 
 **Errors.** `mapError` classifies a refused batch by its Ledger `ErrorInfo` reason:
 `ErrConflict` (re-load and re-plan), `ErrUnavailable` (retry the same unit of work), or
@@ -168,7 +169,7 @@ the Ledger: changing a program means changing the version.
 | Program | Effect |
 |---|---|
 | `cs_write` | Gives back the status unit the entity leaves, takes `[V 1]`, takes the status unit it enters |
-| `cs_record` | Posts `[CSR 1]` from the gauge to itself, to carry the metadata of a record or a marker |
+| `cs_record` | Posts `[CSR 1]` from the gauge to itself, to carry the metadata of an `Idempotency-Key` marker |
 
 `Provision` saves the programs in the ledger's Numscript library. Each transaction names a program
 and its variables, so the batch carries no script text.

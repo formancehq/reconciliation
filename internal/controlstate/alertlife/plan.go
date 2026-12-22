@@ -485,9 +485,9 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	}
 	sum.Transitions = len(p.transitions)
 	boundCapture(capture)
-	p.uow.Expect = append([]controlstate.Precondition{controlstate.Expect(st.Seq)}, p.uow.Expect...)
-	p.uow.Put = append([]controlstate.Write{{Key: st.Seq.Key, Fields: seqFields}}, p.uow.Put...)
-	p.uow.Records = append([]controlstate.Record{{Kind: "capture", Subject: st.Seq.Key, Fields: capture}}, p.uow.Records...)
+	claim := st.Seq.Write(seqFields)
+	claim.Record = &controlstate.Record{Kind: "capture", Fields: capture}
+	p.uow.Put = append([]controlstate.Write{claim}, p.uow.Put...)
 	return p.uow, sum, nil
 }
 
@@ -567,17 +567,14 @@ func (p *planner) flushResolves(limit, maxBytes int, sum *Summary) int {
 	return 0
 }
 
-// lastWriteBytes is what the last planned write and its record add to
-// UnitOfWork.Bytes.
+// lastWriteBytes is what the last planned write adds to UnitOfWork.Bytes.
 func (p *planner) lastWriteBytes() int {
-	return controlstate.WriteBytes(p.uow.Put[len(p.uow.Put)-1]) + controlstate.RecordBytes(p.uow.Records[len(p.uow.Records)-1])
+	return controlstate.WriteBytes(p.uow.Put[len(p.uow.Put)-1])
 }
 
 // takeBack removes the last planned write, with all that write added.
 func (p *planner) takeBack() {
-	p.uow.Expect = p.uow.Expect[:len(p.uow.Expect)-1]
 	p.uow.Put = p.uow.Put[:len(p.uow.Put)-1]
-	p.uow.Records = p.uow.Records[:len(p.uow.Records)-1]
 	p.transitions = p.transitions[:len(p.transitions)-1]
 }
 
@@ -626,9 +623,7 @@ func lastSeen(e controlstate.Entry) time.Time {
 }
 
 func (p *planner) merge(o *planner) {
-	p.uow.Expect = append(p.uow.Expect, o.uow.Expect...)
 	p.uow.Put = append(p.uow.Put, o.uow.Put...)
-	p.uow.Records = append(p.uow.Records, o.uow.Records...)
 	p.transitions = append(p.transitions, o.transitions...)
 }
 
@@ -666,14 +661,12 @@ func status(e controlstate.Entry) string {
 	return e.Fields[FieldStatus]
 }
 
-// write expects the alert as loaded, replaces its fields, moves its units and
+// write replaces the fields of the alert as loaded, moves its units and
 // records the transition with its event ID, on the write's own transaction:
 // the event feed finds every one there, whatever the capture lists.
 func (p *planner) write(e controlstate.Entry, fields map[string]string, move map[string]int64, transition string) {
 	event := p.run.NewEventID()
 	FitAlert(fields)
-	p.uow.Expect = append(p.uow.Expect, controlstate.Expect(e))
-	p.uow.Put = append(p.uow.Put, controlstate.Write{Key: e.Key, Fields: fields, Move: move})
 	activity := map[string]string{
 		"action": transition, "at": p.at, "event": event, "fromVersion": fmt.Sprint(e.Version),
 		"fromStatus": status(e), "toStatus": fields[FieldStatus],
@@ -698,7 +691,9 @@ func (p *planner) write(e controlstate.Entry, fields map[string]string, move map
 	if r := fields[FieldReopenReason]; r != "" && transition == "alert.reopened" {
 		activity["reason"] = r
 	}
-	p.uow.Records = append(p.uow.Records, controlstate.Record{Kind: "activity", Subject: e.Key, Fields: activity})
+	w := e.Write(fields)
+	w.Move, w.Record = move, &controlstate.Record{Kind: "activity", Fields: activity}
+	p.uow.Put = append(p.uow.Put, w)
 	ct := CapturedTransition{
 		Action: transition, AlertID: fields[FieldID], Fingerprint: fields[FieldFingerprint], Period: fields[FieldPeriod],
 		From: status(e), To: fields[FieldStatus], Event: event,
@@ -1078,9 +1073,7 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 		if errors.Is(err, controlstate.ErrConflict) {
 			continue
 		}
-		if len(receipt.Records) > 0 {
-			sum.CaptureSeq = receipt.Records[0] // the plan puts the capture first
-		}
+		sum.CaptureSeq = receipt.Records[st.Seq.Key]
 		sum.Replayed = receipt.Replayed
 		return sum, err
 	}

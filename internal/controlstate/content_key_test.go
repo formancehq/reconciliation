@@ -14,28 +14,28 @@ func TestContentKey(t *testing.T) {
 	a, b := controlstate.Key{Kind: "alert", ID: "a"}, controlstate.Key{Kind: "alert", ID: "b"}
 	unit := func(change func(*controlstate.UnitOfWork)) string {
 		u := controlstate.UnitOfWork{
-			Expect:  []controlstate.Precondition{{Key: a, Version: 1}, {Key: b, Version: 2}},
-			Put:     []controlstate.Write{{Key: a, Fields: map[string]string{"x": "1", "y": "2"}, Move: map[string]int64{"OPEN": 1}}, {Key: b}},
-			Records: []controlstate.Record{{Kind: "activity", Subject: a, Fields: map[string]string{"event": "e"}}, {Kind: "activity", Subject: b}},
-			Claim:   &controlstate.Claim{Ref: "r", Subject: a, Fields: map[string]string{"fp": "f"}},
+			Put: []controlstate.Write{
+				{Key: a, Version: 1, Fields: map[string]string{"x": "1", "y": "2"}, Move: map[string]int64{"OPEN": 1}, Record: &controlstate.Record{Kind: "activity", Fields: map[string]string{"event": "e"}}},
+				{Key: b, Version: 2, Record: &controlstate.Record{Kind: "activity"}},
+			},
+			Claim: &controlstate.Claim{Ref: "r", Subject: a, Fields: map[string]string{"fp": "f"}},
 		}
 		change(&u)
 		return u.ContentKey()
 	}
 	base := unit(func(*controlstate.UnitOfWork) {})
 	assert.Equal(t, base, unit(func(u *controlstate.UnitOfWork) {
-		u.Expect[0], u.Expect[1] = u.Expect[1], u.Expect[0]
 		u.Put[0], u.Put[1] = u.Put[1], u.Put[0]
-	}), "preconditions and writes are sets")
+	}), "writes are a set")
 
 	seen := map[string]string{base: "base"}
 	for name, change := range map[string]func(*controlstate.UnitOfWork){
-		"version":      func(u *controlstate.UnitOfWork) { u.Expect[0].Version = 3 },
+		"version":      func(u *controlstate.UnitOfWork) { u.Put[0].Version = 3 },
 		"field":        func(u *controlstate.UnitOfWork) { u.Put[0].Fields["x"] = "9" },
 		"move":         func(u *controlstate.UnitOfWork) { u.Put[0].Move["OPEN"] = -1 },
-		"record field": func(u *controlstate.UnitOfWork) { u.Records[0].Fields["event"] = "other" },
-		"record kind":  func(u *controlstate.UnitOfWork) { u.Records[0].Kind = "capture" },
-		"record order": func(u *controlstate.UnitOfWork) { u.Records[0], u.Records[1] = u.Records[1], u.Records[0] },
+		"record field": func(u *controlstate.UnitOfWork) { u.Put[0].Record.Fields["event"] = "other" },
+		"record kind":  func(u *controlstate.UnitOfWork) { u.Put[0].Record.Kind = "capture" },
+		"no record":    func(u *controlstate.UnitOfWork) { u.Put[0].Record = nil },
 		"claim ref":    func(u *controlstate.UnitOfWork) { u.Claim.Ref = "s" },
 		"claim field":  func(u *controlstate.UnitOfWork) { u.Claim.Fields["fp"] = "g" },
 		"no claim":     func(u *controlstate.UnitOfWork) { u.Claim = nil },

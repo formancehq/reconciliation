@@ -367,13 +367,13 @@ func act(ctx context.Context, cs controlstate.ControlState, a Action, transition
 	if a.Note != "" {
 		activity["note"] = a.Note
 	}
+	w := e.Write(f)
+	w.Move, w.Record = move, &controlstate.Record{Kind: "activity", Fields: activity}
 	receipt, err := cs.Commit(ctx, controlstate.UnitOfWork{
 		// The event ID makes the unit this action's own: a concurrent action on
 		// the same version loses on it (ErrConflict, 409), even with the same
 		// content, while a transport retry of this one replays.
-		Expect:  []controlstate.Precondition{controlstate.Expect(e)},
-		Put:     []controlstate.Write{{Key: a.Key, Fields: f, Move: move}},
-		Records: []controlstate.Record{{Kind: "activity", Subject: a.Key, Fields: activity}},
+		Put: []controlstate.Write{w},
 	})
 	if err != nil {
 		return controlstate.Entry{}, err
@@ -509,10 +509,7 @@ func expiryBatch(seq controlstate.Entry, expired []controlstate.Entry, at time.T
 	slices.SortFunc(expired, func(a, b controlstate.Entry) int { return strings.Compare(a.Key.ID, b.Key.ID) })
 	seqFields := maps.Clone(seq.Fields)
 	seqFields["last"] = ReasonAcceptanceExpiry
-	uow := controlstate.UnitOfWork{
-		Expect: []controlstate.Precondition{controlstate.Expect(seq)},
-		Put:    []controlstate.Write{{Key: seq.Key, Fields: seqFields}},
-	}
+	uow := controlstate.UnitOfWork{Put: []controlstate.Write{seq.Write(seqFields)}}
 	for _, e := range expired {
 		carried := map[string]string{}
 		for _, k := range keep {
@@ -522,13 +519,14 @@ func expiryBatch(seq controlstate.Entry, expired []controlstate.Entry, at time.T
 		}
 		f := Reopened(e, stamp, ReasonAcceptanceExpiry, e.Fields[FieldAmount], carried)
 		FitAlert(f)
-		uow.Expect = append(uow.Expect, controlstate.Expect(e))
-		uow.Put = append(uow.Put, controlstate.Write{Key: e.Key, Fields: f, Move: map[string]int64{AssetAccepted: -1, AssetOpen: 1}})
-		uow.Records = append(uow.Records, controlstate.Record{Kind: "activity", Subject: e.Key, Fields: map[string]string{
+		w := e.Write(f)
+		w.Move = map[string]int64{AssetAccepted: -1, AssetOpen: 1}
+		w.Record = &controlstate.Record{Kind: "activity", Fields: map[string]string{
 			"action": "alert.reopened", "reason": ReasonAcceptanceExpiry, "at": stamp,
 			"event": uuid.Must(uuid.NewV7()).String(), "fromVersion": fmt.Sprint(e.Version),
 			"fromStatus": StatusAccepted, "toStatus": StatusOpen, rulelife.FieldNotable: "true",
-		}})
+		}}
+		uow.Put = append(uow.Put, w)
 	}
 	return uow
 }

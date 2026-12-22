@@ -38,7 +38,7 @@ func commandBytes(requests []*servicepb.Request) int {
 
 func batchOf(t *testing.T, s *Store, uow controlstate.UnitOfWork) []*servicepb.Request {
 	t.Helper()
-	requests, _, err := s.requests(uow, "cs2:ref")
+	requests, err := s.requests(uow)
 	require.NoError(t, err)
 	if uow.Claim != nil {
 		marker, err := s.claimRequest(uow.Claim)
@@ -53,12 +53,12 @@ func batchOf(t *testing.T, s *Store, uow controlstate.UnitOfWork) []*servicepb.R
 // refused, so checkLimits refuses it first.
 func TestCheckLimitsCountsTheWholeBatch(t *testing.T) {
 	s := &Store{ledger: "c", layout: Recon{}, limits: DefaultLimits}
-	rule := controlstate.Key{Kind: KindRule, ID: "0193c5a2-7f2b-7c3e-9f00-2a6b4c8d1e7f"}
 	uow := controlstate.UnitOfWork{}
 	for i := range 80 {
-		uow.Records = append(uow.Records, controlstate.Record{Kind: "activity", Subject: rule, Fields: map[string]string{
-			"n": fmt.Sprint(i), "note": strings.Repeat("x", 15<<10),
-		}})
+		uow.Put = append(uow.Put, controlstate.Write{
+			Key:    controlstate.Key{Kind: KindRule, ID: fmt.Sprintf("0193c5a2-7f2b-7c3e-9f00-%012x", i)},
+			Record: &controlstate.Record{Kind: "activity", Fields: map[string]string{"note": strings.Repeat("x", 15<<10)}},
+		})
 	}
 	requests := batchOf(t, s, uow)
 	require.Greater(t, commandBytes(requests), int(DefaultLimits.CommandBytes))
@@ -143,10 +143,8 @@ func TestUnitBytesBoundTheLedgerBatch(t *testing.T) {
 	units := busyPlans(t)
 	rule := controlstate.Key{Kind: KindRule, ID: "0193c5a2-7f2b-7c3e-9f00-2a6b4c8d1e7f"}
 	units["a rule write with a claim"] = controlstate.UnitOfWork{
-		Expect:  []controlstate.Precondition{controlstate.ExpectAbsent(rule)},
-		Put:     []controlstate.Write{{Key: rule, Fields: map[string]string{"template": "balance_bounds", "enabled": "true", "state": "active", "spec": `{"a":"<b>"}`}}},
-		Records: []controlstate.Record{{Kind: "rule.created", Subject: rule, Fields: map[string]string{"by": "x", "notable": "true"}}},
-		Claim:   &controlstate.Claim{Ref: "idem:" + strings.Repeat("a", 64), Subject: rule, Fields: map[string]string{"fingerprint": strings.Repeat("f", 64)}},
+		Put:   []controlstate.Write{{Key: rule, Fields: map[string]string{"template": "balance_bounds", "enabled": "true", "state": "active", "spec": `{"a":"<b>"}`}, Record: &controlstate.Record{Kind: "rule.created", Fields: map[string]string{"by": "x", "notable": "true"}}}},
+		Claim: &controlstate.Claim{Ref: "idem:" + strings.Repeat("a", 64), Subject: rule, Fields: map[string]string{"fingerprint": strings.Repeat("f", 64)}},
 	}
 	for name, uow := range units {
 		got := commandBytes(batchOf(t, s, uow))

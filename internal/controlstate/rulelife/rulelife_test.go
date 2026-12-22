@@ -38,7 +38,6 @@ func putAlert(t *testing.T, s controlstate.ControlState, rule, id, status, asset
 	t.Helper()
 	k := controlstate.Key{Kind: rulelife.KindAlert, ID: id}
 	_, err := s.Commit(t.Context(), controlstate.UnitOfWork{
-		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(k)},
 		Put: []controlstate.Write{{Key: k, Fields: map[string]string{
 			rulelife.FieldRule: rule, rulelife.FieldStatus: status, "snoozedUntil": at,
 		}, Move: map[string]int64{asset: 1}}},
@@ -123,10 +122,7 @@ func (r *seqRacer) Commit(ctx context.Context, uow controlstate.UnitOfWork) (con
 			f[k] = v
 		}
 		f["last"] = "capture"
-		_, err := r.Store.Commit(ctx, controlstate.UnitOfWork{
-			Expect: []controlstate.Precondition{controlstate.Expect(e)},
-			Put:    []controlstate.Write{{Key: r.seq, Fields: f}},
-		})
+		_, err := r.Store.Commit(ctx, controlstate.UnitOfWork{Put: []controlstate.Write{{Key: r.seq, Version: e.Version, Fields: f}}})
 		require.NoError(r.t, err)
 	})
 	return r.Store.Commit(ctx, uow)

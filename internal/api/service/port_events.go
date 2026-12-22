@@ -151,10 +151,7 @@ func (r *EventRelay) Drain(ctx context.Context) (int, error) {
 			return fail(err)
 		}
 		last := page[len(page)-1].Seq
-		_, err = r.cs.Commit(ctx, controlstate.UnitOfWork{
-			Expect: []controlstate.Precondition{controlstate.Expect(cur)},
-			Put:    []controlstate.Write{{Key: relayCursor, Fields: map[string]string{fieldAfter: strconv.FormatUint(last, 10)}}},
-		})
+		_, err = r.cs.Commit(ctx, controlstate.UnitOfWork{Put: []controlstate.Write{cur.Write(map[string]string{fieldAfter: strconv.FormatUint(last, 10)})}})
 		switch {
 		case errors.Is(err, controlstate.ErrConflict):
 			// Another relay moved the cursor: it published this page too.

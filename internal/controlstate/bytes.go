@@ -21,9 +21,6 @@ func (u UnitOfWork) Bytes() int {
 	for _, w := range u.Put {
 		n += WriteBytes(w)
 	}
-	for _, r := range u.Records {
-		n += RecordBytes(r)
-	}
 	if c := u.Claim; c != nil {
 		n += entryBytes(c.Subject) + len(c.Ref)
 		for k, v := range c.Fields {
@@ -33,16 +30,15 @@ func (u UnitOfWork) Bytes() int {
 	return n
 }
 
-// WriteBytes is what a write adds to Bytes.
+// WriteBytes is what a write adds to Bytes, its record included.
 func WriteBytes(w Write) int {
 	// The key names the entity a second time, and the fields a list filters
 	// on are copied beside the fields: identifiers, all shorter than the key.
-	return 4*entryBytes(w.Key) + encodedBytes(w.Fields)
-}
-
-// RecordBytes is what a record adds to Bytes.
-func RecordBytes(r Record) int {
-	return 2*entryBytes(r.Subject) + encodedBytes(r.Fields)
+	n := 4*entryBytes(w.Key) + encodedBytes(w.Fields)
+	if w.Record != nil {
+		n += 2*entryBytes(w.Key) + encodedBytes(w.Record.Fields)
+	}
+	return n
 }
 
 // entryBytes is what an entry costs besides its fields: its key, and the

@@ -498,8 +498,9 @@ func TestPlanIsPure(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, sum.Opened)
 	assert.NoError(t, uow.Validate())
-	assert.Equal(t, controlstate.Expect(seq), uow.Expect[0], "the capture claims the sequence")
-	assert.Equal(t, "ev-1", uow.Records[1].Fields["event"], "each transition carries its event ID")
+	assert.Equal(t, seqKey, uow.Put[0].Key, "the capture claims the sequence")
+	assert.Equal(t, seq.Version, uow.Put[0].Version)
+	assert.Equal(t, "ev-1", uow.Put[1].Record.Fields["event"], "each transition carries its event ID")
 
 	// Outcomes the planner cannot use are planned as an evaluation failure.
 	_, sum, err = alertlife.Plan(run, alertlife.State{Seq: seq}, []alertlife.Outcome{fail("a", "-1"), pass("a")}, nil)

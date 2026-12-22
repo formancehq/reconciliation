@@ -17,10 +17,7 @@ func TestCommitChecksMetadataLimitsFirst(t *testing.T) {
 	s := &Store{ledger: "c", layout: Recon{}, limits: DefaultLimits} // no client: nothing may reach it
 	rule := controlstate.Key{Kind: KindRule, ID: "0193c5a2-7f2b-7c3e-9f00-2a6b4c8d1e7f"}
 	write := func(v string) controlstate.UnitOfWork {
-		return controlstate.UnitOfWork{
-			Expect: []controlstate.Precondition{controlstate.ExpectAbsent(rule)},
-			Put:    []controlstate.Write{{Key: rule, Fields: map[string]string{"spec": v}}},
-		}
+		return controlstate.UnitOfWork{Put: []controlstate.Write{{Key: rule, Fields: map[string]string{"spec": v}}}}
 	}
 	_, err := s.Commit(t.Context(), write(strings.Repeat("x", 17<<10)))
 	require.ErrorIs(t, err, controlstate.ErrInvalid)

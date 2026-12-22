@@ -22,7 +22,8 @@ const padding = assetVersion + " 0"
 //
 // cs_write gives back the units the write moves out, takes the next version,
 // then takes the units it moves in: one asset each way.
-// cs_record posts from the gauge to itself, to carry metadata.
+// cs_record posts from the gauge to itself, to carry the metadata of a claim
+// marker.
 var programs = map[string]string{
 	"cs_write": `vars {
 	account $entity
@@ -68,7 +69,7 @@ func writeScript(entity, gauge string, move map[string]int64) *servicepb.ScriptR
 	return &servicepb.ScriptReference{Name: "cs_write", Version: scriptsVersion, Vars: vars}
 }
 
-// recordScript references the program that carries a record or a marker.
+// recordScript references the program that carries a claim marker.
 func recordScript(gauge string) *servicepb.ScriptReference {
 	return &servicepb.ScriptReference{Name: "cs_record", Version: scriptsVersion, Vars: map[string]string{"gauge": gauge}}
 }

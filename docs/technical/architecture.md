@@ -145,9 +145,8 @@ external and read-only to it. The layout is one account per entity (RFC 0022):
 - **Gauges.** `−balance(pool:rule:{id}, OPEN)` counts the rule's open alerts, and so on for each
   status: the rules list reads its counts in one call.
 - **Records.** A capture, a rule change and each alert transition are records, found by the
-  indexed transaction metadata `cs_subject`. A record rides on its subject's write when there is
-  one, so state and history commit together. Otherwise it has a transaction of its own, which
-  posts `[CSR 1]`.
+  indexed transaction metadata `cs_subject`. A record belongs to the write it describes
+  and shares its transaction, so state and history commit together.
 - **Units of work.** An evaluation commits its capture and every alert transition in one batch.
   Its idempotency key hashes its content, versions read and evaluation ID included, so a
   retransmit is deduplicated and a concurrent writer loses on the version reference instead.

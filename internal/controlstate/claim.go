@@ -236,36 +236,32 @@ func (c claiming) List(ctx context.Context, kind string, match map[string]string
 // Commit passes a unit of work through unchanged unless it is the first of a
 // request with a claim intent.
 func (c claiming) Commit(ctx context.Context, uow UnitOfWork) (Receipt, error) {
-	in, subject, ok := c.pending(ctx, uow)
+	in, ok := c.pending(ctx, uow)
 	if !ok {
 		return c.Store.Commit(ctx, uow)
 	}
 	defer in.mu.Unlock()
-	return c.claim(ctx, in, subject, uow)
+	return c.claim(ctx, in, uow)
 }
 
 // pending returns the request's intent, locked, when uow is the first unit
-// of work the request commits and has a subject to hang the marker on.
-func (c claiming) pending(ctx context.Context, uow UnitOfWork) (*ClaimIntent, Key, bool) {
+// of work the request commits and has a write to hang the marker on.
+func (c claiming) pending(ctx context.Context, uow UnitOfWork) (*ClaimIntent, bool) {
 	in := ClaimIntentFrom(ctx)
-	if in == nil || uow.Claim != nil {
-		return nil, Key{}, false
-	}
-	subject, ok := claimSubject(uow)
-	if !ok {
-		return nil, Key{}, false
+	if in == nil || uow.Claim != nil || len(uow.Put) == 0 {
+		return nil, false
 	}
 	in.mu.Lock()
 	if in.seq != 0 || in.claimed {
 		in.mu.Unlock()
-		return nil, Key{}, false
+		return nil, false
 	}
-	return in, subject, true
+	return in, true
 }
 
 // claim commits uow with the intent's marker. The caller holds in.mu.
-func (c claiming) claim(ctx context.Context, in *ClaimIntent, subject Key, uow UnitOfWork) (Receipt, error) {
-	uow.Claim = &Claim{Ref: in.ref, Subject: subject, Fields: maps.Clone(in.fields)}
+func (c claiming) claim(ctx context.Context, in *ClaimIntent, uow UnitOfWork) (Receipt, error) {
+	uow.Claim = &Claim{Ref: in.ref, Subject: uow.Put[0].Key, Fields: maps.Clone(in.fields)}
 	r, err := c.Store.Commit(ctx, uow)
 	in.settle(r, err)
 	return r, err
@@ -283,18 +279,4 @@ func CommitClaim(ctx context.Context, cs ControlState, in *ClaimIntent) (Receipt
 	r, err := cs.Commit(ctx, UnitOfWork{Claim: &Claim{Ref: in.ref, Subject: subject, Fields: maps.Clone(in.fields)}})
 	in.settle(r, err)
 	return r, err
-}
-
-// claimSubject is the entity the marker of a unit of work hangs on: its
-// first write, else its first record or precondition.
-func claimSubject(uow UnitOfWork) (Key, bool) {
-	switch {
-	case len(uow.Put) > 0:
-		return uow.Put[0].Key, true
-	case len(uow.Records) > 0:
-		return uow.Records[0].Subject, true
-	case len(uow.Expect) > 0:
-		return uow.Expect[0].Key, true
-	}
-	return Key{}, false
 }

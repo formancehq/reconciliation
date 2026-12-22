@@ -4,7 +4,7 @@
 // The service builds a UnitOfWork and an adapter commits it in one atomic
 // call. The Ledger v3 adapter maps it to one ApplyBatch. The draft Ledger
 // key-value store (ledger PR #2487) has no compare-and-swap and no listing,
-// so a key-value adapter keeps preconditions and moves on ledger accounts and
+// so a key-value adapter keeps versions and moves on ledger accounts and
 // only moves Fields to Put, in the same Apply.
 // That adapter must store the version inside each value, so that a Load
 // which reads accounts and values separately can detect a torn read. The
@@ -28,10 +28,10 @@ import (
 
 // Errors returned by Commit. Adapters wrap them, so callers use errors.Is.
 var (
-	// ErrConflict means a precondition did not hold: an entity was not at the
-	// expected version, or existed when it was expected absent. Nothing was
+	// ErrConflict means the state moved: an entity was not at the version
+	// read, or existed when a write creates it. Nothing was
 	// written. The caller re-loads, re-plans and commits again.
-	ErrConflict = errors.New("controlstate: precondition failed")
+	ErrConflict = errors.New("controlstate: version conflict")
 	// ErrInvalid means the unit of work is malformed. It is detected before
 	// the commit reaches the store.
 	ErrInvalid = errors.New("controlstate: invalid unit of work")
@@ -92,23 +92,9 @@ func (s Snapshot) Get(k Key) Entry {
 	return Entry{Key: k}
 }
 
-// Precondition requires an entity to be at a version when the unit of work
-// commits. Version Absent requires the entity not to exist. It comes with a
-// Write of the same key: the write is what takes the next version, so a check
-// of an entity the unit does not write is refused (Validate).
-type Precondition struct {
-	Key     Key
-	Version Version
-}
-
-// Expect builds the precondition that the entry is still as it was loaded.
-func Expect(e Entry) Precondition { return Precondition{Key: e.Key, Version: e.Version} }
-
-// ExpectAbsent builds the precondition that k does not exist.
-func ExpectAbsent(k Key) Precondition { return Precondition{Key: k, Version: Absent} }
-
-// Write replaces the fields of an entity. Its key must carry a precondition
-// in the same unit of work, so every write proves the state it replaces.
+// Write replaces the fields of an entity that is still at the version read, and
+// takes the next version. The unit of work fails with ErrConflict when the
+// entity moved, so every write proves the state it replaces.
 //
 // Move changes the entity's balance of each asset in the same write: +1 takes
 // a unit, -1 gives one back. A unit the entity does not hold cannot be given
@@ -116,25 +102,33 @@ func ExpectAbsent(k Key) Precondition { return Precondition{Key: k, Version: Abs
 // a move, so it also proves the status it leaves. A write gives back at most
 // one asset and takes at most one.
 type Write struct {
-	Key    Key
-	Fields map[string]string
-	Move   map[string]int64
+	Key Key
+	// Version is the version read. Absent creates the entity: the write fails
+	// when it exists.
+	Version Version
+	Fields  map[string]string
+	Move    map[string]int64
+	// Record, when set, is kept with the write: what happened to the entity.
+	Record *Record
 }
 
-// Record is an immutable fact committed with the unit of work, such as a
+// Write replaces the entry's fields, as long as it is still as it was read.
+func (e Entry) Write(fields map[string]string) Write {
+	return Write{Key: e.Key, Version: e.Version, Fields: fields}
+}
+
+// Record is an immutable fact about the entity its write changes, such as a
 // capture or an activity entry. Records are appended, never replaced.
 type Record struct {
-	Kind    string // for example "capture", "activity"
-	Subject Key    // the entity the record is about
-	Fields  map[string]string
+	Kind   string // for example "capture", "activity"
+	Fields map[string]string
 }
 
 // Versions holds the version of every entity a unit of work wrote, as it
 // stands right after that unit of work. The API exposes it as an ETag.
 type Versions map[Key]Version
 
-// UnitOfWork is committed atomically: every precondition holds and every
-// write and record lands, or nothing does.
+// UnitOfWork is committed atomically: every write lands, or nothing does.
 //
 // Its content is its identity (ContentKey). Committing the same content again
 // returns the first outcome, accepted or refused, without writing again, for
@@ -142,9 +136,7 @@ type Versions map[Key]Version
 // a lost answer is resolved. Two intents that must not be taken for one another
 // carry something of their own, such as an event or evaluation ID.
 type UnitOfWork struct {
-	Expect  []Precondition
-	Put     []Write
-	Records []Record
+	Put []Write
 	// Claim, when set, commits an idempotency marker with the unit of work:
 	// the unit lands with its marker, or neither does. A marker whose Ref
 	// another commit holds refuses the whole unit with a *ClaimedError. A
@@ -155,23 +147,13 @@ type UnitOfWork struct {
 // Validate checks the rules every adapter enforces before it accepts a unit
 // of work. It returns an error wrapping ErrInvalid.
 func (u UnitOfWork) Validate() error {
-	if len(u.Put) == 0 && len(u.Records) == 0 && u.Claim == nil {
+	if len(u.Put) == 0 && u.Claim == nil {
 		return fmt.Errorf("%w: nothing to commit", ErrInvalid)
 	}
 	if u.Claim != nil {
 		if err := u.Claim.validate(); err != nil {
 			return err
 		}
-	}
-	expected := make(map[Key]Version, len(u.Expect))
-	for _, p := range u.Expect {
-		if err := validKey(p.Key); err != nil {
-			return err
-		}
-		if _, dup := expected[p.Key]; dup {
-			return fmt.Errorf("%w: two preconditions on %s", ErrInvalid, p.Key)
-		}
-		expected[p.Key] = p.Version
 	}
 	written := make(map[Key]bool, len(u.Put))
 	for _, w := range u.Put {
@@ -182,8 +164,8 @@ func (u UnitOfWork) Validate() error {
 			return fmt.Errorf("%w: two writes to %s", ErrInvalid, w.Key)
 		}
 		written[w.Key] = true
-		if _, ok := expected[w.Key]; !ok {
-			return fmt.Errorf("%w: write to %s without a precondition", ErrInvalid, w.Key)
+		if w.Record != nil && w.Record.Kind == "" {
+			return fmt.Errorf("%w: record on %s without a kind", ErrInvalid, w.Key)
 		}
 		var in, out int
 		for asset, d := range w.Move {
@@ -203,31 +185,14 @@ func (u UnitOfWork) Validate() error {
 			return fmt.Errorf("%w: write to %s moves more than one asset one way", ErrInvalid, w.Key)
 		}
 	}
-	// The version a write takes is the check: a ledger refuses a version
-	// already taken, and has no check of a version nobody writes.
-	for k := range expected {
-		if !written[k] {
-			return fmt.Errorf("%w: precondition on %s without a write", ErrInvalid, k)
-		}
-	}
-	for _, r := range u.Records {
-		if r.Kind == "" {
-			return fmt.Errorf("%w: record without a kind", ErrInvalid)
-		}
-		if err := validKey(r.Subject); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
-// ContentKey hashes everything u commits: the versions it expects, its writes,
-// its records and its claim. An adapter derives its idempotency key from it.
-// Preconditions and writes are sets, so their order does not count. Records
-// keep theirs, which is the order they are appended in.
+// ContentKey hashes everything u commits: its writes, with the versions they
+// replace and their records, and its claim. An adapter derives its idempotency
+// key from it. Writes are a set, so their order does not count.
 func (u UnitOfWork) ContentKey() string {
-	u.Expect = slices.SortedFunc(slices.Values(u.Expect), func(a, b Precondition) int { return a.Key.Compare(b.Key) })
-	u.Put = slices.SortedFunc(slices.Values(u.Put), func(a, b Write) int { return a.Key.Compare(b.Key) })
+	u.Put = u.Sorted()
 	// encoding/json sorts map keys, so equal fields encode equally. Strings,
 	// integers and maps of them always encode.
 	b, _ := json.Marshal(u)
@@ -235,24 +200,24 @@ func (u UnitOfWork) ContentKey() string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Sorted returns the writes in key order, the order an adapter commits them in.
+func (u UnitOfWork) Sorted() []Write {
+	return slices.SortedFunc(slices.Values(u.Put), func(a, b Write) int { return a.Key.Compare(b.Key) })
+}
+
 // Versions returns the versions the writes of u produce: each written key
-// moves from its expected version to the next one. Every adapter returns
+// moves from the version read to the next one. Every adapter returns
 // this from Commit, including on a replay.
 func (u UnitOfWork) Versions() Versions {
-	expected := make(map[Key]Version, len(u.Expect))
-	for _, p := range u.Expect {
-		expected[p.Key] = p.Version
-	}
 	out := make(Versions, len(u.Put))
 	for _, w := range u.Put {
-		out[w.Key] = expected[w.Key] + 1
+		out[w.Key] = w.Version + 1
 	}
 	return out
 }
 
 // VersionAsset is the asset a Ledger adapter counts versions in, and
-// RecordAsset the one its record transactions post. Neither can be moved
-// directly.
+// RecordAsset the one its claim markers post. Neither can be moved directly.
 const (
 	VersionAsset = "V"
 	RecordAsset  = "CSR"
@@ -279,8 +244,7 @@ func validKey(k Key) error {
 	return nil
 }
 
-// ControlState commits every precondition, write and record of a unit of
-// work atomically, or none of them.
+// ControlState commits every write of a unit of work atomically, or none.
 type ControlState interface {
 	// Load returns the current entries of the given keys. A missing entity
 	// is returned with version Absent. The returned fields are copies.
@@ -296,9 +260,9 @@ type ControlState interface {
 type Receipt struct {
 	// Versions holds the new version of each written entity.
 	Versions Versions
-	// Records holds the position (Recorded.Seq) of each record of the unit
-	// of work, in the order given; on a ledger, its transaction ID.
-	Records []uint64
+	// Records holds the position (Recorded.Seq) of the record of each written
+	// entity that has one; on a ledger, its transaction ID.
+	Records map[Key]uint64
 	// Replayed is true when the store returned the outcome of an earlier
 	// commit of the same content instead of applying the unit of work again.
 	Replayed bool
@@ -328,8 +292,9 @@ type Lister interface {
 // (the transaction timestamp on a ledger, to the microsecond).
 type Recorded struct {
 	Record
-	Seq uint64
-	At  time.Time
+	Subject Key // the entity the record is about
+	Seq     uint64
+	At      time.Time
 }
 
 // RecordQuery narrows Records. Kind keeps one kind of record; empty keeps

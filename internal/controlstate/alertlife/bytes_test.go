@@ -54,7 +54,7 @@ func TestOccurrencesPastTheByteBudgetWait(t *testing.T) {
 	assert.Less(t, sum.Skipped, 40, "the budget still records some")
 	assert.Len(t, uow.Put, 1+40-sum.Skipped, "the sequence, then the occurrences")
 	assert.LessOrEqual(t, uow.Bytes(), budget)
-	assert.Equal(t, fmt.Sprint(sum.Skipped), uow.Records[0].Fields["occurrencesSkipped"])
+	assert.Equal(t, fmt.Sprint(sum.Skipped), uow.Put[0].Record.Fields["occurrencesSkipped"])
 
 	// The skipped alerts are counted in turn by the next runs.
 	run := f.run()

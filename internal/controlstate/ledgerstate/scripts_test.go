@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 )
@@ -16,13 +15,13 @@ func evaluationUOW() controlstate.UnitOfWork {
 	rule := "0193c5a2-7f2b-7c3e-9f00-2a6b4c8d1e7f"
 	seq := controlstate.Key{Kind: KindEval, ID: rule}
 	moving := controlstate.Key{Kind: KindAlert, ID: alertID(rule, "continuous", "9c4e1a7b3f20d5e8")}
-	u := controlstate.UnitOfWork{Expect: []controlstate.Precondition{{Key: seq, Version: 7}, {Key: moving, Version: 2}},
-		Put:     []controlstate.Write{{Key: seq, Fields: map[string]string{"last": "capture"}}, {Key: moving, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"ACCEPTED": -1, "OPEN": 1}}},
-		Records: []controlstate.Record{{Kind: "capture", Subject: seq, Fields: map[string]string{"verdict": "fail"}}}}
+	u := controlstate.UnitOfWork{Put: []controlstate.Write{
+		{Key: seq, Version: 7, Fields: map[string]string{"last": "capture"}, Record: &controlstate.Record{Kind: "capture", Fields: map[string]string{"verdict": "fail"}}},
+		{Key: moving, Version: 2, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"ACCEPTED": -1, "OPEN": 1}},
+	}}
 	for i := range 20 {
 		k := controlstate.Key{Kind: KindAlert, ID: alertID(rule, "continuous", fmt.Sprintf("%016x", i))}
-		u.Expect = append(u.Expect, controlstate.Precondition{Key: k, Version: 1})
-		u.Put = append(u.Put, controlstate.Write{Key: k, Fields: map[string]string{"status": "open", "occurrences": "2"}})
+		u.Put = append(u.Put, controlstate.Write{Key: k, Version: 1, Fields: map[string]string{"status": "open", "occurrences": "2"}})
 	}
 	return u
 }
@@ -32,9 +31,8 @@ func evaluationUOW() controlstate.UnitOfWork {
 func TestRequestsNameStoredPrograms(t *testing.T) {
 	s := &Store{ledger: "c", layout: Recon{}, limits: DefaultLimits}
 	u := evaluationUOW()
-	u.Records = append(u.Records, controlstate.Record{Kind: "activity", Subject: controlstate.Key{Kind: KindRule, ID: "0193c5a2-7f2b-7c3e-9f00-2a6b4c8d1e7f"}})
-	reqs, _, err := s.requests(u, "cs2:ref")
-	require.NoError(t, err)
+	u.Claim = &controlstate.Claim{Ref: "r", Subject: u.Put[0].Key}
+	reqs := batchOf(t, s, u)
 	names := map[string]int{}
 	for i, r := range reqs {
 		tx := r.GetApply().GetAction().GetCreateTransaction()

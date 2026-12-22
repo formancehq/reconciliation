@@ -326,7 +326,7 @@ func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (contro
 	// main 547874fe3): the control ledger's name goes into the hash, so two
 	// control ledgers on one cluster never share a key.
 	sum := sha256.Sum256([]byte(s.ledger + "\x00" + uow.ContentKey()))
-	requests, recIdx, err := s.requests(uow, idempotencyPrefix+hex.EncodeToString(sum[:]))
+	requests, err := s.requests(uow)
 	if err != nil {
 		return controlstate.Receipt{}, err
 	}
@@ -336,9 +336,6 @@ func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (contro
 			return controlstate.Receipt{}, err
 		}
 		requests = append([]*servicepb.Request{marker}, requests...)
-		for i := range recIdx {
-			recIdx[i]++
-		}
 	}
 	if err := checkLimits(s.limits, requests); err != nil {
 		return controlstate.Receipt{}, err
@@ -353,107 +350,57 @@ func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (contro
 		return log.GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetId()
 	}
 	if logs := resp.GetLogs(); len(logs) == len(requests) {
-		for _, j := range recIdx {
-			r.Records = append(r.Records, txID(logs[j]))
-		}
 		if uow.Claim != nil {
-			r.Claim = txID(logs[0])
+			r.Claim, logs = txID(logs[0]), logs[1:]
+		}
+		r.Records = map[controlstate.Key]uint64{}
+		for i, w := range uow.Sorted() {
+			if w.Record != nil {
+				r.Records[w.Key] = txID(logs[i])
+			}
 		}
 	}
 	return r, nil
 }
 
-// requests builds the batch: one transaction per write, in key order,
-// then one per record not merged into its subject's write, in the order given.
-//
-// Those records carry a reference derived from the unit of work's key.
-// A replay inside the ledger's idempotency window returns the first outcome;
-// a replay after it hits the reference and fails with ErrConflict instead of
-// adding the record twice.
-//
-// It also returns, for each record, the index of the request that carries it.
-func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*servicepb.Request, []int, error) {
-	extra := 0
-	recIdx := make([]int, len(uow.Records))
-	writes := make(map[controlstate.Key]controlstate.Write, len(uow.Put))
-	for _, w := range uow.Put {
-		writes[w.Key] = w
-	}
-	// The first record about a written key rides on that key's transaction: an
-	// alert's event lands with its write, at no extra transaction.
-	merged := map[controlstate.Key]int{}
-	for i, r := range uow.Records {
-		if _, written := writes[r.Subject]; written {
-			if _, done := merged[r.Subject]; !done {
-				merged[r.Subject] = i
-			}
-		}
-	}
-
-	var out []*servicepb.Request
-	for _, p := range slices.SortedFunc(slices.Values(uow.Expect), func(a, b controlstate.Precondition) int { return a.Key.Compare(b.Key) }) {
-		addr, err := s.layout.Address(p.Key)
+// requests builds the batch: one transaction per write, in key order, with the
+// write's record on it.
+func (s *Store) requests(uow controlstate.UnitOfWork) ([]*servicepb.Request, error) {
+	out := make([]*servicepb.Request, 0, len(uow.Put))
+	for _, w := range uow.Sorted() {
+		addr, err := s.layout.Address(w.Key)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		gauge, err := s.layout.Gauge(p.Key)
+		gauge, err := s.layout.Gauge(w.Key)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		txMeta := s.txMeta(p.Key)
-		w := writes[p.Key] // Validate: every precondition comes with its write
 		encoded, err := encode(w.Fields)
 		if err != nil {
-			return nil, nil, fmt.Errorf("write %s: %w", p.Key, err)
+			return nil, fmt.Errorf("write %s: %w", w.Key, err)
 		}
 		// The key goes with the fields, so a list can name the entities it finds.
-		acctMeta := map[string]string{metaFields: encoded, metaKey: p.Key.String()}
+		acctMeta := map[string]string{metaFields: encoded, metaKey: w.Key.String()}
 		// Every projected key is written, empty when the field is absent, so a
 		// list filter never matches a value the entity no longer has.
-		for _, f := range s.layout.Projected(p.Key.Kind) {
+		for _, f := range s.layout.Projected(w.Key.Kind) {
 			acctMeta[f] = w.Fields[f]
 		}
-		if i, ok := merged[p.Key]; ok {
-			if err := s.addRecord(txMeta, uow.Records[i]); err != nil {
-				return nil, nil, err
+		txMeta := map[string]string{metaSubject: w.Key.String()}
+		if w.Record != nil {
+			if err := s.addRecord(txMeta, *w.Record); err != nil {
+				return nil, fmt.Errorf("record on %s: %w", w.Key, err)
 			}
-			recIdx[i] = len(out)
 		}
-		payload := &servicepb.CreateTransactionPayload{
-			Reference:       s.layout.Reference(p.Key, p.Version+1),
+		out = append(out, s.apply(&servicepb.CreateTransactionPayload{
+			Reference:       s.layout.Reference(w.Key, w.Version+1),
 			ScriptReference: writeScript(addr, gauge, w.Move),
 			Metadata:        commonpb.MetadataFromMap(txMeta),
 			AccountMetadata: map[string]*commonpb.MetadataMap{addr: {Values: commonpb.MetadataFromMap(acctMeta)}},
-		}
-		out = append(out, s.apply(payload))
+		}))
 	}
-
-	for i, r := range uow.Records {
-		if j, ok := merged[r.Subject]; ok && j == i {
-			continue
-		}
-		gauge, err := s.layout.Gauge(r.Subject)
-		if err != nil {
-			return nil, nil, err
-		}
-		txMeta := s.txMeta(r.Subject)
-		if err := s.addRecord(txMeta, r); err != nil {
-			return nil, nil, err
-		}
-		recIdx[i] = len(out)
-		payload := &servicepb.CreateTransactionPayload{
-			Reference:       fmt.Sprintf("%s:%d", uowRef, extra),
-			Metadata:        commonpb.MetadataFromMap(txMeta),
-			ScriptReference: recordScript(gauge),
-		}
-		out = append(out, s.apply(payload))
-		extra++
-	}
-	return out, recIdx, nil
-}
-
-func (s *Store) txMeta(k controlstate.Key) map[string]string {
-	return map[string]string{metaSubject: k.String()}
+	return out, nil
 }
 
 // addRecord puts a record on its transaction: its kind, its fields, and the
@@ -461,7 +408,7 @@ func (s *Store) txMeta(k controlstate.Key) map[string]string {
 func (s *Store) addRecord(txMeta map[string]string, r controlstate.Record) error {
 	encoded, err := encode(r.Fields)
 	if err != nil {
-		return fmt.Errorf("record on %s: %w", r.Subject, err)
+		return err
 	}
 	txMeta[metaRecordKind] = r.Kind
 	txMeta[metaRecordFields] = encoded
@@ -648,7 +595,7 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, q control
 		if err != nil {
 			return nil, "", err
 		}
-		r := controlstate.Recorded{Record: controlstate.Record{Kind: k, Subject: subject}, Seq: tx.GetId(), At: at}
+		r := controlstate.Recorded{Record: controlstate.Record{Kind: k}, Subject: subject, Seq: tx.GetId(), At: at}
 		if err := json.Unmarshal([]byte(md[metaRecordFields]), &r.Fields); err != nil {
 			return nil, "", fmt.Errorf("record fields: %w", err)
 		}
@@ -702,7 +649,7 @@ func (s *Store) Feed(ctx context.Context, kind string, after uint64, limit int) 
 		if err != nil {
 			return nil, err
 		}
-		r := controlstate.Recorded{Record: controlstate.Record{Kind: kind, Subject: controlstate.Key{Kind: subjectKind, ID: id}}, Seq: tx.GetId(), At: at}
+		r := controlstate.Recorded{Record: controlstate.Record{Kind: kind}, Subject: controlstate.Key{Kind: subjectKind, ID: id}, Seq: tx.GetId(), At: at}
 		if err := json.Unmarshal([]byte(md[metaRecordFields]), &r.Fields); err != nil {
 			return nil, fmt.Errorf("record fields in transaction %d: %w", tx.GetId(), err)
 		}

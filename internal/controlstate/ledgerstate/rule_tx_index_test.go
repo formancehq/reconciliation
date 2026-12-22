@@ -21,14 +21,11 @@ func TestReconWritesNoRuleOnTransactions(t *testing.T) {
 	rule := controlstate.Key{Kind: KindRule, ID: ruleID}
 	eval := controlstate.Key{Kind: KindEval, ID: ruleID}
 	alert := controlstate.Key{Kind: KindAlert, ID: ruleID + ":2026-12-09:ab"}
-	uow := controlstate.UnitOfWork{Expect: []controlstate.Precondition{controlstate.ExpectAbsent(rule), controlstate.ExpectAbsent(eval), controlstate.ExpectAbsent(alert)},
-		Put: []controlstate.Write{
-			{Key: rule, Fields: map[string]string{"state": "active"}},
-			{Key: eval, Fields: map[string]string{"n": "0"}},
-			{Key: alert, Fields: map[string]string{"status": "open", "rule": ruleID}, Move: map[string]int64{"OPEN": 1}},
-		},
-		Records: []controlstate.Record{{Kind: "capture", Subject: eval, Fields: map[string]string{"verdict": "fail", "period": "2026-12-09"}}},
-	}
+	uow := controlstate.UnitOfWork{Put: []controlstate.Write{
+		{Key: rule, Fields: map[string]string{"state": "active"}},
+		{Key: eval, Fields: map[string]string{"n": "0"}, Record: &controlstate.Record{Kind: "capture", Fields: map[string]string{"verdict": "fail", "period": "2026-12-09"}}},
+		{Key: alert, Fields: map[string]string{"status": "open", "rule": ruleID}, Move: map[string]int64{"OPEN": 1}},
+	}}
 	requests := batchOf(t, s, uow)
 	require.NotEmpty(t, requests)
 	for _, r := range requests {
