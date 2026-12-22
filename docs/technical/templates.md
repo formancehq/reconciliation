@@ -133,7 +133,8 @@ Reconciliation compares amounts exactly, the way the Ledger keeps them. Checked 
 Two places say that a gap is fine, on purpose. A template's tolerance is part of the rule: it is
 versioned with the spec and applies to every evaluation, and a gap within it passes. An acceptance
 ([api.md](./api.md#post-alertsidaccept--business-acceptance)) is a person's decision on one failing
-alert: it carries a note, ends with `expiresAt` or the period, and never changes the verdict. A
+alert: it carries a note, ends with `expiresAt`, with the period or when the rule checks something else
+(a new tolerance is one), and never changes the verdict. A
 failing run on an accepted alert still records an occurrence when its evidence or amount changed.
 
 An acceptance compares the gap that the evidence reports (`templates.GapAmount`). It never reads the

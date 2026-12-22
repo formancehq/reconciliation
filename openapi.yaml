@@ -1918,7 +1918,7 @@ components:
         mode:
           type: string
           enum: [exact, up_to]
-          description: "`exact` (default): the acceptance holds while a later failure reports the gap accepted. `up_to`: it holds while the gap stays on the same side and within a ceiling (the gap accepted, `limit` or the gap plus `marginBps`). A different gap reopens the alert."
+          description: "`exact` (default): the acceptance holds while a later failure reports the gap accepted. `up_to`: it holds while the gap stays on the same side and within a ceiling (the gap accepted, `limit` or the gap plus `marginBps`). A different gap reopens the alert, and so does any gap once the rule checks something else."
         limit:
           type: string
           description: "Ceiling of an `up_to` acceptance, a signed integer in the gap's unit (minor units of the asset, or basis points for `exchange_rate_bounds`), on the side of the gap and not below it. Implies `up_to`."

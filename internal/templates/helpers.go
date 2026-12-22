@@ -2,6 +2,8 @@ package templates
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/formancehq/reconciliation/internal/ledgerschema"
+	"github.com/formancehq/reconciliation/internal/models"
 )
 
 // zeroIfNil normalises a missing per-asset balance to 0. Shared by every
@@ -93,6 +96,26 @@ func unmarshalSpec(raw json.RawMessage, into any) error {
 		return fmt.Errorf("%w: %q is written twice in the same object", ErrInvalidSpec, key)
 	}
 	return nil
+}
+
+// CheckID identifies what a rule checks: its template and its spec, however the
+// JSON is written. An acceptance holds for one check, so what a spec says
+// besides is left out: how many alerts open, what the evidence shows, and the
+// accounts budget.
+func CheckID(kind models.TemplateKind, spec json.RawMessage) string {
+	var fields map[string]any
+	dec := json.NewDecoder(bytes.NewReader(spec))
+	dec.UseNumber()
+	if err := dec.Decode(&fields); err == nil {
+		for _, k := range []string{"maxAlerts", "contextKeys", "maxAccountsScanned"} {
+			delete(fields, k)
+		}
+		if b, err := json.Marshal(fields); err == nil {
+			spec = b
+		}
+	}
+	sum := sha256.Sum256(append([]byte(kind+"\n"), spec...))
+	return hex.EncodeToString(sum[:16])
 }
 
 // unknownField extracts the field name from encoding/json's unknown-field

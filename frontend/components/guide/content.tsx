@@ -442,7 +442,8 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					terms under <strong>Acceptance</strong>: what stays accepted and when it ends. Past its end date an
 					acceptance is marked <strong>Expired</strong>, and the next scheduler tick reopens the alert, even
 					when the rule no longer runs. An evaluation that comes first reopens it when it fails, and closes it when it
-					passes.
+					passes. An edit to what the rule checks (its template, sources, terms or limits) also ends the acceptance:
+					the next failing run reopens the alert, whatever the gap. A new name, severity, label or schedule does not.
 				</P>
 
 				<SubHeading id="v3-rec-closing">How alerts close by themselves</SubHeading>

@@ -102,6 +102,7 @@ func (s *PortService) evaluator(run alertlife.Run, last *evalResult) alertlife.E
 		if err != nil {
 			return nil, err
 		}
+		check := templates.CheckID(rule.TemplateKind, rule.TemplateSpec)
 		out := make([]alertlife.Outcome, 0, len(outcomes))
 		// A summary outcome opens no alert: its evidence is the capture's.
 		var summaries []map[string]any
@@ -112,7 +113,7 @@ func (s *PortService) evaluator(run alertlife.Run, last *evalResult) alertlife.E
 			}
 			extra := map[string]string{alertlife.FieldEvidence: encodeJSON(o.Evidence), alertEvaluation: run.EvaluationID}
 			if !o.Passed {
-				extra[alertSeverity] = string(rule.Severity)
+				extra[alertlife.FieldCheck], extra[alertSeverity] = check, string(rule.Severity)
 				if len(rule.Labels) > 0 {
 					extra[alertLabels] = encodeJSON(rule.Labels)
 				}

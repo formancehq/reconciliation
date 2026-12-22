@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -324,6 +325,17 @@ func scenarioLifecycle(s *seed, r rules) {
 	g = getAlert(id)
 	check("up_to reopens past the ceiling", g.s("status") == "OPEN", "%s", trunc(g.Raw))
 
+	status("accept up to a limit", call("POST", "/alerts/"+id+"/accept", map[string]any{"note": "lag", "limit": "100", "expiresAt": time.Now().Add(time.Hour).Format(time.RFC3339)}), 200)
+	tolerant := maps.Clone(r.eqSpec)
+	tolerant["tolerances"] = map[string]any{"USD/2": "10"}
+	status("PATCH what the rule checks", call("PATCH", "/rules/"+r.eq, map[string]any{"templateSpec": tolerant}), 200)
+	evaluateUntil("the accepted gap under another tolerance", r.eq, "fail")
+	g = getAlert(id)
+	check("an acceptance ends when the rule checks something else", g.s("status") == "OPEN", "%s", trunc(g.Raw))
+	evs = call("GET", "/alerts/"+id+"/events?pageSize=1", nil)
+	check("reopen reason rule_changed", len(data(evs)) == 1 && get(data(evs)[0], "payload", "reason") == "rule_changed", "%s", trunc(evs.Raw))
+	status("PATCH the check back", call("PATCH", "/rules/"+r.eq, map[string]any{"templateSpec": r.eqSpec}), 200)
+
 	s.send("owed:main", "USD/2", 51, "")
 	evaluateUntil("the books balance again", r.eq, "pass")
 	g = getAlert(id)
@@ -400,7 +412,7 @@ func scenarioRuleEdits(s *seed, r rules) {
 		for _, e := range data(tl) {
 			kinds[e["kind"].(string)]++
 		}
-		check("timeline: one created, the updates", kinds["rule.created"] == 1 && kinds["rule.updated"] == 3, "%v", kinds)
+		check("timeline: one created, the updates", kinds["rule.created"] == 1 && kinds["rule.updated"] == 5, "%v", kinds)
 		var toggles int
 		for _, e := range data(tl) {
 			if get(e, "payload", "toggle") != nil {

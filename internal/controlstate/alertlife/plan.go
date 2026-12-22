@@ -104,6 +104,10 @@ const (
 	// last reopened: an occurrence keeps them.
 	FieldSeverity = "severity"
 	FieldLabels   = "labels"
+	// FieldCheck identifies what the rule checked when the evaluation wrote
+	// the failure (templates.CheckID). An acceptance holds for that check
+	// only.
+	FieldCheck = "check"
 )
 
 // Resolutions and reopen reasons the planner writes.
@@ -117,6 +121,9 @@ const (
 	ReasonFailedAgain      = "failed_again"
 	ReasonAmountChanged    = "amount_changed"
 	ReasonAcceptanceExpiry = "acceptance_expired"
+	// ReasonRuleChanged reopens an accepted alert whose rule now checks
+	// something else: nobody accepted the gap it finds.
+	ReasonRuleChanged = "rule_changed"
 )
 
 // MetaPeriod is the period of the meta-alert evaluation.failed, which is about
@@ -809,21 +816,24 @@ func (p *planner) fail(e controlstate.Entry, period string, o Outcome) {
 	}
 }
 
-// Unchanged reports whether a failure reports the evidence and the amount of
-// the alert's last occurrence in its current episode, or of its opening: then
-// nothing moved, and the planner records no occurrence. A failure with no
-// evidence always counts as a change.
+// Unchanged reports whether a failure reports the check, the evidence and the
+// amount of the alert's last occurrence in its current episode, or of its
+// opening: then nothing moved, and the planner records no occurrence. A failure
+// with no evidence always counts as a change.
 func Unchanged(e controlstate.Entry, o Outcome) bool {
 	evidence, ok := o.Extra[FieldEvidence]
 	if !ok {
 		return false
 	}
-	return evidence == e.Fields[FieldEvidence] && o.Amount == e.Fields[FieldAmount]
+	return evidence == e.Fields[FieldEvidence] && o.Amount == e.Fields[FieldAmount] && o.Extra[FieldCheck] == e.Fields[FieldCheck]
 }
 
 // acceptanceEnds returns why an accepted alert reopens on this failure, or
 // "" while the acceptance holds.
 func (p *planner) acceptanceEnds(e controlstate.Entry, o Outcome) string {
+	if o.Extra[FieldCheck] != e.Fields[FieldCheck] {
+		return ReasonRuleChanged
+	}
 	return AcceptanceEnds(Acceptance{
 		Amount: e.Fields[FieldAcceptedAmount], Mode: e.Fields[FieldAcceptMode],
 		Limit: e.Fields[FieldAcceptLimit], ExpiresAt: e.Fields[FieldExpiresAt],

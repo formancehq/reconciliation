@@ -576,7 +576,8 @@ paths:
 
         The acceptance records the latest gap as the amount accepted. A later failure stays
         accepted, as an occurrence, while its gap is within the acceptance (`mode`) and `expiresAt`
-        is ahead. Otherwise the alert reopens with the reason `amount_changed`. The scheduler
+        is ahead. Otherwise the alert reopens with the reason `amount_changed`, or `rule_changed` once
+        the rule checks something else than when the gap was found. The scheduler
         reopens an acceptance past its `expiresAt` at the rule's next tick, with the reason
         `acceptance_expired`, without waiting for a failure.
 
@@ -2364,7 +2365,7 @@ components:
         evidenceSnapshot:
           description: |
             For an acceptance: the evidence accepted. The alert stays closed while later gaps stay
-            within the acceptance (`acceptMode`), and reopens with `amount_changed` otherwise.
+            within the acceptance (`acceptMode`), and reopens with `amount_changed` or `rule_changed` otherwise.
           anyOf:
           - $ref: '#/components/schemas/Evidence'
           - $ref: '#/components/schemas/EvidenceSummary'

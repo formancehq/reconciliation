@@ -460,7 +460,8 @@ as the body is decoded strictly. The rule as patched is checked as on create:
 a new `templateKind` or `templateSpec`, an empty `name`, an unknown `severity` or a bad `schedule`
 return `400 VALIDATION`. Turning a rule on or off is an edit like the others. A new `severity` or
 new `labels` reach the rule's alerts when they next open, not the alerts already open (see
-[Alerts](#alerts)).
+[Alerts](#alerts)). A new check ends the acceptances of the rule's alerts at the next failure (see
+[Business acceptance](#post-alertsidaccept--business-acceptance)).
 
 The edit is a rule change (`rulelife.Update`, option B): it writes the rule and claims the next
 version of its sequence, with a `rule.updated` record that carries the new revision, the previous
@@ -852,7 +853,11 @@ Each of these mistakes answers `400 VALIDATION`, with a message that names it (f
 
 While the acceptance holds, the alert stays accepted. A failing run whose evidence or amount changed adds an
 occurrence; one that finds the same gap writes nothing on the alert. A run
-whose amount is outside it reopens the alert (reason `amount_changed`). A passing run resolves it
+whose amount is outside it reopens the alert (reason `amount_changed`). So does a failing run once the
+rule checks something else than when the gap accepted was found, whatever its amount (reason
+`rule_changed`): another `templateKind`, or another `templateSpec` apart from `maxAlerts`,
+`contextKeys` and `maxAccountsScanned`. An edit of the name, severity, labels or schedule ends no
+acceptance. A passing run resolves it
 (`auto`). After `expiresAt`, the scheduler's next wake reopens it with the reason
 `acceptance_expired`, whether the rule fails or not. An evaluation that runs before that wake reopens it when it
 fails and resolves it when it passes. Deleting the rule leaves an accepted alert as it
@@ -949,8 +954,8 @@ use the Ledger events sink, for the reasons in
 | Type | Fires when |
 |---|---|
 | `OPENED_ALERT` | The first failure of a fingerprint in a period. |
-| `UPDATED_ALERT` | An occurrence: a repeat failure on an open, acknowledged or accepted alert, whose evidence or amount changed. A meta-alert has no evidence, so each repeat counts. |
-| `REOPENED_ALERT` | A resolved or accepted alert fails again (`reason`: `failed_again`, `amount_changed`, `acceptance_expired`). |
+| `UPDATED_ALERT` | An occurrence: a repeat failure on an open, acknowledged or accepted alert, whose evidence, amount or check changed. A meta-alert has no evidence, so each repeat counts. |
+| `REOPENED_ALERT` | A resolved or accepted alert fails again (`reason`: `failed_again`, `amount_changed`, `rule_changed`, `acceptance_expired`). |
 | `ACKNOWLEDGED_ALERT` | A person acknowledged it. |
 | `RESOLVED_ALERT` | A run passed, a run no longer reports it, a person resolved it, or the rule was deleted. |
 | `ACCEPTED_ALERT` | A person accepted it. |

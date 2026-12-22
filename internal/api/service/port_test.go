@@ -97,6 +97,19 @@ func (f *portFixture) evaluate(id uuid.UUID) *models.Capture {
 	return ev
 }
 
+// accept accepts the rule's only alert as it is, for an hour on a continuous
+// rule.
+func (f *portFixture) accept(r *models.Rule) {
+	f.t.Helper()
+	req := &AcceptAlertRequest{Note: "known"}
+	if isContinuous(r.PeriodType) {
+		until := f.clock.Add(time.Hour)
+		req.ExpiresAt = &until
+	}
+	_, err := f.svc.AcceptAlert(f.t.Context(), f.onlyAlert(r.ID).ID, req)
+	require.NoError(f.t, err)
+}
+
 // evaluateMoved moves the subledger by one minor unit, so the gap changes and
 // the next failure records an occurrence, then evaluates the rule.
 func (f *portFixture) evaluateMoved(id uuid.UUID) *models.Capture {
@@ -452,6 +465,94 @@ func TestAReopenKeepsWhatTheResolutionCited(t *testing.T) {
 			assert.JSONEq(t, `{"subject":"ops@acme","source":"token"}`, resolution["resolveActor"])
 		})
 	}
+}
+
+// An acceptance holds for what the rule checked when the gap was found. Once
+// the rule checks something else, the next failure reopens the alert, whatever
+// its gap. An edit that leaves the check alone leaves the acceptance alone.
+func TestAnAcceptanceEndsWhenTheRuleChecksSomethingElse(t *testing.T) {
+	const query = `{"$match":{"address":"a"}}`
+	ref := func(s string) *string { return &s }
+	severity, on := models.SeverityLow, true
+	for name, tc := range map[string]struct {
+		patch store.RulePatch
+		ends  bool
+	}{
+		"other accounts, same gap": {store.RulePatch{TemplateSpec: paritySpec(t, "sub", "control", `{"$match":{"address":"b"}}`, nil)}, true},
+		"another tolerance":        {store.RulePatch{TemplateSpec: paritySpec(t, "sub", "control", query, map[string]int64{"USD/2": 10})}, true},
+		"name, severity, labels and schedule": {store.RulePatch{
+			Name: ref("renamed"), Severity: &severity, Labels: &map[string]string{"team": "ops"}, Enabled: &on,
+			Schedule: &models.Schedule{Kind: models.ScheduleCron, Expr: "0 9 * * *"},
+		}, false},
+	} {
+		for _, period := range []models.PeriodType{models.PeriodTypeContinuous, models.PeriodTypeMonthly} {
+			t.Run(name+", "+string(period), func(t *testing.T) {
+				f := newPortFixture(t)
+				r, err := f.svc.CreateRule(t.Context(), &CreateRuleRequest{
+					Name: "parity", TemplateKind: models.TemplateBalanceEquation, TemplateSpec: paritySpec(t, "sub", "control", query, nil), Enabled: &on, PeriodType: period,
+				})
+				require.NoError(t, err)
+				f.evaluate(r.ID)
+				f.accept(r)
+				_, err = f.svc.PatchRule(t.Context(), r.ID, tc.patch)
+				require.NoError(t, err)
+				a := f.onlyAlert(r.ID)
+				require.Equal(t, models.AlertResolved, a.Status, "an edit alone moves no alert")
+
+				f.evaluate(r.ID)
+				a = f.onlyAlert(r.ID)
+				if !tc.ends {
+					require.Equal(t, models.AlertResolved, a.Status)
+					require.Equal(t, models.ResolutionAcceptedByBusiness, a.Resolution.Kind)
+					return
+				}
+				require.Equal(t, models.AlertOpen, a.Status)
+				require.Nil(t, a.Resolution)
+				events, err := f.svc.ListAlertEvents(t.Context(), a.ID, store.Page[store.AlertEventsFilters]{})
+				require.NoError(t, err)
+				assert.True(t, events.Data[0].IsReopen())
+				assert.Contains(t, string(events.Data[0].Payload), `"reason":"rule_changed"`)
+			})
+		}
+	}
+}
+
+// The check an acceptance holds for is the one that found the gap accepted.
+func TestAnAcceptanceCoversTheCheckThatFoundTheGap(t *testing.T) {
+	f := newPortFixture(t)
+	r := f.rule(true)
+	status := func() models.AlertStatus {
+		t.Helper()
+		f.evaluate(r.ID)
+		return f.onlyAlert(r.ID).Status
+	}
+	edit := func(address string) {
+		t.Helper()
+		_, err := f.svc.PatchRule(t.Context(), r.ID, store.RulePatch{TemplateSpec: paritySpec(t, "sub", "control", `{"$match":{"address":"`+address+`"}}`, nil)})
+		require.NoError(t, err)
+	}
+	require.Equal(t, models.AlertOpen, status())
+
+	edit("b")
+	f.accept(r)
+	require.Equal(t, models.AlertOpen, status(), "the gap accepted is the one of the accounts checked before")
+
+	f.accept(r)
+	require.Equal(t, models.AlertResolved, status())
+
+	f.advance(2 * time.Hour)
+	n, err := f.svc.ExpireAcceptances(t.Context(), r.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	f.accept(r)
+	require.Equal(t, models.AlertResolved, status(), "the alert reopened on an expiry keeps its check")
+
+	edit("c")
+	require.Equal(t, models.AlertOpen, status())
+	edit("d")
+	require.Equal(t, models.AlertOpen, status(), "the same gap, found by another check")
+	f.accept(r)
+	require.Equal(t, models.AlertResolved, status())
 }
 
 // Recover finishes the deletion a crash cut short, and nothing else: an

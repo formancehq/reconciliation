@@ -89,6 +89,8 @@ function reopenReason(reason: string | undefined): string | undefined {
       return "the acceptance expired"
     case "amount_changed":
       return "the gap moved outside what was accepted"
+    case "rule_changed":
+      return "the rule now checks something else"
     case "failed_again":
       return "the rule failed again"
   }

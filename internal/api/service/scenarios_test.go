@@ -376,7 +376,7 @@ func (s *scenario) settleRule(i int, rule *models.Rule) {
 	gaps := s.data.gaps(s.t, rule)
 	want, opened := map[string]string{}, 0
 	for fingerprint, gap := range gaps {
-		if want[fingerprint] = nextStatus(s.t, before[fingerprint], gap, s.clock); want[fingerprint] == alertlife.StatusOpen &&
+		if want[fingerprint] = nextStatus(s.t, before[fingerprint], gap, maxOf(s.t, rule), s.clock); want[fingerprint] == alertlife.StatusOpen &&
 			before[fingerprint].Fields[alertlife.FieldStatus] != alertlife.StatusOpen {
 			opened++
 		}
@@ -411,8 +411,9 @@ func (s *scenario) settleRule(i int, rule *models.Rule) {
 	require.Equal(s.t, want, got, "rule %d", i)
 }
 
-// nextStatus is what an evaluation that finds the gap makes of an alert.
-func nextStatus(t *testing.T, e controlstate.Entry, gap int64, now time.Time) string {
+// nextStatus is what an evaluation that finds the gap, above the rule's limit,
+// makes of an alert.
+func nextStatus(t *testing.T, e controlstate.Entry, gap int64, ruleMax string, now time.Time) string {
 	t.Helper()
 	f := e.Fields
 	switch f[alertlife.FieldStatus] {
@@ -429,6 +430,13 @@ func nextStatus(t *testing.T, e controlstate.Entry, gap int64, now time.Time) st
 			return alertlife.StatusOpen
 		}
 	}
+	// The limit is what the scenarios edit, and the evidence says under which
+	// one the gap accepted was found.
+	var evidence struct{ Limit, EffectiveBounds struct{ Max string } }
+	require.NoError(t, json.Unmarshal([]byte(f[alertlife.FieldEvidence]), &evidence))
+	if cmp.Or(evidence.Limit.Max, evidence.EffectiveBounds.Max) != ruleMax {
+		return alertlife.StatusOpen
+	}
 	accepted, err := strconv.ParseInt(f[alertlife.FieldAcceptedAmount], 10, 64)
 	require.NoError(t, err)
 	if gap == accepted {
@@ -442,6 +450,17 @@ func nextStatus(t *testing.T, e controlstate.Entry, gap int64, now time.Time) st
 		}
 	}
 	return alertlife.StatusOpen
+}
+
+// maxOf is the limit of a rule of scenarioSpec.
+func maxOf(t *testing.T, rule *models.Rule) string {
+	t.Helper()
+	var spec struct {
+		Limit  struct{ Max string }
+		Bounds map[string]struct{ Max string }
+	}
+	require.NoError(t, json.Unmarshal(rule.TemplateSpec, &spec))
+	return cmp.Or(spec.Limit.Max, spec.Bounds[scenarioAsset(0)].Max)
 }
 
 // scenarioItems is how many assets and accounts the monitored ledger can hold,

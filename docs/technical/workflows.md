@@ -165,7 +165,7 @@ stateDiagram-v2
     OPEN --> ACCEPTED: POST /accept
     ACKNOWLEDGED --> ACCEPTED: POST /accept
     ACCEPTED --> ACCEPTED: failure within the acceptance (occurrence)
-    ACCEPTED --> OPEN: amount_changed · acceptance_expired (reopen)
+    ACCEPTED --> OPEN: amount_changed · rule_changed · acceptance_expired (reopen)
     ACCEPTED --> RESOLVED: run passes (auto) · not reported
     RESOLVED --> OPEN: fails again, failed_again (reopen)
 ```
@@ -176,10 +176,10 @@ The API shows `ACCEPTED` as `RESOLVED` with `resolution.kind = "accepted_by_busi
 
 | Result \ alert | None | Open or acknowledged | Resolved | Accepted |
 |---|---|---|---|---|
-| Fail | Open (`OPEN +1`), `occurrences` = 1 | Occurrence: `occurrences` +1, `lastSeenAt`, latest evidence and amount. Nothing when unchanged | Reopen, reason `failed_again`, `occurrences` +1 | Occurrence while the amount stays within what was accepted and `expiresAt` is ahead, nothing when unchanged; otherwise reopen, `amount_changed` or `acceptance_expired` |
+| Fail | Open (`OPEN +1`), `occurrences` = 1 | Occurrence: `occurrences` +1, `lastSeenAt`, latest evidence and amount. Nothing when unchanged | Reopen, reason `failed_again`, `occurrences` +1 | Occurrence while the rule checks the same thing, the amount stays within what was accepted and `expiresAt` is ahead, nothing when unchanged; otherwise reopen, `rule_changed`, `amount_changed` or `acceptance_expired` |
 | Pass | Nothing | Resolve `auto`, the unit goes back | Nothing | Resolve `auto` |
 
-**An unchanged failure writes nothing.** A failure whose evidence and amount equal the ones the
+**An unchanged failure writes nothing.** A failure whose evidence, amount and check (`templates.CheckID`) equal the ones the
 alert holds records no occurrence, no version, no activity record and no event
 (`alertlife.Unchanged`). The capture counts it in `occurrencesUnchanged`. `lastSeenAt` and `occurrenceCount` then say when the failure last changed,
 and the captures say that it is still there. A template whose evidence moves on every run, a read
@@ -256,6 +256,10 @@ flowchart LR
   per rule, which has no list of accounts to accept ([templates.md](./templates.md#tolerance-and-acceptance)). The service reads the rule
   before it accepts and takes no lock on it: an acceptance that crosses a deletion lands, and the alert
   stays accepted, as if the acceptance had come just before the deletion.
+- **A rule edit ends the acceptance** when the rule then checks something else: nobody accepted the gap it
+  finds. Each failure keeps on its alert which check found it (the field `check`), and the planner reopens
+  an accepted alert whose failure comes from another one, reason `rule_changed`. The edit itself moves no
+  alert: the next evaluation does.
 - **Expiry** does not wait for a failure. On every tick, the scheduler runs
   `alertlife.ExpireAcceptances` for every continuous rule whose gauge counts an accepted alert: it reopens
   the accepted alerts past their `expiresAt`, reason `acceptance_expired`. The reopened alert keeps

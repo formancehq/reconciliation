@@ -86,7 +86,7 @@ none when the rule's gauge counts none. `alertlife.LoadFailing` adds the resolve
   (`OPENED_ALERT`); a later one is an occurrence (`UPDATED_ALERT`) when its evidence or
   amount changed, and records nothing otherwise; a failure after
   a resolution *in the same period* reopens it (`REOPENED_ALERT`, reason
-  `failed_again`). An accepted alert reopens with `amount_changed` or `acceptance_expired`. A failure in a *new* period opens a fresh alert.
+  `failed_again`). An accepted alert reopens with `amount_changed`, `rule_changed` or `acceptance_expired`. A failure in a *new* period opens a fresh alert.
 - **Resolution is scoped to the period.** A passing fingerprint, or one the
   evaluation no longer reports (`not_reported`), closes its case for *this* period
   only; an evaluation never moves the alerts of other periods. This is the anti-"cook the books"

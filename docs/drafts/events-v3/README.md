@@ -35,7 +35,7 @@ The types are the v2.5.0 ones, so existing webhook subscriptions keep matching.
 | `ACKNOWLEDGED_ALERT` | `alert.acknowledged` | A person acknowledges an `OPEN` alert | `ack` |
 | `RESOLVED_ALERT` | `alert.resolved` | A passing evaluation (`auto`), a person (`fixed_by_booking`), an evaluation that no longer reports the fingerprint (`not_reported`) or a rule deletion (`rule_deleted`) closes the alert | `pass`, or `resolve` for a person |
 | `ACCEPTED_ALERT` | `alert.accepted` | A person accepts the discrepancy | `accept` |
-| `REOPENED_ALERT` | `alert.reopened` | A closed alert fails again. `event.payload.reason` is `failed_again` after a resolution, `amount_changed` or `acceptance_expired` after an acceptance | `fail` |
+| `REOPENED_ALERT` | `alert.reopened` | A closed alert fails again. `event.payload.reason` is `failed_again` after a resolution, `amount_changed`, `rule_changed` or `acceptance_expired` after an acceptance | `fail` |
 | `SNOOZED_ALERT` | `alert.snoozed` | A person snoozes an `OPEN` or `ACKNOWLEDGED` alert | `snooze` |
 | `UNSNOOZED_ALERT` | `alert.unsnoozed` | A person lifts a snooze | `unsnooze` |
 
@@ -127,6 +127,6 @@ Within v3 the payload only grows. Later minors add fields and enum values, such 
 | `idempotency_key` | The alert event row ID | The event ID, a UUIDv7 stored with the transition; also the message UUID |
 | Snooze events | Published | Published (snooze ships in v3.0.0) |
 | Repeat failure | `UPDATED_ALERT` on every failing run | `UPDATED_ALERT` when the gap or the evidence changed; the alert takes a new version |
-| Reopen reasons | None | `failed_again`, `amount_changed`, `acceptance_expired` |
+| Reopen reasons | None | `failed_again`, `amount_changed`, `rule_changed`, `acceptance_expired` |
 
 When the events slice (S13, EN-2763) lands on `main`, the schema is generated from the Go types into `docs/events/`, as Ledger does with `docs events --write-dir docs/events`, and this draft moves there.

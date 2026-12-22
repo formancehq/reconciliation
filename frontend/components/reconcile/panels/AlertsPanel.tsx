@@ -1664,7 +1664,7 @@ const ACTION_META: Record<
   },
   accept: {
     title: "Accept alert",
-    desc: "The break is known and acceptable for now. Choose what stays accepted; a gap outside it reopens the alert. A continuous alert's acceptance ends at the date below, a periodic one's with its period. A note is required.",
+    desc: "The break is known and acceptable for now. Choose what stays accepted; a gap outside it, or a change to what the rule checks, reopens the alert. A continuous alert's acceptance ends at the date below, a periodic one's with its period. A note is required.",
     cta: "Accept",
   },
   snooze: {

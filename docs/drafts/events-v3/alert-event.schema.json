@@ -64,8 +64,8 @@
             "evaluation": { "type": "string", "format": "uuid" },
             "reason": {
               "type": "string",
-              "enum": ["failed_again", "amount_changed", "acceptance_expired"],
-              "description": "For alert.reopened: failed_again after a resolution, amount_changed or acceptance_expired after an acceptance."
+              "enum": ["failed_again", "amount_changed", "rule_changed", "acceptance_expired"],
+              "description": "For alert.reopened: failed_again after a resolution, amount_changed, rule_changed or acceptance_expired after an acceptance."
             },
             "resolution": {
               "type": "string",

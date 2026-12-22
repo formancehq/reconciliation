@@ -38,7 +38,7 @@ const (
 // episodeFields are the fields an evaluation writes on a failing alert
 // (Outcome.Extra): a reopen carries them on.
 var episodeFields = []string{
-	alertlife.FieldEvidence, alertSeverity, alertLabels, alertEvaluation,
+	alertlife.FieldEvidence, alertlife.FieldCheck, alertSeverity, alertLabels, alertEvaluation,
 	alertlife.FieldError, alertlife.FieldFailedStage,
 }
 

@@ -60,6 +60,10 @@ test("the narrative says why the system closed or reopened the alert", () => {
     eventNarrative(ev({ type: "fail", prevStatus: "RESOLVED", isReopen: true, payload: { reason: "acceptance_expired" } })),
     "the acceptance expired"
   )
+  assert.equal(
+    eventNarrative(ev({ type: "fail", prevStatus: "RESOLVED", isReopen: true, payload: { reason: "rule_changed" } })),
+    "the rule now checks something else"
+  )
   assert.equal(eventNarrative(ev({ type: "fail", payload: { reason: "something_new" } })), undefined, "an unknown reason adds nothing")
 })
 
