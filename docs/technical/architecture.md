@@ -180,9 +180,10 @@ evidence instead.
 ## Event delivery
 
 Alert events are published by Reconciliation's own relay, not by the Ledger events sink.
-`service.EventRelay` reads the control ledger's record feed after the cursor `relay:events`,
+`service.EventRelay` reads the control ledger's `activity` records after the cursor `relay:events`,
 publishes each alert transition on the topic `reconciliation` through go-libs messaging, then moves
-the cursor. A commit nudges it, and it also polls every 2 seconds. The message ID is the event's UUIDv7, stored with the transition, so it survives a
+the cursor, one write for up to 100 records. It never reads the captures, so an evaluation that moves
+no alert costs the relay no write. A commit nudges it, and it also polls every 2 seconds. The message ID is the event's UUIDv7, stored with the transition, so it survives a
 restore. The event types, the payload and the delivery guarantees are in
 [api.md](./api.md#alert-events-on-the-broker).
 

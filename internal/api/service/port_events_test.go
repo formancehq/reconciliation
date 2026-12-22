@@ -139,6 +139,40 @@ func TestEventRelayPublishesEachAlertEventOnce(t *testing.T) {
 	assert.Len(t, broker.published(t), 4)
 }
 
+// An evaluation that moves no alert has nothing to publish: the relay does not
+// read its capture and does not write its cursor. The next event still goes
+// out.
+func TestEventRelayWritesNothingForAnEvaluationWithoutEvents(t *testing.T) {
+	f := newPortFixture(t)
+	ctx := t.Context()
+	r := f.rule(true)
+	f.evaluate(r.ID) // opens
+	broker := &fakeBroker{}
+	relay := NewEventRelay(f.cs, broker, f.svc)
+	cursor := func() controlstate.Version {
+		snap, err := f.cs.Load(ctx, relayCursor)
+		require.NoError(t, err)
+		return snap.Get(relayCursor).Version
+	}
+	_, err := relay.Drain(ctx)
+	require.NoError(t, err)
+	read := cursor()
+
+	for range 3 {
+		f.evaluate(r.ID) // the same gap
+		n, err := relay.Drain(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, n)
+	}
+	assert.Equal(t, read, cursor(), "no event, no write")
+
+	f.evaluateMoved(r.ID)
+	n, err := relay.Drain(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.Equal(t, read+1, cursor())
+}
+
 // A broker failure leaves the cursor where it was: the next drain publishes
 // the same events again, with the same IDs (at least once).
 func TestEventRelayRepublishesAfterABrokerFailure(t *testing.T) {

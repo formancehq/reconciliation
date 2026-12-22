@@ -104,9 +104,11 @@ func newPortOn(t *testing.T, l engine.LedgerResolver) (*PortService, *memstate.S
 // rule change, capture or alert transition was committed.
 func requireNothingStored(t *testing.T, cs *memstate.Store) {
 	t.Helper()
-	recs, err := cs.Feed(context.Background(), 0, 10)
-	require.NoError(t, err)
-	require.Empty(t, recs, "nothing is written")
+	for _, kind := range []string{"activity", "capture"} {
+		recs, err := cs.Feed(context.Background(), kind, 0, 10)
+		require.NoError(t, err)
+		require.Empty(t, recs, "nothing is written")
+	}
 }
 
 type retainedOutcomeEvidence struct {

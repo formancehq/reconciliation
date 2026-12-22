@@ -63,8 +63,10 @@ var relayCursor = controlstate.Key{Kind: "relay", ID: "events"}
 const fieldAfter = "after"
 
 // EventRelay publishes the alert events of committed units of work. It reads
-// the control ledger's record feed after its cursor, publishes each alert
-// transition under the event ID stored with it, then moves the cursor. A
+// the control ledger's activities after its cursor, publishes each alert
+// transition under the event ID stored with it, then moves the cursor. An
+// evaluation that moves no alert records a capture and no activity, so it
+// costs the relay no write. A
 // crash or a broker failure between the two republishes the same events
 // with the same IDs: delivery is at least once, and Webhooks deduplicates on
 // the message UUID.
@@ -137,7 +139,7 @@ func (r *EventRelay) Drain(ctx context.Context) (int, error) {
 		if err != nil {
 			return fail(err)
 		}
-		page, err := r.cs.Feed(ctx, after, r.batch)
+		page, err := r.cs.Feed(ctx, "activity", after, r.batch)
 		if err != nil {
 			return fail(err)
 		}
@@ -184,7 +186,7 @@ func (r *EventRelay) publish(ctx context.Context, page []controlstate.Recorded) 
 	var keys []controlstate.Key
 	seen := map[controlstate.Key]bool{}
 	for _, rec := range page {
-		if rec.Kind != "activity" || eventTypes[rec.Fields["action"]] == "" || rec.Fields["event"] == "" {
+		if eventTypes[rec.Fields["action"]] == "" || rec.Fields["event"] == "" {
 			continue
 		}
 		events = append(events, rec)

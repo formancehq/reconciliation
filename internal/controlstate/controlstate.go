@@ -347,12 +347,13 @@ type RecordReader interface {
 	Records(ctx context.Context, subject Key, q RecordQuery, cursor string, limit int) (records []Recorded, next string, err error)
 }
 
-// Feeder reads every record committed after a sequence, of every subject,
-// oldest first, at most limit of them (the adapter's page size when limit is
-// 0). An empty page means nothing was committed after it. The event relay
-// reads it to publish each alert event once its unit of work has committed.
+// Feeder reads every record of a kind committed after a sequence, of every
+// subject, oldest first, at most limit of them (the adapter's page size when
+// limit is 0). An empty page means none was committed after it. The event
+// relay reads the activities to publish each alert event once its unit of work
+// has committed; the kind keeps the captures of routine evaluations out.
 type Feeder interface {
-	Feed(ctx context.Context, after uint64, limit int) ([]Recorded, error)
+	Feed(ctx context.Context, kind string, after uint64, limit int) ([]Recorded, error)
 }
 
 // Store is what the reconciliation service needs from an adapter.

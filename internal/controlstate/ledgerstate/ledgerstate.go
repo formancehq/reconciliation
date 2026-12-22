@@ -715,15 +715,15 @@ func txTime(tx *commonpb.Transaction) (time.Time, error) {
 	return time.UnixMicro(int64(ts.GetData())).UTC(), nil
 }
 
-// Feed implements controlstate.Feeder: the transactions that carry a record,
-// after the given transaction ID, oldest first, with the subject each one
-// names. A transaction ID range needs no index.
-func (s *Store) Feed(ctx context.Context, after uint64, limit int) ([]controlstate.Recorded, error) {
+// Feed implements controlstate.Feeder: the transactions that carry a record of
+// the kind, after the given transaction ID, oldest first, with the subject each
+// one names. The kind is indexed; a transaction ID range needs no index.
+func (s *Store) Feed(ctx context.Context, kind string, after uint64, limit int) ([]controlstate.Recorded, error) {
 	if limit <= 0 {
 		limit = DefaultPageSize
 	}
 	filter := ledgerschema.FilterAll(
-		ledgerschema.FilterMetadataExists(metaRecordKind, false),
+		ledgerschema.FilterMetadataString(metaRecordKind, kind),
 		ledgerschema.FilterTransactionIDAbove(after),
 	)
 	txs, _, err := s.client.ListTransactionsPageOrdered(ctx, s.ledger, filter, "", limit, true)
@@ -733,11 +733,7 @@ func (s *Store) Feed(ctx context.Context, after uint64, limit int) ([]controlsta
 	out := make([]controlstate.Recorded, 0, len(txs))
 	for _, tx := range txs {
 		md := commonpb.MetadataToMap(tx.GetMetadata())
-		k, ok := md[metaRecordKind]
-		if !ok || tx.GetId() <= after {
-			continue
-		}
-		kind, id, ok := strings.Cut(md[metaSubject], "/")
+		subjectKind, id, ok := strings.Cut(md[metaSubject], "/")
 		if !ok {
 			return nil, fmt.Errorf("record in transaction %d: subject %q is not kind/id", tx.GetId(), md[metaSubject])
 		}
@@ -745,7 +741,7 @@ func (s *Store) Feed(ctx context.Context, after uint64, limit int) ([]controlsta
 		if err != nil {
 			return nil, err
 		}
-		r := controlstate.Recorded{Record: controlstate.Record{Kind: k, Subject: controlstate.Key{Kind: kind, ID: id}}, Seq: tx.GetId(), At: at}
+		r := controlstate.Recorded{Record: controlstate.Record{Kind: kind, Subject: controlstate.Key{Kind: subjectKind, ID: id}}, Seq: tx.GetId(), At: at}
 		if err := json.Unmarshal([]byte(md[metaRecordFields]), &r.Fields); err != nil {
 			return nil, fmt.Errorf("record fields in transaction %d: %w", tx.GetId(), err)
 		}

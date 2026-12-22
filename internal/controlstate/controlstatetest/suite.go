@@ -1212,8 +1212,8 @@ func testReceiptNamesTheRecords(t *testing.T, s Store) {
 	assert.Equal(t, r.Records, again.Records)
 }
 
-// testFeedReadsRecordsInCommitOrder: the feed returns every record, of every
-// subject, oldest first, after a sequence, with its subject. A record about a
+// testFeedReadsRecordsInCommitOrder: the feed returns every record of a kind,
+// of every subject, oldest first, after a sequence, with its subject. A record about a
 // written key lands with the write (the occurrence's event), and the receipt
 // names it like any other. The store may be shared, so the scenario keeps
 // only its own subjects.
@@ -1244,11 +1244,11 @@ func testFeedReadsRecordsInCommitOrder(t *testing.T, s Store) {
 	require.NoError(t, err)
 	require.Len(t, second.Records, 2)
 
-	mine := func(after uint64, limit int) []controlstate.Recorded {
+	mine := func(kind string, after uint64, limit int) []controlstate.Recorded {
 		t.Helper()
 		var out []controlstate.Recorded
 		for {
-			page, err := s.Feed(ctx, after, limit)
+			page, err := s.Feed(ctx, kind, after, limit)
 			require.NoError(t, err)
 			if len(page) == 0 {
 				return out
@@ -1258,6 +1258,7 @@ func testFeedReadsRecordsInCommitOrder(t *testing.T, s Store) {
 					require.Greater(t, r.Seq, page[i-1].Seq, "oldest first")
 				}
 				require.Greater(t, r.Seq, after)
+				require.Equal(t, kind, r.Kind)
 				if r.Subject == rule || r.Subject == alert {
 					out = append(out, r)
 				}
@@ -1265,18 +1266,19 @@ func testFeedReadsRecordsInCommitOrder(t *testing.T, s Store) {
 			after = page[len(page)-1].Seq
 		}
 	}
-	got := mine(first.Records[0]-1, 1)
-	require.Len(t, got, 3)
+	got := mine("activity", first.Records[0]-1, 1)
+	require.Len(t, got, 2, "the capture is another kind")
 	assert.Equal(t, "opened", got[0].Fields["event"])
 	assert.Equal(t, alert, got[0].Subject)
 	assert.Equal(t, first.Records[0], got[0].Seq)
-	events := map[string]controlstate.Recorded{got[1].Fields["event"]: got[1], got[2].Fields["event"]: got[2]}
-	assert.Equal(t, rule, events["capture"].Subject)
-	assert.Equal(t, "capture", events["capture"].Kind)
-	assert.Equal(t, alert, events["occurred"].Subject)
-	assert.Equal(t, second.Records[0], events["capture"].Seq)
-	assert.Equal(t, second.Records[1], events["occurred"].Seq)
-	assert.Empty(t, mine(max(second.Records[0], second.Records[1]), 10), "nothing after the last record")
+	assert.Equal(t, "occurred", got[1].Fields["event"])
+	assert.Equal(t, alert, got[1].Subject)
+	assert.Equal(t, second.Records[1], got[1].Seq)
+	assert.Empty(t, mine("activity", second.Records[1], 10), "nothing after the last record")
+	captures := mine("capture", first.Records[0]-1, 10)
+	require.Len(t, captures, 1)
+	assert.Equal(t, rule, captures[0].Subject)
+	assert.Equal(t, second.Records[0], captures[0].Seq)
 }
 
 func newClaimRef() string { return "contract-" + uuid.NewString() }
@@ -1319,10 +1321,12 @@ func testClaimLandsWithTheWrite(t *testing.T, s Store) {
 	assert.Equal(t, r.Claim, again.Claim)
 
 	assert.Len(t, records(t, s, rule), 1, "the marker is not a record")
-	feed, err := s.Feed(ctx, r.Claim-1, 10)
-	require.NoError(t, err)
-	for _, rec := range feed {
-		assert.NotEqual(t, r.Claim, rec.Seq, "the feed skips the marker")
+	for _, kind := range []string{"activity", "capture"} {
+		feed, err := s.Feed(ctx, kind, r.Claim-1, 10)
+		require.NoError(t, err)
+		for _, rec := range feed {
+			assert.NotEqual(t, r.Claim, rec.Seq, "the feed skips the marker")
+		}
 	}
 }
 

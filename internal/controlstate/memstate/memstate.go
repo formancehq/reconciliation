@@ -258,7 +258,7 @@ func matches(fields, match map[string]string) bool {
 }
 
 // Feed implements controlstate.Feeder.
-func (s *Store) Feed(ctx context.Context, after uint64, limit int) ([]controlstate.Recorded, error) {
+func (s *Store) Feed(ctx context.Context, kind string, after uint64, limit int) ([]controlstate.Recorded, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -270,7 +270,7 @@ func (s *Store) Feed(ctx context.Context, after uint64, limit int) ([]controlsta
 	var out []controlstate.Recorded
 	for _, rs := range s.records {
 		for _, r := range rs {
-			if r.Seq > after {
+			if r.Kind == kind && r.Seq > after {
 				r.Fields = maps.Clone(r.Fields)
 				out = append(out, r)
 			}
