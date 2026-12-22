@@ -38,6 +38,9 @@ type PortService struct {
 	attempts int
 	now      func() time.Time
 	refs     TransactionChecker
+	// batchEntries overrides the size of an evaluation's batches in tests: at
+	// zero, the store's limit applies.
+	batchEntries int
 	// onCommit, when set, is told that alert events may wait in the feed:
 	// the event relay drains at once instead of at its next poll.
 	onCommit func()

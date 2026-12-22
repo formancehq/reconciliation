@@ -256,6 +256,8 @@ func TestAnActionBetweenTwoBatchesKeepsTheReading(t *testing.T) {
 				_, err := alertlife.Ack(t.Context(), f.s, f.action(fp))
 				require.NoError(t, err)
 			}
+			_, err := alertlife.Resolve(t.Context(), f.s, f.action("fp-0001"))
+			require.NoError(t, err)
 		}
 		return nil
 	}
@@ -273,6 +275,7 @@ func TestAnActionBetweenTwoBatchesKeepsTheReading(t *testing.T) {
 	assert.Equal(t, 10, sum.Transitions)
 	assert.Equal(t, alertlife.StatusAck, f.alert("fp-0000").Fields[alertlife.FieldStatus])
 	assert.Equal(t, int64(1), occurrences(f.alert("fp-0000")))
+	assert.Equal(t, alertlife.StatusResolved, f.alert("fp-0001").Fields[alertlife.FieldStatus], "the evaluation that opened it does not reopen it")
 	last := f.alert("fp-0009")
 	assert.Equal(t, alertlife.StatusAck, last.Fields[alertlife.FieldStatus], "the acknowledgement stays")
 	assert.Equal(t, "-2", last.Fields[alertlife.FieldAmount])

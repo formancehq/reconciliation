@@ -133,7 +133,7 @@ func (s *PortService) run(ruleID uuid.UUID, at time.Time, trigger, tickStamp str
 	evaluation := uuid.Must(uuid.NewV7()).String()
 	return alertlife.Run{
 		RuleID: ruleID.String(), At: at, Now: s.now, Trigger: trigger, Tick: tickStamp,
-		EvaluationID: evaluation,
+		EvaluationID: evaluation, BatchEntries: s.batchEntries,
 		MaxAlerts: func(rule controlstate.Entry) int {
 			return templates.MaxAlerts(models.TemplateKind(rule.Fields[ruleTemplate]), json.RawMessage(rule.Fields[ruleSpec]))
 		},
