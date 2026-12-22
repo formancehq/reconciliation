@@ -29,13 +29,13 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 ### S2, EN-2752: control-ledger chart and query translator
 
-- **Take:** `ledgerstate/layout.go` (`Recon`: one account per entity, labelled segments, the gauge `pool:rule:{id}`, the `relay` cursor, projected and indexed fields, transaction indexes `cs_record_kind`, `period`, `verdict` and `notable`, `STRICT` account types); `internal/ledgerschema/filters.go` (exact, prefix, metadata, reference, transaction ID range) and `query.go`.
+- **Take:** `ledgerstate/layout.go` (`Recon`: one account per entity, labelled segments, the gauge `pool:rule:{id}`, the `relay` cursor, indexed fields, transaction indexes `cs_record_kind`, `period`, `verdict` and `notable`, `STRICT` account types); `internal/ledgerschema/filters.go` (exact, prefix, metadata, reference, transaction ID range) and `query.go`.
 - **Tests:** `TestIntegration_ReconChart`, `ledgerschema/filters_test.go`, `query_test.go`.
 - **Ticket predates the spike:** the indexes `activity_rule_id` and `activity_alert_id` and the prototype address layout. Freeze the RFC 0022 layout instead (`1ba7e0b`, `9959818`).
 
 ### S3, EN-2753: Numscript library and provisioner
 
-- **Take:** `ledgerstate/scripts.go` (the programs `cs_write` and `cs_record`, saved at a pinned version and run by reference); `Store.Provision` (account types, metadata types, indexes, scripts, additive); `ledgerstate/ownership.go` (`Claim`: the ledger created `STRICT` with `reconciliation.control = rfc0022/v1` in the same command, a ledger without it refused).
+- **Take:** `ledgerstate/scripts.go` (the programs `cs_write` and `cs_record`, saved at a pinned version and run by reference); `Store.Provision` (account types, metadata types, indexes, scripts, additive); `ledgerstate/ownership.go` (`Claim`: the ledger created `STRICT` with `reconciliation.control = rfc0022/v2` in the same command, a ledger without it refused).
 - **Tests:** `scripts_test.go`, `TestIntegration_BenchEvaluations`, `ownership_test.go`, `TestIntegration_ClaimControlLedger`.
 - **Ticket predates the spike:** the guards. Not `kept`, not `oneof`, not a per-rule token: a write claims the next version by transaction reference, a status move fails when the unit is missing, an occurrence is a write like the others, and nothing checks an entity the unit does not write. The ticket's "stamp the schema version in the initial metadata" is the ownership marker.
 - **Not in the spike:** comparing a stored script's content when its version already exists (`SaveNumscript` ignores `AlreadyExists`).

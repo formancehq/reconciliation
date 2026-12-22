@@ -5,11 +5,10 @@ import (
 	"fmt"
 )
 
-// Bounds on what people type into a rule or an alert action. An alert keeps
-// its fields in one control-ledger value of at most 16 KiB, next to its
-// evidence; these keep the text a person adds small enough that an alert
-// always fits (alertlife.FitAlert is the last line), and refuse the rest
-// with a 400 that names the limit, instead of a write that fails later.
+// Bounds on what people type into a rule or an alert action. The Ledger
+// refuses a metadata value above 16 KiB and an account's metadata above
+// 64 KiB; these keep an alert well under both, and refuse the rest with a 400
+// that names the limit, instead of a write that fails later.
 const (
 	// MaxNoteBytes bounds the note of an acknowledgement, a resolution, an
 	// acceptance or a snooze.

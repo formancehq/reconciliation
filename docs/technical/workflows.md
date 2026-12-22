@@ -125,8 +125,9 @@ sequenceDiagram
   each outcome's evidence, passes included. A rule with one alert per account keeps the evidence of its
   summary only. It lists up to 50 alert transitions
   (`transitionCount` gives the total). An outcome's evidence above 4 KiB is kept as a summary
-  (`evidenceTruncated`, `evidenceDigest`, `evidenceBytes`). A capture stays under 12 KiB: its
-  evidence is summarized first, then it lists fewer transitions (`transitionsListed`).
+  (`evidenceTruncated`, `evidenceDigest`, `evidenceBytes`). The capture's
+  evidence above 12 KiB becomes a summary, and transitions above 12 KiB are cut from its list
+  (`transitionsListed`).
 - **Scheduled runs.** `alertlife.EvaluateTick` runs the same steps as an evaluation on
   demand and commits the capture of a cron instant at most once, whatever
   the number of schedulers: the sequence keeps `lastTick`, and a tick already captured writes
@@ -443,7 +444,7 @@ describe:
   evaluation, an action, the acceptance sweep, a rule deletion); an occurrence does not, so the
   events' `changes` view hides the occurrences.
 
-Records are found through the indexed transaction metadata `cs_subject` and `cs_record_kind`, so a
+Records are found through the account their transaction posts to and `cs_record_kind`, both indexed, so a
 read never scans the ledger's global log.
 
 **Delivery** is an outbox relay that reads these records and publishes each alert transition on the

@@ -40,6 +40,18 @@ func FilterAddressExact(address string) *commonpb.QueryFilter {
 	}
 }
 
+// FilterDestination matches the transactions that post to an account.
+func FilterDestination(address string) *commonpb.QueryFilter {
+	return &commonpb.QueryFilter{
+		Filter: &commonpb.QueryFilter_Address{
+			Address: &commonpb.AddressMatch{
+				Role:  commonpb.AddressRole_ADDRESS_ROLE_DESTINATION,
+				Match: &commonpb.AddressMatch_HardcodedExact{HardcodedExact: address},
+			},
+		},
+	}
+}
+
 // FilterMetadataString matches `metadata[key] == v`.
 func FilterMetadataString(key, v string) *commonpb.QueryFilter {
 	return &commonpb.QueryFilter{

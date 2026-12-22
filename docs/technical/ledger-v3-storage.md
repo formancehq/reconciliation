@@ -28,7 +28,7 @@ When this page and the code disagree, the code is right.
 
 | Concern | Code |
 |---|---|
-| Account chart, addresses, gauges, references, projected fields, indexes | [`ledgerstate/layout.go`](../../internal/controlstate/ledgerstate/layout.go) (`Recon`) |
+| Account chart, addresses, gauges, references, indexed fields | [`ledgerstate/layout.go`](../../internal/controlstate/ledgerstate/layout.go) (`Recon`) |
 | Writes, reads, idempotency keys, error mapping | [`ledgerstate/ledgerstate.go`](../../internal/controlstate/ledgerstate/ledgerstate.go) |
 | Stored Numscript programs | [`ledgerstate/scripts.go`](../../internal/controlstate/ledgerstate/scripts.go) |
 | Ownership marker | [`ledgerstate/ownership.go`](../../internal/controlstate/ledgerstate/ownership.go) |
@@ -183,28 +183,33 @@ write that gives back, or takes, more than one.
 
 | Key | Written by | Content |
 |---|---|---|
-| `cs_fields` | every write | Every field of the entity, as one JSON value |
-| `cs_key` | every write | The port key, `kind/id`, so a list can name the entity it finds |
-| projected fields | every write | One key per projected field, empty when the field is absent |
+| the field's name | a write that changes the field | Its value, or an empty value when the write removes the field |
 
-The projected fields (`Recon.Projected`) are the fields lists filter on:
+Each field of an entity is one metadata key, with nothing copied beside it. A write sends only the
+fields that differ from the version read (`Write.Changes`): the Ledger merges metadata, so the others
+stay. An empty value is an absent field: a read leaves it out, and no list matches it. The entity's
+key is its address (`Recon.KeyOf`).
+
+The indexed fields (`Recon.Indexed`) are the fields lists filter on:
 
 - rule: `template`, `enabled`, `state`;
 - alert: `id`, `status`, `rule`, `period`, `fingerprint`, `severity`.
 
 The account metadata indexes are `template`, `enabled`, `state`, `id`, `status`, `rule`, `period`,
-`fingerprint` and `severity`. A list that filters on a field that is not projected fails with `ErrInvalid`.
+`fingerprint` and `severity`. A list that filters on another field fails with `ErrInvalid`.
 
 ### Transaction metadata
 
 | Key | Indexed | Content |
 |---|---|---|
-| `cs_subject` | yes | The port key the transaction is about, `kind/id` |
 | `cs_record_kind` | yes | The record kind: `capture` or `activity` |
-| `cs_record_fields` | no | The record's fields, as one JSON value |
-| `period`, `verdict` | yes | A capture's period and verdict, also in `cs_record_fields`, projected so the captures list filters on the ledger (`Recon.RecordProjected`) |
-| `notable` | yes | `true` on the records a rule's timeline keeps in its `changes` view, also in `cs_record_fields`: every rule change, and a capture whose verdict differs from the previous one or that moved an alert other than by an occurrence. On an alert's account, every transition record, which the alert's events keep in their `changes` view; an occurrence carries none. Absent otherwise. Projected for every record kind, so `Records` filters on it without a kind |
+| the field's name | see below | One key per field of the record |
+| `period`, `verdict` | yes | A capture's period and verdict, which the captures list filters on (`Recon.RecordIndexed`) |
+| `notable` | yes | `true` on the records a rule's timeline keeps in its `changes` view: every rule change, and a capture whose verdict differs from the previous one or that moved an alert other than by an occurrence. On an alert's account, every transition record, which the alert's events keep in their `changes` view; an occurrence carries none. Absent otherwise. `Records` filters on it without a kind |
 | `cs_claim.<field>` | no | The fields of an `Idempotency-Key` marker |
+
+A record names no entity: its transaction posts `[V 1]` to the entity it is about, and the Ledger's
+index on destination addresses finds an entity's records.
 
 No transaction carries its rule ID under a key of its own: no read filters transactions on it, so neither the value nor
 an index for it is kept. An alert keeps its rule on its account, under the `rule`
@@ -231,16 +236,16 @@ under `controlstate.MaxUnitBytes` (768 KiB) as `UnitOfWork.Bytes` measures it, a
 what this adapter writes (`TestUnitBytesBoundTheLedgerBatch`).
 
 Evidence is bounded before it reaches the adapter: above 4 KiB per outcome it becomes a summary,
-and a capture stays within 12 KiB (see [templates.md](./templates.md#evidence-size)).
+and the evidence of a capture stays within 12 KiB, as does its list of transitions (see [templates.md](./templates.md#evidence-size)).
 
 ## Reads
 
 | Port call | Ledger call |
 |---|---|
 | `Load(keys...)` | One `ListAccounts` on an `or` of exact addresses. A missing entity has version 0 |
-| `List(kind, match)` | `ListAccounts` on the kind's prefix and an exact match per projected field, every page |
+| `List(kind, match)` | `ListAccounts` on the kind's prefix and an exact match per indexed field, every page |
 | `ListPage(kind, match, cursor, limit)` | One `ListAccounts` page, in address order (100 by default). The API's alert list reads one per status it crosses |
-| `Records(subject, query, cursor, limit)` | One `ListTransactions` page on `cs_subject`, `cs_record_kind` (equal to the kind, or present when the query names none), an exact match per projected record field, a range on the transaction timestamp when the query has a time bound, and a range on the transaction ID when it has a sequence bound (no index needed), newest first or, with `reverse`, oldest first. The API's captures, timelines and alert events read one such page per request |
+| `Records(subject, query, cursor, limit)` | One `ListTransactions` page on the entity's address as destination, `cs_record_kind` (equal to the kind, or present when the query names none), an exact match per indexed record field, a range on the transaction timestamp when the query has a time bound, and a range on the transaction ID when it has a sequence bound (no index needed), newest first or, with `reverse`, oldest first. The API's captures, timelines and alert events read one such page per request |
 | `Feed(kind, after, limit)` | One `ListTransactions` page of the records of that kind above a transaction ID, oldest first. The event relay reads the `activity` records with it |
 | `Gauges(keys...)` | One `ListAccounts` on an `or` of exact gauge addresses. Returns each negative balance, negated |
 
@@ -277,7 +282,7 @@ every asset of every account, resolved history included.
    when the cluster requires signatures. `--audit-signing-key-ephemeral` signs with a key
    generated at boot, for development only.
 3. **`Claim`**: creates the control ledger when absent, with the chart in `STRICT` mode and the
-   ledger metadata `reconciliation.control = rfc0022/v1`, in one command. It then reads the ledger
+   ledger metadata `reconciliation.control = rfc0022/v2`, in one command. It then reads the ledger
    back and accepts it only when it is live, normal, `STRICT` and carries that marker. A ledger
    without the marker is refused with `ErrNotOwned`, and nothing is written to it. A marker with
    another value names another layout version and needs a migration. Reconciliation never marks a
@@ -287,8 +292,9 @@ every asset of every account, resolved history included.
    as strings, creates the missing indexes, and saves the programs. The first
    three read first. The programs are sent at each start, and the Ledger refuses a version it already
    has. A restart therefore changes nothing. Besides the metadata indexes, it
-   creates two builtin transaction indexes: `TX_BUILTIN_INDEX_REFERENCE`, for the
-   `Idempotency-Key` lookup, and `TX_BUILTIN_INDEX_TIMESTAMP`, for a timeline between two dates.
+   creates three builtin transaction indexes: `TX_BUILTIN_INDEX_REFERENCE`, for the
+   `Idempotency-Key` lookup, `TX_BUILTIN_INDEX_DESTINATION_ADDRESS`, for the records of an entity, and
+   `TX_BUILTIN_INDEX_TIMESTAMP`, for a timeline between two dates.
    An index created on an existing ledger backfills; until it is ready, a read through it answers
    `INDEX_BUILDING`, which the adapter returns as `ErrUnavailable` (503).
 

@@ -146,7 +146,7 @@ external and read-only to it. The layout is one account per entity (RFC 0022):
 - **Gauges.** `−balance(pool:rule:{id}, OPEN)` counts the rule's open alerts, and so on for each
   status: the rules list reads its counts in one call.
 - **Records.** A capture, a rule change and each alert transition are records, found by the
-  indexed transaction metadata `cs_subject`. A record belongs to the write it describes
+  account their transaction posts to. A record belongs to the write it describes
   and shares its transaction, so state and history commit together.
 - **Units of work.** An evaluation commits its capture and every alert transition in one batch.
   Its idempotency key hashes its content, versions read and evaluation ID included, so a
@@ -157,7 +157,7 @@ in [`ledgerstate/scripts.go`](../../internal/controlstate/ledgerstate/scripts.go
 [`layout.go`](../../internal/controlstate/ledgerstate/layout.go).
 
 **Ownership.** At startup `ledgerstate.Store.Claim` creates the control ledger with the chart in
-STRICT mode and the metadata `reconciliation.control = rfc0022/v1`. A ledger without that marker is
+STRICT mode and the metadata `reconciliation.control = rfc0022/v2`. A ledger without that marker is
 refused, and nothing is written to it.
 
 ---

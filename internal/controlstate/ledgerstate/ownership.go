@@ -16,7 +16,7 @@ const OwnerKey = "reconciliation.control"
 // OwnerValue names the layout the ledger was created for. A ledger marked
 // with another value belongs to another layout version: it is refused, not
 // adopted, until a migration handles it.
-const OwnerValue = "rfc0022/v1"
+const OwnerValue = "rfc0022/v2"
 
 // ErrNotOwned is returned when the control ledger exists but carries no
 // Reconciliation marker: it may hold someone else's data.

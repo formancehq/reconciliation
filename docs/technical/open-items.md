@@ -245,8 +245,7 @@ another that arrives with the same amount keep the total, so an acceptance can h
 
 The planner keeps each outcome's evidence within `alertlife.OutcomeEvidenceBytes` (4 KiB). Past
 that, `TruncateEvidence` keeps the top-level scalars and drops nested values. The capture keeps
-every outcome's evidence within `CaptureBytes` (12 KiB) and summarizes it past that. An alert's
-fields fit `AlertFieldsBytes` (14 KiB), under the Ledger's 16 KiB per metadata value.
+every outcome's evidence within `CaptureFieldBytes` (12 KiB) and summarizes it past that.
 
 So the evidence puts every fact an operator needs in top-level scalars, and the lists come last:
 

@@ -146,7 +146,7 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 	return a, nil
 }
 
-// loadAlert finds an alert by its API id: one list on the projected id.
+// loadAlert finds an alert by its API id: one list on the indexed id.
 func (s *PortService) loadAlert(ctx context.Context, id uuid.UUID) (controlstate.Entry, *models.Alert, error) {
 	found, err := s.cs.List(ctx, rulelife.KindAlert, map[string]string{alertlife.FieldID: id.String()})
 	if err != nil {
@@ -168,7 +168,7 @@ func (s *PortService) GetAlert(ctx context.Context, id uuid.UUID) (*models.Alert
 	return a, err
 }
 
-// ListAlerts returns one page of alerts, with exact matches on the projected
+// ListAlerts returns one page of alerts, with exact matches on the indexed
 // fields: id, ruleID, periodID, fingerprint, severity and status. Without a
 // status it reads the active view, open then acknowledged; RESOLVED reads the
 // resolved then the accepted alerts. Within a status, the order is the

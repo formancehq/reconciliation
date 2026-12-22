@@ -16,12 +16,12 @@ func evaluationUOW() controlstate.UnitOfWork {
 	seq := controlstate.Key{Kind: KindEval, ID: rule}
 	moving := controlstate.Key{Kind: KindAlert, ID: alertID(rule, "continuous", "9c4e1a7b3f20d5e8")}
 	u := controlstate.UnitOfWork{Put: []controlstate.Write{
-		{Key: seq, Version: 7, Fields: map[string]string{"last": "capture"}, Record: &controlstate.Record{Kind: "capture", Fields: map[string]string{"verdict": "fail"}}},
-		{Key: moving, Version: 2, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"ACCEPTED": -1, "OPEN": 1}},
+		{Key: seq, Version: 7, Old: map[string]string{}, Fields: map[string]string{"lastVerdict": "fail"}, Record: &controlstate.Record{Kind: "capture", Fields: map[string]string{"verdict": "fail"}}},
+		{Key: moving, Version: 2, Old: map[string]string{}, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"ACCEPTED": -1, "OPEN": 1}},
 	}}
 	for i := range 20 {
 		k := controlstate.Key{Kind: KindAlert, ID: alertID(rule, "continuous", fmt.Sprintf("%016x", i))}
-		u.Put = append(u.Put, controlstate.Write{Key: k, Version: 1, Fields: map[string]string{"status": "open", "occurrences": "2"}})
+		u.Put = append(u.Put, controlstate.Write{Key: k, Version: 1, Old: map[string]string{}, Fields: map[string]string{"status": "open", "occurrences": "2"}})
 	}
 	return u
 }

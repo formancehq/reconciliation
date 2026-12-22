@@ -7,12 +7,15 @@
 //   - A write posts [V 1] from the entity's gauge to the entity, under the
 //     transaction reference <entity>:v<n+1>. A reference is unique for the life
 //     of the ledger, so a writer that read an outdated version gets
-//     AlreadyExists. The fields go to account metadata in the same transaction.
+//     AlreadyExists. The fields the write changes go to account metadata in the
+//     same transaction, one key each; an empty value is a removed field.
 //   - A move posts units of a status asset (OPEN) between
 //     the gauge and the entity. Giving back a unit the entity does not hold fails on
 //     insufficient funds, so the move also proves the status it leaves.
-//   - A record is transaction metadata: on the transaction of the write
-//     it describes. A claim marker has a transaction of its own, which posts
+//   - A record is the metadata of the transaction of the write it describes:
+//     its kind, and one key per field. The transaction's destination is the
+//     entity, so the ledger's destination index finds an entity's records. A
+//     claim marker has a transaction of its own, which posts
 //     one unit from a gauge to itself.
 //
 // The gauge is the overdraft source of every posting. Its negative balances
@@ -25,12 +28,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"math/big"
 	"slices"
-	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -48,11 +49,7 @@ const (
 	assetVersion = controlstate.VersionAsset
 	assetRecord  = controlstate.RecordAsset
 
-	metaFields        = "cs_fields"
-	metaKey           = "cs_key"
-	metaSubject       = "cs_subject"
-	metaRecordKind    = ledgerschema.RecordMetaKind
-	metaRecordFields  = ledgerschema.RecordMetaFields
+	metaRecordKind    = "cs_record_kind" // names a record's kind on its transaction
 	idempotencyPrefix = "cs2:"
 )
 
@@ -116,11 +113,13 @@ func (s *Store) Provision(ctx context.Context) error {
 	}
 	// The reference index serves LookupClaim, the Idempotency-Key check
 	// before a request runs (RFC 0022); the timestamp index serves the time
-	// bounds of Records, a rule's timeline between two dates. An index
-	// created later backfills.
+	// bounds of Records, a rule's timeline between two dates; the destination
+	// index serves Records, which reads an entity's transactions through its
+	// address. An index created later backfills.
 	want := []*commonpb.IndexID{
 		commonpb.TxBuiltinIndexID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_REFERENCE),
 		commonpb.TxBuiltinIndexID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP),
+		commonpb.TxBuiltinIndexID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_DESTINATION_ADDRESS),
 	}
 	for _, k := range s.txIndexes() {
 		want = append(want, commonpb.TxMetadataIndexID(k))
@@ -139,16 +138,10 @@ func (s *Store) Provision(ctx context.Context) error {
 	return s.saveScripts(ctx)
 }
 
-// txIndexes are the indexed transaction metadata: the record subject and
-// kind, which Records reads through, and the layout's own.
+// txIndexes are the indexed transaction metadata: the record kind, which
+// Records and Feed read through, and the layout's own.
 func (s *Store) txIndexes() []string {
-	out := []string{metaSubject, metaRecordKind}
-	for _, k := range s.layout.TxIndexes() {
-		if !slices.Contains(out, k) {
-			out = append(out, k)
-		}
-	}
-	return out
+	return append([]string{metaRecordKind}, s.layout.TxIndexes()...)
 }
 
 // Load implements controlstate.ControlState with one ListAccounts call on an
@@ -195,7 +188,7 @@ func (s *Store) Load(ctx context.Context, keys ...controlstate.Key) (controlstat
 }
 
 // List implements controlstate.Lister: the kind's address prefix and an
-// exact match on each projected field, every page. It sees every commit that
+// exact match on each indexed field, every page. It sees every commit that
 // returned: Ledger v3 reads are linearizable by default, and a read through the
 // metadata index waits until the index has caught up with the main store
 // (query.AlignmentOwed, ledger main 547874fe3). No Barrier is needed: it would
@@ -208,10 +201,8 @@ func (s *Store) List(ctx context.Context, kind string, match map[string]string) 
 	}
 	var out []controlstate.Entry
 	err = s.client.QueryAccountsFunc(ctx, s.ledger, filter, func(acct *commonpb.Account) error {
-		e, ok, err := entryOfListed(kind, acct)
-		if ok {
-			out = append(out, e)
-		}
+		e, err := s.entryOfListed(acct)
+		out = append(out, e)
 		return err
 	})
 	if err != nil {
@@ -236,13 +227,11 @@ func (s *Store) ListPage(ctx context.Context, kind string, match map[string]stri
 	}
 	out := make([]controlstate.Entry, 0, len(accounts))
 	for _, acct := range accounts {
-		e, ok, err := entryOfListed(kind, acct)
+		e, err := s.entryOfListed(acct)
 		if err != nil {
 			return nil, "", fmt.Errorf("list %s: %w", kind, err)
 		}
-		if ok {
-			out = append(out, e)
-		}
+		out = append(out, e)
 	}
 	return out, next, nil
 }
@@ -254,34 +243,23 @@ func (s *Store) listFilter(ctx context.Context, kind string, match map[string]st
 		return nil, err
 	}
 	filters := []*commonpb.QueryFilter{ledgerschema.FilterAddressPrefix(prefix)}
-	projected := s.layout.Projected(kind)
+	indexed := s.layout.Indexed(kind)
 	for _, f := range slices.Sorted(maps.Keys(match)) {
-		if !slices.Contains(projected, f) {
-			return nil, fmt.Errorf("%w: %s.%s is not projected, a list cannot filter on it", controlstate.ErrInvalid, kind, f)
+		if !slices.Contains(indexed, f) {
+			return nil, fmt.Errorf("%w: %s.%s is not indexed, a list cannot filter on it", controlstate.ErrInvalid, kind, f)
 		}
 		filters = append(filters, ledgerschema.FilterMetadataString(f, match[f]))
 	}
 	return ledgerschema.FilterAll(filters...), nil
 }
 
-// entryOfListed reads a listed account; ok is false for an account that is
-// not an entity of kind.
-func entryOfListed(kind string, acct *commonpb.Account) (controlstate.Entry, bool, error) {
-	k, ok := parseKey(commonpb.MetadataToMap(acct.GetMetadata())[metaKey])
-	if !ok || k.Kind != kind {
-		return controlstate.Entry{}, false, nil
+// entryOfListed reads a listed account: its address names the entity.
+func (s *Store) entryOfListed(acct *commonpb.Account) (controlstate.Entry, error) {
+	k, ok := s.layout.KeyOf(acct.GetAddress())
+	if !ok {
+		return controlstate.Entry{}, fmt.Errorf("account %s is no entity of the layout", acct.GetAddress())
 	}
-	e, err := entryOf(k, acct)
-	return e, err == nil, err
-}
-
-// parseKey reads Key.String(): the kind never contains a slash, the ID may.
-func parseKey(s string) (controlstate.Key, bool) {
-	kind, id, ok := strings.Cut(s, "/")
-	if !ok || kind == "" || id == "" {
-		return controlstate.Key{}, false
-	}
-	return controlstate.Key{Kind: kind, ID: id}, true
+	return entryOf(k, acct)
 }
 
 func entryOf(k controlstate.Key, acct *commonpb.Account) (controlstate.Entry, error) {
@@ -307,13 +285,18 @@ func entryOf(k controlstate.Key, acct *commonpb.Account) (controlstate.Entry, er
 			e.Balances[v.GetAsset()] = b.Int64()
 		}
 	}
-	md := commonpb.MetadataToMap(acct.GetMetadata())
-	if e.Version != controlstate.Absent {
-		if err := json.Unmarshal([]byte(cmp.Or(md[metaFields], "{}")), &e.Fields); err != nil {
-			return e, fmt.Errorf("load %s: fields: %w", k, err)
-		}
+	if e.Exists() {
+		e.Fields = fieldsOf(acct.GetMetadata())
 	}
 	return e, nil
+}
+
+// fieldsOf reads an entity's or a record's fields, one per metadata key. The
+// ledger merges metadata, so a removed field stays as an empty value.
+func fieldsOf(md map[string]*commonpb.MetadataValue) map[string]string {
+	fields := commonpb.MetadataToMap(md)
+	maps.DeleteFunc(fields, func(k, v string) bool { return v == "" || k == metaRecordKind })
+	return fields
 }
 
 // Commit implements controlstate.ControlState: the transaction IDs come from
@@ -377,48 +360,23 @@ func (s *Store) requests(uow controlstate.UnitOfWork) ([]*servicepb.Request, err
 		if err != nil {
 			return nil, err
 		}
-		encoded, err := encode(w.Fields)
-		if err != nil {
-			return nil, fmt.Errorf("write %s: %w", w.Key, err)
-		}
-		// The key goes with the fields, so a list can name the entities it finds.
-		acctMeta := map[string]string{metaFields: encoded, metaKey: w.Key.String()}
-		// Every projected key is written, empty when the field is absent, so a
-		// list filter never matches a value the entity no longer has.
-		for _, f := range s.layout.Projected(w.Key.Kind) {
-			acctMeta[f] = w.Fields[f]
-		}
-		txMeta := map[string]string{metaSubject: w.Key.String()}
-		if w.Record != nil {
-			if err := s.addRecord(txMeta, *w.Record); err != nil {
-				return nil, fmt.Errorf("record on %s: %w", w.Key, err)
-			}
-		}
-		out = append(out, s.apply(&servicepb.CreateTransactionPayload{
+		tx := &servicepb.CreateTransactionPayload{
 			Reference:       s.layout.Reference(w.Key, w.Version+1),
 			ScriptReference: writeScript(addr, gauge, w.Move),
-			Metadata:        commonpb.MetadataFromMap(txMeta),
-			AccountMetadata: map[string]*commonpb.MetadataMap{addr: {Values: commonpb.MetadataFromMap(acctMeta)}},
-		}))
+		}
+		if changes := w.Changes(); len(changes) > 0 {
+			tx.AccountMetadata = map[string]*commonpb.MetadataMap{addr: {Values: commonpb.MetadataFromMap(changes)}}
+		}
+		if w.Record != nil {
+			tx.Metadata = commonpb.MetadataFromMap(w.Record.Fields)
+			if tx.Metadata == nil {
+				tx.Metadata = map[string]*commonpb.MetadataValue{}
+			}
+			tx.Metadata[metaRecordKind] = stringValue(w.Record.Kind)
+		}
+		out = append(out, s.apply(tx))
 	}
 	return out, nil
-}
-
-// addRecord puts a record on its transaction: its kind, its fields, and the
-// fields the layout projects for its kind, each under a key of its own.
-func (s *Store) addRecord(txMeta map[string]string, r controlstate.Record) error {
-	encoded, err := encode(r.Fields)
-	if err != nil {
-		return err
-	}
-	txMeta[metaRecordKind] = r.Kind
-	txMeta[metaRecordFields] = encoded
-	for _, f := range s.layout.RecordProjected(r.Kind) {
-		if v, ok := r.Fields[f]; ok {
-			txMeta[f] = v
-		}
-	}
-	return nil
 }
 
 func (s *Store) apply(tx *servicepb.CreateTransactionPayload) *servicepb.Request {
@@ -426,13 +384,6 @@ func (s *Store) apply(tx *servicepb.CreateTransactionPayload) *servicepb.Request
 		Ledger: s.ledger,
 		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{CreateTransaction: tx}},
 	}}}
-}
-
-// encode stores fields as one JSON value. encoding/json sorts map keys, so
-// equal fields encode equally and a replay stays byte-equal.
-func encode(fields map[string]string) (string, error) {
-	b, err := json.Marshal(fields)
-	return string(b), err
 }
 
 // conflictReasons are the Ledger refusals that mean "the state moved on":
@@ -552,7 +503,7 @@ func mapCursorError(cursor string, err error) error {
 }
 
 // Records implements controlstate.RecordReader with one ListTransactions
-// call on the indexed transaction metadata cs_subject (and cs_record_kind),
+// call on the transactions into the entity's account that carry a record,
 // newest first, or oldest first. Seq is the transaction ID, At its
 // timestamp. A time bound reads the transaction timestamp index, which the
 // ledger materializes for the whole window before it intersects the subject.
@@ -562,16 +513,20 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, q control
 	if limit <= 0 {
 		limit = DefaultPageSize
 	}
-	filters := []*commonpb.QueryFilter{ledgerschema.FilterMetadataString(metaSubject, subject.String())}
+	addr, err := s.layout.Address(subject)
+	if err != nil {
+		return nil, "", err
+	}
+	filters := []*commonpb.QueryFilter{ledgerschema.FilterDestination(addr)}
 	if q.Kind != "" {
 		filters = append(filters, ledgerschema.FilterMetadataString(metaRecordKind, q.Kind))
 	} else {
 		filters = append(filters, ledgerschema.FilterMetadataExists(metaRecordKind, false))
 	}
-	projected := s.layout.RecordProjected(q.Kind)
+	indexed := s.layout.RecordIndexed(q.Kind)
 	for _, f := range slices.Sorted(maps.Keys(q.Match)) {
-		if !slices.Contains(projected, f) {
-			return nil, "", fmt.Errorf("%w: %s.%s is not projected, records cannot filter on it", controlstate.ErrInvalid, cmp.Or(q.Kind, "any kind"), f)
+		if !slices.Contains(indexed, f) {
+			return nil, "", fmt.Errorf("%w: %s.%s is not indexed, records cannot filter on it", controlstate.ErrInvalid, cmp.Or(q.Kind, "any kind"), f)
 		}
 		filters = append(filters, ledgerschema.FilterMetadataString(f, q.Match[f]))
 	}
@@ -587,18 +542,9 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, q control
 	}
 	out := make([]controlstate.Recorded, 0, len(txs))
 	for _, tx := range txs {
-		md := commonpb.MetadataToMap(tx.GetMetadata())
-		k, ok := md[metaRecordKind]
-		if !ok {
-			continue
-		}
-		at, err := txTime(tx)
+		r, err := recordOf(subject, tx)
 		if err != nil {
 			return nil, "", err
-		}
-		r := controlstate.Recorded{Record: controlstate.Record{Kind: k}, Subject: subject, Seq: tx.GetId(), At: at}
-		if err := json.Unmarshal([]byte(md[metaRecordFields]), &r.Fields); err != nil {
-			return nil, "", fmt.Errorf("record fields: %w", err)
 		}
 		out = append(out, r)
 	}
@@ -610,6 +556,31 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, q control
 		return cmp.Compare(b.Seq, a.Seq)
 	})
 	return out, next, nil
+}
+
+// recordOf reads the record a transaction carries about subject.
+func recordOf(subject controlstate.Key, tx *commonpb.Transaction) (controlstate.Recorded, error) {
+	at, err := txTime(tx)
+	if err != nil {
+		return controlstate.Recorded{}, err
+	}
+	return controlstate.Recorded{
+		Record:  controlstate.Record{Kind: tx.GetMetadata()[metaRecordKind].GetStringValue(), Fields: fieldsOf(tx.GetMetadata())},
+		Subject: subject, Seq: tx.GetId(), At: at,
+	}, nil
+}
+
+// subjectOf names the entity a transaction writes: the one it posts a version to.
+func (s *Store) subjectOf(tx *commonpb.Transaction) (controlstate.Key, error) {
+	for _, p := range tx.GetPostings() {
+		if p.GetAsset() != assetVersion {
+			continue
+		}
+		if k, ok := s.layout.KeyOf(p.GetDestination()); ok {
+			return k, nil
+		}
+	}
+	return controlstate.Key{}, fmt.Errorf("record in transaction %d: no entity takes a version", tx.GetId())
 }
 
 // txTime is the commit time of a record's transaction. The Ledger dates every
@@ -624,8 +595,8 @@ func txTime(tx *commonpb.Transaction) (time.Time, error) {
 }
 
 // Feed implements controlstate.Feeder: the transactions that carry a record of
-// the kind, after the given transaction ID, oldest first, with the subject each
-// one names. The kind is indexed; a transaction ID range needs no index.
+// the kind, after the given transaction ID, oldest first, with the entity each
+// one writes. The kind is indexed; a transaction ID range needs no index.
 func (s *Store) Feed(ctx context.Context, kind string, after uint64, limit int) ([]controlstate.Recorded, error) {
 	if limit <= 0 {
 		limit = DefaultPageSize
@@ -640,18 +611,13 @@ func (s *Store) Feed(ctx context.Context, kind string, after uint64, limit int) 
 	}
 	out := make([]controlstate.Recorded, 0, len(txs))
 	for _, tx := range txs {
-		md := commonpb.MetadataToMap(tx.GetMetadata())
-		subjectKind, id, ok := strings.Cut(md[metaSubject], "/")
-		if !ok {
-			return nil, fmt.Errorf("record in transaction %d: subject %q is not kind/id", tx.GetId(), md[metaSubject])
-		}
-		at, err := txTime(tx)
+		subject, err := s.subjectOf(tx)
 		if err != nil {
 			return nil, err
 		}
-		r := controlstate.Recorded{Record: controlstate.Record{Kind: kind}, Subject: controlstate.Key{Kind: subjectKind, ID: id}, Seq: tx.GetId(), At: at}
-		if err := json.Unmarshal([]byte(md[metaRecordFields]), &r.Fields); err != nil {
-			return nil, fmt.Errorf("record fields in transaction %d: %w", tx.GetId(), err)
+		r, err := recordOf(subject, tx)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, r)
 	}

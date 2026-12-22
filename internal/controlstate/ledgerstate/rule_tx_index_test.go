@@ -11,7 +11,8 @@ import (
 )
 
 // No read filters the control ledger's transactions on their rule: Records
-// goes through cs_subject, the event relay through cs_record_kind. So no
+// goes through the account the transaction posts to, the event relay through
+// cs_record_kind. So no
 // transaction carries a rule metadata value and no index is kept for one,
 // which would be storage for nothing. Alerts keep their rule on the account,
 // where the alert list filters on it.

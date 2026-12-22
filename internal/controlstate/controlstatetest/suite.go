@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,6 +64,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"RefusedUnitStaysRefused", testRefusedUnitStaysRefused},
 		{"ReplayReturnsFirstOutcome", testReplayReturnsFirstOutcome},
 		{"InvalidUnitOfWork", testInvalidUnitOfWork},
+		{"ARemovedFieldIsAbsent", testARemovedFieldIsAbsent},
 		{"LoadReturnsCopies", testLoadReturnsCopies},
 		{"CommitReturnsNewVersions", testCommitReturnsNewVersions},
 		{"StatusMoveGuardsTheStatus", testStatusMoveGuardsTheStatus},
@@ -230,8 +232,8 @@ func testFailedCommitWritesNothing(t *testing.T, s Store) {
 	require.NoError(t, commitErr(t.Context(), s, replace(readAlert, map[string]string{"status": "ACK"})))
 
 	err := commitErr(t.Context(), s, controlstate.UnitOfWork{Put: []controlstate.Write{
-		{Key: rule, Version: readRule.Version, Fields: map[string]string{"name": "after"}, Record: &controlstate.Record{Kind: "capture", Fields: map[string]string{"verdict": "pass"}}},
-		{Key: alert, Version: readAlert.Version, Fields: map[string]string{"status": "RESOLVED"}},
+		{Key: rule, Version: readRule.Version, Old: readRule.Fields, Fields: map[string]string{"name": "after"}, Record: &controlstate.Record{Kind: "capture", Fields: map[string]string{"verdict": "pass"}}},
+		{Key: alert, Version: readAlert.Version, Old: readAlert.Fields, Fields: map[string]string{"status": "RESOLVED"}},
 	}})
 	require.ErrorIs(t, err, controlstate.ErrConflict)
 
@@ -248,7 +250,7 @@ func testRecordsLandWithCommit(t *testing.T, s Store) {
 
 	for i, verdict := range []string{"fail", "pass"} {
 		require.NoError(t, commitErr(t.Context(), s, controlstate.UnitOfWork{
-			Put: []controlstate.Write{{Key: rule, Version: e.Version, Fields: map[string]string{"name": "r", "runs": strconv.Itoa(i + 1)}, Record: &controlstate.Record{Kind: "capture", Fields: map[string]string{"verdict": verdict}}}},
+			Put: []controlstate.Write{{Key: rule, Version: e.Version, Old: e.Fields, Fields: map[string]string{"name": "r", "runs": strconv.Itoa(i + 1)}, Record: &controlstate.Record{Kind: "capture", Fields: map[string]string{"verdict": verdict}}}},
 		}))
 		e = load(t, s, rule)
 	}
@@ -275,7 +277,7 @@ func testConcurrentEvaluationsOfOneRule(t *testing.T, s Store) {
 		wg.Go(func() {
 			errs[i] = commitErr(context.WithoutCancel(t.Context()), s, controlstate.UnitOfWork{
 				Put: []controlstate.Write{{
-					Key: token, Version: read.Version, Fields: map[string]string{"run": "2"},
+					Key: token, Version: read.Version, Old: read.Fields, Fields: map[string]string{"run": "2"},
 					Record: &controlstate.Record{Kind: "capture", Fields: map[string]string{"evaluation": uuid.NewString()}},
 				}},
 			})
@@ -348,13 +350,16 @@ func testInvalidUnitOfWork(t *testing.T, s Store) {
 			Put: []controlstate.Write{{Key: a, Move: map[string]int64{"A": 1, "B": 1}}},
 		},
 		"two assets given back": {
-			Put: []controlstate.Write{{Key: a, Version: 1, Move: map[string]int64{"A": -1, "B": -1}}},
+			Put: []controlstate.Write{{Key: a, Version: 1, Old: map[string]string{}, Move: map[string]int64{"A": -1, "B": -1}}},
 		},
 		"two writes to one key": {
 			Put: []controlstate.Write{put(a), put(a)},
 		},
 		"incomplete key among others": {
 			Put: []controlstate.Write{put(b), put(controlstate.Key{Kind: "alert"})},
+		},
+		"an update without the fields it replaces": {
+			Put: []controlstate.Write{{Key: a, Version: 1, Fields: map[string]string{"status": "OPEN"}}},
 		},
 		"record without kind": {
 			Put: []controlstate.Write{{Key: a, Record: &controlstate.Record{}}},
@@ -366,6 +371,30 @@ func testInvalidUnitOfWork(t *testing.T, s Store) {
 	}
 	assert.False(t, load(t, s, a).Exists())
 	assert.False(t, load(t, s, b).Exists())
+}
+
+// A write replaces every field: one it leaves out, or gives no value, reads
+// back as absent and no list matches it any more. The fields it keeps stay, and
+// a record holds no empty field either.
+func testARemovedFieldIsAbsent(t *testing.T, s Store) {
+	k := newKey("rule")
+	e := create(t, s, k, map[string]string{"name": "r", "note": "n", "state": "active", "enabled": ""})
+	assert.Equal(t, map[string]string{"name": "r", "note": "n", "state": "active"}, e.Fields)
+
+	w := e.Write(map[string]string{"name": "r", "note": "", "enabled": "true"})
+	w.Record = &controlstate.Record{Kind: "activity", Fields: map[string]string{"action": "x", "note": ""}}
+	require.NoError(t, commitErr(t.Context(), s, controlstate.UnitOfWork{Put: []controlstate.Write{w}}))
+	e = load(t, s, k)
+	assert.Equal(t, map[string]string{"name": "r", "enabled": "true"}, e.Fields)
+	active, err := s.List(t.Context(), "rule", map[string]string{"state": "active"})
+	require.NoError(t, err)
+	assert.False(t, slices.ContainsFunc(active, func(o controlstate.Entry) bool { return o.Key == k }), "the list matched a removed field")
+	rs := records(t, s, k)
+	require.Len(t, rs, 1)
+	assert.Equal(t, map[string]string{"action": "x"}, rs[0].Fields)
+
+	require.NoError(t, commitErr(t.Context(), s, replace(e, map[string]string{"name": "r", "enabled": "true", "note": "back"})))
+	assert.Equal(t, map[string]string{"name": "r", "enabled": "true", "note": "back"}, load(t, s, k).Fields)
 }
 
 func testLoadReturnsCopies(t *testing.T, s Store) {
@@ -408,7 +437,7 @@ func testCommitReturnsNewVersions(t *testing.T, s Store) {
 	require.NoError(t, err)
 	assert.Equal(t, controlstate.Versions{rule: 1, token: 1}, got.Versions)
 
-	update := controlstate.UnitOfWork{Put: []controlstate.Write{{Key: rule, Version: load(t, s, rule).Version, Fields: map[string]string{"name": "v2"}}}}
+	update := controlstate.UnitOfWork{Put: []controlstate.Write{{Key: rule, Version: load(t, s, rule).Version, Old: load(t, s, rule).Fields, Fields: map[string]string{"name": "v2"}}}}
 	got, err = s.Commit(t.Context(), update)
 	require.NoError(t, err)
 	assert.Equal(t, controlstate.Versions{rule: 2}, got.Versions, "the token is not written")
@@ -435,7 +464,7 @@ func testStatusMoveGuardsTheStatus(t *testing.T, s Store) {
 	assert.Equal(t, map[string]int64{"OPEN": 1}, opened.Balances)
 
 	ack := controlstate.UnitOfWork{
-		Put: []controlstate.Write{{Key: k, Version: opened.Version, Fields: map[string]string{"status": "ack"}, Move: map[string]int64{"OPEN": -1, "ACK": 1}}},
+		Put: []controlstate.Write{{Key: k, Version: opened.Version, Old: opened.Fields, Fields: map[string]string{"status": "ack"}, Move: map[string]int64{"OPEN": -1, "ACK": 1}}},
 	}
 	require.NoError(t, commitErr(t.Context(), s, ack))
 	acked := load(t, s, k)
@@ -443,7 +472,7 @@ func testStatusMoveGuardsTheStatus(t *testing.T, s Store) {
 	assert.Equal(t, map[string]int64{"ACK": 1}, acked.Balances)
 
 	err = commitErr(t.Context(), s, controlstate.UnitOfWork{
-		Put: []controlstate.Write{{Key: k, Version: acked.Version, Fields: map[string]string{"status": "ack"}, Move: map[string]int64{"OPEN": -1, "ACK": 1}}},
+		Put: []controlstate.Write{{Key: k, Version: acked.Version, Old: acked.Fields, Fields: map[string]string{"status": "ack"}, Move: map[string]int64{"OPEN": -1, "ACK": 1}}},
 	})
 	require.ErrorIs(t, err, controlstate.ErrConflict, "the alert is no longer open")
 	got := load(t, s, k)
@@ -481,14 +510,14 @@ func testOccurrenceTakesAVersion(t *testing.T, s Store) {
 // evaluations and an evaluation planned on the old rule cannot commit.
 func ruleChange(rule, seq controlstate.Entry, fields map[string]string) controlstate.UnitOfWork {
 	return controlstate.UnitOfWork{Put: []controlstate.Write{
-		{Key: rule.Key, Version: rule.Version, Fields: fields},
-		{Key: seq.Key, Version: seq.Version, Fields: map[string]string{"last": "rule.updated"}, Record: &controlstate.Record{Kind: "activity", Fields: map[string]string{"action": "rule.updated", "threshold": fields["threshold"]}}},
+		{Key: rule.Key, Version: rule.Version, Old: rule.Fields, Fields: fields},
+		{Key: seq.Key, Version: seq.Version, Old: seq.Fields, Fields: seq.Fields, Record: &controlstate.Record{Kind: "activity", Fields: map[string]string{"action": "rule.updated", "threshold": fields["threshold"]}}},
 	}}
 }
 
 func evaluation(seq controlstate.Entry, verdict string) controlstate.UnitOfWork {
 	return controlstate.UnitOfWork{
-		Put: []controlstate.Write{{Key: seq.Key, Version: seq.Version, Fields: map[string]string{"last": "capture"}, Record: &controlstate.Record{Kind: "capture", Fields: map[string]string{"verdict": verdict}}}},
+		Put: []controlstate.Write{{Key: seq.Key, Version: seq.Version, Old: seq.Fields, Fields: map[string]string{"lastVerdict": verdict}, Record: &controlstate.Record{Kind: "capture", Fields: map[string]string{"verdict": verdict}}}},
 	}
 }
 
@@ -499,7 +528,7 @@ func testRuleChangeInvalidatesEvaluation(t *testing.T, s Store) {
 	id := uuid.NewString()
 	rule, seq := controlstate.Key{Kind: "rule", ID: id}, controlstate.Key{Kind: "eval", ID: id}
 	create(t, s, rule, map[string]string{"threshold": "1000"})
-	create(t, s, seq, map[string]string{"last": "created"})
+	create(t, s, seq, map[string]string{"state": "active"})
 
 	planned := load(t, s, seq) // the evaluation reads the rule and the sequence
 	require.NoError(t, commitErr(t.Context(), s, ruleChange(load(t, s, rule), load(t, s, seq), map[string]string{"threshold": "2000"})))
@@ -522,7 +551,7 @@ func testRuleChangeRetriesPastEvaluation(t *testing.T, s Store) {
 	id := uuid.NewString()
 	rule, seq := controlstate.Key{Kind: "rule", ID: id}, controlstate.Key{Kind: "eval", ID: id}
 	readRule := create(t, s, rule, map[string]string{"threshold": "1000"})
-	staleSeq := create(t, s, seq, map[string]string{"last": "created"})
+	staleSeq := create(t, s, seq, map[string]string{"state": "active"})
 
 	require.NoError(t, commitErr(t.Context(), s, evaluation(staleSeq, "fail")))
 	require.ErrorIs(t, commitErr(t.Context(), s, ruleChange(readRule, staleSeq, map[string]string{"threshold": "2000"})), controlstate.ErrConflict)
@@ -642,7 +671,7 @@ func ids(es []controlstate.Entry) []string {
 }
 
 // The ledger keeps a deleted rule's account and history. The API leaves it
-// out of a list with one exact match on the projected state, and the
+// out of a list with one exact match on the indexed state, and the
 // scheduler, which lists enabled rules, no longer sees it.
 func testDeletedRuleLeavesTheActiveList(t *testing.T, s Store) {
 	kept, gone := newRule(t, s), newRule(t, s)
@@ -735,8 +764,9 @@ func testDeleteClosesTheRuleAlerts(t *testing.T, s Store) {
 	accepted := openAlert(t, s, id, "accepted", map[string]int64{"ACCEPTED": 1})
 	otherOpen := openAlert(t, s, other, "open", map[string]int64{"OPEN": 1})
 	counted := load(t, s, open)
-	counted.Fields["occurrences"] = "3"
-	require.NoError(t, commitErr(t.Context(), s, replace(counted, counted.Fields)))
+	fields := maps.Clone(counted.Fields)
+	fields["occurrences"] = "3"
+	require.NoError(t, commitErr(t.Context(), s, replace(counted, fields)))
 
 	_, err := rulelife.CloseAlerts(t.Context(), s, id, deletedAt, 3)
 	require.ErrorIs(t, err, controlstate.ErrInvalid, "a live rule's alerts are not swept")

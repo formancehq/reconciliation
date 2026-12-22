@@ -776,9 +776,7 @@ func TestOversizedEvidenceIsTruncatedDeterministically(t *testing.T) {
 	assert.Equal(t, "-50", got["residual"], "scalar fields survive")
 	assert.Equal(t, "-50", a.Fields[alertlife.FieldAmount], "the amount comes from the full evidence, before truncation")
 
-	encoded, err := json.Marshal(captures(t, f)[0])
-	require.NoError(t, err)
-	assert.LessOrEqual(t, len(encoded), alertlife.CaptureBytes, "the capture record fits one ledger metadata value")
+	assert.LessOrEqual(t, len(captures(t, f)[0][alertlife.FieldEvidence]), alertlife.CaptureFieldBytes, "the capture's evidence fits one ledger metadata value")
 
 	again := alertlife.TruncateEvidence(string(raw), alertlife.OutcomeEvidenceBytes)
 	assert.Equal(t, ev, again, "the same evidence truncates to the same bytes")
@@ -826,7 +824,7 @@ func TestAReopenForgetsTheLastOccurrence(t *testing.T) {
 	assert.Equal(t, "-100", f.alert("a").Fields[alertlife.FieldAmount])
 }
 
-// A capture whose listed transitions alone pass CaptureBytes keeps fewer of
+// A capture whose listed transitions pass CaptureFieldBytes keeps fewer of
 // them: transitionsListed says how many, transitionCount still counts all,
 // and the same plan keeps the same number.
 func TestOversizedCaptureListsFewerTransitions(t *testing.T) {
@@ -841,9 +839,7 @@ func TestOversizedCaptureListsFewerTransitions(t *testing.T) {
 		return captures(t, f)[0]
 	}
 	c := run()
-	encoded, err := json.Marshal(c)
-	require.NoError(t, err)
-	assert.LessOrEqual(t, len(encoded), alertlife.CaptureBytes)
+	assert.LessOrEqual(t, len(c["transitions"]), alertlife.CaptureFieldBytes)
 	assert.Equal(t, "45", c["transitionCount"])
 	listed, err := strconv.Atoi(c["transitionsListed"])
 	require.NoError(t, err)

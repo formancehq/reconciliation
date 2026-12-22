@@ -22,7 +22,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/templates"
 )
 
-// Rule fields on the port. template, enabled and state are projected.
+// Rule fields on the port. template, enabled and state are indexed.
 const (
 	ruleName          = "name"
 	ruleTemplate      = "template"

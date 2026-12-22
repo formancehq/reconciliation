@@ -75,7 +75,9 @@ const Absent Version = 0
 type Entry struct {
 	Key     Key
 	Version Version
-	Fields  map[string]string // nil when the entity is absent
+	// Fields is nil when the entity is absent. A field without a value is an
+	// absent field: a store never returns an empty one.
+	Fields map[string]string
 	// Balances holds the entity's units per asset, other than its version:
 	// the unit of an alert's status (OPEN, ACK, ACCEPTED). Nil when empty.
 	Balances map[string]int64
@@ -109,15 +111,41 @@ type Write struct {
 	// Version is the version read. Absent creates the entity: the write fails
 	// when it exists.
 	Version Version
-	Fields  map[string]string
-	Move    map[string]int64
+	// Old holds the fields of the version read, empty when it had none. A
+	// store writes only what differs from them (Changes).
+	Old    map[string]string `json:"-"` // the version names them
+	Fields map[string]string
+	Move   map[string]int64
 	// Record, when set, is kept with the write: what happened to the entity.
 	Record *Record
 }
 
 // Write replaces the entry's fields, as long as it is still as it was read.
+// fields is a map of its own: a store writes what differs from e.Fields, so a
+// change made to e.Fields in place would be lost.
 func (e Entry) Write(fields map[string]string) Write {
-	return Write{Key: e.Key, Version: e.Version, Fields: fields}
+	w := Write{Key: e.Key, Version: e.Version, Old: e.Fields, Fields: fields}
+	if w.Old == nil && e.Exists() {
+		w.Old = map[string]string{}
+	}
+	return w
+}
+
+// Changes returns what the write changes: each field with a new value, and
+// each field it removes with an empty value.
+func (w Write) Changes() map[string]string {
+	out := map[string]string{}
+	for k, v := range w.Fields {
+		if v != w.Old[k] {
+			out[k] = v
+		}
+	}
+	for k, v := range w.Old {
+		if _, kept := w.Fields[k]; !kept && v != "" {
+			out[k] = ""
+		}
+	}
+	return out
 }
 
 // Record is an immutable fact about the entity its write changes, such as a
@@ -167,6 +195,9 @@ func (u UnitOfWork) Validate() error {
 			return fmt.Errorf("%w: two writes to %s", ErrInvalid, w.Key)
 		}
 		written[w.Key] = true
+		if w.Version != Absent && w.Old == nil {
+			return fmt.Errorf("%w: write to %s without the fields it replaces: use Entry.Write", ErrInvalid, w.Key)
+		}
 		if w.Record != nil && w.Record.Kind == "" {
 			return fmt.Errorf("%w: record on %s without a kind", ErrInvalid, w.Key)
 		}
@@ -277,8 +308,8 @@ type Receipt struct {
 // Lister lists the entities of one kind whose fields equal the given values,
 // so that an API can leave deleted rules or closed alerts out of a result
 // without loading every entity. An adapter answers only from the fields it
-// indexes (on Ledger v3, the fields its layout projects to account
-// metadata); a match on another field fails with ErrInvalid. The result
+// indexes (on Ledger v3, the account metadata its layout indexes); a match on
+// another field fails with ErrInvalid. The result
 // reflects every commit that returned before the call, in no given order.
 type Lister interface {
 	List(ctx context.Context, kind string, match map[string]string) ([]Entry, error)
@@ -303,7 +334,7 @@ type Recorded struct {
 // RecordQuery narrows Records. Kind keeps one kind of record; empty keeps
 // all. Match keeps the records whose fields equal its values; an adapter may
 // refuse with ErrInvalid a field it does not index (a ledger filters only the
-// fields its layout projects, for Kind or, when Kind is empty, for any kind).
+// fields its layout indexes, for Kind or, when Kind is empty, for any kind).
 // From and To keep the records committed in [From, To); a zero bound leaves
 // that side open. After and Before keep the records whose Seq is in
 // (After, Before), both exclusive; zero leaves that side open. OldestFirst

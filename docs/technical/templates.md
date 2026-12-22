@@ -96,16 +96,13 @@ alert and in the capture. The summary holds:
 The amount an alert compares is read from the full evidence first, so a summary never changes a
 verdict.
 
-Two more bounds apply:
+A capture has two more bounds, of 12 KiB each (`alertlife.CaptureFieldBytes`):
 
-- **A capture** lists at most 50 transitions (`alertlife.MaxCapturedTransitions`) and stays within
-  12 KiB (`alertlife.CaptureBytes`). Above that, its evidence is summarized first. It is a list with
-  one entry per outcome, so this summary keeps only the digest and the size. Then the transitions it
-  lists are cut from the end. `transitionCount` still counts them all, and each transition is also an
-  activity record of its alert.
-- **An alert** stays within 14 KiB (`alertlife.AlertFieldsBytes`). Above that, the evidence it was
-  accepted on, then its current evidence, become a summary of at most 1 KiB, then its longest
-  plain text, such as a note, is cut (`alertlife.FitAlert`).
+- **Its evidence** becomes a summary above it. It is a list with one entry per outcome, so this
+  summary keeps only the digest and the size.
+- **Its transitions**, at most 50 (`alertlife.MaxCapturedTransitions`), are cut from the end above it.
+  `transitionCount` still counts them all, and each transition is also an activity record of its
+  alert.
 
 The code is in
 [evidence.go](../../internal/controlstate/alertlife/evidence.go).

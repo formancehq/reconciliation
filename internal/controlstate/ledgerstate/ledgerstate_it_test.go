@@ -54,10 +54,10 @@ func newStore(t testing.TB, layout ledgerstate.Layout, enforcement commonpb.Char
 // TestIntegration_ControlStateContract runs the controlstate contract suite
 // against a real Ledger v3 on the generic layout.
 func TestIntegration_ControlStateContract(t *testing.T) {
-	store, _, _ := newStore(t, Generic{NS: "cs", Project: map[string][]string{
+	store, _, _ := newStore(t, Generic{NS: "cs", Index: map[string][]string{
 		"rule":  {"state", "enabled"},
 		"alert": {"status", "rule", "period"},
-	}, ProjectRecords: map[string][]string{"capture": {"period"}, "": {"notable"}}}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
+	}, IndexRecords: map[string][]string{"capture": {"period"}, "": {"notable"}}}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
 	controlstatetest.Run(t, func(*testing.T) controlstatetest.Store { return store })
 }
 
@@ -99,13 +99,13 @@ func TestIntegration_ReconChart(t *testing.T) {
 		{Key: eval, Fields: map[string]string{"lastVerdict": "none"}},
 	}})
 	commit(controlstate.UnitOfWork{Put: []controlstate.Write{
-		{Key: eval, Version: load(eval).Version, Fields: map[string]string{"lastVerdict": "fail"}, Record: &controlstate.Record{Kind: "capture", Fields: map[string]string{"verdict": "fail"}}},
+		{Key: eval, Version: load(eval).Version, Old: load(eval).Fields, Fields: map[string]string{"lastVerdict": "fail"}, Record: &controlstate.Record{Kind: "capture", Fields: map[string]string{"verdict": "fail"}}},
 		{Key: alert, Fields: map[string]string{"status": "open", "rule": rid, "period": "2026-11", "occurrences": "1"}, Move: map[string]int64{"OPEN": 1}},
 	}})
 	assert.Equal(t, map[string]string{"V": "-4", "OPEN": "-1"}, gauge())
 
 	commit(controlstate.UnitOfWork{
-		Put: []controlstate.Write{{Key: alert, Version: load(alert).Version, Fields: map[string]string{"status": "open", "rule": rid, "period": "2026-11", "lastSeenAt": "t2", "occurrences": "2"}}},
+		Put: []controlstate.Write{{Key: alert, Version: load(alert).Version, Old: load(alert).Fields, Fields: map[string]string{"status": "open", "rule": rid, "period": "2026-11", "lastSeenAt": "t2", "occurrences": "2"}}},
 	})
 	a := load(alert)
 	assert.Equal(t, controlstate.Version(2), a.Version, "an occurrence takes a version")
@@ -114,15 +114,15 @@ func TestIntegration_ReconChart(t *testing.T) {
 	assert.Equal(t, "t2", a.Fields["lastSeenAt"])
 
 	commit(controlstate.UnitOfWork{
-		Put: []controlstate.Write{{Key: alert, Version: a.Version, Fields: map[string]string{"status": "ack"}, Move: map[string]int64{"OPEN": -1, "ACK": 1}}},
+		Put: []controlstate.Write{{Key: alert, Version: a.Version, Old: a.Fields, Fields: map[string]string{"status": "ack"}, Move: map[string]int64{"OPEN": -1, "ACK": 1}}},
 	})
 	assert.Equal(t, map[string]string{"V": "-6", "OPEN": "0", "ACK": "-1"}, gauge())
 
 	acct, err := ledgertest.GetAccount(ctx, client, name, "alert:rule:"+rid+":per:2026-11:fp:9c4e1a7b3f20d5e8")
 	require.NoError(t, err)
 	md := commonpb.MetadataToMap(acct.GetMetadata())
-	assert.Equal(t, "ack", md["status"], "status is projected for list filters")
-	assert.Equal(t, "", md["period"], "a projected field the write dropped is cleared, not left stale")
+	assert.Equal(t, "ack", md["status"], "status has its own key, for list filters")
+	assert.Equal(t, "", md["period"], "a field the write dropped is cleared, not left stale")
 
 	// STRICT: an address outside the chart is refused.
 	bad := controlstate.Key{Kind: ledgerstate.KindAlert, ID: alertID(rid, "2026_11", "9c4e")}
@@ -209,7 +209,7 @@ func TestIntegration_ReconRuleDeletion(t *testing.T) {
 	alert := controlstate.Key{Kind: ledgerstate.KindAlert, ID: alertID(rid, "2026-11", "9c4e1a7b3f20d5e8")}
 	acked := controlstate.Key{Kind: ledgerstate.KindAlert, ID: alertID(rid, "2026-11", "5d2f8e0a6b4c1973")}
 	_, err = store.Commit(ctx, controlstate.UnitOfWork{Put: []controlstate.Write{
-		{Key: seq, Version: snap.Get(seq).Version, Fields: map[string]string{"state": "active", "last": "capture"}},
+		{Key: seq, Version: snap.Get(seq).Version, Old: snap.Get(seq).Fields, Fields: map[string]string{"state": "active", "lastVerdict": "fail"}},
 		{Key: alert, Fields: map[string]string{"status": "open", "rule": rid, "period": "2026-11"}, Move: map[string]int64{"OPEN": 1}},
 		{Key: acked, Fields: map[string]string{"status": "ack", "rule": rid, "period": "2026-11"}, Move: map[string]int64{"ACK": 1}},
 	}})
@@ -231,7 +231,7 @@ func TestIntegration_ReconRuleDeletion(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, open)
 	_, err = store.List(ctx, ledgerstate.KindAlert, map[string]string{"evidence": "x"})
-	require.ErrorIs(t, err, controlstate.ErrInvalid, "a list filters on projected fields only")
+	require.ErrorIs(t, err, controlstate.ErrInvalid, "a list filters on indexed fields only")
 
 	acct, err := ledgertest.GetAccount(ctx, client, name, "pool:rule:"+rid)
 	require.NoError(t, err)

@@ -12,89 +12,22 @@ import (
 )
 
 // Evidence budgets (RFC 0022, Evaluation behavior that changes: Evidence).
-// Ledger v3 refuses a metadata value above 16 KiB. An alert keeps its fields
-// in one value, its evidence once and, when accepted, the evidence it was
-// accepted on; a capture keeps its record in one value, with every outcome's
-// evidence and the transitions it lists. Evidence above its budget is
-// replaced by a summary, so a large evidence never makes the evaluation fail
-// its write.
+// Ledger v3 refuses a metadata value above 16 KiB, and more than 64 KiB on one
+// account or transaction. Each field of an alert or a capture is one value.
+// Evidence above its budget is replaced by a summary, so a large evidence never
+// makes the evaluation fail its write. The API bounds what people type.
 const (
 	// OutcomeEvidenceBytes bounds the evidence of one outcome, as the alert
 	// and the capture keep it.
 	OutcomeEvidenceBytes = 4096
-	// CaptureBytes bounds a capture record, encoded.
-	CaptureBytes = 12288
+	// CaptureFieldBytes bounds each of the two capture fields that grow with the
+	// data: the evidence of every outcome, and the transitions it lists.
+	CaptureFieldBytes = 12 << 10
 )
 
 // FieldEvidenceSnapshot is the evidence an alert was accepted on, kept
 // beside its current evidence.
 const FieldEvidenceSnapshot = "evidenceSnapshot"
-
-// AlertFieldsBytes bounds an alert's fields, encoded as the control ledger
-// keeps them (one JSON value, at most 16 KiB on Ledger v3). The 2 KiB of
-// headroom covers the fields a later transition adds to what it carries over,
-// such as a deletion sweep's resolution, so a write that fits never makes
-// the next one fail.
-const AlertFieldsBytes = 14 * 1024
-
-// shrunkEvidenceBytes is the budget of an evidence FitAlert summarizes.
-const shrunkEvidenceBytes = 1024
-
-// FitAlert bounds an alert's fields to AlertFieldsBytes, in place, before
-// they are written. The API bounds what people type (notes, labels,
-// references), but the evidence is kept twice once an alert is accepted, and
-// an alert that no longer fits would fail every batch it is part of: the
-// rule's evaluations, then its deletion sweep. It summarizes the evidence the
-// alert was accepted on first, then its current evidence; both stay whole in
-// the captures. Past that it cuts the longest plain-text field, such as a
-// note: never a field that identifies the alert, nor a JSON value (labels,
-// actors, references), which a cut would make unreadable.
-func FitAlert(f map[string]string) {
-	if encodedSize(f) <= AlertFieldsBytes {
-		return
-	}
-	for _, k := range []string{FieldEvidenceSnapshot, FieldEvidence} {
-		if v, ok := f[k]; ok {
-			f[k] = TruncateEvidence(v, shrunkEvidenceBytes)
-			if encodedSize(f) <= AlertFieldsBytes {
-				return
-			}
-		}
-	}
-	for encodedSize(f) > AlertFieldsBytes {
-		longest := ""
-		for k, v := range f {
-			if identityField[k] || json.Valid([]byte(v)) {
-				continue
-			}
-			if len(v) > len(f[longest]) || (len(v) == len(f[longest]) && k < longest) {
-				longest = k
-			}
-		}
-		if longest == "" || len(f[longest]) <= 64 {
-			return // only identity, JSON and short fields are left: nothing to cut
-		}
-		v := f[longest]
-		cut := len(v) / 2
-		for cut > 0 && !utf8.RuneStart(v[cut]) {
-			cut--
-		}
-		f[longest] = v[:cut] + "…"
-	}
-}
-
-// identityField lists the fields FitAlert never cuts: what names the alert,
-// its status and the amounts the planner compares.
-var identityField = map[string]bool{
-	FieldID: true, FieldRule: true, FieldPeriod: true, FieldFingerprint: true, FieldStatus: true,
-	FieldOpenedAt: true, FieldFirstSeenAt: true, FieldAmount: true, FieldAcceptedAmount: true, FieldLastSeenAt: true, FieldOccurrences: true,
-	FieldAcceptMode: true, FieldAcceptLimit: true, FieldExpiresAt: true, FieldResolution: true,
-}
-
-func encodedSize(f map[string]string) int {
-	b, _ := json.Marshal(f) // a map of strings always encodes
-	return len(b)
-}
 
 // TruncateEvidence returns raw when it fits budget. Otherwise it returns a
 // summary that fits: evidenceTruncated, the digest and size of the full
@@ -161,30 +94,22 @@ func boundOutcomes(outcomes []Outcome) []Outcome {
 	return out
 }
 
-// boundCapture keeps an encoded capture within CaptureBytes: first its
-// evidence becomes a summary, then the transitions it lists are cut from the
-// end. transitionCount still counts them all, and every transition is also
-// an activity record of its alert.
+// boundCapture keeps the two capture fields that grow with the data within
+// CaptureFieldBytes: its evidence becomes a summary, and the transitions it
+// lists are cut from the end. transitionCount still counts them all, and every
+// transition is also an activity record of its alert.
 func boundCapture(capture map[string]string) {
-	size := func() int {
-		b, _ := json.Marshal(capture) // a map of strings always encodes
-		return len(b)
-	}
-	if size() <= CaptureBytes {
-		return
-	}
 	if ev, ok := capture[FieldEvidence]; ok {
-		others := size() - len(ev)
-		capture[FieldEvidence] = TruncateEvidence(ev, max(CaptureBytes-others-64, 256))
+		capture[FieldEvidence] = TruncateEvidence(ev, CaptureFieldBytes)
 	}
-	if size() <= CaptureBytes {
+	if len(capture["transitions"]) <= CaptureFieldBytes {
 		return
 	}
 	var listed []CapturedTransition
 	if json.Unmarshal([]byte(capture["transitions"]), &listed) != nil {
 		return
 	}
-	for len(listed) > 0 && size() > CaptureBytes {
+	for len(listed) > 0 && len(capture["transitions"]) > CaptureFieldBytes {
 		listed = listed[:len(listed)-1]
 		b, _ := json.Marshal(listed) // a slice of plain structs always encodes
 		capture["transitions"] = string(b)

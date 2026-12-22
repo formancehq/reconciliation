@@ -32,7 +32,7 @@ func TestIntegration_BenchTimelineWindow(t *testing.T) {
 	if os.Getenv("RECON_BENCH") == "" {
 		t.Skip("set RECON_BENCH=1")
 	}
-	store, _, _ := newStore(t, Generic{NS: "tw", ProjectRecords: map[string][]string{"capture": {"period"}, "": {"notable"}}}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
+	store, _, _ := newStore(t, Generic{NS: "tw", IndexRecords: map[string][]string{"capture": {"period"}, "": {"notable"}}}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
 	ctx := t.Context()
 	rules, records, reps := envInt("RECON_BENCH_RULES", 64), envInt("RECON_BENCH_RECORDS", 20000), envInt("RECON_BENCH_REPS", 20)
 	every := envInt("RECON_BENCH_NOTABLE_EVERY", 10)
@@ -54,7 +54,7 @@ func TestIntegration_BenchTimelineWindow(t *testing.T) {
 					fields["notable"] = "true"
 				}
 				_, err := store.Commit(ctx, controlstate.UnitOfWork{
-					Put: []controlstate.Write{{Key: k, Version: version, Fields: map[string]string{"n": fmt.Sprint(n)}, Record: &controlstate.Record{Kind: "capture", Fields: fields}}},
+					Put: []controlstate.Write{{Key: k, Version: version, Old: map[string]string{}, Fields: map[string]string{"n": fmt.Sprint(n)}, Record: &controlstate.Record{Kind: "capture", Fields: fields}}},
 				})
 				if err != nil {
 					errs <- err

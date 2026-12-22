@@ -13,7 +13,7 @@
 // an evaluation planned while it was on cannot commit. Evaluable is the check
 // every evaluation, scheduled or on demand, runs on the sequence it loaded.
 //
-// The state field is projected, so a list leaves deleted rules out with one
+// The state field is indexed, so a list leaves deleted rules out with one
 // exact match (state=active) instead of loading them. Delete also sets
 // enabled=false, so a scheduler that lists enabled rules never sees them.
 //
@@ -48,7 +48,7 @@ const (
 	FieldState     = "state"
 	FieldEnabled   = "enabled"
 	FieldDeletedAt = "deletedAt"
-	FieldRule      = "rule" // the alert's rule, projected
+	FieldRule      = "rule" // the alert's rule, indexed
 	FieldStatus    = "status"
 
 	StateActive  = "active"
@@ -137,7 +137,7 @@ func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fi
 		{Key: rule, Fields: f},
 		{
 			Key:    seq,
-			Fields: map[string]string{FieldState: StateActive, FieldEnabled: f[FieldEnabled], "last": "rule.created"},
+			Fields: map[string]string{FieldState: StateActive, FieldEnabled: f[FieldEnabled]},
 			Record: &controlstate.Record{Kind: "activity", Fields: activityFields(activity, map[string]string{"action": "rule.created"})},
 		},
 	}})
@@ -182,6 +182,7 @@ func Update(ctx context.Context, cs controlstate.ControlState, read controlstate
 		if next[FieldEnabled] != "false" && next[FieldEnabled] != "true" {
 			next[FieldEnabled] = rule[FieldEnabled]
 		}
+		maps.DeleteFunc(next, func(_, v string) bool { return v == "" }) // an absent field, as rule reads back
 		if maps.Equal(next, rule) {
 			return false
 		}
@@ -227,8 +228,6 @@ func changeWith(ctx context.Context, cs controlstate.ControlState, read controls
 		if !mutate(ruleFields, seqFields) {
 			return nil, nil
 		}
-		seqFields["last"] = action
-
 		claim := seq.Write(seqFields)
 		claim.Record = &controlstate.Record{Kind: "activity", Fields: activityFields(activity, map[string]string{
 			"action": action, "at": at, "ruleVersion": fmt.Sprint(rule.Version),

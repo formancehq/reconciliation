@@ -52,11 +52,11 @@ func TestIntegration_BenchEvaluations(t *testing.T) {
 				for i := range reps {
 					v := controlstate.Version(i + 1)
 					uow := controlstate.UnitOfWork{Put: []controlstate.Write{
-						{Key: r.seq, Version: v, Fields: map[string]string{"n": fmt.Sprint(v)}, Record: &controlstate.Record{Kind: "capture", Fields: map[string]string{"verdict": "fail"}}},
-						{Key: r.moving, Version: controlstate.Version(i), Fields: map[string]string{"step": fmt.Sprint(i)}, Move: cycle[i%3], Record: &controlstate.Record{Kind: "activity", Fields: map[string]string{"action": "x"}}},
+						{Key: r.seq, Version: v, Old: map[string]string{}, Fields: map[string]string{"n": fmt.Sprint(v)}, Record: &controlstate.Record{Kind: "capture", Fields: map[string]string{"verdict": "fail"}}},
+						{Key: r.moving, Version: controlstate.Version(i), Old: map[string]string{}, Fields: map[string]string{"step": fmt.Sprint(i)}, Move: cycle[i%3], Record: &controlstate.Record{Kind: "activity", Fields: map[string]string{"action": "x"}}},
 					}}
 					for _, a := range r.alerts {
-						uow.Put = append(uow.Put, controlstate.Write{Key: a, Version: v, Fields: map[string]string{"status": "open", "occurrences": fmt.Sprint(i + 2)}})
+						uow.Put = append(uow.Put, controlstate.Write{Key: a, Version: v, Old: map[string]string{"status": "open"}, Fields: map[string]string{"status": "open", "occurrences": fmt.Sprint(i + 2)}})
 					}
 					s := time.Now()
 					if _, err := store.Commit(ctx, uow); err != nil {

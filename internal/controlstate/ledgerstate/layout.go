@@ -7,7 +7,6 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
-	"github.com/formancehq/reconciliation/internal/ledgerschema"
 )
 
 // Layout maps the port's keys to ledger accounts: where an entity lives,
@@ -18,17 +17,18 @@ type Layout interface {
 	// Prefix is the address prefix every entity of a kind starts with, and
 	// no entity of another kind does.
 	Prefix(kind string) (string, error)
+	// KeyOf reads an entity's key back from its address; false for an address
+	// that holds no entity, such as a gauge.
+	KeyOf(address string) (controlstate.Key, bool)
 	Gauge(k controlstate.Key) (string, error)
 	// Reference is the transaction reference that takes version v of k.
 	Reference(k controlstate.Key, v controlstate.Version) string
-	// Projected lists the fields of a kind also written as metadata keys of
-	// their own, so that list filters reach them.
-	Projected(kind string) []string
-	// RecordProjected lists the fields of a record kind also written as
-	// transaction metadata of their own, indexed, so that Records filters
-	// reach them. RecordProjected("") lists the fields projected for every
-	// kind, the only ones a filter without a kind reaches.
-	RecordProjected(kind string) []string
+	// Indexed lists the fields of a kind that a list can filter on.
+	Indexed(kind string) []string
+	// RecordIndexed lists the fields of a record kind that Records can filter
+	// on. RecordIndexed("") lists those of every kind, the only ones a filter
+	// without a kind reaches.
+	RecordIndexed(kind string) []string
 	AccountTypes() map[string]*commonpb.AccountType
 	AccountIndexes() []string
 	TxIndexes() []string
@@ -108,6 +108,24 @@ func (r Recon) Address(k controlstate.Key) (string, error) {
 	return "", err
 }
 
+// KeyOf implements Layout.
+func (r Recon) KeyOf(address string) (controlstate.Key, bool) {
+	var k controlstate.Key
+	switch p := strings.Split(address, ":"); {
+	case len(p) == 2 && (p[0] == KindRule || p[0] == KindRelay):
+		k = controlstate.Key{Kind: p[0], ID: p[1]}
+	case len(p) == 3 && p[0] == KindEval:
+		k = controlstate.Key{Kind: KindEval, ID: p[2]}
+	case len(p) == 7 && p[0] == KindAlert:
+		k = controlstate.Key{Kind: KindAlert, ID: p[2] + ":" + p[4] + ":" + p[6]}
+	default:
+		return controlstate.Key{}, false
+	}
+	// Only the address that the key maps to is an entity.
+	a, err := r.Address(k)
+	return k, err == nil && a == address
+}
+
 func (Recon) Prefix(kind string) (string, error) {
 	switch kind {
 	case KindRule:
@@ -137,7 +155,7 @@ func (Recon) Reference(k controlstate.Key, v controlstate.Version) string {
 	return fmt.Sprintf("%s:%s:v%d", k.Kind, k.ID, v)
 }
 
-func (Recon) Projected(kind string) []string {
+func (Recon) Indexed(kind string) []string {
 	switch kind {
 	case KindRule:
 		return []string{"template", "enabled", "state"}
@@ -147,10 +165,9 @@ func (Recon) Projected(kind string) []string {
 	return nil
 }
 
-// RecordProjected projects a capture's period and verdict, the filters of a
-// rule's capture list, and notable on every record, the filter of a rule's
-// timeline.
-func (Recon) RecordProjected(kind string) []string {
+// RecordIndexed gives a capture's period and verdict, the filters of a rule's
+// capture list, and notable on every record, the filter of a rule's timeline.
+func (Recon) RecordIndexed(kind string) []string {
 	if kind == "capture" {
 		return []string{recordNotable, "period", "verdict"}
 	}
@@ -185,5 +202,5 @@ func (Recon) AccountIndexes() []string {
 	return []string{"template", "enabled", "state", "id", "status", "rule", "period", "fingerprint", "severity"}
 }
 func (Recon) TxIndexes() []string {
-	return []string{ledgerschema.RecordMetaKind, "period", "verdict", recordNotable}
+	return []string{"period", "verdict", recordNotable}
 }

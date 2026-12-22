@@ -1,7 +1,5 @@
 package controlstate
 
-import "encoding/json"
-
 // MaxUnitBytes bounds the metadata of one unit of work, as Bytes measures
 // it. The Ledger adapter commits a unit of work as one batch, and Ledger v3
 // refuses a batch that carries more than 1 MiB of metadata, by default: the
@@ -13,42 +11,37 @@ import "encoding/json"
 const MaxUnitBytes = 768 << 10
 
 // Bytes returns an upper bound of the metadata an adapter writes for the
-// unit of work: every field and claim field, encoded, plus what each
-// entry costs besides its fields (the keys that name and index it).
-// The Ledger adapter's tests hold it to this bound.
+// unit of work: the fields each write changes, its record and the claim, plus
+// what an adapter adds to name them. The Ledger adapter's tests hold it to
+// this bound.
 func (u UnitOfWork) Bytes() int {
 	n := 0
 	for _, w := range u.Put {
 		n += WriteBytes(w)
 	}
 	if c := u.Claim; c != nil {
-		n += entryBytes(c.Subject) + len(c.Ref)
-		for k, v := range c.Fields {
-			n += fieldBytes + len(k) + len(v)
-		}
+		n += fieldsBytes(c.Fields)
 	}
 	return n
 }
 
 // WriteBytes is what a write adds to Bytes, its record included.
 func WriteBytes(w Write) int {
-	// The key names the entity a second time, and the fields a list filters
-	// on are copied beside the fields: identifiers, all shorter than the key.
-	n := 4*entryBytes(w.Key) + encodedBytes(w.Fields)
+	n := fieldsBytes(w.Changes())
 	if w.Record != nil {
-		n += 2*entryBytes(w.Key) + encodedBytes(w.Record.Fields)
+		n += nameBytes + len(w.Record.Kind) + fieldsBytes(w.Record.Fields)
 	}
 	return n
 }
 
-// entryBytes is what an entry costs besides its fields: its key, and the
-// names and short values the adapter adds to name and index it.
-func entryBytes(k Key) int { return 128 + len(k.Kind) + len(k.ID) }
+// nameBytes covers what an adapter adds to a name: a prefix, or the field
+// that holds a record's kind.
+const nameBytes = 16
 
-// fieldBytes covers the prefix an adapter adds to a field name.
-const fieldBytes = 16
-
-func encodedBytes(fields map[string]string) int {
-	b, _ := json.Marshal(fields) // a map of strings always encodes
-	return len(b)
+func fieldsBytes(fields map[string]string) int {
+	n := 0
+	for k, v := range fields {
+		n += nameBytes + len(k) + len(v)
+	}
+	return n
 }

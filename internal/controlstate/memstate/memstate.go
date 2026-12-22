@@ -170,18 +170,30 @@ func (s *Store) apply(uow controlstate.UnitOfWork) (map[controlstate.Key]uint64,
 		}
 		s.entities[w.Key] = entity{
 			version:  prev.version + 1,
-			fields:   maps.Clone(w.Fields),
+			fields:   merged(prev.fields, w.Changes()),
 			balances: balances,
 		}
 		if w.Record != nil {
 			s.seq++
 			records[w.Key] = s.seq
 			s.records[w.Key] = append(s.records[w.Key], controlstate.Recorded{
-				Record: controlstate.Record{Kind: w.Record.Kind, Fields: maps.Clone(w.Record.Fields)}, Subject: w.Key, Seq: s.seq, At: now,
+				Record: controlstate.Record{Kind: w.Record.Kind, Fields: merged(nil, w.Record.Fields)}, Subject: w.Key, Seq: s.seq, At: now,
 			})
 		}
 	}
 	return records, nil
+}
+
+// merged returns fields with changes applied, as a ledger merges metadata. An
+// empty value removes its field.
+func merged(fields, changes map[string]string) map[string]string {
+	out := maps.Clone(fields)
+	if out == nil {
+		out = map[string]string{}
+	}
+	maps.Copy(out, changes)
+	maps.DeleteFunc(out, func(_, v string) bool { return v == "" })
+	return out
 }
 
 // DefaultPageSize is the page size of ListPage and Records when the caller

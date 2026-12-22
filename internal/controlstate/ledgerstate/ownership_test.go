@@ -49,11 +49,11 @@ func TestCheckOwner(t *testing.T) {
 	t.Run("another layout version is refused, not adopted", func(t *testing.T) {
 		t.Parallel()
 		info := ownedInfo()
-		info.Metadata = map[string]*commonpb.MetadataValue{OwnerKey: stringValue("rfc0022/v2")}
+		info.Metadata = map[string]*commonpb.MetadataValue{OwnerKey: stringValue("rfc0022/v1")}
 		err := checkOwner("x", info)
 		require.Error(t, err)
 		require.False(t, errors.Is(err, ErrNotOwned))
-		require.ErrorContains(t, err, "rfc0022/v2")
+		require.ErrorContains(t, err, "rfc0022/v1")
 	})
 
 	t.Run("a deleted ledger is refused", func(t *testing.T) {

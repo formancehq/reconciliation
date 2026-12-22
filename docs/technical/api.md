@@ -1013,14 +1013,11 @@ All endpoints share the `ErrorResponse` shape. The mapping is in
 | 503 | `UNAVAILABLE`               | The control ledger or the data ledgers cannot be read; the check of a resolution could not run |
 | 500 | `INTERNAL`                  | Anything else, including a stored value that does not read back (a date, an ID, a count, a JSON field): it is an error, never shown as a zero or year 1, and a list page that holds it fails whole. The message is generic; the cause is in the logs, written by the application logger (JSON with `--json-formatting-logger`, with the request's `trace_id` and `span_id` when a traces exporter is set) |
 
-**Bounds on what people type.** An alert keeps its fields in one control-ledger value of at most
-16 KiB, next to its evidence, so the text a person adds is bounded and refused with `400
+**Bounds on what people type.** The Ledger refuses a metadata value above
+16 KiB, and more than 64 KiB on one account, so the text a person adds is bounded and refused with `400
 VALIDATION` past it: a `note` (ack, resolve, accept, snooze) is at most 1024 bytes, the
 token subject at most 256, a rule's `labels` at most 32 entries and 1024 bytes as JSON, and a
-resolution at most 10 `transactionRefs`, each `ledger` and `reference` at most 128 bytes. Behind
-them, `alertlife.FitAlert` keeps every alert write under 14 KiB: past it, the evidence the alert
-was accepted on, then its current evidence, become their summary (`evidenceTruncated`,
-`evidenceDigest`); the captures keep them whole.
+resolution at most 10 `transactionRefs`, each `ledger` and `reference` at most 128 bytes.
 
 A `503` message is generic: retry the request. Four cases have their own message:
 

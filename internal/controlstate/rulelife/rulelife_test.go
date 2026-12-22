@@ -121,8 +121,8 @@ func (r *seqRacer) Commit(ctx context.Context, uow controlstate.UnitOfWork) (con
 		for k, v := range e.Fields {
 			f[k] = v
 		}
-		f["last"] = "capture"
-		_, err := r.Store.Commit(ctx, controlstate.UnitOfWork{Put: []controlstate.Write{{Key: r.seq, Version: e.Version, Fields: f}}})
+		f["lastVerdict"] = "pass"
+		_, err := r.Store.Commit(ctx, controlstate.UnitOfWork{Put: []controlstate.Write{{Key: r.seq, Version: e.Version, Old: e.Fields, Fields: f}}})
 		require.NoError(r.t, err)
 	})
 	return r.Store.Commit(ctx, uow)

@@ -353,7 +353,6 @@ func act(ctx context.Context, cs controlstate.ControlState, a Action, transition
 	if err != nil {
 		return controlstate.Entry{}, err
 	}
-	FitAlert(f)
 	activity := maps.Clone(a.Extra)
 	if activity == nil {
 		activity = map[string]string{}
@@ -507,9 +506,7 @@ func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time
 func expiryBatch(seq controlstate.Entry, expired []controlstate.Entry, at time.Time, keep []string) controlstate.UnitOfWork {
 	stamp := at.UTC().Format(time.RFC3339Nano)
 	slices.SortFunc(expired, func(a, b controlstate.Entry) int { return strings.Compare(a.Key.ID, b.Key.ID) })
-	seqFields := maps.Clone(seq.Fields)
-	seqFields["last"] = ReasonAcceptanceExpiry
-	uow := controlstate.UnitOfWork{Put: []controlstate.Write{seq.Write(seqFields)}}
+	uow := controlstate.UnitOfWork{Put: []controlstate.Write{seq.Write(seq.Fields)}}
 	for _, e := range expired {
 		carried := map[string]string{}
 		for _, k := range keep {
@@ -518,7 +515,6 @@ func expiryBatch(seq controlstate.Entry, expired []controlstate.Entry, at time.T
 			}
 		}
 		f := Reopened(e, stamp, ReasonAcceptanceExpiry, e.Fields[FieldAmount], carried)
-		FitAlert(f)
 		w := e.Write(f)
 		w.Move = map[string]int64{AssetAccepted: -1, AssetOpen: 1}
 		w.Record = &controlstate.Record{Kind: "activity", Fields: map[string]string{

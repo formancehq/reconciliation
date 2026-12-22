@@ -26,13 +26,13 @@ func segment(s string) string {
 
 // Generic is a layout for any key, used by the contract suite: the address
 // is <ns>:<kind>:<id segments>, each ":"-separated segment of the ID kept
-// readable, and one gauge serves the whole namespace. Project lists, per
-// kind, the fields projected and indexed for List; ProjectRecords, per record
-// kind, those projected and indexed for Records, the "" entry for every kind.
+// readable, and one gauge serves the whole namespace. Index lists, per
+// kind, the fields indexed for List; IndexRecords, per record kind, those
+// indexed for Records, the "" entry for every kind.
 type Generic struct {
-	NS             string
-	Project        map[string][]string
-	ProjectRecords map[string][]string
+	NS           string
+	Index        map[string][]string
+	IndexRecords map[string][]string
 }
 
 func (g Generic) Address(k controlstate.Key) (string, error) {
@@ -41,6 +41,22 @@ func (g Generic) Address(k controlstate.Key) (string, error) {
 		parts = append(parts, segment(p))
 	}
 	return strings.Join(parts, ":"), nil
+}
+func (g Generic) KeyOf(address string) (controlstate.Key, bool) {
+	p := strings.Split(address, ":")
+	if len(p) < 3 || p[0] != g.NS {
+		return controlstate.Key{}, false
+	}
+	for i, seg := range p[1:] {
+		if enc, ok := strings.CutPrefix(seg, "_"); ok {
+			b, err := hex.DecodeString(enc)
+			if err != nil {
+				return controlstate.Key{}, false
+			}
+			p[i+1] = string(b)
+		}
+	}
+	return controlstate.Key{Kind: p[1], ID: strings.Join(p[2:], ":")}, true
 }
 func (g Generic) Prefix(kind string) (string, error) {
 	if kind == "" {
@@ -53,11 +69,11 @@ func (g Generic) Reference(k controlstate.Key, v controlstate.Version) string {
 	addr, _ := g.Address(k)
 	return fmt.Sprintf("%s:v%d", addr, v)
 }
-func (g Generic) Projected(kind string) []string                 { return g.Project[kind] }
+func (g Generic) Indexed(kind string) []string                   { return g.Index[kind] }
 func (g Generic) AccountTypes() map[string]*commonpb.AccountType { return nil }
 func (g Generic) AccountIndexes() []string {
 	var out []string
-	for _, fields := range g.Project {
+	for _, fields := range g.Index {
 		for _, f := range fields {
 			if !slices.Contains(out, f) {
 				out = append(out, f)
@@ -67,15 +83,15 @@ func (g Generic) AccountIndexes() []string {
 	slices.Sort(out)
 	return out
 }
-func (g Generic) RecordProjected(kind string) []string {
+func (g Generic) RecordIndexed(kind string) []string {
 	if kind == "" {
-		return g.ProjectRecords[""]
+		return g.IndexRecords[""]
 	}
-	return slices.Concat(g.ProjectRecords[""], g.ProjectRecords[kind])
+	return slices.Concat(g.IndexRecords[""], g.IndexRecords[kind])
 }
 func (g Generic) TxIndexes() []string {
 	var out []string
-	for _, fields := range g.ProjectRecords {
+	for _, fields := range g.IndexRecords {
 		for _, f := range fields {
 			if !slices.Contains(out, f) {
 				out = append(out, f)

@@ -55,7 +55,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 )
 
-// Alert statuses, as the projected field status holds them.
+// Alert statuses, as the indexed field status holds them.
 const (
 	StatusOpen     = rulelife.StatusOpen
 	StatusAck      = rulelife.StatusAck
@@ -70,7 +70,7 @@ const (
 	AssetAccepted = "ACCEPTED"
 )
 
-// Alert fields. id, status, rule, period and fingerprint are projected.
+// Alert fields. id, status, rule, period and fingerprint are indexed.
 const (
 	// FieldID is the alert's API identifier, AlertUUID of its key.
 	FieldID             = "id"
@@ -138,9 +138,9 @@ const DefaultMaxTransitions = 200
 const DefaultMaxOccurrences = 200
 
 // reserveBytes is the part of Run.MaxBytes kept for what a plan adds besides
-// its data alerts: the capture (CaptureBytes), the sequence, and the two
-// meta-alerts with their activity records.
-const reserveBytes = CaptureBytes + 2*AlertFieldsBytes + 16<<10
+// its data alerts: the capture, the sequence, and the two meta-alerts with
+// their activity records.
+const reserveBytes = 2*CaptureFieldBytes + 32<<10
 
 // The fields of an alert.cap meta-alert: what the evaluation planned, and the
 // bound each figure is held to. CapMaxBytes is what the alert writes may take,
@@ -211,7 +211,7 @@ const FieldFailedStage = "failedStage"
 const FieldEvidence = "evidence"
 
 // MaxCapturedTransitions bounds the transitions a capture lists, so the
-// capture stays within one metadata value; transitionCount gives the total.
+// capture stays short; transitionCount gives the total.
 const MaxCapturedTransitions = 50
 
 // CapturedTransition is one alert transition as the capture lists it.
@@ -427,7 +427,6 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	if seqFields == nil {
 		seqFields = map[string]string{}
 	}
-	seqFields["last"] = "capture"
 	seqFields["lastVerdict"] = sum.Verdict
 	seqFields["lastCaptureAt"] = p.at
 	if run.EvaluationID != "" {
@@ -666,7 +665,6 @@ func status(e controlstate.Entry) string {
 // the event feed finds every one there, whatever the capture lists.
 func (p *planner) write(e controlstate.Entry, fields map[string]string, move map[string]int64, transition string) {
 	event := p.run.NewEventID()
-	FitAlert(fields)
 	activity := map[string]string{
 		"action": transition, "at": p.at, "event": event, "fromVersion": fmt.Sprint(e.Version),
 		"fromStatus": status(e), "toStatus": fields[FieldStatus],
@@ -836,11 +834,7 @@ func Unchanged(e controlstate.Entry, o Outcome) bool {
 	if !ok {
 		return false
 	}
-	// FitAlert may have summarized the evidence the alert keeps; the summary
-	// carries the digest of the whole.
-	before := e.Fields[FieldEvidence]
-	same := evidence == before || TruncateEvidence(evidence, shrunkEvidenceBytes) == before
-	return same && o.Amount == e.Fields[FieldAmount]
+	return evidence == e.Fields[FieldEvidence] && o.Amount == e.Fields[FieldAmount]
 }
 
 // acceptanceEnds returns why an accepted alert reopens on this failure, or
