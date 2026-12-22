@@ -368,14 +368,12 @@ func act(ctx context.Context, cs controlstate.ControlState, a Action, transition
 		activity["note"] = a.Note
 	}
 	receipt, err := cs.Commit(ctx, controlstate.UnitOfWork{
-		// The event ID makes the key this action's own: a concurrent action on
-		// the same version is another intent, which loses on the version
-		// reference (ErrConflict, 409), not on the key. A transport retry of
-		// this same unit of work keeps the key and replays.
-		IdempotencyKey: fmt.Sprintf("%s:%s:v%d:%s", transition, a.Key.ID, e.Version, event),
-		Expect:         []controlstate.Precondition{controlstate.Expect(e)},
-		Put:            []controlstate.Write{{Key: a.Key, Fields: f, Move: move}},
-		Records:        []controlstate.Record{{Kind: "activity", Subject: a.Key, Fields: activity}},
+		// The event ID makes the unit this action's own: a concurrent action on
+		// the same version loses on it (ErrConflict, 409), even with the same
+		// content, while a transport retry of this one replays.
+		Expect:  []controlstate.Precondition{controlstate.Expect(e)},
+		Put:     []controlstate.Write{{Key: a.Key, Fields: f, Move: move}},
+		Records: []controlstate.Record{{Kind: "activity", Subject: a.Key, Fields: activity}},
 	})
 	if err != nil {
 		return controlstate.Entry{}, err
@@ -497,7 +495,7 @@ func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time
 		})
 		// The sequence or an alert moved, or another scheduler swept them
 		// first: start again from the sequence.
-		if !errors.Is(err, controlstate.ErrConflict) && !errors.Is(err, controlstate.ErrKeyReused) {
+		if !errors.Is(err, controlstate.ErrConflict) {
 			return reopened, err
 		}
 	}
@@ -532,6 +530,5 @@ func expiryBatch(seq controlstate.Entry, expired []controlstate.Entry, at time.T
 			"fromStatus": StatusAccepted, "toStatus": StatusOpen, rulelife.FieldNotable: "true",
 		}})
 	}
-	uow.IdempotencyKey = "expire:" + seq.Key.ID + ":" + versionsHash(uow) + ":" + stamp
 	return uow
 }

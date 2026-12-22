@@ -16,8 +16,7 @@ func evaluationUOW() controlstate.UnitOfWork {
 	rule := "0193c5a2-7f2b-7c3e-9f00-2a6b4c8d1e7f"
 	seq := controlstate.Key{Kind: KindEval, ID: rule}
 	moving := controlstate.Key{Kind: KindAlert, ID: alertID(rule, "continuous", "9c4e1a7b3f20d5e8")}
-	u := controlstate.UnitOfWork{IdempotencyKey: "k",
-		Expect:  []controlstate.Precondition{{Key: seq, Version: 7}, {Key: moving, Version: 2}},
+	u := controlstate.UnitOfWork{Expect: []controlstate.Precondition{{Key: seq, Version: 7}, {Key: moving, Version: 2}},
 		Put:     []controlstate.Write{{Key: seq, Fields: map[string]string{"last": "capture"}}, {Key: moving, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"ACCEPTED": -1, "OPEN": 1}}},
 		Records: []controlstate.Record{{Kind: "capture", Subject: seq, Fields: map[string]string{"verdict": "fail"}}}}
 	for i := range 20 {

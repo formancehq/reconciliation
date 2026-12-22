@@ -39,7 +39,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, s: memstate.New(), rule: uuid.NewString(), clock: t0}
-	_, err := rulelife.Create(t.Context(), f.s, f.rule, map[string]string{"template": "balance_bounds"}, uuid.NewString(), nil)
+	_, err := rulelife.Create(t.Context(), f.s, f.rule, map[string]string{"template": "balance_bounds"}, nil)
 	require.NoError(t, err)
 	return f
 }
@@ -730,7 +730,7 @@ func TestAcceptCeiling(t *testing.T) {
 }
 
 // Race on a scheduled tick: an acknowledgement lands while the tick reads the
-// sources. The tick re-plans under a new key and commits once.
+// sources. The tick re-plans and commits once.
 func TestAckDuringAScheduledTick(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))

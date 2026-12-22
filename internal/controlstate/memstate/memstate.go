@@ -9,8 +9,6 @@ package memstate
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -27,11 +25,10 @@ type entity struct {
 }
 
 type outcome struct {
-	fingerprint [sha256.Size]byte
-	versions    controlstate.Versions
-	records     []uint64
-	claim       uint64
-	err         error
+	versions controlstate.Versions
+	records  []uint64
+	claim    uint64
+	err      error
 }
 
 // Store is an in-memory controlstate.ControlState. The zero value is not
@@ -40,7 +37,7 @@ type Store struct {
 	mu       sync.Mutex
 	entities map[controlstate.Key]entity
 	records  map[controlstate.Key][]controlstate.Recorded
-	outcomes map[string]outcome
+	outcomes map[string]outcome // by content key
 	claims   map[string]controlstate.Claimed
 	bySeq    map[uint64]string // claim marker position to its Ref
 	seq      uint64
@@ -85,18 +82,12 @@ func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (contro
 	if err := uow.Validate(); err != nil {
 		return controlstate.Receipt{}, err
 	}
-	fp, err := fingerprint(uow)
-	if err != nil {
-		return controlstate.Receipt{}, err
-	}
+	key := uow.ContentKey()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if prev, seen := s.outcomes[uow.IdempotencyKey]; seen {
-		if prev.fingerprint != fp {
-			return controlstate.Receipt{}, fmt.Errorf("%w: %s", controlstate.ErrKeyReused, uow.IdempotencyKey)
-		}
+	if prev, seen := s.outcomes[key]; seen {
 		return controlstate.Receipt{Versions: maps.Clone(prev.versions), Records: slices.Clone(prev.records), Claim: prev.claim, Replayed: true}, prev.err
 	}
 
@@ -105,7 +96,7 @@ func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (contro
 	// The marker comes first, as in a ledger batch: its position precedes
 	// the records' (apply takes it).
 	first := s.seq
-	err = s.apply(uow)
+	err := s.apply(uow)
 	var records []uint64
 	if err == nil {
 		versions = uow.Versions()
@@ -119,7 +110,7 @@ func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (contro
 			records = append(records, first+uint64(i)+1)
 		}
 	}
-	s.outcomes[uow.IdempotencyKey] = outcome{fingerprint: fp, versions: versions, records: records, claim: claim, err: err}
+	s.outcomes[key] = outcome{versions: versions, records: records, claim: claim, err: err}
 	return controlstate.Receipt{Versions: maps.Clone(versions), Records: slices.Clone(records), Claim: claim}, err
 }
 
@@ -322,28 +313,6 @@ func (s *Store) ListPage(ctx context.Context, kind string, match map[string]stri
 		return all, "", nil
 	}
 	return all[:limit], all[limit-1].Key.String(), nil
-}
-
-// fingerprint hashes the content of a unit of work, without its key.
-// Preconditions and writes are sets, so their order does not count. Records
-// keep their order, which is the order they are appended in.
-func fingerprint(uow controlstate.UnitOfWork) ([sha256.Size]byte, error) {
-	byKey := func(a, b controlstate.Key) int {
-		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.ID, b.ID))
-	}
-	expect := slices.SortedFunc(slices.Values(uow.Expect), func(a, b controlstate.Precondition) int { return byKey(a.Key, b.Key) })
-	put := slices.SortedFunc(slices.Values(uow.Put), func(a, b controlstate.Write) int { return byKey(a.Key, b.Key) })
-	// encoding/json sorts map keys, so equal fields encode equally.
-	b, err := json.Marshal(struct {
-		Expect  []controlstate.Precondition
-		Put     []controlstate.Write
-		Records []controlstate.Record
-		Claim   *controlstate.Claim
-	}{expect, put, uow.Records, uow.Claim})
-	if err != nil {
-		return [sha256.Size]byte{}, fmt.Errorf("fingerprint: %w", err)
-	}
-	return sha256.Sum256(b), nil
 }
 
 // nonEmpty returns a copy of the positive balances, or nil when there is none.

@@ -136,9 +136,8 @@ func portErr(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, controlstate.ErrConflict),
-		// A key another writer took, or state that kept moving through every
-		// attempt: the caller lost a race and may retry, like a conflict.
-		errors.Is(err, controlstate.ErrKeyReused),
+		// State that kept moving through every attempt: the caller lost a race
+		// and may retry, like a conflict.
 		errors.Is(err, alertlife.ErrExhausted), errors.Is(err, rulelife.ErrExhausted):
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	case errors.Is(err, rulelife.ErrNotFound), errors.Is(err, alertlife.ErrNotFound):

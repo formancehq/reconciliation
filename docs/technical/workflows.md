@@ -118,9 +118,9 @@ sequenceDiagram
 - **Conflicts re-plan.** Every transition, an occurrence included, expects the alert's version. If the
   rule, its sequence or an alert moved meanwhile, the commit conflicts, and the evaluation loads,
   reads the sources and plans again (5 attempts). Every attempt reads the rule with its sequence or
-  after it, so a rule changed meanwhile is judged on its new definition, never on the old one. The idempotency key hashes the versions
-  read, so a re-plan never reuses a rejected key. It also hashes the evaluation ID, time and trigger,
-  so two evaluations never share one.
+  after it, so a rule changed meanwhile is judged on its new definition, never on the old one. The idempotency key hashes the
+  whole commit: the versions read, so a re-plan never reuses a rejected key, and the evaluation ID, time
+  and trigger, so two evaluations never share one.
 - **The capture** is a record on the sequence: verdict, trigger, rule revision, PIT, period, and
   each outcome's evidence, passes included. It lists up to 50 alert transitions
   (`transitionCount` gives the total). An outcome's evidence above 4 KiB is kept as a summary

@@ -152,9 +152,8 @@ func (r *EventRelay) Drain(ctx context.Context) (int, error) {
 		}
 		last := page[len(page)-1].Seq
 		_, err = r.cs.Commit(ctx, controlstate.UnitOfWork{
-			IdempotencyKey: fmt.Sprintf("relay:events:v%d:%d", cur.Version, last),
-			Expect:         []controlstate.Precondition{controlstate.Expect(cur)},
-			Put:            []controlstate.Write{{Key: relayCursor, Fields: map[string]string{fieldAfter: strconv.FormatUint(last, 10)}}},
+			Expect: []controlstate.Precondition{controlstate.Expect(cur)},
+			Put:    []controlstate.Write{{Key: relayCursor, Fields: map[string]string{fieldAfter: strconv.FormatUint(last, 10)}}},
 		})
 		switch {
 		case errors.Is(err, controlstate.ErrConflict):

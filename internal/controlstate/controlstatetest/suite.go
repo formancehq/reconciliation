@@ -58,10 +58,9 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"FailedCommitWritesNothing", testFailedCommitWritesNothing},
 		{"RecordsLandWithCommit", testRecordsLandWithCommit},
 		{"ConcurrentEvaluationsOfOneRule", testConcurrentEvaluationsOfOneRule},
-		{"RetryAfterConflictWithNewKey", testRetryAfterConflictWithNewKey},
-		{"RejectedKeyStaysConsumed", testRejectedKeyStaysConsumed},
+		{"RetryAfterConflict", testRetryAfterConflict},
+		{"RefusedUnitStaysRefused", testRefusedUnitStaysRefused},
 		{"ReplayReturnsFirstOutcome", testReplayReturnsFirstOutcome},
-		{"KeyReusedWithDifferentContent", testKeyReusedWithDifferentContent},
 		{"InvalidUnitOfWork", testInvalidUnitOfWork},
 		{"LoadReturnsCopies", testLoadReturnsCopies},
 		{"CommitReturnsNewVersions", testCommitReturnsNewVersions},
@@ -103,8 +102,6 @@ func newKey(kind string) controlstate.Key {
 	return controlstate.Key{Kind: kind, ID: uuid.NewString()}
 }
 
-func newIdemKey() string { return "contract-" + uuid.NewString() }
-
 func load(t *testing.T, s Store, k controlstate.Key) controlstate.Entry {
 	t.Helper()
 	snap, err := s.Load(t.Context(), k)
@@ -142,9 +139,8 @@ func records(t *testing.T, s Store, subject controlstate.Key) []controlstate.Rec
 func create(t *testing.T, s Store, k controlstate.Key, fields map[string]string) controlstate.Entry {
 	t.Helper()
 	got, err := s.Commit(t.Context(), controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(k)},
-		Put:            []controlstate.Write{{Key: k, Fields: fields}},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(k)},
+		Put:    []controlstate.Write{{Key: k, Fields: fields}},
 	})
 	require.NoError(t, err)
 	require.Equal(t, controlstate.Versions{k: 1}, got.Versions)
@@ -156,9 +152,8 @@ func create(t *testing.T, s Store, k controlstate.Key, fields map[string]string)
 // replace commits new fields over the loaded entry.
 func replace(e controlstate.Entry, fields map[string]string) controlstate.UnitOfWork {
 	return controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.Expect(e)},
-		Put:            []controlstate.Write{{Key: e.Key, Fields: fields}},
+		Expect: []controlstate.Precondition{controlstate.Expect(e)},
+		Put:    []controlstate.Write{{Key: e.Key, Fields: fields}},
 	}
 }
 
@@ -182,9 +177,8 @@ func testCreateIfAbsent(t *testing.T, s Store) {
 	create(t, s, k, map[string]string{"status": "OPEN", "by": "first"})
 
 	err := commitErr(t.Context(), s, controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(k)},
-		Put:            []controlstate.Write{{Key: k, Fields: map[string]string{"status": "OPEN", "by": "second"}}},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(k)},
+		Put:    []controlstate.Write{{Key: k, Fields: map[string]string{"status": "OPEN", "by": "second"}}},
 	})
 	require.ErrorIs(t, err, controlstate.ErrConflict)
 
@@ -201,10 +195,9 @@ func testConcurrentCreates(t *testing.T, s Store) {
 	for i := range writers {
 		wg.Go(func() {
 			errs[i] = commitErr(context.WithoutCancel(t.Context()), s, controlstate.UnitOfWork{
-				IdempotencyKey: newIdemKey(),
-				Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(k)},
-				Put:            []controlstate.Write{{Key: k, Fields: map[string]string{"status": "OPEN"}}},
-				Records:        []controlstate.Record{{Kind: "activity", Subject: k, Fields: map[string]string{"event": "opened"}}},
+				Expect:  []controlstate.Precondition{controlstate.ExpectAbsent(k)},
+				Put:     []controlstate.Write{{Key: k, Fields: map[string]string{"status": "OPEN", "by": strconv.Itoa(i)}}},
+				Records: []controlstate.Record{{Kind: "activity", Subject: k, Fields: map[string]string{"event": "opened"}}},
 			})
 		})
 	}
@@ -240,8 +233,7 @@ func testFailedCommitWritesNothing(t *testing.T, s Store) {
 	require.NoError(t, commitErr(t.Context(), s, replace(readAlert, map[string]string{"status": "ACK"})))
 
 	err := commitErr(t.Context(), s, controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.Expect(readRule), controlstate.Expect(readAlert)},
+		Expect: []controlstate.Precondition{controlstate.Expect(readRule), controlstate.Expect(readAlert)},
 		Put: []controlstate.Write{
 			{Key: rule, Fields: map[string]string{"name": "after"}},
 			{Key: alert, Fields: map[string]string{"status": "RESOLVED"}},
@@ -263,10 +255,9 @@ func testRecordsLandWithCommit(t *testing.T, s Store) {
 
 	for i, verdict := range []string{"fail", "pass"} {
 		require.NoError(t, commitErr(t.Context(), s, controlstate.UnitOfWork{
-			IdempotencyKey: newIdemKey(),
-			Expect:         []controlstate.Precondition{controlstate.Expect(e)},
-			Put:            []controlstate.Write{{Key: rule, Fields: map[string]string{"name": "r", "runs": strconv.Itoa(i + 1)}}},
-			Records:        []controlstate.Record{{Kind: "capture", Subject: rule, Fields: map[string]string{"verdict": verdict}}},
+			Expect:  []controlstate.Precondition{controlstate.Expect(e)},
+			Put:     []controlstate.Write{{Key: rule, Fields: map[string]string{"name": "r", "runs": strconv.Itoa(i + 1)}}},
+			Records: []controlstate.Record{{Kind: "capture", Subject: rule, Fields: map[string]string{"verdict": verdict}}},
 		}))
 		e = load(t, s, rule)
 	}
@@ -293,10 +284,9 @@ func testConcurrentEvaluationsOfOneRule(t *testing.T, s Store) {
 	for i := range evaluations {
 		wg.Go(func() {
 			errs[i] = commitErr(context.WithoutCancel(t.Context()), s, controlstate.UnitOfWork{
-				IdempotencyKey: newIdemKey(),
-				Expect:         []controlstate.Precondition{controlstate.Expect(read)},
-				Put:            []controlstate.Write{{Key: token, Fields: map[string]string{"run": "2"}}},
-				Records:        []controlstate.Record{{Kind: "capture", Subject: rule, Fields: map[string]string{"evaluation": uuid.NewString()}}},
+				Expect:  []controlstate.Precondition{controlstate.Expect(read)},
+				Put:     []controlstate.Write{{Key: token, Fields: map[string]string{"run": "2"}}},
+				Records: []controlstate.Record{{Kind: "capture", Subject: rule, Fields: map[string]string{"evaluation": uuid.NewString()}}},
 			})
 		})
 	}
@@ -307,7 +297,7 @@ func testConcurrentEvaluationsOfOneRule(t *testing.T, s Store) {
 	assert.Len(t, records(t, s, rule), 1, "one capture per token move")
 }
 
-func testRetryAfterConflictWithNewKey(t *testing.T, s Store) {
+func testRetryAfterConflict(t *testing.T, s Store) {
 	k := newKey("rule")
 	stale := create(t, s, k, map[string]string{"name": "v1"})
 	require.NoError(t, commitErr(t.Context(), s, replace(load(t, s, k), map[string]string{"name": "v2"})))
@@ -320,9 +310,10 @@ func testRetryAfterConflictWithNewKey(t *testing.T, s Store) {
 	assert.Equal(t, "mine", e.Fields["name"])
 }
 
-// Ledger v3 consumes the idempotency key of a rejected batch. The contract
-// makes that the rule for every adapter, so a retry always re-plans.
-func testRejectedKeyStaysConsumed(t *testing.T, s Store) {
+// Ledger v3 stores the refusal of a batch under its idempotency key. The
+// contract makes that the rule for every adapter: a unit of work that was
+// refused stays refused, and a retry re-plans.
+func testRefusedUnitStaysRefused(t *testing.T, s Store) {
 	k := newKey("rule")
 	stale := create(t, s, k, map[string]string{"name": "v1"})
 	require.NoError(t, commitErr(t.Context(), s, replace(load(t, s, k), map[string]string{"name": "v2"})))
@@ -330,14 +321,10 @@ func testRejectedKeyStaysConsumed(t *testing.T, s Store) {
 	rejected := replace(stale, map[string]string{"name": "mine"})
 	require.ErrorIs(t, commitErr(t.Context(), s, rejected), controlstate.ErrConflict)
 
-	// Same key, same content: the first outcome again.
-	require.ErrorIs(t, commitErr(t.Context(), s, rejected), controlstate.ErrConflict)
-
-	// Same key, re-planned content: the key is spent.
-	replanned := replace(load(t, s, k), map[string]string{"name": "mine"})
-	replanned.IdempotencyKey = rejected.IdempotencyKey
-	require.ErrorIs(t, commitErr(t.Context(), s, replanned), controlstate.ErrKeyReused)
+	require.ErrorIs(t, commitErr(t.Context(), s, rejected), controlstate.ErrConflict, "the first outcome again")
 	assert.Equal(t, "v2", load(t, s, k).Fields["name"])
+
+	require.NoError(t, commitErr(t.Context(), s, replace(load(t, s, k), map[string]string{"name": "mine"})), "re-planned on the version read")
 }
 
 // A lost response is resolved by replaying the same unit of work. The replay
@@ -359,32 +346,12 @@ func testReplayReturnsFirstOutcome(t *testing.T, s Store) {
 	assert.Len(t, records(t, s, k), 1, "the replay did not append again")
 }
 
-func testKeyReusedWithDifferentContent(t *testing.T, s Store) {
-	k := newKey("rule")
-	e := create(t, s, k, map[string]string{"name": "v1"})
-
-	uow := replace(e, map[string]string{"name": "v2"})
-	require.NoError(t, commitErr(t.Context(), s, uow))
-
-	other := replace(load(t, s, k), map[string]string{"name": "v3"})
-	other.IdempotencyKey = uow.IdempotencyKey
-	require.ErrorIs(t, commitErr(t.Context(), s, other), controlstate.ErrKeyReused)
-
-	got := load(t, s, k)
-	assert.Equal(t, controlstate.Version(2), got.Version)
-	assert.Equal(t, "v2", got.Fields["name"])
-}
-
 func testInvalidUnitOfWork(t *testing.T, s Store) {
 	a, b := newKey("alert"), newKey("alert")
 	put := func(k controlstate.Key) controlstate.Write {
 		return controlstate.Write{Key: k, Fields: map[string]string{"status": "OPEN"}}
 	}
 	for name, uow := range map[string]controlstate.UnitOfWork{
-		"empty idempotency key": {
-			Expect: []controlstate.Precondition{controlstate.ExpectAbsent(a)},
-			Put:    []controlstate.Write{put(a)},
-		},
 		"nothing to commit": {
 			Expect: []controlstate.Precondition{controlstate.ExpectAbsent(a)},
 		},
@@ -425,17 +392,7 @@ func testInvalidUnitOfWork(t *testing.T, s Store) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			key := newIdemKey()
-			if name != "empty idempotency key" {
-				uow.IdempotencyKey = key
-			}
 			require.ErrorIs(t, commitErr(t.Context(), s, uow), controlstate.ErrInvalid)
-
-			// Validation runs before acceptance, so the key is still free.
-			require.NoError(t, commitErr(t.Context(), s, controlstate.UnitOfWork{
-				IdempotencyKey: key,
-				Records:        []controlstate.Record{{Kind: "activity", Subject: newKey("rule")}},
-			}))
 		})
 	}
 	assert.False(t, load(t, s, a).Exists())
@@ -475,8 +432,7 @@ func testCommitReturnsNewVersions(t *testing.T, s Store) {
 	token := newKey("token")
 
 	created := controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(rule), controlstate.ExpectAbsent(token)},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(rule), controlstate.ExpectAbsent(token)},
 		Put: []controlstate.Write{
 			{Key: rule, Fields: map[string]string{"name": "v1"}},
 			{Key: token, Fields: map[string]string{"run": "1"}},
@@ -487,9 +443,8 @@ func testCommitReturnsNewVersions(t *testing.T, s Store) {
 	assert.Equal(t, controlstate.Versions{rule: 1, token: 1}, got.Versions)
 
 	update := controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.Expect(load(t, s, rule))},
-		Put:            []controlstate.Write{{Key: rule, Fields: map[string]string{"name": "v2"}}},
+		Expect: []controlstate.Precondition{controlstate.Expect(load(t, s, rule))},
+		Put:    []controlstate.Write{{Key: rule, Fields: map[string]string{"name": "v2"}}},
 	}
 	got, err = s.Commit(t.Context(), update)
 	require.NoError(t, err)
@@ -512,18 +467,16 @@ func testCommitReturnsNewVersions(t *testing.T, s Store) {
 func testStatusMoveGuardsTheStatus(t *testing.T, s Store) {
 	k := newKey("alert")
 	_, err := s.Commit(t.Context(), controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(k)},
-		Put:            []controlstate.Write{{Key: k, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"OPEN": 1}}},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(k)},
+		Put:    []controlstate.Write{{Key: k, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"OPEN": 1}}},
 	})
 	require.NoError(t, err)
 	opened := load(t, s, k)
 	assert.Equal(t, map[string]int64{"OPEN": 1}, opened.Balances)
 
 	ack := controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.Expect(opened)},
-		Put:            []controlstate.Write{{Key: k, Fields: map[string]string{"status": "ack"}, Move: map[string]int64{"OPEN": -1, "ACK": 1}}},
+		Expect: []controlstate.Precondition{controlstate.Expect(opened)},
+		Put:    []controlstate.Write{{Key: k, Fields: map[string]string{"status": "ack"}, Move: map[string]int64{"OPEN": -1, "ACK": 1}}},
 	}
 	require.NoError(t, commitErr(t.Context(), s, ack))
 	acked := load(t, s, k)
@@ -531,9 +484,8 @@ func testStatusMoveGuardsTheStatus(t *testing.T, s Store) {
 	assert.Equal(t, map[string]int64{"ACK": 1}, acked.Balances)
 
 	err = commitErr(t.Context(), s, controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.Expect(acked)},
-		Put:            []controlstate.Write{{Key: k, Fields: map[string]string{"status": "ack"}, Move: map[string]int64{"OPEN": -1, "ACK": 1}}},
+		Expect: []controlstate.Precondition{controlstate.Expect(acked)},
+		Put:    []controlstate.Write{{Key: k, Fields: map[string]string{"status": "ack"}, Move: map[string]int64{"OPEN": -1, "ACK": 1}}},
 	})
 	require.ErrorIs(t, err, controlstate.ErrConflict, "the alert is no longer open")
 	got := load(t, s, k)
@@ -571,8 +523,7 @@ func testOccurrenceTakesAVersion(t *testing.T, s Store) {
 // evaluations and an evaluation planned on the old rule cannot commit.
 func ruleChange(rule, seq controlstate.Entry, fields map[string]string) controlstate.UnitOfWork {
 	return controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.Expect(rule), controlstate.Expect(seq)},
+		Expect: []controlstate.Precondition{controlstate.Expect(rule), controlstate.Expect(seq)},
 		Put: []controlstate.Write{
 			{Key: rule.Key, Fields: fields},
 			{Key: seq.Key, Fields: map[string]string{"last": "rule.updated"}},
@@ -583,10 +534,9 @@ func ruleChange(rule, seq controlstate.Entry, fields map[string]string) controls
 
 func evaluation(seq controlstate.Entry, verdict string) controlstate.UnitOfWork {
 	return controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.Expect(seq)},
-		Put:            []controlstate.Write{{Key: seq.Key, Fields: map[string]string{"last": "capture"}}},
-		Records:        []controlstate.Record{{Kind: "capture", Subject: seq.Key, Fields: map[string]string{"verdict": verdict}}},
+		Expect:  []controlstate.Precondition{controlstate.Expect(seq)},
+		Put:     []controlstate.Write{{Key: seq.Key, Fields: map[string]string{"last": "capture"}}},
+		Records: []controlstate.Record{{Kind: "capture", Subject: seq.Key, Fields: map[string]string{"verdict": verdict}}},
 	}
 }
 
@@ -726,7 +676,7 @@ const deletedAt = "2026-11-30T10:00:00Z"
 func newRule(t *testing.T, s Store) string {
 	t.Helper()
 	id := uuid.NewString()
-	_, err := rulelife.Create(t.Context(), s, id, map[string]string{"template": "balance_bounds", "enabled": "true"}, newIdemKey(), nil)
+	_, err := rulelife.Create(t.Context(), s, id, map[string]string{"template": "balance_bounds", "enabled": "true"}, nil)
 	require.NoError(t, err)
 	return id
 }
@@ -818,9 +768,8 @@ func openAlert(t *testing.T, s Store, ruleID string, status string, move map[str
 	t.Helper()
 	k := controlstate.Key{Kind: rulelife.KindAlert, ID: ruleID + ":" + uuid.NewString()}
 	_, err := s.Commit(t.Context(), controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(k)},
-		Put:            []controlstate.Write{{Key: k, Fields: map[string]string{rulelife.FieldStatus: status, rulelife.FieldRule: ruleID}, Move: move}},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(k)},
+		Put:    []controlstate.Write{{Key: k, Fields: map[string]string{rulelife.FieldStatus: status, rulelife.FieldRule: ruleID}, Move: move}},
 	})
 	require.NoError(t, err)
 	return k
@@ -986,12 +935,12 @@ func testListPageWalksEveryMatchOnce(t *testing.T, s Store) {
 	want := map[string]bool{}
 	for range 5 {
 		id := uuid.NewString()
-		_, err := rulelife.Create(ctx, s, id, nil, newIdemKey(), nil)
+		_, err := rulelife.Create(ctx, s, id, nil, nil)
 		require.NoError(t, err)
 		want[id] = true
 	}
 	off := uuid.NewString()
-	_, err := rulelife.Create(ctx, s, off, map[string]string{rulelife.FieldEnabled: "false"}, newIdemKey(), nil)
+	_, err := rulelife.Create(ctx, s, off, map[string]string{rulelife.FieldEnabled: "false"}, nil)
 	require.NoError(t, err)
 
 	got := map[string]bool{}
@@ -1198,9 +1147,8 @@ func testReceiptNamesTheRecords(t *testing.T, s Store) {
 	rule := newKey("rule")
 	other := newKey("rule")
 	uow := controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(rule)},
-		Put:            []controlstate.Write{{Key: rule, Fields: map[string]string{"n": "1"}}},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(rule)},
+		Put:    []controlstate.Write{{Key: rule, Fields: map[string]string{"n": "1"}}},
 		Records: []controlstate.Record{
 			{Kind: "activity", Subject: rule, Fields: map[string]string{"on": "write"}},
 			{Kind: "capture", Subject: other, Fields: map[string]string{"on": "own"}},
@@ -1233,8 +1181,7 @@ func testFeedReadsRecordsInCommitOrder(t *testing.T, s Store) {
 	rule := newKey("rule")
 	alert := newKey("alert")
 	first, err := s.Commit(ctx, controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(rule), controlstate.ExpectAbsent(alert)},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(rule), controlstate.ExpectAbsent(alert)},
 		Put: []controlstate.Write{
 			{Key: rule, Fields: map[string]string{"n": "1"}},
 			{Key: alert, Fields: map[string]string{"status": "open"}, Move: map[string]int64{"OPEN": 1}},
@@ -1244,9 +1191,8 @@ func testFeedReadsRecordsInCommitOrder(t *testing.T, s Store) {
 	require.NoError(t, err)
 	require.Len(t, first.Records, 1)
 	second, err := s.Commit(ctx, controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.Expect(load(t, s, alert))},
-		Put:            []controlstate.Write{{Key: alert, Fields: map[string]string{"status": "open", "occurrences": "2"}}},
+		Expect: []controlstate.Precondition{controlstate.Expect(load(t, s, alert))},
+		Put:    []controlstate.Write{{Key: alert, Fields: map[string]string{"status": "open", "occurrences": "2"}}},
 		Records: []controlstate.Record{
 			{Kind: "capture", Subject: rule, Fields: map[string]string{"event": "capture"}},
 			{Kind: "activity", Subject: alert, Fields: map[string]string{"event": "occurred"}},
@@ -1302,11 +1248,10 @@ func testClaimLandsWithTheWrite(t *testing.T, s Store) {
 	rule := newKey("rule")
 	ref := newClaimRef()
 	uow := controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(rule)},
-		Put:            []controlstate.Write{{Key: rule, Fields: map[string]string{"n": "1"}}},
-		Records:        []controlstate.Record{{Kind: "activity", Subject: rule, Fields: map[string]string{"on": "create"}}},
-		Claim:          &controlstate.Claim{Ref: ref, Subject: rule, Fields: map[string]string{"fp": "abc"}},
+		Expect:  []controlstate.Precondition{controlstate.ExpectAbsent(rule)},
+		Put:     []controlstate.Write{{Key: rule, Fields: map[string]string{"n": "1"}}},
+		Records: []controlstate.Record{{Kind: "activity", Subject: rule, Fields: map[string]string{"on": "create"}}},
+		Claim:   &controlstate.Claim{Ref: ref, Subject: rule, Fields: map[string]string{"fp": "abc"}},
 	}
 	r, err := s.Commit(ctx, uow)
 	require.NoError(t, err)
@@ -1349,18 +1294,16 @@ func testHeldClaimRefusesTheUnit(t *testing.T, s Store) {
 	first, other := newKey("rule"), newKey("rule")
 	ref := newClaimRef()
 	r, err := s.Commit(ctx, controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(first)},
-		Put:            []controlstate.Write{{Key: first, Fields: map[string]string{"n": "1"}}},
-		Claim:          &controlstate.Claim{Ref: ref, Subject: first},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(first)},
+		Put:    []controlstate.Write{{Key: first, Fields: map[string]string{"n": "1"}}},
+		Claim:  &controlstate.Claim{Ref: ref, Subject: first},
 	})
 	require.NoError(t, err)
 
 	_, err = s.Commit(ctx, controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(other)},
-		Put:            []controlstate.Write{{Key: other, Fields: map[string]string{"n": "1"}}},
-		Claim:          &controlstate.Claim{Ref: ref, Subject: other},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(other)},
+		Put:    []controlstate.Write{{Key: other, Fields: map[string]string{"n": "1"}}},
+		Claim:  &controlstate.Claim{Ref: ref, Subject: other},
 	})
 	require.ErrorIs(t, err, controlstate.ErrClaimed)
 	assert.NotErrorIs(t, err, controlstate.ErrConflict, "a held claim is no conflict to re-plan")
@@ -1401,8 +1344,7 @@ func testClaimOnlyUnit(t *testing.T, s Store) {
 	ref := newClaimRef()
 	fields := map[string]string{"fp": "f1", "status": "409", "body": `{"errorCode":"CONFLICT","errorMessage":"réconciliation €"}`}
 	r, err := s.Commit(ctx, controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Claim:          &controlstate.Claim{Ref: ref, Subject: rule, Fields: fields},
+		Claim: &controlstate.Claim{Ref: ref, Subject: rule, Fields: fields},
 	})
 	require.NoError(t, err)
 	require.NotZero(t, r.Claim)
@@ -1433,10 +1375,9 @@ func testConcurrentClaimsOneWinner(t *testing.T, s Store) {
 		wg.Go(func() {
 			k := newKey("rule")
 			_, errs[i] = s.Commit(ctx, controlstate.UnitOfWork{
-				IdempotencyKey: newIdemKey(),
-				Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(k)},
-				Put:            []controlstate.Write{{Key: k, Fields: map[string]string{"i": strconv.Itoa(i)}}},
-				Claim:          &controlstate.Claim{Ref: ref, Subject: k},
+				Expect: []controlstate.Precondition{controlstate.ExpectAbsent(k)},
+				Put:    []controlstate.Write{{Key: k, Fields: map[string]string{"i": strconv.Itoa(i)}}},
+				Claim:  &controlstate.Claim{Ref: ref, Subject: k},
 			})
 		})
 	}
@@ -1466,9 +1407,8 @@ func testClaimingRidesOnTheFirstCommit(t *testing.T, s Store) {
 	_, err := cs.Load(ctx, rule)
 	require.NoError(t, err)
 	_, err = cs.Commit(ctx, controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(rule)},
-		Put:            []controlstate.Write{{Key: rule, Fields: map[string]string{"n": "1"}}},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(rule)},
+		Put:    []controlstate.Write{{Key: rule, Fields: map[string]string{"n": "1"}}},
 	})
 	require.NoError(t, err)
 	seq := in.Committed()
@@ -1484,9 +1424,8 @@ func testClaimingRidesOnTheFirstCommit(t *testing.T, s Store) {
 	actx := controlstate.WithClaimIntent(t.Context(), again)
 	other := newKey("rule")
 	err = commitErr(actx, cs, controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(other)},
-		Put:            []controlstate.Write{{Key: other, Fields: map[string]string{"n": "1"}}},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(other)},
+		Put:    []controlstate.Write{{Key: other, Fields: map[string]string{"n": "1"}}},
 	})
 	require.ErrorIs(t, err, controlstate.ErrClaimed)
 	by, claimed := again.ClaimedBy()
@@ -1518,7 +1457,7 @@ func testHeldClaimWinsOverAStaleVersion(t *testing.T, s Store) {
 	first := replace(e, map[string]string{"n": "2"})
 	first.Claim = &controlstate.Claim{Ref: ref, Subject: rule}
 	require.NoError(t, commitErr(ctx, s, first))
-	again := replace(e, map[string]string{"n": "2"})
+	again := replace(e, map[string]string{"n": "2", "at": "later"})
 	again.Claim = &controlstate.Claim{Ref: ref, Subject: rule}
 	require.ErrorIs(t, commitErr(ctx, s, again), controlstate.ErrClaimed)
 }
@@ -1542,8 +1481,7 @@ func testClaimFieldsAreBounded(t *testing.T, s Store) {
 		"values too long together": together,
 	} {
 		_, err := s.Commit(ctx, controlstate.UnitOfWork{
-			IdempotencyKey: newIdemKey(),
-			Claim:          &controlstate.Claim{Ref: ref, Subject: rule, Fields: fields},
+			Claim: &controlstate.Claim{Ref: ref, Subject: rule, Fields: fields},
 		})
 		require.ErrorIs(t, err, controlstate.ErrInvalid, name)
 	}

@@ -21,7 +21,7 @@ const at = "2026-12-03T10:00:00Z"
 func newRule(t *testing.T, s *memstate.Store) string {
 	t.Helper()
 	id := uuid.NewString()
-	_, err := rulelife.Create(t.Context(), s, id, map[string]string{"template": "balance_bounds"}, uuid.NewString(), nil)
+	_, err := rulelife.Create(t.Context(), s, id, map[string]string{"template": "balance_bounds"}, nil)
 	require.NoError(t, err)
 	return id
 }
@@ -38,8 +38,7 @@ func putAlert(t *testing.T, s controlstate.ControlState, rule, id, status, asset
 	t.Helper()
 	k := controlstate.Key{Kind: rulelife.KindAlert, ID: id}
 	_, err := s.Commit(t.Context(), controlstate.UnitOfWork{
-		IdempotencyKey: "put:" + id,
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(k)},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(k)},
 		Put: []controlstate.Write{{Key: k, Fields: map[string]string{
 			rulelife.FieldRule: rule, rulelife.FieldStatus: status, "snoozedUntil": at,
 		}, Move: map[string]int64{asset: 1}}},
@@ -125,9 +124,8 @@ func (r *seqRacer) Commit(ctx context.Context, uow controlstate.UnitOfWork) (con
 		}
 		f["last"] = "capture"
 		_, err := r.Store.Commit(ctx, controlstate.UnitOfWork{
-			IdempotencyKey: "capture:" + r.seq.ID,
-			Expect:         []controlstate.Precondition{controlstate.Expect(e)},
-			Put:            []controlstate.Write{{Key: r.seq, Fields: f}},
+			Expect: []controlstate.Precondition{controlstate.Expect(e)},
+			Put:    []controlstate.Write{{Key: r.seq, Fields: f}},
 		})
 		require.NoError(r.t, err)
 	})

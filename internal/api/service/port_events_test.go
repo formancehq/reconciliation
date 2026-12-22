@@ -233,9 +233,8 @@ func TestEventRelaySkipsAMalformedAlertRecord(t *testing.T) {
 	// An alert written without its API id, with an event on it.
 	bad := alertlife.AlertKey(r.ID.String(), "continuous", "broken")
 	_, err := f.cs.Commit(ctx, controlstate.UnitOfWork{
-		IdempotencyKey: "malformed-alert",
-		Expect:         []controlstate.Precondition{{Key: bad, Version: controlstate.Absent}},
-		Put:            []controlstate.Write{{Key: bad, Fields: map[string]string{alertlife.FieldStatus: alertlife.StatusOpen}}},
+		Expect: []controlstate.Precondition{{Key: bad, Version: controlstate.Absent}},
+		Put:    []controlstate.Write{{Key: bad, Fields: map[string]string{alertlife.FieldStatus: alertlife.StatusOpen}}},
 		Records: []controlstate.Record{{Kind: "activity", Subject: bad, Fields: map[string]string{
 			"action": "alert.opened", "event": uuid.Must(uuid.NewV7()).String(), "toStatus": alertlife.StatusOpen,
 		}}},
@@ -267,9 +266,8 @@ func TestEventRelayReportsASkipWhenALaterPageFails(t *testing.T) {
 	bad := alertlife.AlertKey(r.ID.String(), "continuous", "broken")
 	badEvent := uuid.Must(uuid.NewV7()).String()
 	_, err := f.cs.Commit(ctx, controlstate.UnitOfWork{
-		IdempotencyKey: "malformed-alert",
-		Expect:         []controlstate.Precondition{{Key: bad, Version: controlstate.Absent}},
-		Put:            []controlstate.Write{{Key: bad, Fields: map[string]string{alertlife.FieldStatus: alertlife.StatusOpen}}},
+		Expect: []controlstate.Precondition{{Key: bad, Version: controlstate.Absent}},
+		Put:    []controlstate.Write{{Key: bad, Fields: map[string]string{alertlife.FieldStatus: alertlife.StatusOpen}}},
 		Records: []controlstate.Record{{Kind: "activity", Subject: bad, Fields: map[string]string{
 			"action": "alert.opened", "event": badEvent, "toStatus": alertlife.StatusOpen,
 		}}},

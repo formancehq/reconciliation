@@ -149,7 +149,7 @@ external and read-only to it. The layout is one account per entity (RFC 0022):
   one, so state and history commit together. Otherwise it has a transaction of its own, which
   posts `[CSR 1]`.
 - **Units of work.** An evaluation commits its capture and every alert transition in one batch.
-  Its idempotency key hashes the versions read and the intent (evaluation ID, time and trigger), so a
+  Its idempotency key hashes its content, versions read and evaluation ID included, so a
   retransmit is deduplicated and a concurrent writer loses on the version reference instead.
 
 The programs (`cs_write`, `cs_record`) are stored Numscript,

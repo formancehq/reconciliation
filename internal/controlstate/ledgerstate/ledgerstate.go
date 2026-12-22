@@ -325,7 +325,7 @@ func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (contro
 	// (docs/technical/architecture/subsystems/admission/idempotency.md, ledger
 	// main 547874fe3): the control ledger's name goes into the hash, so two
 	// control ledgers on one cluster never share a key.
-	sum := sha256.Sum256([]byte(s.ledger + "\x00" + uow.IdempotencyKey))
+	sum := sha256.Sum256([]byte(s.ledger + "\x00" + uow.ContentKey()))
 	requests, recIdx, err := s.requests(uow, idempotencyPrefix+hex.EncodeToString(sum[:]))
 	if err != nil {
 		return controlstate.Receipt{}, err
@@ -363,10 +363,6 @@ func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (contro
 	return r, nil
 }
 
-func byKey(a, b controlstate.Key) int {
-	return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.ID, b.ID))
-}
-
 // requests builds the batch: one transaction per write, in key order,
 // then one per record not merged into its subject's write, in the order given.
 //
@@ -395,7 +391,7 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 	}
 
 	var out []*servicepb.Request
-	for _, p := range slices.SortedFunc(slices.Values(uow.Expect), func(a, b controlstate.Precondition) int { return byKey(a.Key, b.Key) }) {
+	for _, p := range slices.SortedFunc(slices.Values(uow.Expect), func(a, b controlstate.Precondition) int { return a.Key.Compare(b.Key) }) {
 		addr, err := s.layout.Address(p.Key)
 		if err != nil {
 			return nil, nil, err
@@ -501,12 +497,16 @@ func encode(fields map[string]string) (string, error) {
 // in no list is a rejection: it is deterministic until proven otherwise.
 var (
 	// conflictReasons: the state moved since it was loaded. Re-load and
-	// re-plan under a new key.
+	// re-plan.
 	conflictReasons = map[string]bool{
 		ledger.ReasonTransactionReferenceConflict: true, // a version taken by another writer
 		"INSUFFICIENT_FUNDS":                      true, // a status unit no longer held
+		// The key hashes the unit of work, so another content under it is the
+		// same unit written by a version of the adapter that encodes it
+		// differently, inside the key's 24 hours.
+		ledger.ReasonIdempotencyKeyConflict: true,
 	}
-	// unavailableReasons: transient. Retry the same unit with the same key.
+	// unavailableReasons: transient. Retry the same unit.
 	// The Ledger also sends every reason of its unavailable kind with the
 	// code Unavailable (ledger main f75d690cf, internal/domain/reason.go:
 	// 126-135, internal/adapter/grpcerr/errors.go:115-116), which mapError
@@ -551,8 +551,6 @@ func mapError(err error) error {
 	// internal/domain/processing/numscript/vm.go:181-187).
 	reason := ledger.ErrorReason(err, ledger.ErrorDomain)
 	switch {
-	case reason == ledger.ReasonIdempotencyKeyConflict:
-		return fmt.Errorf("%w: %s", controlstate.ErrKeyReused, st.Message())
 	case conflictReasons[reason]:
 		return fmt.Errorf("%w: %s", controlstate.ErrConflict, st.Message())
 	case unavailableReasons[reason], st.Code() == codes.Unavailable, reason == "" && transientCodes[st.Code()]:

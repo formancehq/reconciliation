@@ -72,7 +72,6 @@ func TestIntegration_ReconChart(t *testing.T) {
 	alert := controlstate.Key{Kind: ledgerstate.KindAlert, ID: alertID(rid, "2026-11", "9c4e1a7b3f20d5e8")}
 	commit := func(uow controlstate.UnitOfWork) {
 		t.Helper()
-		uow.IdempotencyKey = uuid.NewString()
 		_, err := store.Commit(ctx, uow)
 		require.NoError(t, err)
 	}
@@ -134,9 +133,8 @@ func TestIntegration_ReconChart(t *testing.T) {
 	// STRICT: an address outside the chart is refused.
 	bad := controlstate.Key{Kind: ledgerstate.KindAlert, ID: alertID(rid, "2026_11", "9c4e")}
 	_, err = store.Commit(ctx, controlstate.UnitOfWork{
-		IdempotencyKey: uuid.NewString(),
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(bad)},
-		Put:            []controlstate.Write{{Key: bad, Fields: map[string]string{"status": "open"}}},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(bad)},
+		Put:    []controlstate.Write{{Key: bad, Fields: map[string]string{"status": "open"}}},
 	})
 	require.ErrorIs(t, err, controlstate.ErrInvalid, "the layout refuses a key outside the chart before the ledger sees it")
 
@@ -170,18 +168,15 @@ func TestIntegration_RejectedBatchFreesItsReferences(t *testing.T) {
 	fields := map[string]string{"template": "balance_bounds", "enabled": "true"}
 
 	_, err := store.Commit(ctx, controlstate.UnitOfWork{
-		IdempotencyKey: uuid.NewString(),
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(b)},
-		Put:            []controlstate.Write{{Key: b, Fields: fields}},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(b)},
+		Put:    []controlstate.Write{{Key: b, Fields: fields}},
 	})
 	require.NoError(t, err)
 
 	// A is new, B is stale: B's reference rule:{b}:v1 is already taken.
-	rejectedKey := uuid.NewString()
 	_, err = store.Commit(ctx, controlstate.UnitOfWork{
-		IdempotencyKey: rejectedKey,
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(a), controlstate.ExpectAbsent(b)},
-		Put:            []controlstate.Write{{Key: a, Fields: fields}, {Key: b, Fields: fields}},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(a), controlstate.ExpectAbsent(b)},
+		Put:    []controlstate.Write{{Key: a, Fields: fields}, {Key: b, Fields: fields}},
 	})
 	require.ErrorIs(t, err, controlstate.ErrConflict)
 	t.Logf("rejected: %v", err)
@@ -197,23 +192,21 @@ func TestIntegration_RejectedBatchFreesItsReferences(t *testing.T) {
 	assert.NotContains(t, refs, "rule:"+ids[0]+":v1", "no transaction holds A's reference")
 	assert.Contains(t, refs, "rule:"+ids[1]+":v1", "the listing sees committed references")
 
-	// A's reference is free: the same write, re-planned under a new key, commits.
+	// A's reference is free: the same write, on its own, commits.
 	receipt, err := store.Commit(ctx, controlstate.UnitOfWork{
-		IdempotencyKey: uuid.NewString(),
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(a)},
-		Put:            []controlstate.Write{{Key: a, Fields: fields}},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(a)},
+		Put:    []controlstate.Write{{Key: a, Fields: fields}},
 	})
 	require.NoError(t, err, "a rejected batch must leave its references free")
 	assert.Equal(t, controlstate.Version(1), receipt.Versions[a])
 
-	// The rejected batch's idempotency key stays consumed.
+	// The rejected batch stays rejected under its idempotency key.
 	_, err = store.Commit(ctx, controlstate.UnitOfWork{
-		IdempotencyKey: rejectedKey,
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(a), controlstate.ExpectAbsent(b)},
-		Put:            []controlstate.Write{{Key: a, Fields: fields}, {Key: b, Fields: fields}},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(a), controlstate.ExpectAbsent(b)},
+		Put:    []controlstate.Write{{Key: a, Fields: fields}, {Key: b, Fields: fields}},
 	})
-	require.Error(t, err, "replaying the rejected key returns its first outcome")
-	t.Logf("replay of the rejected key: %v", err)
+	require.Error(t, err, "the same unit of work returns its first outcome")
+	t.Logf("replay of the rejected batch: %v", err)
 }
 
 // TestIntegration_ReconRuleDeletion deletes a rule on the reconciliation chart
@@ -223,7 +216,7 @@ func TestIntegration_ReconRuleDeletion(t *testing.T) {
 	store, client, name := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
 	ctx := t.Context()
 	rid := uuid.NewString()
-	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds", "enabled": "true"}, uuid.NewString(), nil)
+	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds", "enabled": "true"}, nil)
 	require.NoError(t, err)
 	_, seq := rulelife.Keys(rid)
 	snap, err := store.Load(ctx, seq)
@@ -231,8 +224,7 @@ func TestIntegration_ReconRuleDeletion(t *testing.T) {
 	alert := controlstate.Key{Kind: ledgerstate.KindAlert, ID: alertID(rid, "2026-11", "9c4e1a7b3f20d5e8")}
 	acked := controlstate.Key{Kind: ledgerstate.KindAlert, ID: alertID(rid, "2026-11", "5d2f8e0a6b4c1973")}
 	_, err = store.Commit(ctx, controlstate.UnitOfWork{
-		IdempotencyKey: uuid.NewString(),
-		Expect:         []controlstate.Precondition{controlstate.Expect(snap.Get(seq)), controlstate.ExpectAbsent(alert), controlstate.ExpectAbsent(acked)},
+		Expect: []controlstate.Precondition{controlstate.Expect(snap.Get(seq)), controlstate.ExpectAbsent(alert), controlstate.ExpectAbsent(acked)},
 		Put: []controlstate.Write{
 			{Key: seq, Fields: map[string]string{"state": "active", "last": "capture"}},
 			{Key: alert, Fields: map[string]string{"status": "open", "rule": rid, "period": "2026-11"}, Move: map[string]int64{"OPEN": 1}},
@@ -282,7 +274,7 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 	store, client, name := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
 	ctx := t.Context()
 	rid := uuid.NewString()
-	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString(), nil)
+	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, nil)
 	require.NoError(t, err)
 	clock := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 	evaluate := func(outcomes []alertlife.Outcome, evalErr error) alertlife.Summary {
@@ -357,7 +349,7 @@ func TestIntegration_ReconCheckedResolveAndExpiry(t *testing.T) {
 	store, _, _ := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
 	ctx := t.Context()
 	rid := uuid.NewString()
-	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString(), nil)
+	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, nil)
 	require.NoError(t, err)
 	clock := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 	found := func(outcomes ...alertlife.Outcome) alertlife.Evaluator {
@@ -416,7 +408,7 @@ func TestIntegration_ReconOversizedEvidenceCommits(t *testing.T) {
 	store, _, _ := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
 	ctx := t.Context()
 	rid := uuid.NewString()
-	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString(), nil)
+	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, nil)
 	require.NoError(t, err)
 	big := `{"residual":"-50","rows":"` + strings.Repeat("x", 40_000) + `"}`
 	var outcomes []alertlife.Outcome
@@ -443,7 +435,7 @@ func TestIntegration_ABusyPeriodFitsOneCommand(t *testing.T) {
 	store, _, _ := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
 	ctx := t.Context()
 	rid := uuid.NewString()
-	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, uuid.NewString(), nil)
+	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, nil)
 	require.NoError(t, err)
 	// Each outcome carries its evidence and 20 labels, as a fan-out rule's do.
 	labels := map[string]string{}

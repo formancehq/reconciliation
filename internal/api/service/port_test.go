@@ -463,7 +463,7 @@ func TestPortRecoverFinishesCutDeletions(t *testing.T) {
 // a validation error.
 func TestPortErrMapsLostRacesToConflict(t *testing.T) {
 	for _, err := range []error{
-		controlstate.ErrConflict, controlstate.ErrKeyReused,
+		controlstate.ErrConflict,
 		alertlife.ErrExhausted, rulelife.ErrExhausted,
 	} {
 		assert.ErrorIs(t, portErr(fmt.Errorf("wrapped: %w", err)), ErrConflict, "%v", err)

@@ -96,9 +96,8 @@ func (f *portFixture) corrupt(key controlstate.Key, field, value string) {
 	require.True(f.t, e.Exists(), "%s", key)
 	fields := maps.Clone(e.Fields)
 	fields[field] = value
-	_, err = f.cs.Commit(f.t.Context(), controlstate.UnitOfWork{IdempotencyKey: uuid.NewString(),
-		Expect: []controlstate.Precondition{controlstate.Expect(e)},
-		Put:    []controlstate.Write{{Key: key, Fields: fields}}})
+	_, err = f.cs.Commit(f.t.Context(), controlstate.UnitOfWork{Expect: []controlstate.Precondition{controlstate.Expect(e)},
+		Put: []controlstate.Write{{Key: key, Fields: fields}}})
 	require.NoError(f.t, err)
 }
 

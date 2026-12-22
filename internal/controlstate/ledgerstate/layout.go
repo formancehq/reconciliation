@@ -78,8 +78,7 @@ var (
 )
 
 // Address validates each segment against the chart before the ledger sees it,
-// so a malformed key fails with ErrInvalid and does not consume the
-// idempotency key of a rejected batch.
+// so a malformed key fails with ErrInvalid and costs no batch.
 func (r Recon) Address(k controlstate.Key) (string, error) {
 	invalid := func() (string, error) {
 		return "", fmt.Errorf("%w: %s is outside the reconciliation chart", controlstate.ErrInvalid, k)

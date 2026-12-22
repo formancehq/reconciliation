@@ -2,12 +2,9 @@ package controlstate
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"sync"
 )
 
@@ -211,8 +208,8 @@ func ClaimIntentFrom(ctx context.Context) *ClaimIntent {
 // the first commit, the marker lands before anything else the request
 // writes: a request that finds its Ref held has written nothing.
 //
-// The claim's Ref goes into the unit's idempotency key, so two requests with
-// different Refs never share a batch key. Loads and lists note the first
+// The claim is part of the unit's content, so two requests with different Refs
+// are never taken for one another. Loads and lists note the first
 // entity the request reads, for a claim-only marker (CommitClaim).
 func Claiming(next Store) Store { return claiming{Store: next} }
 
@@ -269,7 +266,6 @@ func (c claiming) pending(ctx context.Context, uow UnitOfWork) (*ClaimIntent, Ke
 // claim commits uow with the intent's marker. The caller holds in.mu.
 func (c claiming) claim(ctx context.Context, in *ClaimIntent, subject Key, uow UnitOfWork) (Receipt, error) {
 	uow.Claim = &Claim{Ref: in.ref, Subject: subject, Fields: maps.Clone(in.fields)}
-	uow.IdempotencyKey = claimedKey(uow.IdempotencyKey, in.ref)
 	r, err := c.Store.Commit(ctx, uow)
 	in.settle(r, err)
 	return r, err
@@ -284,23 +280,9 @@ func CommitClaim(ctx context.Context, cs ControlState, in *ClaimIntent) (Receipt
 	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	fields := maps.Clone(in.fields)
-	h := sha256.New()
-	for _, k := range slices.Sorted(maps.Keys(fields)) {
-		_, _ = fmt.Fprintf(h, "%d:%s=%d:%s;", len(k), k, len(fields[k]), fields[k])
-	}
-	uow := UnitOfWork{
-		IdempotencyKey: claimedKey("claim:"+hex.EncodeToString(h.Sum(nil)), in.ref),
-		Claim:          &Claim{Ref: in.ref, Subject: subject, Fields: fields},
-	}
-	r, err := cs.Commit(ctx, uow)
+	r, err := cs.Commit(ctx, UnitOfWork{Claim: &Claim{Ref: in.ref, Subject: subject, Fields: maps.Clone(in.fields)}})
 	in.settle(r, err)
 	return r, err
-}
-
-func claimedKey(key, ref string) string {
-	sum := sha256.Sum256([]byte(ref))
-	return key + "|claim:" + hex.EncodeToString(sum[:8])
 }
 
 // claimSubject is the entity the marker of a unit of work hangs on: its

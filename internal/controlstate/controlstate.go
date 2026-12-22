@@ -15,9 +15,14 @@
 package controlstate
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -25,25 +30,20 @@ import (
 var (
 	// ErrConflict means a precondition did not hold: an entity was not at the
 	// expected version, or existed when it was expected absent. Nothing was
-	// written. The caller re-loads, re-plans, and commits with a new key.
+	// written. The caller re-loads, re-plans and commits again.
 	ErrConflict = errors.New("controlstate: precondition failed")
-	// ErrKeyReused means the idempotency key was already used by a unit of
-	// work with a different content. Nothing was written. Two intents share
-	// one identity: this is a bug in the caller, never a reason to retry
-	// with a fresh key.
-	ErrKeyReused = errors.New("controlstate: idempotency key reused with a different content")
 	// ErrInvalid means the unit of work is malformed. It is detected before
-	// the commit is accepted, so the idempotency key is not consumed.
+	// the commit reaches the store.
 	ErrInvalid = errors.New("controlstate: invalid unit of work")
 	// ErrUnavailable means the store could not take the unit of work or
 	// answer the read for a transient cause: maintenance, an unhealthy
 	// cluster, a stale proposal, a lost connection. A commit's outcome may be
-	// unknown. Retry the same unit of work with the same key: the store
+	// unknown. Retry the same unit of work: the store
 	// replays it if it landed, and commits it otherwise.
 	ErrUnavailable = errors.New("controlstate: store unavailable")
 	// ErrRejected means the store refused the unit of work for a reason that
 	// another attempt will not change, such as a chart or metadata limit the
-	// unit breaks. Its key is consumed. It points at a bug in the caller or a
+	// unit breaks. It points at a bug in the caller or a
 	// store set up for another layout: never retry it.
 	ErrRejected = errors.New("controlstate: unit of work rejected")
 )
@@ -55,6 +55,11 @@ type Key struct {
 }
 
 func (k Key) String() string { return k.Kind + "/" + k.ID }
+
+// Compare orders keys by kind, then ID.
+func (k Key) Compare(o Key) int {
+	return cmp.Or(cmp.Compare(k.Kind, o.Kind), cmp.Compare(k.ID, o.ID))
+}
 
 // Version is the version of an entity. Version 0 means the entity does not
 // exist. The first write creates version 1, and every later write adds one.
@@ -130,17 +135,16 @@ type Versions map[Key]Version
 
 // UnitOfWork is committed atomically: every precondition holds and every
 // write and record lands, or nothing does.
+//
+// Its content is its identity (ContentKey). Committing the same content again
+// returns the first outcome, accepted or refused, without writing again, for
+// at least the adapter's retention window (24 hours on Ledger v3). That is how
+// a lost answer is resolved. Two intents that must not be taken for one another
+// carry something of their own, such as an event or evaluation ID.
 type UnitOfWork struct {
-	// IdempotencyKey identifies this commit attempt. Derive it from the
-	// business identity and the versions read, never from a random value.
-	// Replaying the same key with the same content returns the first
-	// outcome without writing again, for at least the adapter's retention
-	// window (24 hours on Ledger v3). A key whose commit was rejected stays
-	// consumed: re-plan with a new key.
-	IdempotencyKey string
-	Expect         []Precondition
-	Put            []Write
-	Records        []Record
+	Expect  []Precondition
+	Put     []Write
+	Records []Record
 	// Claim, when set, commits an idempotency marker with the unit of work:
 	// the unit lands with its marker, or neither does. A marker whose Ref
 	// another commit holds refuses the whole unit with a *ClaimedError. A
@@ -151,9 +155,6 @@ type UnitOfWork struct {
 // Validate checks the rules every adapter enforces before it accepts a unit
 // of work. It returns an error wrapping ErrInvalid.
 func (u UnitOfWork) Validate() error {
-	if u.IdempotencyKey == "" {
-		return fmt.Errorf("%w: empty idempotency key", ErrInvalid)
-	}
 	if len(u.Put) == 0 && len(u.Records) == 0 && u.Claim == nil {
 		return fmt.Errorf("%w: nothing to commit", ErrInvalid)
 	}
@@ -220,6 +221,20 @@ func (u UnitOfWork) Validate() error {
 	return nil
 }
 
+// ContentKey hashes everything u commits: the versions it expects, its writes,
+// its records and its claim. An adapter derives its idempotency key from it.
+// Preconditions and writes are sets, so their order does not count. Records
+// keep theirs, which is the order they are appended in.
+func (u UnitOfWork) ContentKey() string {
+	u.Expect = slices.SortedFunc(slices.Values(u.Expect), func(a, b Precondition) int { return a.Key.Compare(b.Key) })
+	u.Put = slices.SortedFunc(slices.Values(u.Put), func(a, b Write) int { return a.Key.Compare(b.Key) })
+	// encoding/json sorts map keys, so equal fields encode equally. Strings,
+	// integers and maps of them always encode.
+	b, _ := json.Marshal(u)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
 // Versions returns the versions the writes of u produce: each written key
 // moves from its expected version to the next one. Every adapter returns
 // this from Commit, including on a replay.
@@ -270,9 +285,9 @@ type ControlState interface {
 	// Load returns the current entries of the given keys. A missing entity
 	// is returned with version Absent. The returned fields are copies.
 	Load(ctx context.Context, keys ...Key) (Snapshot, error)
-	// Commit returns the receipt of the unit of work when it landed, or was already landed under the same key with the same
-	// content. It returns an error wrapping ErrConflict, ErrKeyReused or
-	// ErrInvalid otherwise.
+	// Commit returns the receipt of the unit of work when it landed, now or
+	// when the same content was committed before. Otherwise it returns one of
+	// the errors above.
 	Commit(ctx context.Context, uow UnitOfWork) (Receipt, error)
 }
 
@@ -285,7 +300,7 @@ type Receipt struct {
 	// of work, in the order given; on a ledger, its transaction ID.
 	Records []uint64
 	// Replayed is true when the store returned the outcome of an earlier
-	// commit under the same key instead of applying the unit of work again.
+	// commit of the same content instead of applying the unit of work again.
 	Replayed bool
 	// Claim is the position of the unit of work's claim marker, zero when it
 	// has none; on a ledger, its transaction ID.

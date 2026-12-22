@@ -153,7 +153,7 @@ func (s *PortService) CreateRule(ctx context.Context, req *CreateRuleRequest) (*
 	}
 	r.Revision = ruleRevision(r)
 	controlstate.AnnotateClaim(ctx, ClaimRuleField, r.ID.String())
-	versions, err := rulelife.Create(ctx, s.cs, r.ID.String(), ruleFields(r), "rule.create:"+r.ID.String(), map[string]string{
+	versions, err := rulelife.Create(ctx, s.cs, r.ID.String(), ruleFields(r), map[string]string{
 		"at": stamp(now), "revision": r.Revision, "snapshot": ruleSnapshot(r),
 	})
 	if err != nil {

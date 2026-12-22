@@ -33,9 +33,8 @@ func TestIntegration_BenchEvaluations(t *testing.T) {
 		rules := make([]*rule, workers)
 		for w := range rules {
 			r := &rule{seq: controlstate.Key{Kind: "eval", ID: uuid.NewString()}, moving: controlstate.Key{Kind: "alert", ID: uuid.NewString()}}
-			setup := controlstate.UnitOfWork{IdempotencyKey: uuid.NewString(),
-				Expect: []controlstate.Precondition{controlstate.ExpectAbsent(r.seq)},
-				Put:    []controlstate.Write{{Key: r.seq, Fields: map[string]string{"n": "0"}}}}
+			setup := controlstate.UnitOfWork{Expect: []controlstate.Precondition{controlstate.ExpectAbsent(r.seq)},
+				Put: []controlstate.Write{{Key: r.seq, Fields: map[string]string{"n": "0"}}}}
 			for range k {
 				a := controlstate.Key{Kind: "alert", ID: uuid.NewString()}
 				r.alerts = append(r.alerts, a)
@@ -54,8 +53,7 @@ func TestIntegration_BenchEvaluations(t *testing.T) {
 			go func() {
 				for i := range reps {
 					v := controlstate.Version(i + 1)
-					uow := controlstate.UnitOfWork{IdempotencyKey: uuid.NewString(),
-						Expect: []controlstate.Precondition{{Key: r.seq, Version: v}, {Key: r.moving, Version: controlstate.Version(i)}},
+					uow := controlstate.UnitOfWork{Expect: []controlstate.Precondition{{Key: r.seq, Version: v}, {Key: r.moving, Version: controlstate.Version(i)}},
 						Put: []controlstate.Write{{Key: r.seq, Fields: map[string]string{"n": fmt.Sprint(v)}},
 							{Key: r.moving, Fields: map[string]string{"step": fmt.Sprint(i)}, Move: cycle[i%3]}},
 						Records: []controlstate.Record{{Kind: "capture", Subject: r.seq, Fields: map[string]string{"verdict": "fail"}},

@@ -44,7 +44,7 @@ func TestMapErrorClassifiesEveryKind(t *testing.T) {
 		// The message is never read: a Numscript error that says
 		// "insufficient" without the reason is not a conflict.
 		{codes.FailedPrecondition, "NUMSCRIPT_EXECUTION_ERROR", "insufficient funds on @x", controlstate.ErrRejected},
-		{codes.AlreadyExists, "IDEMPOTENCY_KEY_CONFLICT", "", controlstate.ErrKeyReused},
+		{codes.AlreadyExists, "IDEMPOTENCY_KEY_CONFLICT", "", controlstate.ErrConflict},
 		{codes.Unavailable, "MAINTENANCE_MODE", "", controlstate.ErrUnavailable},
 		{codes.Unavailable, "STALE_PROPOSAL", "", controlstate.ErrUnavailable},
 		// A balance the preload missed, as after a node starts: a retry

@@ -303,7 +303,7 @@ func MetaKeys(ruleID string) []controlstate.Key {
 
 // Plan builds the unit of work of one evaluation from the state loaded
 // before it and what it found: outcomes, or evalErr when the sources could
-// not be read or evaluated. The idempotency key is set.
+// not be read or evaluated.
 func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.UnitOfWork, Summary, error) {
 	if run.RuleID == "" || run.Period == "" || run.At.IsZero() {
 		return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: rule, period and time are required", controlstate.ErrInvalid)
@@ -488,7 +488,6 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	p.uow.Expect = append([]controlstate.Precondition{controlstate.Expect(st.Seq)}, p.uow.Expect...)
 	p.uow.Put = append([]controlstate.Write{{Key: st.Seq.Key, Fields: seqFields}}, p.uow.Put...)
 	p.uow.Records = append([]controlstate.Record{{Kind: "capture", Subject: st.Seq.Key, Fields: capture}}, p.uow.Records...)
-	p.uow.IdempotencyKey = idempotencyKey(run, p.uow)
 	return p.uow, sum, nil
 }
 
@@ -519,28 +518,6 @@ func checkOutcomes(outcomes []Outcome) error {
 		}
 	}
 	return nil
-}
-
-// idempotencyKey derives the key from the rule and every version the plan
-// expects. A re-plan after a conflict loaded at least one newer version, so it
-// never reuses the key of the rejected attempt.
-func idempotencyKey(run Run, uow controlstate.UnitOfWork) string {
-	h := sha256.New()
-	_, _ = fmt.Fprint(h, versionsHash(uow)) // a hash never fails to write
-	// The run's own identity goes in too: two evaluations that read the same
-	// versions (two Run now, a Run now and a resolve) are two intents, so the
-	// second gets a version conflict and re-plans, never a reused key.
-	_, _ = fmt.Fprint(h, "|", run.EvaluationID, "|", run.At.UTC().Format(time.RFC3339Nano), "|", run.Trigger)
-	return "eval:" + run.RuleID + ":" + run.Period + ":" + hex.EncodeToString(h.Sum(nil))[:32]
-}
-
-// versionsHash hashes every version a unit of work expects.
-func versionsHash(uow controlstate.UnitOfWork) string {
-	h := sha256.New()
-	for _, e := range slices.SortedFunc(slices.Values(uow.Expect), func(a, b controlstate.Precondition) int { return cmp.Compare(a.Key.String(), b.Key.String()) }) {
-		_, _ = fmt.Fprintf(h, "%s@%d;", e.Key, e.Version) // a hash never fails to write
-	}
-	return hex.EncodeToString(h.Sum(nil))[:32]
 }
 
 type planner struct {

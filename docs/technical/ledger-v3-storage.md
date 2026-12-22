@@ -52,7 +52,7 @@ key `{kind, id}` maps to an address:
 | `relay-gauge` | `pool:relay` | NORMAL | none | The overdraft source of the relay cursors |
 
 **Segment constraints.** The ledger enforces them, and `Recon.Address` checks them first, so a
-malformed key fails with `ErrInvalid` and does not consume an idempotency key:
+malformed key fails with `ErrInvalid` before anything reaches the Ledger:
 
 - `{rule}` is a UUID (lower-case, `8-4-4-4-12`);
 - `{period}` matches `^[0-9A-Za-z-]+$`. The meta-alerts use the period `meta`;
@@ -114,16 +114,19 @@ acceptance or an expiry needs no lock on the rule either: see
 [workflows.md](./workflows.md#3-alert-lifecycle).
 
 **Idempotency keys.** The key sent to the Ledger is `cs2:` followed by the hex SHA-256 of the
-control ledger's name, a zero byte and the unit of work's key. Ledger keys are global to the
+control ledger's name, a zero byte and the hash of the unit of work's content
+(`UnitOfWork.ContentKey`: the versions expected, the writes, the records and the claim). No caller
+builds a key. Two intents differ by content, since each carries its own event or evaluation ID, and a
+re-plan expects newer versions. Ledger keys are global to the
 cluster, so the ledger name keeps two control ledgers on one cluster apart. A retransmit inside the
 Ledger's idempotency window (24 hours by default) returns the first outcome. After the window, the
 references of writes and records make the replay fail with `ErrConflict` instead of counting twice.
 
 **Errors.** `mapError` classifies a refused batch by its Ledger `ErrorInfo` reason:
-`ErrConflict` (re-load and re-plan), `ErrUnavailable` (retry with the same key), `ErrKeyReused`, or
+`ErrConflict` (re-load and re-plan), `ErrUnavailable` (retry the same unit of work), or
 `ErrRejected` (never retried). A refusal with the gRPC code `Unavailable` is `ErrUnavailable`
 whatever its reason, since the Ledger sends every reason of its unavailable kind with that code. A gRPC `Internal` or `Unknown` with no reason, such as a stream
-reset, may have landed: it is `ErrUnavailable`, and a retry with the same key replays a landed
+reset, may have landed: it is `ErrUnavailable`, and a retry of the same unit of work replays a landed
 batch. A read (`mapReadError`) classifies the same transport failure as `ErrUnavailable`, so the
 API answers `503` for it whether it cuts a read or a commit; an `Internal` that carries a reason is the
 Ledger's own error and stays `500`, except the reasons listed in `unavailableReasons`, such as

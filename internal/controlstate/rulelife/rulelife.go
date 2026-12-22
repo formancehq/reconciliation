@@ -26,8 +26,6 @@ package rulelife
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -122,10 +120,10 @@ func Evaluable(seq controlstate.Entry) error {
 
 // Create creates a rule and its sequence, both active. A rule is on
 // unless fields set enabled to "false"; the sequence carries the same flag.
-// key is the idempotency key, derived from the request. activity adds fields
+// activity adds fields
 // to the rule.created record, such as the rule's revision and a snapshot of
 // it; nil adds none.
-func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fields map[string]string, key string, activity map[string]string) (controlstate.Versions, error) {
+func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fields map[string]string, activity map[string]string) (controlstate.Versions, error) {
 	rule, seq := Keys(ruleID)
 	f := maps.Clone(fields)
 	if f == nil {
@@ -136,8 +134,7 @@ func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fi
 		f[FieldEnabled] = "true"
 	}
 	receipt, err := cs.Commit(ctx, controlstate.UnitOfWork{
-		IdempotencyKey: key,
-		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(rule), controlstate.ExpectAbsent(seq)},
+		Expect: []controlstate.Precondition{controlstate.ExpectAbsent(rule), controlstate.ExpectAbsent(seq)},
 		Put: []controlstate.Write{
 			{Key: rule, Fields: f},
 			{Key: seq, Fields: map[string]string{FieldState: StateActive, FieldEnabled: f[FieldEnabled], "last": "rule.created"}},
@@ -232,20 +229,9 @@ func changeWith(ctx context.Context, cs controlstate.ControlState, read controls
 		}
 		seqFields["last"] = action
 
-		// The key hashes what this change writes: two different changes on
-		// the same versions are two intents, which conflict on the version
-		// reference instead of sharing a key.
-		intent := sha256.New()
-		_, _ = fmt.Fprint(intent, at) // a hash never fails to write
-		for _, m := range []map[string]string{ruleFields, activity} {
-			for _, k := range slices.Sorted(maps.Keys(m)) {
-				_, _ = fmt.Fprintf(intent, ";%s=%s", k, m[k])
-			}
-		}
 		receipt, err := cs.Commit(ctx, controlstate.UnitOfWork{
-			IdempotencyKey: fmt.Sprintf("%s:%s:v%d:s%d:%s", action, ruleID, rule.Version, seq.Version, hex.EncodeToString(intent.Sum(nil))[:16]),
-			Expect:         []controlstate.Precondition{controlstate.Expect(rule), controlstate.Expect(seq)},
-			Put:            []controlstate.Write{{Key: ruleKey, Fields: ruleFields}, {Key: seqKey, Fields: seqFields}},
+			Expect: []controlstate.Precondition{controlstate.Expect(rule), controlstate.Expect(seq)},
+			Put:    []controlstate.Write{{Key: ruleKey, Fields: ruleFields}, {Key: seqKey, Fields: seqFields}},
 			Records: []controlstate.Record{{Kind: "activity", Subject: seqKey, Fields: activityFields(activity, map[string]string{
 				"action": action, "at": at, "ruleVersion": fmt.Sprint(rule.Version),
 			})}},
@@ -314,11 +300,11 @@ func CloseDeletedAlerts(ctx context.Context, s Store, ruleID, at string, maxAtte
 				return nil
 			}
 			slices.SortFunc(live, func(a, b controlstate.Entry) int { return cmp.Compare(a.Key.ID, b.Key.ID) })
-			_, err := s.Commit(ctx, resolveBatch(ruleID, at, live))
+			_, err := s.Commit(ctx, resolveBatch(at, live))
 			switch {
 			case err == nil:
 				closed += len(live)
-			case errors.Is(err, controlstate.ErrConflict), errors.Is(err, controlstate.ErrKeyReused):
+			case errors.Is(err, controlstate.ErrConflict):
 				conflict = true // an alert moved, or another sweep took it: walk the list again
 			default:
 				return err
@@ -368,11 +354,9 @@ func Sweep(ctx context.Context, s controlstate.Lister, kind string, match map[st
 	}
 }
 
-func resolveBatch(ruleID, at string, batch []controlstate.Entry) controlstate.UnitOfWork {
-	h := sha256.New()
+func resolveBatch(at string, batch []controlstate.Entry) controlstate.UnitOfWork {
 	uow := controlstate.UnitOfWork{}
 	for _, a := range batch {
-		_, _ = fmt.Fprintf(h, "%s@%d;", a.Key, a.Version) // a hash never fails to write
 		fields := maps.Clone(a.Fields)
 		if fields == nil {
 			fields = map[string]string{}
@@ -397,6 +381,5 @@ func resolveBatch(ruleID, at string, batch []controlstate.Entry) controlstate.Un
 			"fromStatus": a.Fields[FieldStatus], "toStatus": StatusResolved, FieldNotable: "true",
 		}})
 	}
-	uow.IdempotencyKey = "rule-delete-alerts:" + ruleID + ":" + hex.EncodeToString(h.Sum(nil)) + ":" + at
 	return uow
 }

@@ -18,9 +18,8 @@ func TestCommitChecksMetadataLimitsFirst(t *testing.T) {
 	rule := controlstate.Key{Kind: KindRule, ID: "0193c5a2-7f2b-7c3e-9f00-2a6b4c8d1e7f"}
 	write := func(v string) controlstate.UnitOfWork {
 		return controlstate.UnitOfWork{
-			IdempotencyKey: "k",
-			Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(rule)},
-			Put:            []controlstate.Write{{Key: rule, Fields: map[string]string{"spec": v}}},
+			Expect: []controlstate.Precondition{controlstate.ExpectAbsent(rule)},
+			Put:    []controlstate.Write{{Key: rule, Fields: map[string]string{"spec": v}}},
 		}
 	}
 	_, err := s.Commit(t.Context(), write(strings.Repeat("x", 17<<10)))

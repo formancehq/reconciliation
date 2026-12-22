@@ -39,9 +39,8 @@ func TestIntegration_BenchTimelineWindow(t *testing.T) {
 	keys := make([]controlstate.Key, rules)
 	for i := range keys {
 		keys[i] = controlstate.Key{Kind: "eval", ID: uuid.NewString()}
-		_, err := store.Commit(ctx, controlstate.UnitOfWork{IdempotencyKey: uuid.NewString(),
-			Expect: []controlstate.Precondition{controlstate.ExpectAbsent(keys[i])},
-			Put:    []controlstate.Write{{Key: keys[i], Fields: map[string]string{"n": "0"}}}})
+		_, err := store.Commit(ctx, controlstate.UnitOfWork{Expect: []controlstate.Precondition{controlstate.ExpectAbsent(keys[i])},
+			Put: []controlstate.Write{{Key: keys[i], Fields: map[string]string{"n": "0"}}}})
 		require.NoError(t, err)
 	}
 	start := time.Now()
@@ -55,8 +54,7 @@ func TestIntegration_BenchTimelineWindow(t *testing.T) {
 				if (n/rules)%every == 0 {
 					fields["notable"] = "true"
 				}
-				_, err := store.Commit(ctx, controlstate.UnitOfWork{IdempotencyKey: uuid.NewString(),
-					Expect:  []controlstate.Precondition{{Key: k, Version: version}},
+				_, err := store.Commit(ctx, controlstate.UnitOfWork{Expect: []controlstate.Precondition{{Key: k, Version: version}},
 					Put:     []controlstate.Write{{Key: k, Fields: map[string]string{"n": fmt.Sprint(n)}}},
 					Records: []controlstate.Record{{Kind: "capture", Subject: k, Fields: fields}}})
 				if err != nil {

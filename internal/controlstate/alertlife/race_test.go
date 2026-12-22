@@ -37,8 +37,8 @@ func (r *racingStore) Commit(ctx context.Context, uow controlstate.UnitOfWork) (
 }
 
 // Two people acknowledge the same alert at the same version: the first one
-// lands, the second gets a conflict (409), never a reused idempotency key.
-func TestConcurrentAcksConflictInsteadOfReusingTheKey(t *testing.T) {
+// lands, the second gets a conflict (409).
+func TestConcurrentAcksConflict(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
 	rs := &racingStore{Store: f.s}
@@ -51,14 +51,12 @@ func TestConcurrentAcksConflictInsteadOfReusingTheKey(t *testing.T) {
 	second.Actor = "other@acme"
 	_, err := alertlife.Ack(t.Context(), rs, second)
 	require.ErrorIs(t, err, controlstate.ErrConflict)
-	assert.NotErrorIs(t, err, controlstate.ErrKeyReused)
 	assert.Equal(t, alertlife.StatusAck, f.alert("a").Fields[alertlife.FieldStatus])
 }
 
 // Two on-demand evaluations read the same sequence version: the second one
-// re-reads and re-plans after the first lands, instead of failing on a
-// reused idempotency key.
-func TestConcurrentEvaluationsReplanInsteadOfReusingTheKey(t *testing.T) {
+// re-reads and re-plans after the first lands.
+func TestConcurrentEvaluationsReplan(t *testing.T) {
 	f := newFixture(t)
 	rs := &racingStore{Store: f.s}
 	rs.before = func() {

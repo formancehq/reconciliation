@@ -42,7 +42,7 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 ### S4, EN-2754: domain contract and ControlState port
 
-- **Take:** `internal/controlstate/controlstate.go` (`Load`, `Commit(UnitOfWork)`, `Receipt`, `Lister.ListPage`, `RecordReader`, `Feeder`, errors `ErrConflict`, `ErrKeyReused`, `ErrInvalid`, `ErrUnavailable`, `ErrRejected`); `memstate` (the reference adapter); `controlstatetest/suite.go` (33 scenarios); `internal/models`; `internal/engine` (resolvers and limits, no CEL since `897bed30`).
+- **Take:** `internal/controlstate/controlstate.go` (`Load`, `Commit(UnitOfWork)`, `Receipt`, `Lister.ListPage`, `RecordReader`, `Feeder`, errors `ErrConflict`, `ErrInvalid`, `ErrUnavailable`, `ErrRejected`); `memstate` (the reference adapter); `controlstatetest/suite.go` (33 scenarios); `internal/models`; `internal/engine` (resolvers and limits, no CEL since `897bed30`).
 - **Tests:** the contract suite on memory (`memstate`) and on Ledger `main` (`TestIntegration_ControlStateContract`), `TestIntegration_RejectedBatchFreesItsReferences`.
 - **Ticket predates the spike:** `ErrBusinessRule` (422). RFC 0022 has no 422: a business-rule breach is `VALIDATION`, a forbidden action `INVALID_TRANSITION` (409).
 
