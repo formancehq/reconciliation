@@ -20,8 +20,7 @@ type AuthConfig struct {
 
 // subjectMiddleware binds the caller's verified access-token subject onto the
 // request context, so the write path can attribute a lifecycle action to the
-// authenticated human (EN-1930, P1.2) rather than trusting the self-declared
-// `by` in the request body.
+// authenticated human (EN-1930, P1.2). A request body names no actor.
 //
 // It MUST be mounted AFTER auth.Middleware, and it decodes the bearer token's
 // payload WITHOUT re-verifying the signature: that middleware has already
@@ -39,9 +38,8 @@ type AuthConfig struct {
 // so an auditor could not tell the forgery from a real one. When auth is off
 // this middleware therefore binds nothing.
 //
-// With auth enforced, the request is marked so: a token with neither `sub`
-// nor `client_id` cannot fall back to the self-declared `by`. With auth off,
-// the write path falls back to `by`, tagged as unverified.
+// With auth enforced, the request is marked so: the write path refuses a token
+// with neither `sub` nor `client_id`. With auth off, the actor is `anonymous`.
 func subjectMiddleware(authEnabled bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if !authEnabled {

@@ -27,7 +27,7 @@ func SubjectFromContext(ctx context.Context) (string, bool) {
 }
 
 // authEnforcedCtxKey marks a request that went through enforced token
-// authentication: its actor must come from the token, never from `by`.
+// authentication: its actor must come from the token.
 type authEnforcedCtxKey struct{}
 
 // WithAuthEnforced marks the context of a request authenticated upstream.

@@ -240,6 +240,15 @@ what this adapter writes (`TestUnitBytesBoundTheLedgerBatch`).
 Evidence is bounded before it reaches the adapter: above 4 KiB per outcome it becomes a summary,
 and the evidence of a capture stays within 12 KiB, as does its list of transitions (see [templates.md](./templates.md#evidence-size)).
 
+### Growth
+
+Nothing on the control ledger is deleted, so it grows with the number of evaluations. An evaluation that finds nothing
+wrong writes one transaction, about 1.4 KiB on disk per Ledger node once the Ledger has compacted its files (measured on
+Ledger `main` `33b01bc66`: 46,400 evaluations of `balance_bounds` rules take 61 to 68 MB). So 1,000 rules evaluated every hour
+take about 12 GiB a year. Before a compaction the files take several times more. The figure is a low
+one: a rule with more sources or fingerprints writes more evidence, up to 12 KiB per capture, and so does an evaluation
+that moves alerts. The schedule of the rules is the main lever.
+
 ## Reads
 
 | Port call | Ledger call |
