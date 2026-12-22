@@ -119,8 +119,8 @@ func TestMapReadErrorClassifiesTheTransportAsACommitDoes(t *testing.T) {
 // error stays as the read mapped it.
 func TestMapCursorErrorBlamesOnlyTheCallersCursor(t *testing.T) {
 	refused := ledgerErr(t, codes.InvalidArgument, "", "bad cursor")
-	assert.ErrorIs(t, mapCursorError("abc", refused), controlstate.ErrInvalid)
-	assert.NotErrorIs(t, mapCursorError("", refused), controlstate.ErrInvalid, "the adapter's own filters, not the caller's")
+	assert.ErrorIs(t, mapCursorError("abc", refused), controlstate.ErrInvalidCursor)
+	assert.NotErrorIs(t, mapCursorError("", refused), controlstate.ErrInvalidCursor, "the adapter's own filters, not the caller's")
 	other := ledgerErr(t, codes.Internal, "", "boom")
 	assert.Same(t, other, mapCursorError("abc", other))
 	plain := errors.New("not a status")

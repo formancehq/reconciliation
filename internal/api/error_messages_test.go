@@ -5,16 +5,19 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
 	sharedapi "github.com/formancehq/go-libs/v5/pkg/transport/api"
 
 	"github.com/formancehq/reconciliation/internal/api/service"
 	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/store"
 )
 
 // internalWords are what the adapters and the lifecycle packages write in
@@ -70,6 +73,13 @@ func TestErrorMessagesSpeakTheAPI(t *testing.T) {
 		rec := do(t, h, http.MethodPost, "/alerts/"+alertID+"/ack", `{}`)
 		require.Equal(t, http.StatusConflict, rec.Code)
 		require.Contains(t, errorMessage(t, rec), "an alert that is ACKNOWLEDGED cannot be acknowledged")
+	})
+	t.Run("a cursor the control ledger cannot read", func(t *testing.T) {
+		forged := store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{}).WithPageSize(10))
+		forged.Options.Continue = "not a cursor"
+		rec := do(t, h, http.MethodGet, "/rules/"+ruleID+"/captures?cursor="+url.QueryEscape(bunpaginate.EncodeCursor(forged)), "")
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.Contains(t, errorMessage(t, rec), "invalid cursor")
 	})
 	// What the Ledger adapter wraps: a lost race carries the Ledger's refusal,
 	// a unit of work past a Ledger limit names transactions and keys.

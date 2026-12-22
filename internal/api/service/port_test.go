@@ -592,4 +592,19 @@ func TestPortRuleTimelineFilters(t *testing.T) {
 	var c models.Capture
 	require.NoError(t, json.Unmarshal(opened[0].Payload, &c))
 	assert.Equal(t, 1, c.TransitionCount, "the evaluation counts the alert it opened")
+
+	// The contract requires transitionCount: an evaluation that moved no alert says 0.
+	quiet := 0
+	for _, a := range list(store.RuleActivitiesFilters{Category: "evaluation"}) {
+		if a.Kind != "evaluation.completed" {
+			continue
+		}
+		var payload map[string]any
+		require.NoError(t, json.Unmarshal(a.Payload, &payload))
+		require.Contains(t, payload, "transitionCount")
+		if payload["transitionCount"] == float64(0) {
+			quiet++
+		}
+	}
+	assert.Positive(t, quiet, "one of the evaluations moved no alert")
 }

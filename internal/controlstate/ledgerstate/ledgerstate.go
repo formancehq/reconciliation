@@ -542,10 +542,10 @@ func mapReadError(err error) error {
 }
 
 // mapCursorError reads a refused page read with a cursor as a bad cursor
-// (ErrInvalid): the filters are the adapter's own, the cursor is the caller's.
+// (ErrInvalidCursor): the filters are the adapter's own, the cursor is the caller's.
 func mapCursorError(cursor string, err error) error {
 	if st, ok := status.FromError(err); ok && cursor != "" && st.Code() == codes.InvalidArgument {
-		return fmt.Errorf("%w: cursor: %w", controlstate.ErrInvalid, err)
+		return fmt.Errorf("%w: %w", controlstate.ErrInvalidCursor, err)
 	}
 	return err
 }

@@ -198,7 +198,7 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, q control
 	last := uint64(0)
 	if cursor != "" {
 		if _, err := fmt.Sscan(cursor, &last); err != nil {
-			return nil, "", fmt.Errorf("%w: cursor %q", controlstate.ErrInvalid, cursor)
+			return nil, "", fmt.Errorf("%w: %q", controlstate.ErrInvalidCursor, cursor)
 		}
 	}
 	if limit <= 0 {

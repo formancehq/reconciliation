@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -453,6 +454,11 @@ func scenarioLists(r rules) {
 	errCode("captures with an unknown verdict", call("GET", "/rules/"+r.eq+"/captures?verdict=bad", nil), 400, "VALIDATION")
 	errCode("captures with an inverted range", call("GET", "/rules/"+r.eq+"/captures?afterTransactionID=10&beforeTransactionID=11", nil), 400, "VALIDATION")
 	errCode("captures with a bad cursor", call("GET", "/rules/"+r.eq+"/captures?cursor=nope", nil), 400, "VALIDATION")
+	// A cursor that decodes, with a position the Ledger cannot read.
+	forged := base64.RawURLEncoding.EncodeToString([]byte(`{"pageSize":10,"filters":{"pageSize":10,"options":{},"continue":"nope"}}`))
+	badCursor := call("GET", "/rules/"+r.eq+"/captures?cursor="+q(forged), nil)
+	errCode("captures with a cursor the Ledger refuses", badCursor, 400, "VALIDATION")
+	check("the refusal names the cursor", strings.Contains(badCursor.s("errorMessage"), "invalid cursor"), "%s", trunc(badCursor.Raw))
 
 	chg := call("GET", "/rules/"+r.eq+"/timeline?view=changes&pageSize=100", nil)
 	alltl := call("GET", "/rules/"+r.eq+"/timeline?pageSize=100", nil)

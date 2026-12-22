@@ -57,6 +57,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"StaleVersion", testStaleVersion},
 		{"FailedCommitWritesNothing", testFailedCommitWritesNothing},
 		{"RecordsLandWithCommit", testRecordsLandWithCommit},
+		{"RecordsRefuseABadCursor", testRecordsRefuseABadCursor},
 		{"ConcurrentEvaluationsOfOneRule", testConcurrentEvaluationsOfOneRule},
 		{"RetryAfterConflict", testRetryAfterConflict},
 		{"RefusedUnitStaysRefused", testRefusedUnitStaysRefused},
@@ -1372,6 +1373,16 @@ func testHeldClaimWinsOverAStaleVersion(t *testing.T, s Store) {
 	again := replace(e, map[string]string{"n": "2", "at": "later"})
 	again.Claim = &controlstate.Claim{Ref: ref, Subject: rule}
 	require.ErrorIs(t, commitErr(ctx, s, again), controlstate.ErrClaimed)
+}
+
+// testRecordsRefuseABadCursor: a cursor the store cannot read is the caller's
+// mistake, told apart from a unit of work the store refuses.
+func testRecordsRefuseABadCursor(t *testing.T, s Store) {
+	rule := newKey("rule")
+	create(t, s, rule, map[string]string{"n": "1"})
+	_, _, err := s.Records(t.Context(), rule, controlstate.RecordQuery{}, "not a cursor", 1)
+	require.ErrorIs(t, err, controlstate.ErrInvalidCursor)
+	assert.NotErrorIs(t, err, controlstate.ErrInvalid)
 }
 
 // testClaimFieldsAreBounded: a claim whose fields would not fit a marker is

@@ -53,7 +53,7 @@ type Capture struct {
 	// TransitionCount is how many alert transitions the evaluation made. The
 	// rule's timeline lists the first 50 at most; the rule's alerts hold
 	// them all.
-	TransitionCount int `json:"transitionCount,omitempty"`
+	TransitionCount int `json:"transitionCount"`
 	// OccurrencesUnchanged counts the failures that reported what their
 	// alert's last occurrence did: nothing moved, so no occurrence and no
 	// event were recorded for them.

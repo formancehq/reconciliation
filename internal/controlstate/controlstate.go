@@ -35,6 +35,9 @@ var (
 	// ErrInvalid means the unit of work is malformed. It is detected before
 	// the commit reaches the store.
 	ErrInvalid = errors.New("controlstate: invalid unit of work")
+	// ErrInvalidCursor means a page read was given a cursor the store cannot
+	// read. The cursor is the caller's: nothing is wrong with the store.
+	ErrInvalidCursor = errors.New("controlstate: invalid cursor")
 	// ErrUnavailable means the store could not take the unit of work or
 	// answer the read for a transient cause: maintenance, an unhealthy
 	// cluster, a stale proposal, a lost connection. A commit's outcome may be

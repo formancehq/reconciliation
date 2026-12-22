@@ -125,6 +125,10 @@ func handleServiceErrors(w http.ResponseWriter, r *http.Request, err error) {
 		// the logs. The service bounds what people type, so this is a bug.
 		v5log.FromContext(r.Context()).Errorf("invalid unit of work: %v", err)
 		api.BadRequest(w, ErrValidation, errors.New("the control ledger cannot store this request as it stands; the cause is in the service logs"))
+	case errors.Is(err, controlstate.ErrInvalidCursor):
+		// The cause is the Ledger's own text: the caller only needs to know
+		// which parameter is wrong.
+		api.BadRequest(w, ErrValidation, errors.New("invalid cursor: use the 'next' of the previous page, as it was returned"))
 	case errors.Is(err, service.ErrValidation):
 		api.BadRequest(w, ErrValidation, err)
 	case errors.Is(err, store.ErrInvalidQuery):
