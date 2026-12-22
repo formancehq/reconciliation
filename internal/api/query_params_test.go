@@ -163,7 +163,6 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 			target: "/rules?pageSize=10&query=" + filter + "&cursor=",
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListRules(gomock.Any(), gomock.Any()).Return(&bunpaginate.Cursor[models.Rule]{}, nil)
-				svc.EXPECT().AlertCountsByRule(gomock.Any(), gomock.Any()).Return(nil, nil)
 			},
 		},
 		{
@@ -171,7 +170,6 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 			target: "/rules?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.Expression]{List: "rules", PageSize: 10})),
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListRules(gomock.Any(), gomock.Any()).Return(&bunpaginate.Cursor[models.Rule]{}, nil)
-				svc.EXPECT().AlertCountsByRule(gomock.Any(), gomock.Any()).Return(nil, nil)
 			},
 		},
 		{

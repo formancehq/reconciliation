@@ -46,11 +46,11 @@ func TestHTTPRuleContract(t *testing.T) {
 		require.Empty(t, listed(t, `{"$match":{"id":"`+id[:8]+`"}}`))
 	})
 
-	t.Run("the list matches an enabled state, a template and a verdict", func(t *testing.T) {
+	t.Run("the list matches an enabled state and a template", func(t *testing.T) {
 		require.Equal(t, []string{id}, listed(t, `{"$match":{"enabled":true}}`))
 		require.Empty(t, listed(t, `{"$match":{"enabled":false}}`))
 		require.Equal(t, []string{id}, listed(t, `{"$match":{"templateKind":"balance_equation"}}`))
-		require.Empty(t, listed(t, `{"$match":{"lastVerdict":"error"}}`))
+		require.Empty(t, listed(t, `{"$match":{"templateKind":"balance_bounds"}}`))
 	})
 
 	for name, filter := range map[string]string{
@@ -58,7 +58,8 @@ func TestHTTPRuleContract(t *testing.T) {
 		"a comparison on a date":           `{"$lt":{"createdAt":"2030-01-01T00:00:00Z"}}`,
 		"a match on a date":                `{"$match":{"lastEvaluatedAt":"2030-01-01T00:00:00Z"}}`,
 		"$or":                              `{"$or":[{"$match":{"enabled":true}}]}`,
-		"an unknown verdict":               `{"$match":{"lastVerdict":"FAIL"}}`,
+		"a name":                           `{"$match":{"name":"x"}}`,
+		"a last verdict":                   `{"$match":{"lastVerdict":"fail"}}`,
 		"an unknown template":              `{"$match":{"templateKind":"balance"}}`,
 		"an enabled that is not a boolean": `{"$match":{"enabled":"yes"}}`,
 	} {

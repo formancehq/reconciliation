@@ -224,10 +224,10 @@ type listSpy struct {
 	seen []controlstate.Entry
 }
 
-func (s *listSpy) ListPage(ctx context.Context, kind string, match controlstate.Match, cursor string, limit int) ([]controlstate.Entry, string, error) {
-	page, next, err := s.Store.ListPage(ctx, kind, match, cursor, limit)
-	s.seen = append(s.seen, page...)
-	return page, next, err
+func (s *listSpy) ListPage(ctx context.Context, kind string, match controlstate.Match, page controlstate.Page) ([]controlstate.Entry, string, error) {
+	entries, next, err := s.Store.ListPage(ctx, kind, match, page)
+	s.seen = append(s.seen, entries...)
+	return entries, next, err
 }
 
 // TestCloseAlertsReadsOnlyActiveAlerts: the sweep filters on status in the

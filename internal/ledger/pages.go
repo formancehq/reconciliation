@@ -11,12 +11,14 @@ import (
 )
 
 // ListAccountsPage reads one page of the accounts matching filter, in address
-// order. cursor is the next value a previous page returned, empty for the
-// first page. next is empty on the last page.
-func (c *Client) ListAccountsPage(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter, cursor string, size int) (accounts []*commonpb.Account, next string, err error) {
+// order, the greatest address first when descending is set. cursor is the next
+// value a previous page returned, empty for the first page: the Ledger's page
+// token is relative to the order, so every page of a walk must ask for the
+// same one. next is empty on the last page.
+func (c *Client) ListAccountsPage(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter, cursor string, size int, descending bool) (accounts []*commonpb.Account, next string, err error) {
 	stream, err := c.service.ListAccounts(ctx, &servicepb.ListAccountsRequest{
 		Ledger:  ledgerName,
-		Options: &commonpb.ListOptions{Filter: filter, PageSize: pageSize(size), Cursor: cursor},
+		Options: &commonpb.ListOptions{Filter: filter, PageSize: pageSize(size), Cursor: cursor, Reverse: descending},
 	})
 	if err != nil {
 		return nil, "", fmt.Errorf("list accounts on %s: %w", ledgerName, err)

@@ -46,8 +46,8 @@ type ruleResponse struct {
 	// batch holds, and after one that was cut short.
 	RunningEvaluation *runningEvaluation `json:"runningEvaluation,omitempty"`
 	// Alerts is the rule's live tally, served on the list endpoint. Absent on the
-	// single-rule reads, where it would cost a second round trip for a number the
-	// caller can get from /alerts; absent is "not asked for", never "zero".
+	// single-rule reads, where the caller can get it from /alerts; absent is "not
+	// read", never "zero".
 	Alerts *models.AlertCounts `json:"alerts,omitempty"`
 }
 
@@ -74,6 +74,7 @@ func renderRule(r *models.Rule) *ruleResponse {
 		UpdatedAt:       r.UpdatedAt,
 		LastEvaluatedAt: r.LastEvaluatedAt,
 		LastVerdict:     string(r.LastVerdict),
+		Alerts:          r.Alerts,
 	}
 	if r.LastEvaluationID != uuid.Nil {
 		response.LastEvaluationID = r.LastEvaluationID.String()
@@ -231,26 +232,7 @@ func listRulesHandler(svc backend.Service) http.HandlerFunc {
 			handleServiceErrors(w, r, err)
 			return
 		}
-		// One aggregate for the whole page, not one query per rule. A failure here
-		// fails the list: the tally is read from the same control ledger as the
-		// rules, so a count that cannot be read means the page cannot be trusted
-		// either — quietly dropping it would hide that.
-		ids := make([]uuid.UUID, 0, len(cursor.Data))
-		for i := range cursor.Data {
-			ids = append(ids, cursor.Data[i].ID)
-		}
-		counts, err := svc.AlertCountsByRule(r.Context(), ids)
-		if err != nil {
-			handleServiceErrors(w, r, err)
-			return
-		}
-		api.RenderCursor(w, *bunpaginate.MapCursor(cursor, func(rule models.Rule) *ruleResponse {
-			rendered := renderRule(&rule)
-			if tally, ok := counts[rule.ID]; ok {
-				rendered.Alerts = &tally
-			}
-			return rendered
-		}))
+		api.RenderCursor(w, *bunpaginate.MapCursor(cursor, func(rule models.Rule) *ruleResponse { return renderRule(&rule) }))
 	}
 }
 

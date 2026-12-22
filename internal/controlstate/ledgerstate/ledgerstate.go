@@ -232,17 +232,17 @@ func (s *Store) List(ctx context.Context, kind string, match controlstate.Match)
 
 // ListPage implements controlstate.Lister with one ListAccounts call, in
 // address order. The cursor is the ledger's.
-func (s *Store) ListPage(ctx context.Context, kind string, match controlstate.Match, cursor string, limit int) ([]controlstate.Entry, string, error) {
+func (s *Store) ListPage(ctx context.Context, kind string, match controlstate.Match, page controlstate.Page) ([]controlstate.Entry, string, error) {
 	filter, err := s.listFilter(ctx, kind, match)
 	if err != nil {
 		return nil, "", err
 	}
-	if limit <= 0 {
-		limit = DefaultPageSize
+	if page.Limit <= 0 {
+		page.Limit = DefaultPageSize
 	}
-	accounts, next, err := s.client.ListAccountsPage(ctx, s.ledger, filter, cursor, limit)
+	accounts, next, err := s.client.ListAccountsPage(ctx, s.ledger, filter, page.Cursor, page.Limit, page.Descending)
 	if err != nil {
-		return nil, "", mapCursorError(cursor, mapReadError(fmt.Errorf("list %s: %w", kind, err)))
+		return nil, "", mapCursorError(page.Cursor, mapReadError(fmt.Errorf("list %s: %w", kind, err)))
 	}
 	out := make([]controlstate.Entry, 0, len(accounts))
 	for _, acct := range accounts {

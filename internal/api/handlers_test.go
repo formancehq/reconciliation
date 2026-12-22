@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -426,7 +425,6 @@ func TestListRules_Nominal(t *testing.T) {
 		},
 	}
 	mockSvc.EXPECT().ListRules(gomock.Any(), gomock.Any()).Return(cursor, nil)
-	mockSvc.EXPECT().AlertCountsByRule(gomock.Any(), gomock.Any()).Return(nil, nil)
 
 	r := httptest.NewRequest(http.MethodGet, "/rules", nil)
 	rec := httptest.NewRecorder()
@@ -438,8 +436,7 @@ func TestListRules_Nominal(t *testing.T) {
 	require.Len(t, got.Cursor.Data, 2)
 }
 
-// The live alert tally rides on the list response, read in one aggregate for the
-// whole page rather than one query per rule (EN-2240).
+// The live alert tally rides on the list response (EN-2240).
 func TestListRules_CarriesAlertCounts(t *testing.T) {
 	t.Parallel()
 	mockSvc := newMockService(t)
@@ -449,17 +446,11 @@ func TestListRules_CarriesAlertCounts(t *testing.T) {
 	cursor := &bunpaginate.Cursor[models.Rule]{
 		PageSize: 15,
 		Data: []models.Rule{
-			{ID: noisy, Name: "noisy", TemplateKind: models.TemplateBalanceEquation},
-			{ID: quiet, Name: "quiet", TemplateKind: models.TemplateBalanceBounds},
+			{ID: noisy, Name: "noisy", TemplateKind: models.TemplateBalanceEquation, Alerts: &models.AlertCounts{Open: 3, Acknowledged: 1}},
+			{ID: quiet, Name: "quiet", TemplateKind: models.TemplateBalanceBounds, Alerts: &models.AlertCounts{}},
 		},
 	}
 	mockSvc.EXPECT().ListRules(gomock.Any(), gomock.Any()).Return(cursor, nil)
-	// One call, carrying every rule on the page.
-	mockSvc.EXPECT().AlertCountsByRule(gomock.Any(), []uuid.UUID{noisy, quiet}).
-		Return(map[uuid.UUID]models.AlertCounts{
-			noisy: {Open: 3, Acknowledged: 1},
-			quiet: {},
-		}, nil)
 
 	r := httptest.NewRequest(http.MethodGet, "/rules", nil)
 	rec := httptest.NewRecorder()
@@ -483,26 +474,6 @@ func TestListRules_CarriesAlertCounts(t *testing.T) {
 	// A rule with nothing live still reports, explicitly, that it has nothing —
 	// an absent tally would read as "not counted".
 	require.Equal(t, &models.AlertCounts{}, got.Cursor.Data[1].Alerts)
-}
-
-// A tally that cannot be read fails the list rather than being dropped: it comes
-// from the same control ledger as the rules themselves.
-func TestListRules_AlertCountFailureFailsTheList(t *testing.T) {
-	t.Parallel()
-	mockSvc := newMockService(t)
-	router := newRouter(mockSvc, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
-
-	cursor := &bunpaginate.Cursor[models.Rule]{
-		Data: []models.Rule{{ID: uuid.New(), Name: "a", TemplateKind: models.TemplateBalanceEquation}},
-	}
-	mockSvc.EXPECT().ListRules(gomock.Any(), gomock.Any()).Return(cursor, nil)
-	mockSvc.EXPECT().AlertCountsByRule(gomock.Any(), gomock.Any()).Return(nil, errors.New("boom"))
-
-	r := httptest.NewRequest(http.MethodGet, "/rules", nil)
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, r)
-
-	require.GreaterOrEqual(t, rec.Code, http.StatusInternalServerError)
 }
 
 // TestListRuleCaptures_Nominal — the capture-history endpoint: DTO rendering plus

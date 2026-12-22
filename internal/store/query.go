@@ -16,8 +16,6 @@ type Page[F any] struct {
 	// one list is made of, such as one status after another.
 	Continue string `json:"continue,omitempty"`
 	Phase    int    `json:"phase,omitempty"`
-	// Offset is where the rules list resumes: it is read whole, then cut.
-	Offset uint64 `json:"offset,omitempty"`
 }
 
 // Expression is the filter of the rules and alerts lists: the `query` of the

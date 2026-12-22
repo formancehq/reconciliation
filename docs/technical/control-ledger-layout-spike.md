@@ -195,7 +195,7 @@ Limits on the prototype store, at the time (superseded by [The service on the po
 - The ETag was the rule's revision (content hash), not the `V` balance of the new layout. On the port it is `V`.
 - The `If-Match` check happened before the write. On the port it is also checked inside the write.
 - The server-side retry of option B needed the new storage; the port has it.
-- An `accepted` count: served since 2026-12-02 from the gauge's accepted units (`AlertCountsByRule`, `models.AlertCounts.Accepted`); the rules list shows "N accepted".
+- An `accepted` count: served since 2026-12-02 from the gauge's accepted units (`models.AlertCounts.Accepted`); the rules list shows "N accepted".
 
 ## The console on the prototype store
 
@@ -324,9 +324,9 @@ On 2026-12-01 the service and the console moved to the port. `internal/api/servi
 - Delete: `404` on the rule, the timeline and captures stay readable and end with `rule.deleted`, the accepted alert stays accepted.
 
 Known limits of `PortService`:
-- The rules list reads every match, then sorts and pages in memory (offset cursors, as the prototype). The captures, alerts, rule timeline and alert events lists page on the ledger since 2026-12-07 (see Pagination).
+- Every list pages on the ledger: the captures, alerts, rule timeline and alert events since 2026-12-07 (see Pagination), the rules since 2026-12-22.
 - A capture's `at` is the instant planned, so the console shows a duration of 0 ms. Since 2026-12-02 that instant is the service's clock when the run starts.
-- The rules list filters `id`, `name` and `lastVerdict` in memory.
+- The rules list filters on `enabled`, `templateKind` and `id` only.
 
 ## Recovery, pagination and the occurrence guard
 

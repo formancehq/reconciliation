@@ -184,10 +184,10 @@ func (s *PortService) GetRule(ctx context.Context, id uuid.UUID) (*models.Rule, 
 	return r, err
 }
 
-// ListRules lists the active rules (deleted ones are left out) with one
-// exact-match list, then loads their sequences for the last evaluation. The
-// filters the ledger cannot match (id, name, last verdict) are applied to that
-// set; the page is a window of it, newest first.
+// ListRules returns one page of the active rules (deleted ones are left out),
+// newest first: a rule's ID grows with its creation time, so the Ledger lists
+// them in that order. A page is two reads, whatever the number of rules: the
+// rules, then their sequences and alert counts in one Load.
 func (s *PortService) ListRules(ctx context.Context, q store.Page[store.Expression]) (*bunpaginate.Cursor[models.Rule], error) {
 	conds, none, err := matchConditions(q.Filters)
 	if err != nil {
@@ -206,57 +206,82 @@ func (s *PortService) ListRules(ctx context.Context, q store.Page[store.Expressi
 				return nil, fmt.Errorf("%w: unknown template %q", store.ErrInvalidQuery, v)
 			}
 			match[ruleTemplate] = []string{v}
-		case "lastVerdict":
-			if !models.Verdict(v).Valid() {
-				return nil, fmt.Errorf("%w: lastVerdict must be pass, fail or error, not %q", store.ErrInvalidQuery, v)
-			}
-		case "id", "name":
+		case "id":
 		default:
 			return nil, fmt.Errorf("%w: unknown rule filter key %q", store.ErrInvalidQuery, k)
 		}
 	}
-	if none {
-		return offsetPage(q, []models.Rule{}), nil
+	var entries []controlstate.Entry
+	next := ""
+	id, byID := conds["id"]
+	switch {
+	case none: // two values for one key: nothing matches both
+	case byID:
+		entries, err = s.matchingRule(ctx, id, match)
+	default:
+		entries, next, err = s.cs.ListPage(ctx, rulelife.KindRule, match,
+			controlstate.Page{Cursor: q.Continue, Limit: pageLimit(q.PageSize), Descending: true})
 	}
-	entries, err := s.cs.List(ctx, rulelife.KindRule, match)
 	if err != nil {
 		return nil, portErr(err)
 	}
-	seqKeys := make([]controlstate.Key, 0, len(entries))
+	rules, err := s.listedRules(ctx, entries)
+	if err != nil {
+		return nil, portErr(err)
+	}
+	return ledgerPage(q, rules, next, 0, next == ""), nil
+}
+
+// matchingRule is the rule of that ID when it matches, else no rule.
+func (s *PortService) matchingRule(ctx context.Context, raw string, match controlstate.Match) ([]controlstate.Entry, error) {
+	id, err := uuid.Parse(raw)
+	if err != nil || id.String() != raw {
+		return nil, nil
+	}
+	key, _ := rulelife.Keys(raw)
+	snap, err := s.cs.Load(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	e := snap.Get(key)
+	for field, values := range match {
+		if !slices.Contains(values, e.Fields[field]) {
+			return nil, nil
+		}
+	}
+	return []controlstate.Entry{e}, nil
+}
+
+// listedRules completes the rules of a page with their last evaluation and
+// their live alert counts.
+func (s *PortService) listedRules(ctx context.Context, entries []controlstate.Entry) ([]models.Rule, error) {
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	keys := make([]controlstate.Key, 0, 2*len(entries))
 	for _, e := range entries {
 		_, seq := rulelife.Keys(e.Key.ID)
-		seqKeys = append(seqKeys, seq)
+		keys = append(keys, seq, controlstate.CountsOf(e.Key))
 	}
-	seqs, err := s.cs.Load(ctx, seqKeys...)
+	snap, err := s.cs.Load(ctx, keys...)
 	if err != nil {
 		return nil, err
 	}
 	rules := make([]models.Rule, 0, len(entries))
-	for _, e := range entries {
+	for i, e := range entries {
 		id, err := uuid.Parse(e.Key.ID)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("rule %s: %w", e.Key.ID, err)
 		}
-		_, seq := rulelife.Keys(e.Key.ID)
-		r, err := ruleOf(id, e, seqs.Get(seq))
+		r, err := ruleOf(id, e, snap.Get(keys[2*i]))
 		if err != nil {
 			return nil, err
 		}
-		if v, ok := conds["id"]; ok && v != r.ID.String() {
-			continue
-		}
-		if v, ok := conds["name"]; ok && v != r.Name {
-			continue
-		}
-		if v, ok := conds["lastVerdict"]; ok && v != string(r.LastVerdict) {
-			continue
-		}
+		c := snap.Get(keys[2*i+1]).Balances
+		r.Alerts = &models.AlertCounts{Open: c[alertlife.AssetOpen], Acknowledged: c[alertlife.AssetAck], Accepted: c[alertlife.AssetAccepted]}
 		rules = append(rules, *r)
 	}
-	slices.SortFunc(rules, func(a, b models.Rule) int {
-		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), cmp.Compare(a.ID.String(), b.ID.String()))
-	})
-	return offsetPage(q, rules), nil
+	return rules, nil
 }
 
 // PatchRule edits a rule in one rule change (option B), with the request's
@@ -419,25 +444,6 @@ func (s *PortService) sweepPending(ctx context.Context, id uuid.UUID) (bool, err
 // deletion to resolve.
 func sweepable(counts controlstate.Entry) bool {
 	return counts.Balances[alertlife.AssetOpen]+counts.Balances[alertlife.AssetAck] != 0
-}
-
-// AlertCountsByRule reads each rule's live alert counts, one read for the page.
-func (s *PortService) AlertCountsByRule(ctx context.Context, ruleIDs []uuid.UUID) (map[uuid.UUID]models.AlertCounts, error) {
-	keys := make([]controlstate.Key, 0, len(ruleIDs))
-	for _, id := range ruleIDs {
-		k, _ := rulelife.Keys(id.String())
-		keys = append(keys, controlstate.CountsOf(k))
-	}
-	snap, err := s.cs.Load(ctx, keys...)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[uuid.UUID]models.AlertCounts, len(ruleIDs))
-	for i, id := range ruleIDs {
-		c := snap.Get(keys[i]).Balances
-		out[id] = models.AlertCounts{Open: c[alertlife.AssetOpen], Acknowledged: c[alertlife.AssetAck], Accepted: c[alertlife.AssetAccepted]}
-	}
-	return out, nil
 }
 
 // PreviewRule evaluates a rule that is not saved, and writes nothing.

@@ -925,16 +925,19 @@ func testAListMatchesAnyOfTheValues(t *testing.T, s Store) {
 	all, err := s.List(t.Context(), rulelife.KindAlert, match)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, want, ids(all))
-	var paged []string
-	for cursor := ""; ; {
-		page, next, err := s.ListPage(t.Context(), rulelife.KindAlert, match, cursor, 3)
-		require.NoError(t, err)
-		paged = append(paged, ids(page)...)
-		if cursor = next; next == "" {
-			break
+	walk := func(descending bool) (paged []string) {
+		for cursor := ""; ; {
+			page, next, err := s.ListPage(t.Context(), rulelife.KindAlert, match, controlstate.Page{Cursor: cursor, Limit: 3, Descending: descending})
+			require.NoError(t, err)
+			paged = append(paged, ids(page)...)
+			if cursor = next; next == "" {
+				return paged
+			}
 		}
 	}
-	assert.Equal(t, want, paged, "in address order")
+	assert.Equal(t, want, walk(false), "in key order")
+	slices.Reverse(want)
+	assert.Equal(t, want, walk(true), "the greatest key first")
 }
 
 // testLoadOfManyKeys: a Load is not bounded by what one call of the store
@@ -1004,7 +1007,7 @@ func testListPageWalksEveryMatchOnce(t *testing.T, s Store) {
 	cursor, pages := "", 0
 	for {
 		// The store may be shared with other scenarios: their rules show up too.
-		page, next, err := s.ListPage(ctx, rulelife.KindRule, controlstate.Match{rulelife.FieldEnabled: {"true"}}, cursor, 2)
+		page, next, err := s.ListPage(ctx, rulelife.KindRule, controlstate.Match{rulelife.FieldEnabled: {"true"}}, controlstate.Page{Cursor: cursor, Limit: 2})
 		require.NoError(t, err)
 		require.LessOrEqual(t, len(page), 2)
 		pages++

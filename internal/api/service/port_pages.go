@@ -34,20 +34,3 @@ func ledgerPage[F, T any](q store.Page[F], items []T, next string, phase int, do
 	}
 	return out
 }
-
-// offsetPage cuts one page out of a list read whole.
-func offsetPage[F, T any](q store.Page[F], items []T) *bunpaginate.Cursor[T] {
-	size := pageLimit(q.PageSize)
-	start := int(min(q.Offset, uint64(len(items))))
-	end := min(start+size, len(items))
-	out := &bunpaginate.Cursor[T]{PageSize: size, Data: items[start:end], HasMore: end < len(items)}
-	if start > 0 {
-		q.Offset = uint64(max(start-size, 0))
-		out.Previous = bunpaginate.EncodeCursor(q)
-	}
-	if out.HasMore {
-		q.Offset = uint64(end)
-		out.Next = bunpaginate.EncodeCursor(q)
-	}
-	return out
-}

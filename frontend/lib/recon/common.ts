@@ -21,7 +21,6 @@ export interface Data<T> {
 export interface Cursor<T> {
   pageSize: number;
   hasMore: boolean;
-  previous?: string;
   next?: string;
   // Recon returns `null` (not []) for an empty page — normalize when consuming.
   data: T[] | null;

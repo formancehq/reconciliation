@@ -316,14 +316,12 @@ The same value twice is one filter. Every key is still checked, so an unknown ke
 do the datetime keys. To filter on two keys, put each in its own `$match` and join them with
 `$and`.
 
-The server returns `400 VALIDATION` for an unknown key. Each endpoint lists its keys below. Some
-keys are matched on the control ledger (an indexed metadata field); the others are applied in
-memory to that result. Either way the match is exact.
+The server returns `400 VALIDATION` for an unknown key. Each endpoint lists its keys below. The
+match is exact, on an indexed metadata field of the control ledger.
 
-`GET /rules` reads every match, then sorts and pages in memory. The captures, alerts, rule
-timeline and alert events lists page on the control ledger instead: a request reads one ledger
-page, never the whole history, and `next` carries the ledger's own cursor. These lists page
-forward only, so they never return `previous`; `next` is absent on the last page. The `next` cursor carries the filter, so later
+Every list pages on the control ledger: a request reads one ledger page, never the whole list, and
+`next` carries the ledger's own cursor. A list pages forward only: a client that shows a previous
+page keeps the cursors it used. `next` is absent on the last page. The `next` cursor carries the filter, so later
 pages stay filtered. When you pass `cursor`, the server ignores `query`, `pageSize`, and the body;
 a cursor the ledger cannot read returns `400 VALIDATION`. A cursor belongs to the list that returned
 it, for one rule or alert: any other list refuses it with `400 VALIDATION`. `pageSize` is 15 by default and at most 100: a larger
@@ -389,20 +387,20 @@ holds the summary, then one outcome per account above its limit.
 Deleted rules are left out. Rules are sorted newest first. Filter the list with the `query`
 parameter (see [Filtering lists](#filtering-lists)). The rule keys are:
 
-| Key | Matched | Value |
-|---|---|---|
-| `enabled` | on the ledger | `true` or `false`, as a JSON boolean. |
-| `templateKind` | on the ledger | A template kind, for example `balance_equation`. |
-| `id` | in memory | A rule id, exact. |
-| `name` | in memory | A rule name, exact. |
-| `lastVerdict` | in memory | `pass`, `fail`, or `error`. |
+| Key | Value |
+|---|---|
+| `enabled` | `true` or `false`, as a JSON boolean. |
+| `templateKind` | A template kind, for example `balance_equation`. |
+| `id` | A rule id, exact. |
 
-Labels, source ledgers and datetimes are not filter keys.
+Names, labels, last verdicts, source ledgers and datetimes are not filter keys. The rules that need
+attention are those with an active alert: list the alerts. An evaluation that ended in an error
+opens the alert `evaluation.failed`.
 
-This filter returns the rules whose last evaluation ended in an error:
+This filter returns the rules that are on:
 
 ```json
-{"$match": {"lastVerdict": "error"}}
+{"$match": {"enabled": true}}
 ```
 
 ##### Liveness: `lastEvaluatedAt` / `lastVerdict` / `lastEvaluationID`

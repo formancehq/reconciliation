@@ -367,7 +367,7 @@ func sweepActive(ctx context.Context, s controlstate.Lister, ruleID string, fn f
 func Sweep(ctx context.Context, s controlstate.Lister, kind string, match controlstate.Match, fn func(page []controlstate.Entry) error) error {
 	cursor := ""
 	for {
-		page, next, err := s.ListPage(ctx, kind, match, cursor, BatchSize)
+		page, next, err := s.ListPage(ctx, kind, match, controlstate.Page{Cursor: cursor, Limit: BatchSize})
 		if err != nil {
 			return err
 		}

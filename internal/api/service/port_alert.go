@@ -232,7 +232,7 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.Page[store.Express
 	for phase < len(statuses) && len(alerts) < limit {
 		m := maps.Clone(match)
 		m[alertlife.FieldStatus] = statuses[phase : phase+1]
-		entries, next, err := s.cs.ListPage(ctx, rulelife.KindAlert, m, cursor, limit-len(alerts))
+		entries, next, err := s.cs.ListPage(ctx, rulelife.KindAlert, m, controlstate.Page{Cursor: cursor, Limit: limit - len(alerts)})
 		if err != nil {
 			return nil, portErr(err)
 		}

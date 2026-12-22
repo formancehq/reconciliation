@@ -160,6 +160,9 @@ type Rule struct {
 	// Running is the evaluation that is writing its alerts in several batches,
 	// or that was cut short while it did. Nil otherwise.
 	Running *RunningEvaluation `json:"-"`
+	// Alerts is the rule's live alert tally, read with a page of the rules
+	// list. Nil elsewhere: not read, never zero.
+	Alerts *AlertCounts `json:"-"`
 }
 
 // RunningEvaluation describes an evaluation whose capture is not written yet.

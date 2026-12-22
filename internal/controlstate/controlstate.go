@@ -338,11 +338,20 @@ type Match map[string][]string
 // reflects every commit that returned before the call, in no given order.
 type Lister interface {
 	List(ctx context.Context, kind string, match Match) ([]Entry, error)
-	// ListPage reads one page of the same list. cursor is the next value a
-	// previous page returned, empty for the first page; next is empty on the
-	// last page. limit bounds the page; 0 means the adapter's default. A
-	// sweep reads page by page instead of loading every match at once.
-	ListPage(ctx context.Context, kind string, match Match, cursor string, limit int) (entries []Entry, next string, err error)
+	// ListPage reads one page of the same list, in key order. next is empty on
+	// the last page. A sweep reads page by page instead of loading every match
+	// at once.
+	ListPage(ctx context.Context, kind string, match Match, page Page) (entries []Entry, next string, err error)
+}
+
+// Page is one page of a list. Cursor is the next value the page before it
+// returned, empty for the first one, and reads only a list in the same order.
+// Limit bounds the page; 0 means the adapter's default. Descending lists the
+// greatest key first: the newest first, for a kind whose IDs grow with time.
+type Page struct {
+	Cursor     string
+	Limit      int
+	Descending bool
 }
 
 // Recorded is a record as read back, with its position: Seq grows with every

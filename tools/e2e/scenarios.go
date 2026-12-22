@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -475,6 +476,12 @@ func scenarioLists(r rules) {
 		nxt, _ := get(list.JSON, "cursor", "next").(string)
 		pg2 := call("GET", "/rules?cursor="+q(nxt), nil)
 		check("rules second page", status("rules page 2", pg2, 200) && len(data(pg2)) > 0, "%s", trunc(pg2.Raw))
+		// A rule's ID is a UUIDv7: it grows with the creation time.
+		ids := []string{}
+		for _, r := range slices.Concat(data(list), data(pg2)) {
+			ids = append(ids, fmt.Sprint(r["id"]))
+		}
+		check("rules newest first across pages", slices.IsSortedFunc(ids, func(a, b string) int { return strings.Compare(b, a) }), "%v", ids)
 	}
 	big := call("GET", "/rules?pageSize=150", nil)
 	check("pageSize 150 reads as 100", status("rules pageSize 150", big, 200) && big.s("cursor", "pageSize") == "100", "%s", big.s("cursor", "pageSize"))
@@ -482,7 +489,9 @@ func scenarioLists(r rules) {
 	byKind := call("GET", "/rules?query="+q(`{"$match":{"templateKind":"source_consensus"}}`), nil)
 	check("rules filtered by templateKind", status("rules by kind", byKind, 200) && len(data(byKind)) == 1 && data(byKind)[0]["id"] == r.cons, "%s", trunc(byKind.Raw))
 	errCode("rules filter $or", call("GET", "/rules?query="+q(`{"$or":[{"$match":{"name":"a"}}]}`), nil), 400, "VALIDATION")
-	errCode("rules filter lastVerdict in capitals", call("GET", "/rules?query="+q(`{"$match":{"lastVerdict":"FAIL"}}`), nil), 400, "VALIDATION")
+	errCode("rules filter lastVerdict", call("GET", "/rules?query="+q(`{"$match":{"lastVerdict":"fail"}}`), nil), 400, "VALIDATION")
+	byID := call("GET", "/rules?query="+q(`{"$match":{"id":"`+r.cons+`"}}`), nil)
+	check("rules filtered by id", status("rules by id", byID, 200) && len(data(byID)) == 1 && data(byID)[0]["id"] == r.cons, "%s", trunc(byID.Raw))
 	errCode("alerts filter ruleId (wrong case)", call("GET", "/alerts?query="+q(`{"$match":{"ruleId":"x"}}`), nil), 400, "VALIDATION")
 	errCode("alerts unknown parameter", call("GET", "/alerts?status=OPEN", nil), 400, "VALIDATION")
 	body := call("GET", "/alerts", `{"$match":{"ruleID":"`+r.rate+`"}}`)

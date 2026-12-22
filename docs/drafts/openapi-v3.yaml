@@ -707,8 +707,7 @@ components:
       name: cursor
       in: query
       description: |
-        Opaque cursor from `next`. Lists read on the ledger page forward only, so they return no
-        `previous`. It carries the page size, the filters and the order, so the other query
+        Opaque cursor from `next`. A list pages forward only. It carries the page size, the filters and the order, so the other query
         parameters are ignored when it is set. A tampered or
         expired cursor answers 400 `VALIDATION`, and so does the cursor of another list. The absence of `next` ends the traversal.
       schema:
@@ -1349,8 +1348,6 @@ components:
               format: int64
             hasMore:
               type: boolean
-            previous:
-              type: string
             next:
               type: string
             data:
@@ -1704,8 +1701,6 @@ components:
               format: int64
             hasMore:
               type: boolean
-            previous:
-              type: string
             next:
               type: string
             data:
@@ -2668,8 +2663,6 @@ components:
               maximum: 100
             hasMore:
               type: boolean
-            previous:
-              type: string
             next:
               type: string
             data:

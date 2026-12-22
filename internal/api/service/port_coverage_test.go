@@ -279,13 +279,26 @@ func TestPortListFiltersAndPages(t *testing.T) {
 	require.Len(t, list.Data, 1)
 	assert.Equal(t, ids[0], list.Data[0].ID)
 
-	list, err = f.svc.ListRules(ctx, where(`{"$and":[{"$match":{"enabled":true}},{"$match":{"lastVerdict":"fail"}}]}`))
+	byID := func(id, more string) string { return `{"$and":[{"$match":{"id":"` + id + `"}}` + more + `]}` }
+	list, err = f.svc.ListRules(ctx, where(byID(ids[1].String(), `,{"$match":{"enabled":true}}`)))
 	require.NoError(t, err)
 	require.Len(t, list.Data, 1)
 	assert.Equal(t, ids[1], list.Data[0].ID)
+	assert.False(t, list.HasMore)
+	for name, q := range map[string]string{
+		"a rule the other condition leaves out": byID(ids[0].String(), `,{"$match":{"enabled":true}}`),
+		"an unknown ID":                         byID(uuid.NewString(), ""),
+		"not a UUID":                            byID("x", ""),
+	} {
+		list, err = f.svc.ListRules(ctx, where(q))
+		require.NoError(t, err, name)
+		assert.Empty(t, list.Data, name)
+	}
 
-	_, err = f.svc.ListRules(ctx, where(`{"$match":{"owner":"x"}}`))
-	require.ErrorIs(t, err, store.ErrInvalidQuery, "an unknown key")
+	for _, key := range []string{"owner", "name", "lastVerdict"} {
+		_, err = f.svc.ListRules(ctx, where(`{"$match":{"`+key+`":"x"}}`))
+		require.ErrorIs(t, err, store.ErrInvalidQuery, "an unknown key")
+	}
 	_, err = f.svc.ListRules(ctx, where(`{"$or":[{"$match":{"enabled":true}}]}`))
 	require.ErrorIs(t, err, store.ErrInvalidQuery, "only $match and $and")
 
@@ -314,12 +327,27 @@ func TestPortListFiltersAndPages(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, second.Data, 1)
 	assert.False(t, second.HasMore)
-	assert.NotEmpty(t, second.Previous)
-	seen := map[uuid.UUID]bool{}
+	assert.Empty(t, second.Previous, "the store pages forward only")
+	var listed []uuid.UUID
 	for _, r := range append(first.Data, second.Data...) {
-		seen[r.ID] = true
+		listed = append(listed, r.ID)
 	}
-	assert.Len(t, seen, 3, "the pages cover every rule once")
+	assert.Equal(t, []uuid.UUID{ids[2], ids[1], ids[0]}, listed, "every rule once, newest first")
+}
+
+// A page of rules costs two reads on the store, whatever the number of rules:
+// the rules, then their sequences and counts.
+func TestPortRulesPageOnTheStore(t *testing.T) {
+	f := newPortFixture(t)
+	for range 5 {
+		f.rule(true)
+	}
+	c := &countingReads{Store: f.cs}
+	page, err := f.serviceOn(c).ListRules(t.Context(), store.Page[store.Expression]{PageSize: 2})
+	require.NoError(t, err)
+	require.Len(t, page.Data, 2)
+	assert.True(t, page.HasMore)
+	assert.Equal(t, []int32{0, 1, 1}, []int32{c.lists.Load(), c.pages.Load(), c.loads.Load()}, "whole lists, pages, loads")
 }
 
 // A snooze survives what keeps the alert open (an occurrence, an
@@ -396,15 +424,11 @@ func TestPortAlertCountsIncludeAcceptedAlerts(t *testing.T) {
 
 	_, err := f.svc.AckAlert(ctx, a.ID, &AckAlertRequest{})
 	require.NoError(t, err)
-	counts, err := f.svc.AlertCountsByRule(ctx, []uuid.UUID{a.RuleID})
-	require.NoError(t, err)
-	require.Equal(t, models.AlertCounts{Acknowledged: 1}, counts[a.RuleID])
+	require.Equal(t, models.AlertCounts{Acknowledged: 1}, f.counts(a.RuleID))
 
 	_, err = f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "known gap", ExpiresAt: new(f.clock.Add(time.Hour))})
 	require.NoError(t, err)
-	counts, err = f.svc.AlertCountsByRule(ctx, []uuid.UUID{a.RuleID})
-	require.NoError(t, err)
-	require.Equal(t, models.AlertCounts{Accepted: 1}, counts[a.RuleID], "an accepted alert is still live: it reopens when the gap moves or the acceptance expires")
+	require.Equal(t, models.AlertCounts{Accepted: 1}, f.counts(a.RuleID), "an accepted alert is still live: it reopens when the gap moves or the acceptance expires")
 }
 
 // The timeline tells a person's checked resolution from one the evaluation

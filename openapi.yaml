@@ -36,6 +36,9 @@ paths:
         - Authorization: [reconciliation:write]
     get:
       summary: List rules
+      description: |
+        The rules that are not deleted, newest first, each with its live alert
+        counts.
       operationId: listRules
       tags: [reconciliation.v3]
       parameters:
@@ -51,12 +54,11 @@ paths:
 
             A filter is exact matches (`$match`) joined by `$and`; any other
             operator returns 400. Rule keys: `enabled` (a boolean),
-            `templateKind`, `id` (the whole id, never a prefix), `name`, and
-            `lastVerdict` (`pass`, `fail`, or `error`). Datetimes and labels are
-            not filter keys and return 400, and so does a value that `enabled`,
-            `templateKind` or `lastVerdict` does not take.
+            `templateKind`, and `id` (the whole id, never a prefix). Any other
+            key returns 400, and so does a value that `enabled` or
+            `templateKind` does not take.
           schema: { type: string }
-          example: '{"$match":{"lastVerdict":"error"}}'
+          example: '{"$match":{"enabled":true}}'
       requestBody: { $ref: '#/components/requestBodies/ListFilter' }
       responses:
         '200': { $ref: '#/components/responses/Rules' }
@@ -275,7 +277,7 @@ paths:
         Without a `status` key, the active view: the open alerts, then the
         acknowledged ones. Within a status, ordered by rule, period and
         fingerprint, as the control ledger lists them, not by time. Each page
-        is one read on the control ledger; there is no `previous` cursor.
+        is one read on the control ledger.
       operationId: listAlerts
       tags: [reconciliation.v3]
       parameters:
@@ -479,10 +481,8 @@ components:
       in: query
       description: |
         Parameter used in pagination requests.
-        Set to the value of next for the next page of results.
-        Set to the value of previous for the previous page of results; the
-        lists read on the control ledger (captures, alerts, timelines, alert
-        events) page forward only and return no previous.
+        Set to the value of next for the next page of results. A list pages
+        forward only.
         The cursor carries the page size and the filter of the first request,
         so the server ignores the endpoint's other parameters when this
         parameter is set. A parameter that the endpoint does not read still
@@ -698,7 +698,6 @@ components:
           properties:
             pageSize: { type: integer, format: int64 }
             hasMore: { type: boolean }
-            previous: { type: string }
             next: { type: string }
             data:
               type: array
@@ -737,7 +736,6 @@ components:
           properties:
             pageSize: { type: integer, format: int64 }
             hasMore: { type: boolean }
-            previous: { type: string }
             next: { type: string }
             data:
               type: array
@@ -1403,7 +1401,6 @@ components:
           properties:
             pageSize: { type: integer, format: int64, minimum: 1, maximum: 100 }
             hasMore: { type: boolean }
-            previous: { type: string }
             next: { type: string }
             data:
               type: array
@@ -1823,7 +1820,6 @@ components:
           properties:
             pageSize: { type: integer, format: int64 }
             hasMore: { type: boolean }
-            previous: { type: string }
             next: { type: string }
             data:
               type: array
@@ -1885,7 +1881,6 @@ components:
           properties:
             pageSize: { type: integer, format: int64 }
             hasMore: { type: boolean }
-            previous: { type: string }
             next: { type: string }
             data:
               type: array

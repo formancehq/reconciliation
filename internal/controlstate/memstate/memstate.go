@@ -322,17 +322,24 @@ func (s *Store) List(ctx context.Context, kind string, match controlstate.Match)
 
 // ListPage implements controlstate.Lister, in key order. The cursor is the
 // last key returned.
-func (s *Store) ListPage(ctx context.Context, kind string, match controlstate.Match, cursor string, limit int) ([]controlstate.Entry, string, error) {
+func (s *Store) ListPage(ctx context.Context, kind string, match controlstate.Match, page controlstate.Page) ([]controlstate.Entry, string, error) {
 	all, err := s.List(ctx, kind, match)
 	if err != nil {
 		return nil, "", err
 	}
+	limit := page.Limit
 	if limit <= 0 {
 		limit = DefaultPageSize
 	}
-	slices.SortFunc(all, func(a, b controlstate.Entry) int { return cmp.Compare(a.Key.String(), b.Key.String()) })
-	if cursor != "" {
-		all = slices.DeleteFunc(all, func(e controlstate.Entry) bool { return e.Key.String() <= cursor })
+	order := func(a, b string) int {
+		if page.Descending {
+			a, b = b, a
+		}
+		return cmp.Compare(a, b)
+	}
+	slices.SortFunc(all, func(a, b controlstate.Entry) int { return order(a.Key.String(), b.Key.String()) })
+	if page.Cursor != "" {
+		all = slices.DeleteFunc(all, func(e controlstate.Entry) bool { return order(e.Key.String(), page.Cursor) <= 0 })
 	}
 	if len(all) <= limit {
 		return all, "", nil

@@ -246,7 +246,7 @@ and the evidence of a capture stays within 12 KiB, as does its list of transitio
 |---|---|
 | `Load(keys...)` | One `ListAccounts` on an `or` of exact addresses, per 1,000 keys. A missing entity has version 0. The key `controlstate.CountsOf(rule)` reads the rule's gauge in the same call: each negative balance, negated |
 | `List(kind, match)` | `ListAccounts` on the kind's prefix and, per indexed field, an exact match on one of the values asked, every page |
-| `ListPage(kind, match, cursor, limit)` | One `ListAccounts` page, in address order (100 by default). The API's alert list reads one per status it crosses |
+| `ListPage(kind, match, page)` | One `ListAccounts` page, in address order (100 by default) or, with `reverse`, the greatest address first. The API's alert list reads one per status it crosses. The rules list reads one, reversed: a rule's ID is a UUIDv7, so that is newest first |
 | `Records(subject, query, cursor, limit)` | One `ListTransactions` page on the entity's address as destination, `cs_record_kind` (equal to the kind, or present when the query names none), an exact match per indexed record field, a range on the transaction timestamp when the query has a time bound, and a range on the transaction ID when it has a sequence bound (no index needed), newest first or, with `reverse`, oldest first. The API's captures, timelines and alert events read one such page per request |
 | `Feed(kind, after, limit)` | One `ListTransactions` page of the records of that kind above a transaction ID, oldest first. The event relay reads the `activity` records with it |
 
@@ -258,8 +258,8 @@ waits until the index has caught up.
 ### Counting alerts
 
 The rules list reads its alert counts from the gauges: `−balance(pool:rule:{id}, OPEN)` is the
-rule's open alerts, and the same for `ACK` and `ACCEPTED`. A page of rules costs one `ListAccounts`
-call, with no scan of alerts. Startup recovery reads the gauges the same way, to find the deleted
+rule's open alerts, and the same for `ACK` and `ACCEPTED`. A page of rules costs two `ListAccounts`
+calls, the rules, then their sequences and gauges, with no scan of alerts. Startup recovery reads the gauges the same way, to find the deleted
 rules whose alerts are not closed yet, and the scheduler to find the rules with accepted alerts.
 An evaluation reads its rule's gauge with the rule and lists no alert when it counts none, and a repeated `DELETE` reads it
 to know whether its sweep is finished.

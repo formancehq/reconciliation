@@ -66,7 +66,6 @@ The branch `spike/control-ledger-layout` serves the contract on the control ledg
 | `version` an integer, `ETag` `"3"` | `version` a string, `ETag` `"3"` |
 | 401 `UNAUTHENTICATED` and 403 `PERMISSION_DENIED`, with the error body | A bare 401 with no body, from the go-libs auth middleware, for a missing or invalid token and for a missing scope alike; no 403 |
 | Query parameters (`status`, `ruleID`, `periodID`, `severity`, `enabled`, `templateKind`, `verdict`) | A `query` filter DSL on the rules and alerts lists. Captures and the timeline take their filters as query parameters, as the contract does |
-| The rules list in the ledger's native order | The same order, newest first, but the list is read whole and paged in memory, with offset cursors |
 | `resolution.transactionRefs` as `{ledger, transactionID \| reference}` | Strings `ledger#id` or `ledger@reference` |
 | Evidence `schemaVersion` `3` | `2` |
 | Six template kinds, `stale_holds` included | `stale_holds` is not served. `account_differences` is, with the accounts it lists in the answers of an evaluation and a preview: the target contract does not have it yet |

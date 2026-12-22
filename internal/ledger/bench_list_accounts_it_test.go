@@ -72,7 +72,7 @@ func TestIntegration_BenchListAccounts(t *testing.T) {
 	read := func(size int) (all []*commonpb.Account, pages int) {
 		var cursor string
 		for {
-			page, next, err := client.ListAccountsPage(ctx, ledgerName, filter, cursor, size)
+			page, next, err := client.ListAccountsPage(ctx, ledgerName, filter, cursor, size, false)
 			require.NoError(t, err)
 			all, pages = append(all, page...), pages+1
 			if next == "" {

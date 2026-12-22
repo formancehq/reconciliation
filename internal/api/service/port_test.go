@@ -212,9 +212,7 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	assert.Contains(t, string(a.Evidence), `"residual":"50"`)
 	version := a.StateVersion
 
-	counts, err := f.svc.AlertCountsByRule(ctx, []uuid.UUID{r.ID})
-	require.NoError(t, err)
-	assert.Equal(t, models.AlertCounts{Open: 1}, counts[r.ID])
+	assert.Equal(t, models.AlertCounts{Open: 1}, f.counts(r.ID))
 
 	same := f.evaluate(r.ID)
 	assert.Equal(t, int64(1), f.onlyAlert(r.ID).OccurrenceCount, "the same gap again records nothing")
@@ -295,9 +293,7 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	}
 	assert.True(t, opened)
 
-	counts, err = f.svc.AlertCountsByRule(ctx, []uuid.UUID{r.ID})
-	require.NoError(t, err)
-	assert.Equal(t, models.AlertCounts{}, counts[r.ID])
+	assert.Equal(t, models.AlertCounts{}, f.counts(r.ID))
 }
 
 func TestPortAcceptanceAndExpiry(t *testing.T) {

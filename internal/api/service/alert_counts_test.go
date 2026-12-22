@@ -29,10 +29,9 @@ func TestPortAlertCounts(t *testing.T) {
 	_, err = f.svc.AcceptAlert(ctx, f.onlyAlert(accepted.ID).ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &until})
 	require.NoError(t, err)
 
-	ids := []uuid.UUID{open.ID, acked.ID, accepted.ID}
-	counts, err := f.svc.AlertCountsByRule(ctx, ids)
-	require.NoError(t, err)
-	assert.Equal(t, map[uuid.UUID]models.AlertCounts{open.ID: {Open: 1}, acked.ID: {Acknowledged: 1}, accepted.ID: {Accepted: 1}}, counts)
+	assert.Equal(t, models.AlertCounts{Open: 1}, f.counts(open.ID))
+	assert.Equal(t, models.AlertCounts{Acknowledged: 1}, f.counts(acked.ID))
+	assert.Equal(t, models.AlertCounts{Accepted: 1}, f.counts(accepted.ID))
 
 	// The scheduler sweeps only the rule that counts an acceptance.
 	active, err := f.svc.ActiveRules(ctx)
@@ -48,9 +47,17 @@ func TestPortAlertCounts(t *testing.T) {
 	n, err := f.svc.ExpireAcceptances(ctx, accepted.ID)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
-	counts, err = f.svc.AlertCountsByRule(ctx, []uuid.UUID{accepted.ID})
-	require.NoError(t, err)
-	assert.Equal(t, models.AlertCounts{Open: 1}, counts[accepted.ID])
+	assert.Equal(t, models.AlertCounts{Open: 1}, f.counts(accepted.ID))
+}
+
+// counts is the rule's live alert tally, as the rules list serves it.
+func (f *portFixture) counts(ruleID uuid.UUID) models.AlertCounts {
+	f.t.Helper()
+	page, err := f.svc.ListRules(f.t.Context(), where(`{"$match":{"id":"`+ruleID.String()+`"}}`))
+	require.NoError(f.t, err)
+	require.Len(f.t, page.Data, 1)
+	require.NotNil(f.t, page.Data[0].Alerts)
+	return *page.Data[0].Alerts
 }
 
 // An acceptance on a periodic rule has no expiresAt, so the scheduler never

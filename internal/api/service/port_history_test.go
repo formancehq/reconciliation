@@ -137,11 +137,11 @@ type alertPageStore struct {
 	alertPages atomic.Int32
 }
 
-func (s *alertPageStore) ListPage(ctx context.Context, kind string, match controlstate.Match, cursor string, limit int) ([]controlstate.Entry, string, error) {
+func (s *alertPageStore) ListPage(ctx context.Context, kind string, match controlstate.Match, page controlstate.Page) ([]controlstate.Entry, string, error) {
 	if kind == rulelife.KindAlert {
 		s.alertPages.Add(1)
 	}
-	return s.Store.ListPage(ctx, kind, match, cursor, limit)
+	return s.Store.ListPage(ctx, kind, match, page)
 }
 
 // TestRepeatedDeleteReadsNoAlert: a DELETE sweeps the rule's open alerts; a

@@ -18,10 +18,20 @@ import (
 	"github.com/formancehq/reconciliation/internal/store"
 )
 
-// countingReads counts the page reads a list makes on the store.
+// countingReads counts the reads a list makes on the store.
 type countingReads struct {
 	controlstate.Store
-	records, pages atomic.Int32
+	records, pages, lists, loads atomic.Int32
+}
+
+func (c *countingReads) List(ctx context.Context, kind string, match controlstate.Match) ([]controlstate.Entry, error) {
+	c.lists.Add(1)
+	return c.Store.List(ctx, kind, match)
+}
+
+func (c *countingReads) Load(ctx context.Context, keys ...controlstate.Key) (controlstate.Snapshot, error) {
+	c.loads.Add(1)
+	return c.Store.Load(ctx, keys...)
 }
 
 func (c *countingReads) Records(ctx context.Context, subject controlstate.Key, q controlstate.RecordQuery, cursor string, limit int) ([]controlstate.Recorded, string, error) {
@@ -29,9 +39,9 @@ func (c *countingReads) Records(ctx context.Context, subject controlstate.Key, q
 	return c.Store.Records(ctx, subject, q, cursor, limit)
 }
 
-func (c *countingReads) ListPage(ctx context.Context, kind string, match controlstate.Match, cursor string, limit int) ([]controlstate.Entry, string, error) {
+func (c *countingReads) ListPage(ctx context.Context, kind string, match controlstate.Match, page controlstate.Page) ([]controlstate.Entry, string, error) {
 	c.pages.Add(1)
-	return c.Store.ListPage(ctx, kind, match, cursor, limit)
+	return c.Store.ListPage(ctx, kind, match, page)
 }
 
 // follow decodes a next cursor into the query of the following page.
