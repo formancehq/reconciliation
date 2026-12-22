@@ -327,7 +327,6 @@ Known limits of `PortService`:
 - The rules list reads every match, then sorts and pages in memory (offset cursors, as the prototype). The captures, alerts, rule timeline and alert events lists page on the ledger since 2026-12-07 (see Pagination).
 - A capture's `at` is the instant planned, so the console shows a duration of 0 ms. Since 2026-12-02 that instant is the service's clock when the run starts.
 - The rules list filters `id`, `name` and `lastVerdict` in memory.
-- Alerts written before 2026-12-01 have no `id` and are left out.
 
 ## Recovery, pagination and the occurrence guard
 

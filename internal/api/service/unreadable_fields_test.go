@@ -65,6 +65,8 @@ func TestAStoredValueThatDoesNotReadBackIsAnError(t *testing.T) {
 		"rule createdAt":         ruleRead(with(rule, ruleCreatedAt, bad), seq),
 		"rule updatedAt":         ruleRead(with(rule, ruleUpdatedAt, bad), seq),
 		"rule lastCaptureAt":     ruleRead(rule, with(seq, "lastCaptureAt", bad)),
+		"alert id":               alertRead(with(alert, alertlife.FieldID, bad)),
+		"alert without an id":    alertRead(with(alert, alertlife.FieldID, "")),
 		"alert openedAt":         alertRead(with(alert, alertlife.FieldOpenedAt, bad)),
 		"alert ackAt":            alertRead(with(alert, "ackAt", bad)),
 		"alert rule":             alertRead(with(alert, alertlife.FieldRule, bad)),
@@ -98,6 +100,21 @@ func (f *portFixture) corrupt(key controlstate.Key, field, value string) {
 	fields[field] = value
 	_, err = f.cs.Commit(f.t.Context(), controlstate.UnitOfWork{Put: []controlstate.Write{{Key: key, Version: e.Version, Old: e.Fields, Fields: fields}}})
 	require.NoError(f.t, err)
+}
+
+// An alert whose API id does not read back fails the list that finds it: left
+// out, it would read as nothing to report.
+func TestAnAlertWithAnUnreadableIDFailsTheList(t *testing.T) {
+	f := newPortFixture(t)
+	r := f.rule(true)
+	f.evaluate(r.ID)
+	found, err := f.cs.List(t.Context(), rulelife.KindAlert, controlstate.Match{alertlife.FieldRule: {r.ID.String()}})
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	f.corrupt(found[0].Key, alertlife.FieldID, "")
+
+	_, err = f.svc.ListAlerts(t.Context(), where(""))
+	require.ErrorContains(t, err, found[0].Key.ID)
 }
 
 // An alert whose opening date does not read back cannot be resolved with

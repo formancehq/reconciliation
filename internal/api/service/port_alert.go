@@ -53,15 +53,12 @@ func actorOf(raw string) (*models.Actor, error) {
 	return &a, nil
 }
 
-// errNoAPIID marks an alert written before alerts carried an API id.
-var errNoAPIID = errors.New("alert has no API id")
-
 // alertOf decodes an alert entry into the API's model.
 func alertOf(e controlstate.Entry) (*models.Alert, error) {
 	f := e.Fields
 	id, err := uuid.Parse(f[alertlife.FieldID])
 	if err != nil {
-		return nil, fmt.Errorf("alert %s: %w", e.Key.ID, errNoAPIID)
+		return nil, fmt.Errorf("alert %s: field %s: %w", e.Key.ID, alertlife.FieldID, err)
 	}
 	d := &decoder{f: f}
 	a := &models.Alert{
@@ -241,9 +238,6 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.Page[store.Express
 		}
 		for _, e := range entries {
 			a, err := alertOf(e)
-			if errors.Is(err, errNoAPIID) {
-				continue // written before alerts carried an API id
-			}
 			if err != nil {
 				return nil, err
 			}
