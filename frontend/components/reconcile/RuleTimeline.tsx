@@ -35,6 +35,7 @@ import {
   activityLabel,
   activitySnapshot,
   alertActivityDetails,
+  deferredNote,
   describeAlertPayload,
   diffConfigurationSnapshots,
   evaluationActivityDetails,
@@ -281,6 +282,7 @@ function RunGroupCard({
             <AlertActivityBody
               activity={activity as AlertLifecycleActivity}
               onOpenAlert={onOpenAlert}
+              inRun
             />
           )}
         </li>
@@ -395,6 +397,7 @@ function EvaluationActivityBody({
 }) {
   const details = evaluationActivityDetails(activity)
   const groups = evidenceGroups(details.evidence)
+  const deferred = deferredNote(details.changesDeferred)
   return (
     <div className="min-w-0 space-y-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -413,6 +416,7 @@ function EvaluationActivityBody({
           </span>
         )}
       </div>
+      {deferred && <p className="text-xs text-muted-foreground">{deferred}</p>}
       {details.startedAt && (
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer select-none hover:text-foreground">Technical details</summary>
@@ -593,15 +597,25 @@ function DiffValue({
 function AlertActivityBody({
   activity,
   onOpenAlert,
+  inRun = false,
 }: {
   activity: AlertLifecycleActivity
   onOpenAlert?: (alertID: string) => void
+  /** A row of a run says what happened to which alert; a card of its own has a title. */
+  inRun?: boolean
 }) {
   const details = alertActivityDetails(activity)
   const description = describeAlertPayload(details.payload)
+  const fingerprint = details.payload?.fingerprint
   return (
     <div className="mt-2 min-w-0 text-xs">
       <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+        {inRun && (
+          <span className="font-medium text-foreground">{activityLabel(activity.kind)}</span>
+        )}
+        {inRun && typeof fingerprint === "string" && (
+          <span className="font-mono break-all" title="What failed: the alert's fingerprint">{fingerprint}</span>
+        )}
         {details.prevStatus && details.newStatus && (
           <span>{details.prevStatus} → {details.newStatus}</span>
         )}

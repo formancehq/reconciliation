@@ -437,6 +437,11 @@ export interface Capture {
   /** How many alert transitions the evaluation made. */
   transitionCount?: number
   /**
+   * The alerts to resolve or update past what one evaluation writes: they
+   * stay as they are until the next evaluations.
+   */
+  changesDeferred?: number
+  /**
    * The evaluation changed the verdict, or opened, reopened or resolved an
    * alert: the timeline's changes view shows it.
    */

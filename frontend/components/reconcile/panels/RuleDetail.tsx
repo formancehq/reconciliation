@@ -48,6 +48,7 @@ import {
   hiddenEvaluationNotice,
   evaluationShownFromResponse,
   verdictResult,
+  deferredNote,
   transitionsNote,
   DEFAULT_RULE_TIMELINE_FILTERS,
   type RuleTimelineFilters,
@@ -151,21 +152,22 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
         : undefined
       const result = verdictResult(evaluation.verdict)
       const moved = transitionsNote(evaluation.transitionCount)
+      const deferred = deferredNote(evaluation.changesDeferred)
       const sentences = (...parts: (string | undefined)[]) =>
         parts.filter(Boolean).join(" ") || undefined
       if (result === "PASS")
         toast.success(`Evaluation → PASS`, {
-          description: sentences(moved && `${moved}.`, hidden),
+          description: sentences(moved && `${moved}.`, deferred, hidden),
           action,
         })
       else if (result === "FAIL")
         toast.warning("Evaluation → FAIL", {
-          description: sentences(moved ? `A break was recorded, ${moved}.` : "A break was recorded.", hidden),
+          description: sentences(moved ? `A break was recorded, ${moved}.` : "A break was recorded.", deferred, hidden),
           action,
         })
       else
         toast.error("Evaluation → ERROR", {
-          description: hidden ?? evaluation.error?.slice(-160),
+          description: sentences(evaluation.error && `${evaluation.error.slice(-160)}.`, hidden),
           action,
         })
       invalidate()
@@ -429,7 +431,8 @@ export function CurrentRuleConfiguration({
   const schedule = `${scheduleLabel(rule.schedule)}${
     next ? ` · next ${next.toLocaleString([], { dateStyle: "short", timeStyle: "short" })}` : ""
   }`
-  const gap = latest ? evidenceGap(latest.evidence) : undefined
+  // A failed run opened no alert for the gaps it found: say why it failed.
+  const gap = latest?.error || (latest ? evidenceGap(latest.evidence) : undefined)
 
   return (
     <section

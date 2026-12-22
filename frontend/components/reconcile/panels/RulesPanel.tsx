@@ -51,6 +51,7 @@ import { toast } from "@/components/ui/toast"
 import {
   useReconResource,
   verdictResult,
+  deferredNote,
   transitionsNote,
   describeAnyRule,
   formatRelative,
@@ -209,14 +210,20 @@ function RulesList({
           rule.id)
         const result = verdictResult(evaluation.verdict)
         const moved = transitionsNote(evaluation.transitionCount)
+        const deferred = deferredNote(evaluation.changesDeferred)
         const line = `“${rule.name}” → ${result}`
         if (result === "PASS")
-          toast.success(line, moved ? { description: `${moved}.` } : undefined)
+          toast.success(line, {
+            description: [moved && `${moved}.`, deferred].filter(Boolean).join(" ") || undefined,
+          })
         else if (result === "FAIL")
           toast.warning(line, {
-            description: moved
-              ? `A break was recorded, ${moved} — see Alerts.`
-              : "A break was recorded — see Alerts.",
+            description: [
+              moved
+                ? `A break was recorded, ${moved} — see Alerts.`
+                : "A break was recorded — see Alerts.",
+              deferred,
+            ].filter(Boolean).join(" "),
           })
         else
           toast.error(line, {

@@ -81,6 +81,17 @@ export function transitionsNote(count: number | undefined): string | undefined {
 }
 
 /**
+ * Why a passed run can leave alerts open: one evaluation updates a limited
+ * number of alerts, and the capture's changesDeferred counts the rest.
+ */
+export function deferredNote(count: number | undefined): string | undefined {
+  if (!count || count <= 0) return undefined;
+  return count === 1
+    ? "1 more alert is left for the next evaluation to update."
+    : `${count} more alerts are left for the next evaluations to update.`;
+}
+
+/**
  * The trigger of an alert event. /alerts/{id}/events is backed by a projection
  * of the control ledger's activity stream (the alert's records): every
  * alert transition is a committed ledger write, and the reader filters that
@@ -237,6 +248,7 @@ export interface EvaluationActivityPayload extends Record<string, unknown> {
   startedAt?: string;
   error?: string;
   transitionCount?: number;
+  changesDeferred?: number;
 }
 
 export interface AlertActivityPayload extends Record<string, unknown> {

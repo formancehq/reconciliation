@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { activityDurationMs, activityLabel, describeAlertPayload, evaluationActivityDetails } from "./ruleActivity.ts"
-import { transitionsNote, verdictResult } from "./common.ts"
+import { deferredNote, transitionsNote, verdictResult } from "./common.ts"
 import type { EvaluationCompletedActivity } from "./common.ts"
 
 test("an audit row reads the control ledger's flat activity record", () => {
@@ -45,4 +45,16 @@ test("the transitions note names only a moved alert", () => {
   assert.equal(transitionsNote(0), undefined)
   assert.equal(transitionsNote(1), "1 alert updated")
   assert.equal(transitionsNote(3), "3 alerts updated")
+})
+
+test("a run that leaves alerts for the next ones says so", () => {
+  assert.equal(deferredNote(undefined), undefined)
+  assert.equal(deferredNote(0), undefined)
+  assert.equal(deferredNote(1), "1 more alert is left for the next evaluation to update.")
+  assert.equal(deferredNote(100), "100 more alerts are left for the next evaluations to update.")
+  const activity = {
+    id: "1", category: "evaluation", type: "evaluation.completed", occurredAt: "2026-12-22T10:00:00Z",
+    payload: { verdict: "pass", transitionCount: 200, changesDeferred: 100 },
+  } as unknown as EvaluationCompletedActivity
+  assert.equal(evaluationActivityDetails(activity).changesDeferred, 100)
 })

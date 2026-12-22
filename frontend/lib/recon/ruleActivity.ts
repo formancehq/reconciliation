@@ -39,6 +39,8 @@ export interface EvaluationActivityDetails {
   startedAt?: string
   result: EvaluationResult
   error?: string
+  /** Alerts this evaluation left for the next ones to update. */
+  changesDeferred?: number
 }
 
 export interface AlertActivityDetails {
@@ -132,6 +134,7 @@ export function evaluationActivityDetails(
     startedAt: read<string>(payload, "StartedAt", "startedAt"),
     result: verdictResult(verdict),
     error: read<string>(payload, "Error", "error"),
+    changesDeferred: payload.changesDeferred,
   }
 }
 
