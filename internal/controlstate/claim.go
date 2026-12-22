@@ -236,22 +236,12 @@ func (c claiming) List(ctx context.Context, kind string, match map[string]string
 	return out, err
 }
 
-// Commit and CommitReceipt pass a unit of work through unchanged unless it
-// is the first of a request with a claim intent.
-func (c claiming) Commit(ctx context.Context, uow UnitOfWork) (Versions, error) {
+// Commit passes a unit of work through unchanged unless it is the first of a
+// request with a claim intent.
+func (c claiming) Commit(ctx context.Context, uow UnitOfWork) (Receipt, error) {
 	in, subject, ok := c.pending(ctx, uow)
 	if !ok {
 		return c.Store.Commit(ctx, uow)
-	}
-	defer in.mu.Unlock()
-	r, err := c.claim(ctx, in, subject, uow)
-	return r.Versions, err
-}
-
-func (c claiming) CommitReceipt(ctx context.Context, uow UnitOfWork) (Receipt, error) {
-	in, subject, ok := c.pending(ctx, uow)
-	if !ok {
-		return CommitReceipt(ctx, c.Store, uow)
 	}
 	defer in.mu.Unlock()
 	return c.claim(ctx, in, subject, uow)
@@ -280,7 +270,7 @@ func (c claiming) pending(ctx context.Context, uow UnitOfWork) (*ClaimIntent, Ke
 func (c claiming) claim(ctx context.Context, in *ClaimIntent, subject Key, uow UnitOfWork) (Receipt, error) {
 	uow.Claim = &Claim{Ref: in.ref, Subject: subject, Fields: maps.Clone(in.fields)}
 	uow.IdempotencyKey = claimedKey(uow.IdempotencyKey, in.ref)
-	r, err := CommitReceipt(ctx, c.Store, uow)
+	r, err := c.Store.Commit(ctx, uow)
 	in.settle(r, err)
 	return r, err
 }
@@ -303,7 +293,7 @@ func CommitClaim(ctx context.Context, cs ControlState, in *ClaimIntent) (Receipt
 		IdempotencyKey: claimedKey("claim:"+hex.EncodeToString(h.Sum(nil)), in.ref),
 		Claim:          &Claim{Ref: in.ref, Subject: subject, Fields: fields},
 	}
-	r, err := CommitReceipt(ctx, cs, uow)
+	r, err := cs.Commit(ctx, uow)
 	in.settle(r, err)
 	return r, err
 }

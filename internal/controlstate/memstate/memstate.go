@@ -78,13 +78,7 @@ func (s *Store) Load(ctx context.Context, keys ...controlstate.Key) (controlstat
 }
 
 // Commit implements controlstate.ControlState.
-func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
-	r, err := s.CommitReceipt(ctx, uow)
-	return r.Versions, err
-}
-
-// CommitReceipt implements controlstate.ReceiptCommitter.
-func (s *Store) CommitReceipt(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
+func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	if err := ctx.Err(); err != nil {
 		return controlstate.Receipt{}, err
 	}

@@ -34,18 +34,11 @@ func (l limitCS) refuses(uow controlstate.UnitOfWork) bool {
 	return false
 }
 
-func (l limitCS) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
-	if l.refuses(uow) {
-		return nil, fmt.Errorf("%w: metadata value too large", controlstate.ErrInvalid)
-	}
-	return l.Store.Commit(ctx, uow)
-}
-
-func (l limitCS) CommitReceipt(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
+func (l limitCS) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	if l.refuses(uow) {
 		return controlstate.Receipt{}, fmt.Errorf("%w: metadata value too large", controlstate.ErrInvalid)
 	}
-	return l.Store.CommitReceipt(ctx, uow)
+	return l.Store.Commit(ctx, uow)
 }
 
 // An evaluation whose plan the store refuses answers with an ERROR capture

@@ -109,10 +109,10 @@ type rejecting struct {
 	commits int
 }
 
-func (r *rejecting) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+func (r *rejecting) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	r.commits++
 	if uow.IdempotencyKey != "" && r.commits == 1 {
-		return nil, controlstate.ErrRejected
+		return controlstate.Receipt{}, controlstate.ErrRejected
 	}
 	return r.Store.Commit(ctx, uow)
 }
@@ -158,17 +158,17 @@ type moving struct {
 	seq controlstate.Key
 }
 
-func (m *moving) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+func (m *moving) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	snap, err := m.Load(ctx, m.seq)
 	if err != nil {
-		return nil, err
+		return controlstate.Receipt{}, err
 	}
 	if _, err := m.Store.Commit(ctx, controlstate.UnitOfWork{
 		IdempotencyKey: uuid.NewString(),
 		Expect:         []controlstate.Precondition{controlstate.Expect(snap.Get(m.seq))},
 		Put:            []controlstate.Write{{Key: m.seq, Fields: map[string]string{"last": "rule.updated"}}},
 	}); err != nil {
-		return nil, err
+		return controlstate.Receipt{}, err
 	}
 	return m.Store.Commit(ctx, uow)
 }

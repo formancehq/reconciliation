@@ -196,13 +196,13 @@ func TestIntegration_RejectedBatchFreesItsReferences(t *testing.T) {
 	assert.Contains(t, refs, "rule:"+ids[1]+":v1", "the listing sees committed references")
 
 	// A's reference is free: the same write, re-planned under a new key, commits.
-	versions, err := store.Commit(ctx, controlstate.UnitOfWork{
+	receipt, err := store.Commit(ctx, controlstate.UnitOfWork{
 		IdempotencyKey: uuid.NewString(),
 		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(a)},
 		Put:            []controlstate.Write{{Key: a, Fields: fields}},
 	})
 	require.NoError(t, err, "a rejected batch must leave its references free")
-	assert.Equal(t, controlstate.Version(1), versions[a])
+	assert.Equal(t, controlstate.Version(1), receipt.Versions[a])
 
 	// The rejected batch's idempotency key stays consumed.
 	_, err = store.Commit(ctx, controlstate.UnitOfWork{

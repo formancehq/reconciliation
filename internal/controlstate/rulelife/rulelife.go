@@ -135,7 +135,7 @@ func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fi
 	if f[FieldEnabled] != "false" {
 		f[FieldEnabled] = "true"
 	}
-	return cs.Commit(ctx, controlstate.UnitOfWork{
+	receipt, err := cs.Commit(ctx, controlstate.UnitOfWork{
 		IdempotencyKey: key,
 		Expect:         []controlstate.Precondition{controlstate.ExpectAbsent(rule), controlstate.ExpectAbsent(seq)},
 		Put: []controlstate.Write{
@@ -144,6 +144,7 @@ func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fi
 		},
 		Records: []controlstate.Record{{Kind: "activity", Subject: seq, Fields: activityFields(activity, map[string]string{"action": "rule.created"})}},
 	})
+	return receipt.Versions, err
 }
 
 // Delete deletes a rule. read is the rule and its sequence as the caller just
@@ -241,7 +242,7 @@ func changeWith(ctx context.Context, cs controlstate.ControlState, read controls
 				_, _ = fmt.Fprintf(intent, ";%s=%s", k, m[k])
 			}
 		}
-		versions, err := cs.Commit(ctx, controlstate.UnitOfWork{
+		receipt, err := cs.Commit(ctx, controlstate.UnitOfWork{
 			IdempotencyKey: fmt.Sprintf("%s:%s:v%d:s%d:%s", action, ruleID, rule.Version, seq.Version, hex.EncodeToString(intent.Sum(nil))[:16]),
 			Expect:         []controlstate.Precondition{controlstate.Expect(rule), controlstate.Expect(seq)},
 			Put:            []controlstate.Write{{Key: ruleKey, Fields: ruleFields}, {Key: seqKey, Fields: seqFields}},
@@ -252,7 +253,7 @@ func changeWith(ctx context.Context, cs controlstate.ControlState, read controls
 		if errors.Is(err, controlstate.ErrConflict) {
 			continue // the rule or the sequence moved: the next load tells which
 		}
-		return versions, err
+		return receipt.Versions, err
 	}
 	return nil, ErrExhausted
 }

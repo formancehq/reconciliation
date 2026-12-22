@@ -341,7 +341,7 @@ type restorableStore struct {
 	log []controlstate.UnitOfWork
 }
 
-func (s *restorableStore) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+func (s *restorableStore) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	v, err := s.Store.Commit(ctx, uow)
 	if err == nil {
 		s.log = append(s.log, uow)

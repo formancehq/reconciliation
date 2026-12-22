@@ -315,16 +315,9 @@ func entryOf(k controlstate.Key, acct *commonpb.Account) (controlstate.Entry, er
 	return e, nil
 }
 
-// Commit implements controlstate.ControlState.
-func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
-	r, err := s.CommitReceipt(ctx, uow)
-	return r.Versions, err
-}
-
-// CommitReceipt implements controlstate.ReceiptCommitter: the transaction IDs
-// come from the Apply response, and Replayed from its ledger-apply-replayed
-// trailer.
-func (s *Store) CommitReceipt(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
+// Commit implements controlstate.ControlState: the transaction IDs come from
+// the Apply response, and Replayed from its ledger-apply-replayed trailer.
+func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	if err := uow.Validate(); err != nil {
 		return controlstate.Receipt{}, err
 	}

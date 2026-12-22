@@ -481,7 +481,7 @@ type racingCS struct {
 	before func()
 }
 
-func (r *racingCS) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+func (r *racingCS) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	r.once.Do(r.before)
 	return r.Store.Commit(ctx, uow)
 }

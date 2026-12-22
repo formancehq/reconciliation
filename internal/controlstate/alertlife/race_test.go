@@ -30,14 +30,9 @@ func (r *racingStore) race() {
 	}
 }
 
-func (r *racingStore) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+func (r *racingStore) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	r.race()
 	return r.Store.Commit(ctx, uow)
-}
-
-func (r *racingStore) CommitReceipt(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
-	r.race()
-	return r.Store.CommitReceipt(ctx, uow)
 }
 
 // Two people acknowledge the same alert at the same version: the first one
@@ -144,11 +139,11 @@ type lostAnswerStore struct {
 	lost bool
 }
 
-func (l *lostAnswerStore) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+func (l *lostAnswerStore) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	v, err := l.racingStore.Commit(ctx, uow)
 	if err == nil && !l.lost {
 		l.lost = true
-		return nil, controlstate.ErrUnavailable
+		return controlstate.Receipt{}, controlstate.ErrUnavailable
 	}
 	return v, err
 }

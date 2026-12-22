@@ -275,16 +275,16 @@ type ControlState interface {
 	// Load returns the current entries of the given keys. A missing entity
 	// is returned with version Absent. The returned fields are copies.
 	Load(ctx context.Context, keys ...Key) (Snapshot, error)
-	// Commit returns the new versions of the written entities when the unit
-	// of work landed, or was already landed under the same key with the same
+	// Commit returns the receipt of the unit of work when it landed, or was already landed under the same key with the same
 	// content. It returns an error wrapping ErrConflict, ErrKeyReused or
 	// ErrInvalid otherwise.
-	Commit(ctx context.Context, uow UnitOfWork) (Versions, error)
+	Commit(ctx context.Context, uow UnitOfWork) (Receipt, error)
 }
 
 // Receipt is what a store reports about a committed unit of work, read from
 // the commit's own response: no re-read is needed.
 type Receipt struct {
+	// Versions holds the new version of each written entity.
 	Versions Versions
 	// Records holds the position (Recorded.Seq) of each record of the unit
 	// of work, in the order given; on a ledger, its transaction ID.
@@ -295,22 +295,6 @@ type Receipt struct {
 	// Claim is the position of the unit of work's claim marker, zero when it
 	// has none; on a ledger, its transaction ID.
 	Claim uint64
-}
-
-// ReceiptCommitter is the optional capability of returning a Receipt. Commit
-// behaves the same; CommitReceipt also says where the records landed.
-type ReceiptCommitter interface {
-	CommitReceipt(ctx context.Context, uow UnitOfWork) (Receipt, error)
-}
-
-// CommitReceipt commits through the store's ReceiptCommitter when it has
-// one, else through Commit with a receipt that holds the versions only.
-func CommitReceipt(ctx context.Context, cs ControlState, uow UnitOfWork) (Receipt, error) {
-	if rc, ok := cs.(ReceiptCommitter); ok {
-		return rc.CommitReceipt(ctx, uow)
-	}
-	v, err := cs.Commit(ctx, uow)
-	return Receipt{Versions: v}, err
 }
 
 // Lister lists the entities of one kind whose fields equal the given values,

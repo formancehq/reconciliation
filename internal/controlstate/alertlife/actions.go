@@ -344,7 +344,7 @@ func act(ctx context.Context, cs controlstate.ControlState, a Action, transition
 	if a.Note != "" {
 		activity["note"] = a.Note
 	}
-	return cs.Commit(ctx, controlstate.UnitOfWork{
+	receipt, err := cs.Commit(ctx, controlstate.UnitOfWork{
 		// The event ID makes the key this action's own: a concurrent action on
 		// the same version is another intent, which loses on the version
 		// reference (ErrConflict, 409), not on the key. A transport retry of
@@ -354,6 +354,7 @@ func act(ctx context.Context, cs controlstate.ControlState, a Action, transition
 		Put:            []controlstate.Write{{Key: a.Key, Fields: f, Move: move}},
 		Records:        []controlstate.Record{{Kind: "activity", Subject: a.Key, Fields: activity}},
 	})
+	return receipt.Versions, err
 }
 
 // Snooze mutes an alert's notifications until the given time, without

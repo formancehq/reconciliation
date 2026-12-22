@@ -17,9 +17,11 @@ import (
 )
 
 // refusingStore refuses for good every unit of work that writes a data alert
-// of the period, as the Ledger refuses a plan past its metadata limits.
+// of the period, as a plan past the metadata limits is refused: with kind,
+// ErrInvalid from the adapter or ErrRejected from the Ledger.
 type refusingStore struct {
 	*memstate.Store
+	kind    error
 	refused int
 }
 
@@ -32,20 +34,12 @@ func (r *refusingStore) refuses(uow controlstate.UnitOfWork) bool {
 	return false
 }
 
-func (r *refusingStore) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+func (r *refusingStore) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	if r.refuses(uow) {
 		r.refused++
-		return nil, fmt.Errorf("%w: metadata value is 16385 bytes, the ledger allows 16384", controlstate.ErrInvalid)
+		return controlstate.Receipt{}, fmt.Errorf("%w: metadata value is 16385 bytes, the ledger allows 16384", r.kind)
 	}
 	return r.Store.Commit(ctx, uow)
-}
-
-func (r *refusingStore) CommitReceipt(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
-	if r.refuses(uow) {
-		r.refused++
-		return controlstate.Receipt{}, fmt.Errorf("%w: metadata value is 16385 bytes, the ledger allows 16384", controlstate.ErrRejected)
-	}
-	return r.Store.CommitReceipt(ctx, uow)
 }
 
 func capturesOf(t *testing.T, s *memstate.Store, rule string) []controlstate.Recorded {
@@ -87,7 +81,7 @@ func TestUnusableOutcomesAreRecordedAsAFailure(t *testing.T) {
 // stage, so the evaluation leaves a capture and evaluation.failed.
 func TestARefusedPlanIsRecordedAsAFailure(t *testing.T) {
 	f := newFixture(t)
-	rs := &refusingStore{Store: f.s}
+	rs := &refusingStore{Store: f.s, kind: controlstate.ErrRejected}
 	sum, err := alertlife.Evaluate(t.Context(), rs, f.run(), func(context.Context, []string) ([]alertlife.Outcome, error) {
 		return []alertlife.Outcome{fail("a", "-1")}, nil
 	}, 3)
@@ -111,7 +105,7 @@ func TestARefusedPlanIsRecordedAsAFailure(t *testing.T) {
 func TestARefusedCheckedResolutionWritesNothing(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
-	rs := &refusingStore{Store: f.s}
+	rs := &refusingStore{Store: f.s, kind: controlstate.ErrRejected}
 	_, err := alertlife.ResolveCheckedRun(t.Context(), rs, f.action("a"), func(context.Context, []string) ([]alertlife.Outcome, error) {
 		return []alertlife.Outcome{pass("a")}, nil
 	}, 3, alertlife.Run{})
@@ -124,7 +118,7 @@ func TestARefusedCheckedResolutionWritesNothing(t *testing.T) {
 // scheduler moves on instead of running the same tick on every interval.
 func TestARefusedTickIsRecordedOnce(t *testing.T) {
 	f := newFixture(t)
-	rs := &refusingStore{Store: f.s}
+	rs := &refusingStore{Store: f.s, kind: controlstate.ErrInvalid}
 	run := f.run()
 	run.Trigger, run.Tick = "scheduled", "2026-11-30T10:05:00Z"
 	_, seq := rulelife.Keys(f.rule)

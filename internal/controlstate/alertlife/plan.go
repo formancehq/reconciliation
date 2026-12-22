@@ -1032,7 +1032,7 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 		if err != nil {
 			return Summary{}, err
 		}
-		receipt, err := controlstate.CommitReceipt(ctx, s, uow)
+		receipt, err := s.Commit(ctx, uow)
 		if refused(err) && sum.Failure == nil && run.Resolve == nil {
 			// The store refused the plan for good: record the refusal
 			// instead, so the evaluation leaves a capture and an alert.
@@ -1040,7 +1040,7 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 			if err != nil {
 				return Summary{}, err
 			}
-			receipt, err = controlstate.CommitReceipt(ctx, s, uow)
+			receipt, err = s.Commit(ctx, uow)
 		}
 		if errors.Is(err, controlstate.ErrConflict) {
 			continue

@@ -26,7 +26,7 @@ type deleteBeforeAccept struct {
 	delete func()
 }
 
-func (d *deleteBeforeAccept) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+func (d *deleteBeforeAccept) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	for _, w := range uow.Put {
 		if w.Fields[alertlife.FieldStatus] == alertlife.StatusAccepted {
 			d.once.Do(d.delete)

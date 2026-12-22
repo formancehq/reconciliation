@@ -116,7 +116,7 @@ type seqRacer struct {
 	t    *testing.T
 }
 
-func (r *seqRacer) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+func (r *seqRacer) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	r.once.Do(func() {
 		e := load(r.t, r.Store, r.seq)
 		f := map[string]string{}

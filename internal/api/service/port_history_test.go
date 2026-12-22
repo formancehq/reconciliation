@@ -220,7 +220,7 @@ func (s *loadCounter) Load(ctx context.Context, keys ...controlstate.Key) (contr
 	return s.Store.Load(ctx, keys...)
 }
 
-func (s *loadCounter) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+func (s *loadCounter) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	s.commits.Add(1)
 	return s.Store.Commit(ctx, uow)
 }
@@ -333,7 +333,7 @@ type racingGauges struct {
 	before func()
 }
 
-func (r *racingGauges) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+func (r *racingGauges) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	r.once.Do(r.before)
 	return r.Store.Commit(ctx, uow)
 }
