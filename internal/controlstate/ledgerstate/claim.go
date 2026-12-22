@@ -36,10 +36,10 @@ func (s *Store) claimRequest(c *controlstate.Claim) (*servicepb.Request, error) 
 		return nil, err
 	}
 	payload := &servicepb.CreateTransactionPayload{
-		Reference: claimRefPrefix + c.Ref,
-		Metadata:  commonpb.MetadataFromMap(claimMeta(c.Fields)),
+		Reference:       claimRefPrefix + c.Ref,
+		Metadata:        commonpb.MetadataFromMap(claimMeta(c.Fields)),
+		ScriptReference: recordScript(gauge),
 	}
-	s.setScript(payload, "cs_record", map[string]string{"gauge": gauge}, send(assetRecord, 1, gauge+" allowing unbounded overdraft", gauge))
 	return s.apply(payload), nil
 }
 

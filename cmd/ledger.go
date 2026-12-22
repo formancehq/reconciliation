@@ -44,13 +44,11 @@ func addLedgerFlags(flags *pflag.FlagSet) {
 	flags.String(auditSigningKeySeedFileFlag, "", "Path to a file holding the Ed25519 seed (base64 or hex) for signing control-ledger writes")
 	flags.Bool(auditSigningKeyEphemeralFlag, false, "Development only: sign with a key generated at boot when no seed is set; its signatures cannot be verified after a restart. Without a seed or this flag, writes are unsigned")
 	flags.String(controlLedgerV3Flag, "recon-control", "Name of the control ledger of the v3 store; created STRICT with its chart when absent")
-	flags.String(controlScriptsFlag, "stored", "How the v3 store sends Numscript: stored (programs saved at a pinned version, run by reference: 36% smaller batches), vars (constant programs with variables) or inline")
 }
 
 const (
 	ledgerAuthScopesFlag    = "ledger-auth-scopes"
 	ledgerAuthSuperuserFlag = "ledger-auth-superuser"
-	controlScriptsFlag      = "control-scripts"
 	controlLedgerV3Flag     = "ledger-control-v3-name"
 )
 
@@ -130,14 +128,8 @@ func controlStoreModule(cmd *cobra.Command) fx.Option {
 	{
 		name := flagStr(cmd, controlLedgerV3Flag)
 		return fx.Options(
-			fx.Provide(func(client *ledger.Client) (*ledgerstate.Store, error) {
-				mode, err := ledgerstate.ParseScriptMode(flagStr(cmd, controlScriptsFlag))
-				if err != nil {
-					return nil, err
-				}
-				st := ledgerstate.New(client, name, ledgerstate.Recon{})
-				st.SetScriptMode(mode)
-				return st, nil
+			fx.Provide(func(client *ledger.Client) *ledgerstate.Store {
+				return ledgerstate.New(client, name, ledgerstate.Recon{})
 			}),
 			fx.Provide(func(st *ledgerstate.Store, client *ledger.Client, eng *engine.Engine, reg *templates.Registry, res engine.Resolvers) backend.Service {
 				return service.NewPortService(st, eng, reg, res,

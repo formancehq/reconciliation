@@ -51,22 +51,13 @@ func newStore(t testing.TB, layout ledgerstate.Layout, enforcement commonpb.Char
 }
 
 // TestIntegration_ControlStateContract runs the controlstate contract suite
-// against a real Ledger v3 on the generic layout, in each script mode: the
-// programs must post exactly what the inline scripts post.
+// against a real Ledger v3 on the generic layout.
 func TestIntegration_ControlStateContract(t *testing.T) {
-	for _, mode := range []string{"inline", "vars", "stored"} {
-		t.Run(mode, func(t *testing.T) {
-			m, err := ledgerstate.ParseScriptMode(mode)
-			require.NoError(t, err)
-			store, _, _ := newStore(t, Generic{NS: "cs", Project: map[string][]string{
-				"rule":  {"state", "enabled"},
-				"alert": {"status", "rule"},
-			}, ProjectRecords: map[string][]string{"capture": {"period"}, "": {"notable"}}}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
-			store.SetScriptMode(m)
-			require.NoError(t, store.Provision(t.Context()))
-			controlstatetest.Run(t, func(*testing.T) controlstatetest.Store { return store })
-		})
-	}
+	store, _, _ := newStore(t, Generic{NS: "cs", Project: map[string][]string{
+		"rule":  {"state", "enabled"},
+		"alert": {"status", "rule"},
+	}, ProjectRecords: map[string][]string{"capture": {"period"}, "": {"notable"}}}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
+	controlstatetest.Run(t, func(*testing.T) controlstatetest.Store { return store })
 }
 
 // TestIntegration_ReconChart runs one alert's life on the reconciliation chart

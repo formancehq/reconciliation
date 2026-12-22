@@ -70,7 +70,6 @@ func TestIntegration_LeastPrivilegeScopes(t *testing.T) {
 	name := "auth-" + uuid.NewString()[:8]
 
 	store := ledgerstate.New(recon, name, ledgerstate.Recon{})
-	store.SetScriptMode(ledgerstate.ScriptsStored) // the default: needs WriteLedger to save, WriteTransaction to run
 	_, err := store.Discover(ctx)
 	require.NoError(t, err)
 	require.NoError(t, ledgertest.CreateLedger(ctx, recon, name, nil, ledgerstate.Recon{}.AccountTypes(), commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT))
@@ -96,7 +95,6 @@ func TestIntegration_LeastPrivilegeScopes(t *testing.T) {
 	// The runtime scopes run the service, and cannot provision.
 	runtime := authLedger(t, "runtime", ledgerauth.RuntimeScopes)
 	rstore := ledgerstate.New(runtime, name, ledgerstate.Recon{})
-	rstore.SetScriptMode(ledgerstate.ScriptsStored)
 	run.At = time.Now()
 	_, err = alertlife.Evaluate(ctx, rstore, run, func(context.Context, []string) ([]alertlife.Outcome, error) {
 		return []alertlife.Outcome{{Fingerprint: "asset:USD/2", Amount: "-500"}}, nil

@@ -30,7 +30,7 @@ When this page and the code disagree, the code is right.
 |---|---|
 | Account chart, addresses, gauges, references, projected fields, indexes | [`ledgerstate/layout.go`](../../internal/controlstate/ledgerstate/layout.go) (`Recon`) |
 | Writes, reads, idempotency keys, error mapping | [`ledgerstate/ledgerstate.go`](../../internal/controlstate/ledgerstate/ledgerstate.go) |
-| Stored Numscript programs and script modes | [`ledgerstate/scripts.go`](../../internal/controlstate/ledgerstate/scripts.go) |
+| Stored Numscript programs | [`ledgerstate/scripts.go`](../../internal/controlstate/ledgerstate/scripts.go) |
 | Ownership marker | [`ledgerstate/ownership.go`](../../internal/controlstate/ledgerstate/ownership.go) |
 | Protocol check and metadata limits | [`ledgerstate/discovery.go`](../../internal/controlstate/ledgerstate/discovery.go) |
 | The port: keys, versions, units of work, records | [`controlstate/controlstate.go`](../../internal/controlstate/controlstate.go) |
@@ -165,15 +165,11 @@ the Ledger: changing a program means changing the version.
 | `cs_write` | Gives back up to two status units, takes `[V 1]`, takes up to two units (a status, `OCC`) |
 | `cs_record` | Posts `[CSR 1]` from the gauge to itself, to carry the metadata of a record or a marker |
 
-`--control-scripts` chooses how the adapter sends them:
+`Provision` saves the programs in the ledger's Numscript library. Each transaction names a program
+and its variables, so the batch carries no script text.
 
-- `stored` (default): `Provision` saves the programs in the ledger's Numscript library, and each
-  transaction names a program and its variables. The batch carries no script text.
-- `vars`: each transaction carries the constant program text and its variables.
-- `inline`: each transaction carries a script with its addresses and amounts written in.
-
-A write that moves more than two assets out or in does not fit the program slots. It falls back to
-an inline script in every mode.
+`cs_write` has two slots each way (`controlstate.MaxMoves`). `UnitOfWork.Validate` refuses a write
+that gives back or takes more assets than that.
 
 ## Metadata
 
@@ -303,7 +299,7 @@ TRANSIENT account either: every check is an ordinary posting or a transaction re
 - `just tests` runs the unit tests and the contract suite on the in-memory adapter.
 - `just tests-integration-ephemeral` starts a throwaway Ledger of the pinned image
   (`ledger_it_image` in the `Justfile`) and runs the `it` suite: the contract suite on `ledgerstate`
-  in each script mode (`TestIntegration_ControlStateContract`, generic layout), and one alert's life
+  (`TestIntegration_ControlStateContract`, generic layout), and one alert's life
   on the reconciliation chart in `STRICT` mode (`TestIntegration_ReconChart`).
   `just tests-integration` runs the suite against an existing Ledger.
   `TestIntegration_ProtocolVersionMatchesServer` fails when the vendored protocol does not match the

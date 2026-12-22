@@ -57,11 +57,10 @@ const (
 
 // Store is a controlstate.ControlState on one ledger.
 type Store struct {
-	client  *ledger.Client
-	ledger  string
-	layout  Layout
-	limits  Limits // DefaultLimits until Discover reads the cluster's
-	scripts ScriptMode
+	client *ledger.Client
+	ledger string
+	layout Layout
+	limits Limits // DefaultLimits until Discover reads the cluster's
 }
 
 var _ controlstate.Store = (*Store)(nil)
@@ -76,7 +75,8 @@ func New(client *ledger.Client, ledgerName string, layout Layout) *Store {
 }
 
 // Provision declares the account types the layout needs that the ledger does
-// not have yet, and the indexes the store reads through. It is idempotent.
+// not have yet, creates the indexes the store reads through, and saves the
+// programs its transactions run. It is idempotent.
 func (s *Store) Provision(ctx context.Context) error {
 	info, err := s.client.GetLedgerInfo(ctx, s.ledger)
 	if err != nil {
@@ -135,10 +135,7 @@ func (s *Store) Provision(ctx context.Context) error {
 			return fmt.Errorf("create index %v: %w", idx, err)
 		}
 	}
-	if s.scripts == ScriptsStored {
-		return s.saveScripts(ctx)
-	}
-	return nil
+	return s.saveScripts(ctx)
 }
 
 // txIndexes are the indexed transaction metadata: the record subject and
@@ -435,14 +432,10 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 		}
 		payload := &servicepb.CreateTransactionPayload{
 			Reference:       s.layout.Reference(p.Key, p.Version+1),
+			ScriptReference: writeScript(addr, gauge, w.Move),
 			Metadata:        commonpb.MetadataFromMap(txMeta),
 			AccountMetadata: map[string]*commonpb.MetadataMap{addr: {Values: commonpb.MetadataFromMap(acctMeta)}},
 		}
-		vars, fits := writeVars(addr, gauge, w.Move)
-		if !fits {
-			vars = nil
-		}
-		s.setScript(payload, "cs_write", vars, writeScript(addr, gauge, w.Move))
 		out = append(out, s.apply(payload))
 	}
 
@@ -460,10 +453,10 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 		}
 		recIdx[i] = len(out)
 		payload := &servicepb.CreateTransactionPayload{
-			Reference: fmt.Sprintf("%s:%d", uowRef, extra),
-			Metadata:  commonpb.MetadataFromMap(txMeta),
+			Reference:       fmt.Sprintf("%s:%d", uowRef, extra),
+			Metadata:        commonpb.MetadataFromMap(txMeta),
+			ScriptReference: recordScript(gauge),
 		}
-		s.setScript(payload, "cs_record", map[string]string{"gauge": gauge}, send(assetRecord, 1, gauge+" allowing unbounded overdraft", gauge))
 		out = append(out, s.apply(payload))
 		extra++
 	}
@@ -496,29 +489,6 @@ func (s *Store) apply(tx *servicepb.CreateTransactionPayload) *servicepb.Request
 		Ledger: s.ledger,
 		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{CreateTransaction: tx}},
 	}}}
-}
-
-func send(asset string, amount uint64, source, destination string) string {
-	return fmt.Sprintf("send [%s %d] (\n\tsource = @%s\n\tdestination = @%s\n)\n", asset, amount, source, destination)
-}
-
-// writeScript gives back the units the write moves out, takes the next
-// version, then takes the units it moves in. Assets are sorted so that a
-// replay is byte-equal.
-func writeScript(entity, gauge string, move map[string]int64) string {
-	var b strings.Builder
-	for _, a := range slices.Sorted(maps.Keys(move)) {
-		if d := move[a]; d < 0 {
-			b.WriteString(send(a, uint64(-d), entity, gauge))
-		}
-	}
-	b.WriteString(send(assetVersion, 1, gauge+" allowing unbounded overdraft", entity))
-	for _, a := range slices.Sorted(maps.Keys(move)) {
-		if d := move[a]; d > 0 {
-			b.WriteString(send(a, uint64(d), gauge+" allowing unbounded overdraft", entity))
-		}
-	}
-	return b.String()
 }
 
 // encode stores fields as one JSON value. encoding/json sorts map keys, so

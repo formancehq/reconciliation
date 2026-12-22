@@ -6,55 +6,24 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
+	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 )
-
-// ScriptMode chooses how the adapter sends its Numscript. The postings are the
-// same in every mode; only what the ledger receives and compiles differs.
-type ScriptMode int
-
-const (
-	// ScriptsInline sends each transaction's script with its addresses and
-	// amounts written in, so every script text is different.
-	ScriptsInline ScriptMode = iota
-	// ScriptsVars sends one of a few constant programs with its variables,
-	// so the ledger compiles each program once and caches it.
-	ScriptsVars
-	// ScriptsStored saves the programs in the ledger's Numscript library at
-	// Provision, at a pinned version, and references them by name: the batch
-	// carries no script text, and the audit names the program.
-	ScriptsStored
-)
-
-// ParseScriptMode reads "inline", "vars" or "stored".
-func ParseScriptMode(s string) (ScriptMode, error) {
-	switch s {
-	case "inline":
-		return ScriptsInline, nil
-	case "vars":
-		return ScriptsVars, nil
-	case "stored":
-		return ScriptsStored, nil
-	}
-	return 0, fmt.Errorf("script mode %q: want inline, vars or stored", s)
-}
 
 // scriptsVersion pins the stored programs. A version is immutable in the
 // ledger: change a program, change this version.
 const scriptsVersion = "1.2.0"
 
-// maxSlots is the number of assets a program moves out, and in, at most. The
-// planner moves at most two each way (a reopen from accepted gives back
-// ACCEPTED and takes OPEN and OCC); a write that moves more falls back to an
-// inline script. An unused slot sends zero of V, which posts nothing.
-const maxSlots = 2
-
+// padding fills an unused slot of cs_write: zero of V, which posts nothing.
 const padding = assetVersion + " 0"
 
-// programs are the adapter's Numscript programs, by name. Each one does what
-// its inline counterpart does (writeScript, the record
-// self-posting).
+// programs are the adapter's Numscript programs, by name. Provision saves them
+// in the ledger's Numscript library; each transaction names one and gives its
+// variables. The batch carries no script text, and the audit names the program.
+//
+// cs_write gives back the units the write moves out, takes the next version,
+// then takes the units it moves in. It has controlstate.MaxMoves slots each way.
+// cs_record posts from the gauge to itself, to carry metadata.
 var programs = map[string]string{
 	"cs_write": `vars {
 	account $entity
@@ -95,53 +64,41 @@ send [CSR 1] (
 `,
 }
 
-// slots fills n monetary variables named prefix1..prefixN from the assets of
-// amounts with the given sign, in asset order. It reports false when they do
-// not fit.
-func slots(vars map[string]string, prefix string, amounts map[string]int64, positive bool) bool {
+// slots fills the variables prefix1..prefixN, N being controlstate.MaxMoves,
+// from the assets of amounts with the given sign, in asset order so that a
+// replay is byte-equal. UnitOfWork.Validate refuses a write with more.
+func slots(vars map[string]string, prefix string, amounts map[string]int64, positive bool) {
 	i := 0
 	for _, a := range slices.Sorted(maps.Keys(amounts)) {
 		d := amounts[a]
-		if (d > 0) != positive || d == 0 {
+		if (d > 0) != positive {
 			continue
 		}
-		if i == maxSlots {
-			return false
-		}
-		i++
 		if d < 0 {
 			d = -d
 		}
+		i++
 		vars[fmt.Sprintf("%s%d", prefix, i)] = fmt.Sprintf("%s %d", a, d)
 	}
-	for ; i < maxSlots; i++ {
-		vars[fmt.Sprintf("%s%d", prefix, i+1)] = padding
-	}
-	return true
-}
-
-func writeVars(entity, gauge string, move map[string]int64) (map[string]string, bool) {
-	v := map[string]string{"entity": entity, "gauge": gauge}
-	return v, slots(v, "out", move, false) && slots(v, "in", move, true)
-}
-
-// setScript puts on the payload either the inline script or the program and
-// its variables, by the store's mode. vars nil means the program does not fit:
-// the inline script goes.
-func (s *Store) setScript(p *servicepb.CreateTransactionPayload, program string, vars map[string]string, inline string) {
-	switch {
-	case s.scripts == ScriptsInline || vars == nil:
-		p.Script = &commonpb.Script{Plain: inline}
-	case s.scripts == ScriptsVars:
-		p.Script = &commonpb.Script{Plain: programs[program], Vars: vars}
-	default:
-		p.ScriptReference = &servicepb.ScriptReference{Name: program, Version: scriptsVersion, Vars: vars}
+	for i < controlstate.MaxMoves {
+		i++
+		vars[fmt.Sprintf("%s%d", prefix, i)] = padding
 	}
 }
 
-// SetScriptMode chooses how the store sends its Numscript. ScriptsStored needs
-// Provision to save the programs first.
-func (s *Store) SetScriptMode(m ScriptMode) { s.scripts = m }
+// writeScript references the program that moves the entity to its next
+// version, with the units it gives back and takes.
+func writeScript(entity, gauge string, move map[string]int64) *servicepb.ScriptReference {
+	vars := map[string]string{"entity": entity, "gauge": gauge}
+	slots(vars, "out", move, false)
+	slots(vars, "in", move, true)
+	return &servicepb.ScriptReference{Name: "cs_write", Version: scriptsVersion, Vars: vars}
+}
+
+// recordScript references the program that carries a record or a marker.
+func recordScript(gauge string) *servicepb.ScriptReference {
+	return &servicepb.ScriptReference{Name: "cs_record", Version: scriptsVersion, Vars: map[string]string{"gauge": gauge}}
+}
 
 // saveScripts saves the programs in the ledger's library at scriptsVersion.
 // A version already saved is kept: versions are immutable.

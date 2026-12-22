@@ -398,6 +398,14 @@ func testInvalidUnitOfWork(t *testing.T, s Store) {
 			Expect: []controlstate.Precondition{controlstate.ExpectAbsent(b), {Key: a, Version: 1}},
 			Put:    []controlstate.Write{put(b)},
 		},
+		"three assets taken": {
+			Expect: []controlstate.Precondition{controlstate.ExpectAbsent(a)},
+			Put:    []controlstate.Write{{Key: a, Move: map[string]int64{"A": 1, "B": 1, "C": 1}}},
+		},
+		"three assets given back": {
+			Expect: []controlstate.Precondition{{Key: a, Version: 1}},
+			Put:    []controlstate.Write{{Key: a, Move: map[string]int64{"A": -1, "B": -1, "C": -1}}},
+		},
 		"two preconditions on one key": {
 			Expect: []controlstate.Precondition{controlstate.ExpectAbsent(a), {Key: a, Version: 1}},
 			Put:    []controlstate.Write{put(a)},

@@ -12,25 +12,20 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
-	"github.com/formancehq/reconciliation/internal/controlstate/ledgerstate"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 )
 
-// TestIntegration_BenchScriptModes compares the script modes under the same
-// load: RECON_BENCH_WORKERS rules in parallel, each evaluation a sequence
+// TestIntegration_BenchEvaluations measures the commit of an evaluation,
+// twice: RECON_BENCH_WORKERS rules in parallel, each evaluation a sequence
 // write, an alert transition (open/ack/resolve cycle) and K=20 occurrences.
-func TestIntegration_BenchScriptModes(t *testing.T) {
+func TestIntegration_BenchEvaluations(t *testing.T) {
 	if os.Getenv("RECON_BENCH") == "" {
 		t.Skip("set RECON_BENCH=1")
 	}
 	ctx := t.Context()
 	workers, reps, k := envInt("RECON_BENCH_WORKERS", 16), envInt("RECON_BENCH_REPS", 30), 20
-	for _, mode := range []string{"inline", "vars", "stored", "inline", "vars", "stored"} {
-		m, err := ledgerstate.ParseScriptMode(mode)
-		require.NoError(t, err)
+	for pass := range 2 {
 		store, _, _ := newStore(t, Generic{NS: "sm"}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
-		store.SetScriptMode(m)
-		require.NoError(t, store.Provision(ctx))
 		type rule struct {
 			seq, moving controlstate.Key
 			alerts      []controlstate.Key
@@ -84,7 +79,7 @@ func TestIntegration_BenchScriptModes(t *testing.T) {
 		}
 		elapsed := time.Since(start)
 		total := workers * reps
-		t.Logf("%-6s %5.0f evaluations/s  p50 %6.1f ms  p95 %6.1f ms  (%d evaluations, %d tx each)", mode,
+		t.Logf("pass %d %5.0f evaluations/s  p50 %6.1f ms  p95 %6.1f ms  (%d evaluations, %d tx each)", pass+1,
 			float64(total)/elapsed.Seconds(), float64(lat.pct(0.50).Microseconds())/1000, float64(lat.pct(0.95).Microseconds())/1000, total, k+2)
 	}
 }

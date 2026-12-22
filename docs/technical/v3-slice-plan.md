@@ -36,14 +36,14 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 ### S3, EN-2753: Numscript library and provisioner
 
 - **Take:** `ledgerstate/scripts.go` (the programs `cs_write` and `cs_record`, saved at a pinned version and run by reference); `Store.Provision` (account types, metadata types, indexes, scripts, additive); `ledgerstate/ownership.go` (`Claim`: the ledger created `STRICT` with `reconciliation.control = rfc0022/v1` in the same command, a ledger without it refused).
-- **Tests:** `scripts_test.go`, `TestIntegration_BenchScriptModes` (inline, vars and stored post the same), `ownership_test.go`, `TestIntegration_ClaimControlLedger`.
+- **Tests:** `scripts_test.go`, `TestIntegration_BenchEvaluations`, `ownership_test.go`, `TestIntegration_ClaimControlLedger`.
 - **Ticket predates the spike:** the guards. Not `kept`, not `oneof`, not a per-rule token: a write claims the next version by transaction reference, a status move fails when the unit is missing, an occurrence is a write like the others, and nothing checks an entity the unit does not write. The ticket's "stamp the schema version in the initial metadata" is the ownership marker.
 - **Not in the spike:** comparing a stored script's content when its version already exists (`SaveNumscript` ignores `AlreadyExists`).
 
 ### S4, EN-2754: domain contract and ControlState port
 
 - **Take:** `internal/controlstate/controlstate.go` (`Load`, `Commit(UnitOfWork)`, `Receipt`, `Lister.ListPage`, `RecordReader`, `Feeder`, errors `ErrConflict`, `ErrKeyReused`, `ErrInvalid`, `ErrUnavailable`, `ErrRejected`); `memstate` (the reference adapter); `controlstatetest/suite.go` (33 scenarios); `internal/models`; `internal/engine` (resolvers and limits, no CEL since `897bed30`).
-- **Tests:** the contract suite on memory (`memstate`) and on Ledger `main` in each script mode (`TestIntegration_ControlStateContract`), `TestIntegration_RejectedBatchFreesItsReferences`.
+- **Tests:** the contract suite on memory (`memstate`) and on Ledger `main` (`TestIntegration_ControlStateContract`), `TestIntegration_RejectedBatchFreesItsReferences`.
 - **Ticket predates the spike:** `ErrBusinessRule` (422). RFC 0022 has no 422: a business-rule breach is `VALIDATION`, a forbidden action `INVALID_TRANSITION` (409).
 
 ### S5, EN-2755, and S6, EN-2756 and EN-2767: templates
