@@ -29,7 +29,7 @@ func newServeCommand(version string) *cobra.Command {
 		RunE: runServer(version),
 	}
 	cmd.Flags().String(listenFlag, ":8080", "Listening address")
-	cmd.Flags().String(uiURLFlag, defaultUIURL(), "Base URL where this module's business UI is served (advertised at /_info for the console shell to embed)")
+	cmd.Flags().String(uiURLFlag, os.Getenv("RECONCILIATION_UI_URL"), "Base URL where this module's business UI is served, advertised at /_info for the console shell to embed; empty advertises none (env RECONCILIATION_UI_URL)")
 	// Opt-in, not opt-out: the audit middleware warns that a client sending the
 	// X-Formance-Audit header can bypass the trail unless a handled-header secret
 	// is configured, so it should not be on by default (main: #96).
@@ -47,15 +47,6 @@ func newServeCommand(version string) *cobra.Command {
 	scheduler.AddFlags(cmd.Flags())
 
 	return cmd
-}
-
-// defaultUIURL is the standalone frontend dev URL unless overridden by env.
-func defaultUIURL() string {
-	if v := os.Getenv("RECONCILIATION_UI_URL"); v != "" {
-		return v
-	}
-
-	return "http://localhost:3003"
 }
 
 func runServer(version string) func(cmd *cobra.Command, args []string) error {
