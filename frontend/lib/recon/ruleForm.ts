@@ -4,8 +4,8 @@ import type {
   NamedSource,
   RateBounds,
   RuleRequest,
-  Rule,
-  TemplateKind,
+  FormRule,
+  FormTemplateKind,
   Tolerances,
 } from "./types"
 import {
@@ -24,7 +24,7 @@ export const ASSET_WILDCARD = "*"
 export const SIGNED_INTEGER_PATTERN = /^-?(0|[1-9][0-9]*)$/
 
 /** Templates whose operation has a defined per-asset fan-out. */
-export function supportsAllAssets(kind: TemplateKind): boolean {
+export function supportsAllAssets(kind: FormTemplateKind): boolean {
   return (
     kind === "balance_equation" ||
     kind === "source_consensus" ||
@@ -86,7 +86,7 @@ export interface RateBoundsDraft {
 
 export interface RuleFormDraft {
   name: string
-  kind: TemplateKind
+  kind: FormTemplateKind
   severity: Severity
   periodType: PeriodType
   schedule: Schedule
@@ -131,7 +131,7 @@ export const ASSET_CODE_PATTERN =
   /^[A-Z][A-Z0-9]{0,16}(\/([1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5]))?$/
 
 /** Templates whose spec carries per-asset `tolerances`. */
-export function hasTolerances(kind: TemplateKind): boolean {
+export function hasTolerances(kind: FormTemplateKind): boolean {
   return kind === "balance_equation" || kind === "source_consensus"
 }
 
@@ -227,7 +227,7 @@ export function emptyNamedSource(index: number, ledger = ""): NamedSource {
 }
 
 export function defaultNamedSources(
-  kind: TemplateKind,
+  kind: FormTemplateKind,
   ledger = ""
 ): NamedSource[] {
   const count =
@@ -287,10 +287,10 @@ export function createRuleFormDraft({
   activeLedger = "",
   kind = "balance_equation",
 }: {
-  rule?: Rule | null
+  rule?: FormRule | null
   duplicate?: boolean
   activeLedger?: string
-  kind?: TemplateKind
+  kind?: FormTemplateKind
 } = {}): RuleFormDraft {
   const selectedKind = rule?.templateKind ?? kind
   const savedSources =
@@ -393,7 +393,7 @@ export function createRuleFormDraft({
 
 export function changeRuleTemplate(
   draft: RuleFormDraft,
-  kind: TemplateKind,
+  kind: FormTemplateKind,
   activeLedger = ""
 ): RuleFormDraft {
   const next = createRuleFormDraft({

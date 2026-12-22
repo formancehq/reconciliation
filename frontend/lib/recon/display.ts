@@ -4,6 +4,7 @@
  * these only change how they read on screen.
  */
 import type { PeriodType, Schedule } from "./common"
+import type { AccountLimit } from "./types"
 
 /**
  * Format an integer amount of minor units for an asset such as "USD/2":
@@ -43,6 +44,26 @@ export function formatTolerances(
   return everyAsset ? `tolerance ${list} · other assets exact` : `tolerance ${list}`
 }
 
+/** The limit of each account of an account_differences rule, in one phrase. */
+export function formatAccountLimit(limit: AccountLimit | undefined, asset?: string): string {
+  if (!limit) return "limit unknown"
+  if (limit.bps !== undefined) {
+    const of =
+      limit.ofVolume === "input"
+        ? "the total credited"
+        : limit.ofVolume === "output"
+          ? "the total debited"
+          : (limit.of ?? "an amount")
+    return `${limit.bps} bps of ${of}`
+  }
+  const { min, max } = limit
+  if (min !== undefined && max !== undefined)
+    return `${formatAmount(min, asset)} … ${formatAmount(max, asset)}`
+  if (min !== undefined) return `≥ ${formatAmount(min, asset)}`
+  if (max !== undefined) return `≤ ${formatAmount(max, asset)}`
+  return "limit unknown"
+}
+
 const PRESET_LABELS: Record<string, string> = {
   "*/5 * * * *": "every 5 minutes",
   "*/15 * * * *": "every 15 minutes",
@@ -78,6 +99,29 @@ export function periodLabel(period: PeriodType): string {
       return "One alert per month"
     default:
       return "One ongoing alert"
+  }
+}
+
+/** The ID of the UTC alert period a time falls in, as the server writes it. */
+export function periodIDAt(period: PeriodType, at: string): string | undefined {
+  const t = new Date(at)
+  if (Number.isNaN(t.getTime())) return undefined
+  const day = t.toISOString().slice(0, 10)
+  switch (period) {
+    case "daily":
+      return day
+    case "monthly":
+      return day.slice(0, 7)
+    case "weekly": {
+      // ISO 8601: a week belongs to the year of its Thursday.
+      const thursday = new Date(`${day}T00:00:00Z`)
+      thursday.setUTCDate(thursday.getUTCDate() + 4 - (thursday.getUTCDay() || 7))
+      const year = thursday.getUTCFullYear()
+      const week = Math.ceil(((thursday.getTime() - Date.UTC(year, 0, 1)) / 86_400_000 + 1) / 7)
+      return `${year}-W${String(week).padStart(2, "0")}`
+    }
+    default:
+      return "continuous"
   }
 }
 

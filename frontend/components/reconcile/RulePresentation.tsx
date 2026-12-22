@@ -16,7 +16,9 @@ export function RulePresentation({
   const sources: NamedSource[] =
     rule.templateKind === "balance_bounds"
       ? [rule.templateSpec.source]
-      : ((rule.templateSpec as { sources?: NamedSource[] }).sources ?? [])
+      : rule.templateKind === "account_differences"
+        ? [rule.templateSpec.accounts]
+        : ((rule.templateSpec as { sources?: NamedSource[] }).sources ?? [])
   const sourceGrid =
     sources.length > 0 ? (
       <div

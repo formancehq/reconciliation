@@ -77,6 +77,7 @@ import {
   type AlertStatus,
   type AlertCaptureEvidenceSelection,
   type Alert,
+  type AlertCap,
   type Capture,
   type AlertEvent,
   type AlertEventsView,
@@ -110,6 +111,7 @@ import {
   absAtLeast,
   acceptanceExpired,
   alertGap as evidenceGap,
+  canAccept,
   assetOfFingerprint,
   ceilingFromMargin,
   formatGap,
@@ -412,11 +414,13 @@ function AlertsInbox() {
   const selectedAreOpen =
     selectedAreActionable &&
     selectedAlerts.every((alert) => alert.status === "OPEN")
-  const bulkActions: ActionKind[] = selectedAreOpen
-    ? ["ack", "resolve", "accept", "snooze"]
-    : selectedAreActionable
-      ? ["resolve", "accept", "snooze"]
-      : []
+  const bulkActions = (
+    selectedAreOpen
+      ? (["ack", "resolve", "accept", "snooze"] as ActionKind[])
+      : selectedAreActionable
+        ? (["resolve", "accept", "snooze"] as ActionKind[])
+        : []
+  ).filter((kind) => kind !== "accept" || selectedAlerts.every(canAccept))
 
   return (
     <>
@@ -501,7 +505,7 @@ function AlertsInbox() {
               options={[
                 ["oldest", "Sort: Oldest"],
                 ["severity", "Sort: Severity"],
-                ["occurrences", "Sort: Observations"],
+                ["occurrences", "Sort: Occurrences"],
               ]}
             />
           </div>
@@ -797,17 +801,17 @@ export function AlertListItem({
         <div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-2 sm:w-auto">
           <div className="min-w-28 text-right text-xs text-muted-foreground">
             <div>
-              {a.occurrenceCount} observation
+              {a.occurrenceCount} occurrence
               {a.occurrenceCount === 1 ? "" : "s"}
             </div>
             <div title={formatDateTime(a.lastSeenAt)}>
-              Latest {formatRelative(a.lastSeenAt)}
+              Last change {formatRelative(a.lastSeenAt)}
             </div>
           </div>
         </div>
       </ItemHeader>
       <ItemContent className="min-w-0 gap-0 px-3 py-2.5">
-        <AlertEvidenceSummary evidence={a.evidence} />
+        {a.cap ? <AlertCapFacts cap={a.cap} /> : <AlertEvidenceSummary evidence={a.evidence} />}
       </ItemContent>
     </Item>
   )
@@ -856,6 +860,31 @@ export function alertEvidenceFacts(evidence: unknown) {
     ...ranked,
     ...fallback.filter((entry) => entry.key !== "evidenceTruncated"),
   ].slice(0, 5)
+}
+
+/** An alert.cap alert: what its last capped run planned, against the two bounds. */
+export function AlertCapFacts({ cap }: { cap: AlertCap }) {
+  const facts: Array<[string, string]> = [
+    ["Alert changes planned", cap.plannedTransitions.toLocaleString("en-US")],
+    ["Opens and reopens allowed", cap.maxTransitions.toLocaleString("en-US")],
+    ["Size planned", `${cap.plannedBytes.toLocaleString("en-US")} bytes`],
+    ["Size allowed", `${cap.maxBytes.toLocaleString("en-US")} bytes`],
+  ]
+  return (
+    <div className="space-y-2">
+      <p className="text-sm">
+        The run would have opened or reopened more alerts than one run may, so it changed none of them.
+      </p>
+      <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-4">
+        {facts.map(([label, value]) => (
+          <div key={label} className="min-w-0">
+            <dt className="text-[10px] tracking-wide text-muted-foreground uppercase">{label}</dt>
+            <dd className="font-mono text-xs">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  )
 }
 
 export function AlertEvidenceSummary({ evidence }: { evidence: unknown }) {
@@ -1210,7 +1239,7 @@ function AlertDetail({ alertId }: { alertId: string }) {
           </span>
           <span>·</span>
           <span title={formatDateTime(alert.lastSeenAt)}>
-            last {formatRelative(alert.lastSeenAt)}
+            last change {formatRelative(alert.lastSeenAt)}
           </span>
         </div>
       </div>
@@ -1237,13 +1266,15 @@ function AlertDetail({ alertId }: { alertId: string }) {
               >
                 <CircleCheck className="mr-1.5 h-3.5 w-3.5" /> Resolve
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setAction("accept")}
-              >
-                <Handshake className="mr-1.5 h-3.5 w-3.5" /> Accept
-              </Button>
+              {canAccept(alert) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setAction("accept")}
+                >
+                  <Handshake className="mr-1.5 h-3.5 w-3.5" /> Accept
+                </Button>
+              )}
               {snoozed ? (
                 <Button
                   size="sm"
@@ -1261,10 +1292,24 @@ function AlertDetail({ alertId }: { alertId: string }) {
                   <BellOff className="mr-1.5 h-3.5 w-3.5" /> Snooze
                 </Button>
               )}
+              {!canAccept(alert) && (
+                <p className="w-full text-xs text-muted-foreground">
+                  This alert covers a whole set of accounts, so it cannot be accepted: acknowledge or snooze it.
+                </p>
+              )}
             </div>
           )}
 
-          {captureLoad.status === "ready" ? (
+          {alert.cap ? (
+            <Section title="Held back">
+              <Card className="p-3">
+                <AlertCapFacts cap={alert.cap} />
+                <p className="mt-2 font-mono text-xs text-muted-foreground" title={alert.lastEvaluationID}>
+                  eval {alert.lastEvaluationID.slice(-8)}
+                </p>
+              </Card>
+            </Section>
+          ) : captureLoad.status === "ready" ? (
             <EvaluationHistory
               alert={alert}
               latest={latest}
@@ -1386,19 +1431,24 @@ export function EvaluationHistory({
   history: Capture[]
   currentEvidence: unknown
 }) {
+  const evaluationID = latest.capture?.evaluationID ?? alert.lastEvaluationID
   const older = history.filter(
     (capture) => capture.evaluationID !== latest.capture?.evaluationID
   )
   const currentTypedEvidence = isEvidence(currentEvidence)
     ? currentEvidence
     : undefined
+  // With one alert per account, a run's capture keeps the totals of the rule
+  // and no account: the account's figures live on its alert alone, from the
+  // last run that changed them.
+  const accountAlert = currentTypedEvidence?.operation === "account_difference"
   const currentEvidenceEntries = currentTypedEvidence
     ? []
     : evidenceEntries(currentEvidence)
   const latestTypedEvidence =
     latest.outcome && isEvidence(latest.outcome.evidence)
       ? latest.outcome.evidence
-      : !latest.capture
+      : !latest.capture || accountAlert
         ? currentTypedEvidence
         : undefined
   const latestEvidence = latest.outcome
@@ -1420,13 +1470,13 @@ export function EvaluationHistory({
         <Card className="overflow-hidden border-primary/25">
           <div className="flex flex-wrap items-center gap-2 border-b bg-muted/35 px-3 py-2.5 text-xs text-muted-foreground">
             <span className="rounded-full bg-primary px-2 py-0.5 font-medium text-primary-foreground">
-              Latest
+              {accountAlert && !latest.outcome ? "Last change" : "Latest"}
             </span>
             {latest.capture ? (
               <>
-                {latest.outcome && (
+                {(latest.outcome || accountAlert) && (
                   <VerdictBadge
-                    verdict={latest.outcome.passed ? "pass" : "fail"}
+                    verdict={latest.outcome?.passed ? "pass" : "fail"}
                   />
                 )}
                 <span>
@@ -1449,16 +1499,19 @@ export function EvaluationHistory({
                 held on the alert
               </span>
             )}
-            {alert.lastEvaluationID && (
-              <span
-                className="ml-auto font-mono"
-                title={alert.lastEvaluationID}
-              >
-                eval {alert.lastEvaluationID.slice(-8)}
+            {evaluationID && (
+              <span className="ml-auto font-mono" title={evaluationID}>
+                eval {evaluationID.slice(-8)}
               </span>
             )}
           </div>
           <div className="p-3">
+            {accountAlert && !latest.outcome && (
+              <p className="mb-3 text-xs text-muted-foreground">
+                The figures of this account when its gap last changed. Later runs that found the same gap are in the
+                rule&apos;s timeline.
+              </p>
+            )}
             {!latestTypedEvidence && latestEvidence.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 {latest.capture
@@ -1796,8 +1849,8 @@ export function AlertActionDialog({
     const ok = results.filter((r) => r.status === "fulfilled").length
     const fail = results.length - ok
     // A stale version means someone else acted on the alert, or a run changed
-    // its status, since the list was loaded: say so and reload instead of
-    // applying the action on top.
+    // its status or found another gap, since it was loaded. Reload and let the
+    // person decide on what they now see, never apply the action on top.
     const conflicts = results.filter(
       (r) => r.status === "rejected" && r.reason instanceof ReconError && r.reason.isConflict
     ).length
@@ -1823,7 +1876,7 @@ export function AlertActionDialog({
       const what = conflicts === 1 ? "1 alert" : `${conflicts} alerts`
       toast.warning(`${what} changed since you opened ${conflicts === 1 ? "it" : "them"}`, {
         description:
-          "Someone else acted on it, or a run changed its status. The latest state is loaded; check it and apply your action again.",
+          "A run found a different gap or changed its status, or someone else acted on it. The latest state is loaded: check the gap, then apply your action again.",
       })
       if (ok > 0) toast.success(`${ok} alert${ok === 1 ? "" : "s"} ${verb}`)
       await onDone()

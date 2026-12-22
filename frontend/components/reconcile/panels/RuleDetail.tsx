@@ -54,6 +54,7 @@ import {
   type Rule,
   type RuleActivity,
   type Cursor,
+  hasRuleForm,
 } from "@/lib/recon"
 import { useReconNav } from "../ReconContext"
 import {
@@ -295,6 +296,7 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
               {rule && <RuleDetailActions
                 enabled={rule.enabled}
                 deleted={deleted}
+                editable={hasRuleForm(rule)}
                 evaluating={evaluating}
                 toggling={toggling}
                 onEdit={() => setDialogMode("edit")}
@@ -318,6 +320,11 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
               </>
             )}
           </div>
+          {rule && !deleted && !hasRuleForm(rule) && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              This page cannot edit or duplicate a rule on this template. Change it through the API.
+            </p>
+          )}
         </div>
 
         {/* Body: current applied configuration, then the backend journal. */}
@@ -469,7 +476,8 @@ export function CurrentRuleConfiguration({
             {schedule}
             {isOnDemand(rule.schedule) && rule.enabled && !deleted && (
               <span className="mt-0.5 block font-normal text-muted-foreground">
-                Nothing checks this rule until someone presses Evaluate now. Edit it to add a schedule.
+                Nothing checks this rule until someone presses Evaluate now.
+                {hasRuleForm(rule) && " Edit it to add a schedule."}
               </span>
             )}
           </dd>
@@ -528,6 +536,7 @@ function ConfigurationFact({ label, value }: { label: string; value: string }) {
 export function RuleDetailActions({
   enabled,
   deleted = false,
+  editable = true,
   evaluating,
   toggling,
   onEdit,
@@ -538,6 +547,8 @@ export function RuleDetailActions({
 }: {
   enabled: boolean
   deleted?: boolean
+  /** False for a template the rule form does not know: no edit, no duplicate. */
+  editable?: boolean
   evaluating: boolean
   toggling: boolean
   onEdit: () => void
@@ -552,10 +563,10 @@ export function RuleDetailActions({
       role="toolbar"
       aria-label="Rule details actions"
     >
-      <Button size="sm" variant="outline" onClick={onEdit} disabled={deleted}>
+      <Button size="sm" variant="outline" onClick={onEdit} disabled={deleted || !editable}>
         <Pencil className="mr-1.5 h-3.5 w-3.5" /> Edit
       </Button>
-      <Button size="sm" variant="outline" onClick={onDuplicate}>
+      <Button size="sm" variant="outline" onClick={onDuplicate} disabled={!editable}>
         <Copy className="mr-1.5 h-3.5 w-3.5" /> Duplicate
       </Button>
       <Button

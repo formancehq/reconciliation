@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { absAtLeast, ceilingFromMargin, majorToMinor, parseLimit, withSignOf } from "./acceptance.ts"
+import { absAtLeast, alertGap, assetOfFingerprint, canAccept, ceilingFromMargin, majorToMinor, parseLimit, withSignOf } from "./acceptance.ts"
 
 test("majorToMinor scales to the asset precision", () => {
   assert.equal(majorToMinor("100", "JPY/0"), "100")
@@ -82,4 +82,15 @@ test("parseLimit reads minor units through the asset, bps as integers", () => {
   assert.equal(parseLimit("6.8", "bps", undefined), undefined)
   assert.equal(parseLimit("-5", "bps", undefined), undefined)
   assert.equal(parseLimit("1,000", "bps", undefined), undefined, "no grouping in bps")
+})
+
+test("alertGap and canAccept: one account's alert accepts its balance, the alert of a whole set refuses", () => {
+  const account = { operation: "account_difference", balance: "-2500" }
+  assert.equal(alertGap(account), "-2500")
+  assert.equal(canAccept({ evidence: account }), true)
+  assert.equal(canAccept({ evidence: { operation: "account_differences" } }), false)
+  assert.equal(canAccept({ evidence: { operation: "balance_equation" } }), true)
+  assert.equal(canAccept({}), true, "an alert about the check carries no evidence")
+  assert.equal(alertGap({ operation: "balance_bounds", balance: "7" }), undefined, "a balance is a gap for one account only")
+  assert.equal(assetOfFingerprint("ledger:main|asset:EUR/2|account:bank:eur"), "EUR/2")
 })

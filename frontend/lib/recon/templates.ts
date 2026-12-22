@@ -1,12 +1,14 @@
 import type {
   BalanceEquationTerm,
   EvidenceSource,
+  FormRule,
+  FormTemplateKind,
   NamedSource,
   RateBounds,
   Rule,
   TemplateKind,
 } from "./types"
-import { formatAmount, formatTolerances } from "./display.ts"
+import { formatAccountLimit, formatAmount, formatTolerances } from "./display.ts"
 
 export const SOURCE_ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/
 export const UNSIGNED_INTEGER_PATTERN = /^(0|[1-9][0-9]{0,77})$/
@@ -41,11 +43,29 @@ export const TEMPLATE_META: Record<
     blurb:
       "The exact ratio between named numerator and denominator portfolios must stay inside inclusive bounds.",
   },
+  account_differences: {
+    label: "Account differences",
+    blurb:
+      "Each account of one set must stay within its limit, checked alone: opposite gaps never cancel out.",
+  },
 }
 
 export const TEMPLATE_KINDS = Object.keys(
   TEMPLATE_META
 ) as TemplateKind[]
+
+const FORM_KINDS: ReadonlySet<string> = new Set<FormTemplateKind>([
+  "balance_equation",
+  "exchange_rate_bounds",
+  "source_consensus",
+  "coverage_ratio_bounds",
+  "balance_bounds",
+])
+
+/** Whether the rule form can edit or duplicate this rule. */
+export function hasRuleForm(rule: Rule): rule is FormRule {
+  return FORM_KINDS.has(rule.templateKind)
+}
 
 /** A kind this build does not know — a retired one on an old record — reads as itself. */
 export function templateLabel(kind: string): string {
@@ -166,6 +186,10 @@ export function describeRule(rule: Rule): string {
       })
       const more = assets.length - shown.length
       return `${sourceName(spec.source)} within ${ranges.join(" · ")}${more > 0 ? ` · +${more} more` : ""}`
+    }
+    case "account_differences": {
+      const { accounts, limit, alertPer } = rule.templateSpec
+      return `each account of ${sourceName(accounts)} · ${formatAccountLimit(limit, accounts.asset)} · one alert per ${alertPer ?? "rule"}`
     }
   }
 }

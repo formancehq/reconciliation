@@ -327,7 +327,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					<strong>Acknowledged</strong>, or <strong>Resolved</strong>, or widened to <strong>All</strong>; each
 					status filter includes a count. The Overview lists the active alerts, and its{' '}
 					<strong>All alerts</strong>{' '}link returns here. The catalogue filters follow the Rules list: search by fingerprint or
-					rule name, narrow by rule, severity, or status, then sort by latest, oldest, severity, or observation
+					rule name, narrow by rule, severity, or status, then sort by latest, oldest, severity, or occurrence
 					count. Selection, grouping, refresh, and bulk actions sit on a separate operations row so they are
 					not confused with filters. Each compact card has a header for severity, status, rule, and recurrence,
 					followed by a human-readable comparison from the latest observation. Each alert is titled by its
@@ -354,7 +354,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					columns={['Alert', 'What it means', 'What to do']}
 					rows={[
 						[<strong key="err">evaluation.failed</strong>, 'The check could not run — a resolver timed out, a query failed, a budget ran out. It says nothing about the money.', 'Look at the rule’s configuration and the ledger connection. It clears itself once an evaluation completes. (The earlier store named it engine.error.)'],
-						[<strong key="cap">alert.cap</strong>, 'The check ran and would have changed more alerts at once than the module allows (200 transitions; repeats do not count), so it changed none of them and raised this instead. The evaluation and its full evidence are still recorded.', 'Open the evaluation it names to see what failed: this is one systemic failure, not hundreds of separate ones. Fix the cause or narrow the rule, and the next run alerts normally.'],
+						[<strong key="cap">alert.cap</strong>, 'The check ran and would have opened or reopened more alerts at once than the module allows (200, or a total size), so it changed none of them and raised this instead. The alert shows what was planned and the limits. Occurrences do not count, and neither do resolutions: a run with too many of them leaves the rest to the next runs. The evaluation and its full evidence are still recorded.', 'Open the evaluation it names to see what failed: this is one systemic failure, not hundreds of separate ones. Fix the cause or narrow the rule, and the next run alerts normally.'],
 					]}
 				/>
 				<Callout kind="info" title="Why none were opened rather than the first few">
@@ -366,8 +366,11 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 
 				<SubHeading id="v3-rec-occurrences">Occurrences and evidence</SubHeading>
 				<P>
-					Within the active alert period, another failed observation with the same fingerprint returns to
-					the same alert: its <strong>occurrence count</strong>{' '}increases and the latest evidence is updated.
+					Within the active alert period, another failure with the same fingerprint returns to the same
+					alert. When the gap changed, the alert&apos;s <strong>occurrence count</strong>{' '}increases and its
+					evidence is updated. When the gap is the same, the alert does not change at all: neither the
+					count nor the <strong>last change</strong>{' '}date moves, and the run is in the rule&apos;s timeline. An
+					alert about the check, described above, counts every run.
 					The alert may be resolved and later reopened while that period is active. When a daily, weekly,
 					or monthly period rolls over, the next matching failure starts a new alert thread. Continuous
 					rules have no rollover and keep one ongoing thread.
@@ -378,7 +381,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					Alert details use one unified <strong>Evaluation history</strong>. The latest evaluation is
 					highlighted first with its verdict, trigger, time, evaluation id, and evidence. Earlier captures
 					whose evidence includes the same fingerprint are collapsed underneath; expand one to compare how
-					the numbers changed. The header also links back to the rule and shows first seen, last seen, and
+					the numbers changed. The header also links back to the rule and shows first seen, last change, and
 					the occurrence count.
 				</P>
 				<Callout kind="info" title="Captures are evaluation receipts">
@@ -409,12 +412,12 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					one must exist, not be reverted, sit on one of the rule&apos;s ledgers and be committed after the alert
 					first failed; otherwise nothing is written and the page says which one does not match. Alert details show these
 					decisions together under <strong>Lifecycle</strong>. If the alert changed after you opened it,
-					because someone else acted on it or a run changed its status, the action is refused rather than
+					because someone else acted on it, or a run changed its status or found a different gap, the action is refused rather than
 					applied on top: the page says so and loads the latest state, and you apply your action again.
-					Another failing run that only adds an occurrence does not count as a change. The other way round
-					also holds: a run that was reading the ledgers while you resolved or accepted the alert does not
-					count an occurrence on the closed alert. It reads again, and reopens the alert if the gap is
-					still there.
+					So you never accept an amount you did not see. A failing run that finds the same gap does not
+					count as a change. The other way round also holds: a run that was reading the ledgers while you
+					resolved or accepted the alert does not write on top of your action. It reads again, and reopens
+					the alert if the gap is still there and is not accepted.
 				</P>
 
 				<SubHeading id="v3-rec-accept">What stays accepted</SubHeading>
@@ -438,7 +441,8 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					and rounded towards the gap, so the ceiling never exceeds what you asked. Alert details show the
 					terms under <strong>Acceptance</strong>: what stays accepted and when it ends. Past its end date an
 					acceptance is marked <strong>Expired</strong>, and the next scheduler tick reopens the alert, even
-					when the rule no longer runs.
+					when the rule no longer runs. An evaluation that comes first reopens it when it fails, and closes it when it
+					passes.
 				</P>
 
 				<SubHeading id="v3-rec-closing">How alerts close by themselves</SubHeading>

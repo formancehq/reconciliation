@@ -26,6 +26,10 @@ export type TemplateKind =
   | "source_consensus"
   | "coverage_ratio_bounds"
   | "balance_bounds"
+  | "account_differences"
+
+/** The templates the rule form edits. The others are created through the API. */
+export type FormTemplateKind = Exclude<TemplateKind, "account_differences">
 
 export interface LedgerNamedSource {
   id: string
@@ -113,12 +117,34 @@ export interface BalanceBoundsSpec {
   bounds: Record<string, BalanceBound>
 }
 
+/** Each account's limit: bounds in minor units, or a share of an amount of its own. */
+export interface AccountLimit {
+  min?: string
+  max?: string
+  bps?: number
+  /** A metadata key of the account that holds the amount. */
+  of?: string
+  /** The account's total credited (input) or debited (output). */
+  ofVolume?: "input" | "output"
+}
+
+/** Checks each account of one set alone: two opposite gaps never cancel out. */
+export interface AccountDifferencesSpec {
+  accounts: LedgerNamedSource
+  limit: AccountLimit
+  contextKeys?: string[]
+  maxAccountsScanned?: number
+  /** One alert for the whole set (the default), or one per account outside its limit. */
+  alertPer?: "rule" | "account"
+}
+
 export type TemplateSpec =
   | BalanceEquationSpec
   | ExchangeRateBoundsSpec
   | SourceConsensusSpec
   | CoverageRatioBoundsSpec
   | BalanceBoundsSpec
+  | AccountDifferencesSpec
 
 interface RuleCommon {
   id: string
@@ -136,7 +162,10 @@ interface RuleCommon {
   /** Liveness stamped by each evaluation; absent means the rule never ran. */
   lastEvaluatedAt?: string
   lastVerdict?: "pass" | "fail" | "error"
-  /** The last evaluation; its capture and the alerts it moved carry the same ID. */
+  /**
+   * The last evaluation. Its capture carries the same ID, and so do the alerts
+   * it wrote: an alert whose gap did not change keeps the ID of an older run.
+   */
   lastEvaluationID?: string
   /** Live alert tally, served on the rules list only. Absent means "not asked for". */
   alerts?: AlertCounts
@@ -171,6 +200,13 @@ export type Rule =
       templateKind: "balance_bounds"
       templateSpec: BalanceBoundsSpec
     })
+  | (RuleCommon & {
+      templateKind: "account_differences"
+      templateSpec: AccountDifferencesSpec
+    })
+
+/** A rule the rule form can edit or duplicate. */
+export type FormRule = Extract<Rule, { templateKind: FormTemplateKind }>
 
 interface RuleRequestCommon {
   name: string
@@ -311,12 +347,53 @@ export interface BalanceBoundsEvidence {
   /** Legacy: CEL leaves v3 (ADR-006). Ignored by the UI. */
 }
 
+/** The figures of a check on each account of a set. It names no account. */
+export interface AccountDifferencesEvidence {
+  schemaVersion: 2
+  operation: "account_differences"
+  asset: string
+  source: { id: string; label?: string; kind: "ledger"; ledger: string; asset: string }
+  limit: AccountLimit
+  accountsRead: number
+  accountsOk: number
+  accountsWithin: number
+  accountsAbove: number
+  accountsUnreadable: number
+  /** Totals by sign, never netted. */
+  withinPositive: string
+  withinNegative: string
+  abovePositive: string
+  aboveNegative: string
+  /** Set with one alert per account: this evidence then sums up the run. */
+  alertPer?: "account"
+}
+
+/** One account's own alert, with alertPer "account". */
+export interface AccountDifferenceEvidence {
+  schemaVersion: 2
+  operation: "account_difference"
+  ledger: string
+  account: string
+  asset: string
+  balance: string
+  state: "above" | "within" | "zero"
+  reason?: "over_limit" | "reported_amount_unreadable"
+  limit?: AccountLimit
+  reported?: string
+  limitApplied?: string
+  context?: Record<string, { value?: string; cut?: boolean; missing?: boolean }>
+  /** false: the Ledger does not know the account. */
+  found?: boolean
+}
+
 export type Evidence =
   | BalanceEquationEvidence
   | ExchangeRateBoundsEvidence
   | SourceConsensusEvidence
   | CoverageRatioBoundsEvidence
   | BalanceBoundsEvidence
+  | AccountDifferencesEvidence
+  | AccountDifferenceEvidence
 
 export interface Outcome {
   fingerprint: string

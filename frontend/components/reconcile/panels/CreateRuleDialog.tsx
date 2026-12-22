@@ -42,7 +42,6 @@ import {
   serializeRuleForm,
   setAllAssets,
   supportsAllAssets,
-  TEMPLATE_KINDS,
   V3_TEMPLATES,
   TEMPLATE_META,
   validateRuleForm,
@@ -51,7 +50,9 @@ import {
   evidenceGap,
   type Rule,
   type Severity,
-  type TemplateKind,
+  hasRuleForm,
+  type FormRule,
+  type FormTemplateKind,
 } from "@/lib/recon"
 import { ruleETag } from "@/lib/recon/resources"
 import { NamedSourcesEditor } from "../NamedSourcesEditor"
@@ -68,7 +69,7 @@ import { EvidenceView, isEvidence } from "../EvidenceView"
 const log = createLogger("Recon")
 
 /** Templates that read exactly one account set rather than comparing several. */
-function singleSource(kind: TemplateKind): boolean {
+function singleSource(kind: FormTemplateKind): boolean {
   return kind === "balance_bounds"
 }
 
@@ -86,7 +87,10 @@ export function CreateRuleDialog({
   duplicateRule,
   ...props
 }: Props) {
-  if (!open) return null
+  // A template the form does not know has no draft to show. The rule page
+  // disables Edit and Duplicate for it.
+  if (!open || (editRule && !hasRuleForm(editRule)) || (duplicateRule && !hasRuleForm(duplicateRule)))
+    return null
   const modeKey = editRule
     ? `edit:${editRule.id}`
     : duplicateRule
@@ -109,7 +113,10 @@ function CreateRuleDialogOpen({
   editRule,
   duplicateRule,
   onSaved,
-}: Props) {
+}: Omit<Props, "editRule" | "duplicateRule"> & {
+  editRule?: FormRule | null
+  duplicateRule?: FormRule | null
+}) {
   const seed = editRule ?? duplicateRule
   const isEdit = !!editRule
   const isDuplicate = !editRule && !!duplicateRule
@@ -174,7 +181,7 @@ function CreateRuleDialogOpen({
     }
   }
 
-  const changeKind = (kind: TemplateKind) => {
+  const changeKind = (kind: FormTemplateKind) => {
     setDraft((current) => changeRuleTemplate(current, kind))
     setServerError(null)
   }
@@ -282,12 +289,7 @@ function CreateRuleDialogOpen({
           </div>
 
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            {TEMPLATE_KINDS.filter(
-              // Reconciliation v3.0.0 ships three templates (RFC 0022); the
-              // others come in later phases. A rule already on one of them
-              // keeps its card when edited or duplicated.
-              (kind) => (V3_TEMPLATES as readonly string[]).includes(kind) || kind === draft.kind
-            ).map((kind) => (
+            {V3_TEMPLATES.map((kind) => (
               <button
                 key={kind}
                 type="button"

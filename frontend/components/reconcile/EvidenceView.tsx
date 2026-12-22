@@ -8,7 +8,7 @@ import type {
   Rational,
 } from "@/lib/recon"
 import { sourceName } from "@/lib/recon/templates"
-import { formatAmount } from "@/lib/recon/display"
+import { formatAccountLimit, formatAmount } from "@/lib/recon/display"
 import { isTruncatedEvidence } from "@/lib/recon/format"
 
 export function isEvidence(value: unknown): value is Evidence {
@@ -72,6 +72,25 @@ export function isEvidence(value: unknown): value is Evidence {
       strings(value, ["asset", "excursion"])
     )
   }
+  if (value.operation === "account_differences") {
+    return (
+      isRecord(value.source) &&
+      strings(value.source, ["id", "ledger"]) &&
+      isRecord(value.limit) &&
+      strings(value, ["asset", "withinPositive", "withinNegative", "abovePositive", "aboveNegative"]) &&
+      ["accountsRead", "accountsOk", "accountsWithin", "accountsAbove", "accountsUnreadable"].every(
+        (key) => typeof value[key] === "number"
+      )
+    )
+  }
+  if (value.operation === "account_difference") {
+    return (
+      strings(value, ["ledger", "account", "asset", "balance", "state"]) &&
+      (value.limit === undefined || isRecord(value.limit)) &&
+      (value.context === undefined ||
+        (isRecord(value.context) && Object.values(value.context).every(isRecord)))
+    )
+  }
   return false
 }
 
@@ -123,6 +142,22 @@ export function EvidenceView({
     case "balance_bounds":
       return (
         <BalanceBoundsEvidence
+          evidence={evidence}
+          passed={outcomePassed}
+          compact={compact}
+        />
+      )
+    case "account_differences":
+      return (
+        <AccountDifferencesEvidence
+          evidence={evidence}
+          passed={outcomePassed}
+          compact={compact}
+        />
+      )
+    case "account_difference":
+      return (
+        <AccountDifferenceEvidence
           evidence={evidence}
           passed={outcomePassed}
           compact={compact}
@@ -650,6 +685,92 @@ export function BalanceBoundsEvidence({
   )
 }
 
+/** The totals of each account checked alone. They name no account, and opposite gaps are never netted. */
+export function AccountDifferencesEvidence({
+  evidence,
+  passed,
+  compact,
+}: OperationEvidenceProps<"account_differences">) {
+  const fmt = (v: string) => formatAmount(v, evidence.asset)
+  return (
+    <EvidenceShell
+      title="Account differences"
+      summary={`${sourceName(evidence.source)} · limit ${formatAccountLimit(evidence.limit, evidence.asset)}`}
+      passed={passed}
+      verdict={
+        evidence.accountsRead === 0
+          ? "No account matched the query, so nothing was checked."
+          : passed
+            ? "Pass: every account is within its limit."
+            : `Fail: ${evidence.accountsAbove} of ${evidence.accountsRead} account${evidence.accountsRead === 1 ? "" : "s"} outside the limit, each one checked alone.`
+      }
+      compact={compact}
+    >
+      <MetricGrid
+        metrics={[
+          ["Accounts checked", String(evidence.accountsRead)],
+          ["Outside the limit", String(evidence.accountsAbove)],
+          ["Within the limit", String(evidence.accountsOk)],
+          ["Outside, above zero", fmt(evidence.abovePositive)],
+          ["Outside, below zero", fmt(evidence.aboveNegative)],
+          ...(evidence.accountsUnreadable > 0
+            ? [["Reported amount unreadable", String(evidence.accountsUnreadable)] as [string, string]]
+            : []),
+          ...(evidence.accountsWithin > 0
+            ? ([
+                ["Within, above zero", fmt(evidence.withinPositive)],
+                ["Within, below zero", fmt(evidence.withinNegative)],
+              ] as Array<[string, string]>)
+            : []),
+        ]}
+      />
+    </EvidenceShell>
+  )
+}
+
+/** One account's own alert. */
+export function AccountDifferenceEvidence({
+  evidence,
+  passed,
+  compact,
+}: OperationEvidenceProps<"account_difference">) {
+  const fmt = (v: string) => formatAmount(v, evidence.asset)
+  return (
+    <EvidenceShell
+      title={`Account ${evidence.account}`}
+      summary={`${fmt(evidence.balance)}${evidence.limit ? ` · limit ${formatAccountLimit(evidence.limit, evidence.asset)}` : ""}`}
+      passed={passed}
+      verdict={
+        evidence.found === false
+          ? "The Ledger does not know this account any more."
+          : evidence.reason === "reported_amount_unreadable"
+            ? "Fail: the amount its limit is a share of is missing or is not a whole number."
+            : passed
+              ? "Pass: the account is within its limit."
+              : "Fail: the account is outside its limit."
+      }
+      compact={compact}
+    >
+      <MetricGrid
+        metrics={[
+          ["Balance", fmt(evidence.balance)],
+          ...(evidence.reported !== undefined
+            ? [["Amount the limit applies to", fmt(evidence.reported)] as [string, string]]
+            : []),
+          ...(evidence.limitApplied !== undefined
+            ? [["Limit of this account", fmt(evidence.limitApplied)] as [string, string]]
+            : []),
+          ["Ledger", evidence.ledger],
+          ...Object.entries(evidence.context ?? {}).map(
+            ([key, { value, cut, missing }]) =>
+              [key, missing ? "not set on the account" : `${value ?? "—"}${cut ? "…" : ""}`] as [string, string]
+          ),
+        ]}
+      />
+    </EvidenceShell>
+  )
+}
+
 /** Drop a leading minus: the direction is already named in the verdict. */
 function absolute(value: string): string {
   return value.startsWith("-") ? value.slice(1) : value
@@ -738,6 +859,8 @@ export function inferEvidencePassed(evidence: Evidence): boolean {
     if (evidence.operation === "balance_bounds") {
       return evidence.breachedBound === undefined
     }
+    if (evidence.operation === "account_differences") return evidence.accountsAbove === 0
+    if (evidence.operation === "account_difference") return evidence.state !== "above"
     return (
       evidence.numerator.sources.every((source) => source.present) &&
       evidence.denominator.sources.every((source) => source.present) &&

@@ -104,7 +104,7 @@ export function AlertEventsTimeline({
       </div>
       {view === "changes" && (
         <p className="-mt-1 mb-3 text-xs text-muted-foreground">
-          Repeat failures are hidden: the alert shows how many occurrences it counts.
+          Occurrences are hidden: the alert shows how many it counts.
         </p>
       )}
 

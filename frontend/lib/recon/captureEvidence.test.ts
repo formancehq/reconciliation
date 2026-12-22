@@ -217,9 +217,65 @@ test("lastRunAlert: the alert the rule's last evaluation moved, never one of an 
     runAlert("r1", "e2", "2026-12-08T11:00:05Z"),
     runAlert("r2", "e2", "2026-12-08T12:00:00Z"),
   ]
-  assert.equal(lastRunAlert({ id: "r1", lastEvaluationID: "e2" }, alerts)?.id, "2026-12-08T11:00:05Z")
-  assert.equal(lastRunAlert({ id: "r1", lastEvaluationID: "e3" }, alerts), undefined, "a run that left no alert open")
-  assert.equal(lastRunAlert({ id: "r1" }, alerts), undefined, "a rule that names no run is never linked by rule alone")
+  const rule = { id: "r1", periodType: "continuous" as const }
+  assert.equal(lastRunAlert({ ...rule, lastEvaluationID: "e2" }, alerts)?.id, "2026-12-08T11:00:05Z")
+  assert.equal(lastRunAlert({ ...rule, lastEvaluationID: "e3" }, alerts), undefined, "a run that left no alert open")
+  assert.equal(lastRunAlert(rule, alerts), undefined, "a rule that names no run is never linked by rule alone")
+})
+
+test("lastRunAlert: a run that found the same gap again keeps the link to the alert it did not write", () => {
+  const alerts = [
+    { ...runAlert("r1", "e1", "2026-12-07T10:00:00Z", "yesterday"), periodID: "2026-12-07" },
+    { ...runAlert("r1", "e2", "2026-12-08T10:00:00Z", "today"), periodID: "2026-12-08" },
+    { ...runAlert("r2", "e2", "2026-12-08T12:00:00Z", "other"), periodID: "2026-12-08" },
+  ] as Alert[]
+  const rule = {
+    id: "r1",
+    periodType: "daily" as const,
+    lastEvaluationID: "e3",
+    lastVerdict: "fail" as const,
+    lastEvaluatedAt: "2026-12-08T10:15:00Z",
+  }
+  assert.equal(lastRunAlert(rule, alerts)?.id, "today")
+  assert.equal(lastRunAlert(rule, alerts.slice(0, 1)), undefined, "never an alert of an older period")
+  assert.equal(lastRunAlert({ ...rule, lastVerdict: "pass" }, alerts), undefined, "a passing run has no alert")
+  assert.equal(
+    lastRunAlert({ ...rule, periodType: "continuous" }, [{ ...alerts[1]!, periodID: "continuous" }])?.id,
+    "today"
+  )
+})
+
+test("selectAlertCaptureEvidence: the latest run that found the same gap, not the last one that wrote the alert", () => {
+  const fail = { fingerprint: "asset:USD/2", passed: false, evidence: { operation: "balance_equation" } }
+  const run = (evaluationID: string, minute: string, evidence: unknown = [fail]) =>
+    capture({ evaluationID, capturedAt: `2026-12-01T10:${minute}:00Z`, evidence })
+  const before = run("e1", "00")
+  const wrote = run("e2", "15")
+  const same = run("e3", "30")
+  const newest = run("e4", "45")
+  const failedToRun = run("e5", "50", { error: "timeout" })
+  const picked = selectAlertCaptureEvidence([failedToRun, newest, same, wrote, before], { ...alert, status: "OPEN" })
+  assert.equal(picked.capture, newest)
+  assert.equal(picked.outcome?.passed, false)
+})
+
+test("account_differences: the totals by sign, never netted, and one account's own balance", () => {
+  const set = { operation: "account_differences", asset: "EUR/2", accountsRead: 4, accountsAbove: 3, abovePositive: "2501", aboveNegative: "-2500" }
+  assert.equal(outcomeGap(set), "3 of 4 accounts outside the limit · 25.01 EUR and −25.00 EUR")
+  assert.equal(outcomeGap({ ...set, accountsAbove: 0 }), "Every account within its limit")
+  assert.equal(outcomeGap({ ...set, accountsRead: 0, accountsAbove: 0 }), "No account matched")
+  const one = { operation: "account_difference", asset: "EUR/2", balance: "-2500", state: "above", reason: "over_limit" }
+  assert.equal(outcomeGap(one), "Balance −25.00 EUR, outside its limit")
+  assert.equal(outcomeGap({ ...one, state: "zero", balance: "0" }), "Balance 0.00 EUR, within its limit")
+  assert.equal(
+    outcomeGap({ ...one, reason: "reported_amount_unreadable" }),
+    "Balance −25.00 EUR, reported amount unreadable"
+  )
+})
+
+test("alertEvidenceGap: an alert.cap says what was held back", () => {
+  const cap = { plannedTransitions: 250, maxTransitions: 200, plannedBytes: 10, maxBytes: 100 }
+  assert.equal(alertEvidenceGap({ cap }), "250 alert changes held back")
 })
 
 test("alertEvidenceGap: the gap of the alert's latest evidence", () => {

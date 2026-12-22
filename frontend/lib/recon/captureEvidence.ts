@@ -1,6 +1,6 @@
 import type { AlertEvent } from "./common"
 import type { Alert, Capture, Rule } from "./types"
-import { formatAmount } from "./display.ts"
+import { formatAmount, periodIDAt } from "./display.ts"
 
 export interface CaptureEvidenceOutcome {
   fingerprint: string
@@ -64,6 +64,10 @@ export function findCaptureEvidenceOutcome(
  * resolution does not rewrite them. Its latest evaluation is then the first
  * run of the same rule and period that passed for its fingerprint after that
  * failure: the resolution check, or the run that resolved it on its own.
+ *
+ * Any other alert names the last run that wrote it. A run that finds the same
+ * gap again writes nothing on it, so the latest evaluation is the newest run
+ * that failed for its fingerprint, from that one on.
  */
 export function selectAlertCaptureEvidence(
   captures: Capture[],
@@ -89,6 +93,19 @@ export function selectAlertCaptureEvidence(
       .sort((a, b) => Date.parse(a.capturedAt) - Date.parse(b.capturedAt))[0]
     if (closing)
       return { capture: closing, outcome: findCaptureEvidenceOutcome(closing, alert.fingerprint) }
+  }
+
+  if (last) {
+    const failing = captures
+      .filter(
+        (candidate) =>
+          ownRun(candidate) &&
+          Date.parse(candidate.capturedAt) > Date.parse(last.capturedAt) &&
+          findCaptureEvidenceOutcome(candidate, alert.fingerprint)?.passed === false
+      )
+      .sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt))[0]
+    if (failing)
+      return { capture: failing, outcome: findCaptureEvidenceOutcome(failing, alert.fingerprint) }
   }
 
   return {
@@ -151,9 +168,31 @@ export function outcomeGap(evidence: Record<string, unknown>): string | undefine
       if (bps === undefined || bps === "0") return "Rate within the band"
       return `${bps.startsWith("-") ? "Below" : "Above"} the band by ${formatBps(bps)}`
     }
+    case "account_differences": {
+      const above = count(evidence.accountsAbove)
+      const read = count(evidence.accountsRead)
+      if (above === undefined || read === undefined) return undefined
+      if (above === 0) return read === 0 ? "No account matched" : "Every account within its limit"
+      const totals = [evidence.abovePositive, evidence.aboveNegative]
+        .map(text)
+        .filter((total): total is string => total !== undefined && total !== "0")
+        .map((total) => formatAmount(total, asset))
+      return `${above} of ${read} account${read === 1 ? "" : "s"} outside the limit${totals.length ? ` · ${totals.join(" and ")}` : ""}`
+    }
+    case "account_difference": {
+      const balance = text(evidence.balance)
+      if (balance === undefined) return undefined
+      const reads = `Balance ${formatAmount(balance, asset)}`
+      if (evidence.reason === "reported_amount_unreadable") return `${reads}, reported amount unreadable`
+      return `${reads}, ${evidence.state === "above" ? "outside its limit" : "within its limit"}`
+    }
     default:
       return undefined
   }
+}
+
+function count(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) ? value : undefined
 }
 
 /** The gap of a capture's most relevant outcome: the first failing one, else the first. */
@@ -168,8 +207,9 @@ export function evidenceGap(evidence: unknown): string | undefined {
   return outcome ? outcomeGap(outcome.evidence) : undefined
 }
 
-/** The gap an alert's latest evidence shows, as its inbox row does. */
-export function alertEvidenceGap(alert: Pick<Alert, "evidence">): string | undefined {
+/** The gap an alert's latest evidence shows, as its inbox row does; on an alert.cap, what was held back. */
+export function alertEvidenceGap(alert: Pick<Alert, "evidence" | "cap">): string | undefined {
+  if (alert.cap) return `${alert.cap.plannedTransitions} alert changes held back`
   const evidence = alert.evidence
   return evidence && typeof evidence === "object" && !Array.isArray(evidence)
     ? outcomeGap(evidence as unknown as Record<string, unknown>)
@@ -177,20 +217,26 @@ export function alertEvidenceGap(alert: Pick<Alert, "evidence">): string | undef
 }
 
 /**
- * The alert a rule's last evaluation left open or acknowledged: the rule names
- * that evaluation (lastEvaluationID), and so does every alert it moved. Never
- * matched by rule alone, which could open an alert of an older run. With
- * several, the one seen last.
+ * The alert a rule's last evaluation left open or acknowledged: first one the
+ * evaluation wrote, which names it. A run that finds the same gap again writes
+ * nothing on the alert, so a failing rule falls back to its alert of the
+ * period it last ran in, never to one of an older period. With several, the
+ * one that changed last.
  */
 export function lastRunAlert(
-  rule: Pick<Rule, "id" | "lastEvaluationID">,
+  rule: Pick<Rule, "id" | "lastEvaluationID" | "lastVerdict" | "lastEvaluatedAt" | "periodType">,
   alerts: Alert[]
 ): Alert | undefined {
   if (!rule.lastEvaluationID) return undefined
-  return alerts.reduce<Alert | undefined>((latest, alert) => {
-    if (alert.ruleID !== rule.id || alert.lastEvaluationID !== rule.lastEvaluationID) return latest
-    return !latest || alert.lastSeenAt > latest.lastSeenAt ? alert : latest
-  }, undefined)
+  const newest = (match: (alert: Alert) => boolean) =>
+    alerts.reduce<Alert | undefined>((latest, alert) => {
+      if (alert.ruleID !== rule.id || !match(alert)) return latest
+      return !latest || alert.lastSeenAt > latest.lastSeenAt ? alert : latest
+    }, undefined)
+  const written = newest((alert) => alert.lastEvaluationID === rule.lastEvaluationID)
+  if (written || rule.lastVerdict !== "fail" || !rule.lastEvaluatedAt) return written
+  const period = periodIDAt(rule.periodType, rule.lastEvaluatedAt)
+  return newest((alert) => alert.periodID === period)
 }
 
 /** A transition of an alert, by the control-ledger transaction that wrote it. */

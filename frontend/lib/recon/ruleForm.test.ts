@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import type { Rule } from "./types.ts"
+import type { FormRule } from "./types.ts"
 import {
   createRuleFormDraft,
   minorToMajor,
@@ -144,7 +144,7 @@ test("a saved rule's tolerances load back in major units and round-trip", () => 
     severity: "medium",
     periodType: "continuous",
     enabled: true,
-  } as unknown as Rule
+  } as unknown as FormRule
   const draft = createRuleFormDraft({ rule })
   assert.deepEqual(draft.tolerances, [
     { asset: "BTC/8", amount: "0.00000001" },

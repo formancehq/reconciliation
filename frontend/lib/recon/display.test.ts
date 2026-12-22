@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { formatAmount } from "./display.ts"
+import { formatAccountLimit, formatAmount, periodIDAt } from "./display.ts"
 
 test("formatAmount places the asset precision and groups thousands", () => {
   assert.equal(formatAmount("123456", "USD/2"), "1,234.56 USD")
@@ -24,4 +24,21 @@ test("formatAmount shows the raw value when it is not an integer", () => {
   assert.equal(formatAmount("", "USD/2"), "—")
   assert.equal(formatAmount("1.5", "USD/2"), "1.5 USD")
   assert.equal(formatAmount("n/a"), "n/a")
+})
+
+test("periodIDAt: the UTC period of a time, weeks as ISO 8601", () => {
+  assert.equal(periodIDAt("continuous", "2026-12-08T10:00:00Z"), "continuous")
+  assert.equal(periodIDAt("daily", "2026-12-08T00:30:00+01:00"), "2026-12-07")
+  assert.equal(periodIDAt("monthly", "2026-12-08T10:00:00Z"), "2026-12")
+  assert.equal(periodIDAt("weekly", "2026-12-08T10:00:00Z"), "2026-W50")
+  assert.equal(periodIDAt("weekly", "2027-01-03T10:00:00Z"), "2026-W53", "a Sunday belongs to the week before")
+  assert.equal(periodIDAt("weekly", "2027-01-04T00:00:00Z"), "2027-W01")
+  assert.equal(periodIDAt("daily", "not a date"), undefined)
+})
+
+test("formatAccountLimit: bounds in major units, or a share", () => {
+  assert.equal(formatAccountLimit({ min: "-500", max: "500" }, "EUR/2"), "−5.00 EUR … 5.00 EUR")
+  assert.equal(formatAccountLimit({ max: "500" }, "EUR/2"), "≤ 5.00 EUR")
+  assert.equal(formatAccountLimit({ bps: 10, of: "reportedAmount" }, "EUR/2"), "10 bps of reportedAmount")
+  assert.equal(formatAccountLimit({ bps: 10, ofVolume: "input" }, "EUR/2"), "10 bps of the total credited")
 })

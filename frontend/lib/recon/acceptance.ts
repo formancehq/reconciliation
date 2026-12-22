@@ -21,11 +21,24 @@ export function gapUnit(evidence: unknown): GapUnit {
 export function alertGap(evidence: unknown): string | undefined {
   if (!evidence || typeof evidence !== "object") return undefined
   const e = evidence as Record<string, unknown>
+  // One account's alert: its gap is its whole balance, as the server reads it.
+  if (e.operation === "account_difference")
+    return typeof e.balance === "string" && /^-?\d+$/.test(e.balance) ? e.balance : undefined
   for (const k of GAP_KEYS) {
     const v = e[k]
     if (typeof v === "string" && /^-?\d+$/.test(v)) return v
   }
   return undefined
+}
+
+/**
+ * Whether the server takes an acceptance of this alert. It refuses the one
+ * alert of a whole set of accounts: it names none of them, so nobody could
+ * tell what the acceptance covers.
+ */
+export function canAccept(alert: { evidence?: unknown }): boolean {
+  const e = alert.evidence
+  return !(e && typeof e === "object" && (e as Record<string, unknown>).operation === "account_differences")
 }
 
 /** The asset of an "asset:USD/2|…" fingerprint, or undefined. */
