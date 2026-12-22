@@ -373,7 +373,7 @@ func (f *hangingOnceSvc) EvaluateScheduled(ctx context.Context, id uuid.UUID, at
 	return f.fakeTickSvc.EvaluateScheduled(ctx, id, at)
 }
 
-// The expiry sweep runs only for a rule whose gauge counts an accepted alert.
+// The expiry sweep runs only for a rule that counts an accepted alert.
 func TestTick_SweepsOnlyRulesThatHoldAnAcceptance(t *testing.T) {
 	t.Parallel()
 

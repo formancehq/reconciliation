@@ -144,8 +144,13 @@ func (s *Store) txIndexes() []string {
 	return append([]string{metaRecordKind}, s.layout.TxIndexes()...)
 }
 
+// loadBatch bounds the addresses of one ListAccounts call of Load to a page.
+// The ledger evaluates the whole or for every page, so a longer one costs its
+// square.
+const loadBatch = 1000
+
 // Load implements controlstate.ControlState with one ListAccounts call on an
-// or of exact addresses.
+// or of exact addresses, per loadBatch keys.
 func (s *Store) Load(ctx context.Context, keys ...controlstate.Key) (controlstate.Snapshot, error) {
 	snap := make(controlstate.Snapshot, len(keys))
 	if len(keys) == 0 {
@@ -155,7 +160,11 @@ func (s *Store) Load(ctx context.Context, keys ...controlstate.Key) (controlstat
 	filters := make([]*commonpb.QueryFilter, 0, len(keys))
 	for _, k := range keys {
 		snap[k] = controlstate.Entry{Key: k}
-		addr, err := s.layout.Address(k)
+		address := s.layout.Address
+		if k.Kind == controlstate.KindCounts {
+			address = s.layout.Gauge
+		}
+		addr, err := address(k)
 		if err != nil {
 			return nil, err
 		}
@@ -165,26 +174,36 @@ func (s *Store) Load(ctx context.Context, keys ...controlstate.Key) (controlstat
 		byAddr[addr] = k
 		filters = append(filters, ledgerschema.FilterAddressExact(addr))
 	}
-	filter := filters[0]
-	if len(filters) > 1 {
-		filter = ledgerschema.FilterAny(filters...)
-	}
-	err := s.client.QueryAccountsFunc(ctx, s.ledger, filter, func(acct *commonpb.Account) error {
-		k, ok := byAddr[acct.GetAddress()]
-		if !ok {
+	for batch := range slices.Chunk(filters, loadBatch) {
+		err := s.client.QueryAccountsFunc(ctx, s.ledger, anyOf(batch), func(acct *commonpb.Account) error {
+			k, ok := byAddr[acct.GetAddress()]
+			if !ok {
+				return nil
+			}
+			read := entryOf
+			if k.Kind == controlstate.KindCounts {
+				read = countsOf
+			}
+			e, err := read(k, acct)
+			if err != nil {
+				return err
+			}
+			snap[k] = e
 			return nil
-		}
-		e, err := entryOf(k, acct)
+		})
 		if err != nil {
-			return err
+			return nil, mapReadError(fmt.Errorf("load: %w", err))
 		}
-		snap[k] = e
-		return nil
-	})
-	if err != nil {
-		return nil, mapReadError(fmt.Errorf("load: %w", err))
 	}
 	return snap, nil
+}
+
+// anyOf is the or of filters, or the only one.
+func anyOf(filters []*commonpb.QueryFilter) *commonpb.QueryFilter {
+	if len(filters) == 1 {
+		return filters[0]
+	}
+	return ledgerschema.FilterAny(filters...)
 }
 
 // List implements controlstate.Lister: the kind's address prefix and an
@@ -194,7 +213,7 @@ func (s *Store) Load(ctx context.Context, keys ...controlstate.Key) (controlstat
 // (query.AlignmentOwed, ledger main 547874fe3). No Barrier is needed: it would
 // be one more Raft proposal (about 14.5 ms, the cost of a write) per read, and
 // it needs the ledger:ReadOps scope.
-func (s *Store) List(ctx context.Context, kind string, match map[string]string) ([]controlstate.Entry, error) {
+func (s *Store) List(ctx context.Context, kind string, match controlstate.Match) ([]controlstate.Entry, error) {
 	filter, err := s.listFilter(ctx, kind, match)
 	if err != nil {
 		return nil, err
@@ -213,7 +232,7 @@ func (s *Store) List(ctx context.Context, kind string, match map[string]string) 
 
 // ListPage implements controlstate.Lister with one ListAccounts call, in
 // address order. The cursor is the ledger's.
-func (s *Store) ListPage(ctx context.Context, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Entry, string, error) {
+func (s *Store) ListPage(ctx context.Context, kind string, match controlstate.Match, cursor string, limit int) ([]controlstate.Entry, string, error) {
 	filter, err := s.listFilter(ctx, kind, match)
 	if err != nil {
 		return nil, "", err
@@ -237,7 +256,7 @@ func (s *Store) ListPage(ctx context.Context, kind string, match map[string]stri
 }
 
 // listFilter builds the filter of a list.
-func (s *Store) listFilter(ctx context.Context, kind string, match map[string]string) (*commonpb.QueryFilter, error) {
+func (s *Store) listFilter(ctx context.Context, kind string, match controlstate.Match) (*commonpb.QueryFilter, error) {
 	prefix, err := s.layout.Prefix(kind)
 	if err != nil {
 		return nil, err
@@ -248,7 +267,11 @@ func (s *Store) listFilter(ctx context.Context, kind string, match map[string]st
 		if !slices.Contains(indexed, f) {
 			return nil, fmt.Errorf("%w: %s.%s is not indexed, a list cannot filter on it", controlstate.ErrInvalid, kind, f)
 		}
-		filters = append(filters, ledgerschema.FilterMetadataString(f, match[f]))
+		values := make([]*commonpb.QueryFilter, 0, len(match[f]))
+		for _, v := range match[f] {
+			values = append(values, ledgerschema.FilterMetadataString(f, v))
+		}
+		filters = append(filters, anyOf(values))
 	}
 	return ledgerschema.FilterAll(filters...), nil
 }
@@ -626,73 +649,34 @@ func (s *Store) Feed(ctx context.Context, kind string, after uint64, limit int) 
 	return out, nil
 }
 
-// Gauges reads the gauges of the given entities in one ListAccounts call and
-// returns, per entity, the count of each asset on its gauge: the gauge's
-// balance, negated. With the reconciliation layout, the gauge of a rule counts
-// its open (OPEN), acknowledged (ACK) and accepted (ACCEPTED) alerts. An
-// entity whose gauge was never posted to is absent from the result.
-func (s *Store) Gauges(ctx context.Context, keys ...controlstate.Key) (map[controlstate.Key]map[string]int64, error) {
-	out := map[controlstate.Key]map[string]int64{}
-	byGauge := map[string][]controlstate.Key{}
-	var filters []*commonpb.QueryFilter
-	for _, k := range keys {
-		g, err := s.layout.Gauge(k)
-		if err != nil {
-			return nil, err
-		}
-		if _, seen := byGauge[g]; !seen {
-			filters = append(filters, ledgerschema.FilterAddressExact(g))
-		}
-		byGauge[g] = append(byGauge[g], k)
-	}
-	if len(filters) == 0 {
-		return out, nil
-	}
-	filter := filters[0]
-	if len(filters) > 1 {
-		filter = ledgerschema.FilterAny(filters...)
-	}
-	err := s.client.QueryAccountsFunc(ctx, s.ledger, filter, func(acct *commonpb.Account) error {
-		counts, err := gaugeCounts(acct)
-		if err != nil {
-			return err
-		}
-		for _, k := range byGauge[acct.GetAddress()] {
-			out[k] = counts
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, mapReadError(fmt.Errorf("gauges: %w", err))
-	}
-	return out, nil
-}
-
-// gaugeCounts reads a gauge account's counts by asset. A gauge only gives
-// units away, so its balance is zero or negative. Anything else is a broken
-// invariant and an error, never a zero: a wrong zero would skip an expiry or
-// deletion sweep.
-func gaugeCounts(acct *commonpb.Account) (map[string]int64, error) {
-	counts := map[string]int64{}
+// countsOf reads a gauge as the counts of its group (controlstate.CountsOf).
+// A gauge only gives units away, so its balance is zero or negative. Anything
+// else is a broken invariant and an error, never a zero: a wrong zero would
+// skip an expiry or deletion sweep.
+func countsOf(k controlstate.Key, acct *commonpb.Account) (controlstate.Entry, error) {
+	e := controlstate.Entry{Key: k}
 	for _, v := range acct.GetVolumes() {
-		if v.GetColor() != "" {
+		if v.GetColor() != "" || v.GetAsset() == assetVersion {
 			continue
 		}
 		b, err := balanceOf(v.GetVolumes())
 		if err != nil {
-			return nil, err
+			return e, err
 		}
 		n := new(big.Int).Neg(b)
 		switch {
 		case n.Sign() < 0:
-			return nil, fmt.Errorf("gauge %s holds %s %s: a gauge never holds units", acct.GetAddress(), b, v.GetAsset())
+			return e, fmt.Errorf("gauge %s holds %s %s: a gauge never holds units", acct.GetAddress(), b, v.GetAsset())
 		case !n.IsInt64():
-			return nil, fmt.Errorf("gauge %s count of %s overflows int64: %s", acct.GetAddress(), v.GetAsset(), n)
+			return e, fmt.Errorf("gauge %s count of %s overflows int64: %s", acct.GetAddress(), v.GetAsset(), n)
 		case n.Sign() > 0:
-			counts[v.GetAsset()] = n.Int64()
+			if e.Balances == nil {
+				e.Balances = map[string]int64{}
+			}
+			e.Balances[v.GetAsset()] = n.Int64()
 		}
 	}
-	return counts, nil
+	return e, nil
 }
 
 // balanceOf reads the balance the Ledger returns, or input minus output.

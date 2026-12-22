@@ -14,51 +14,31 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 )
 
-// gaugedStore is memstate with the gauges of the Ledger adapter. It counts
-// the reads.
-type gaugedStore struct {
+// readStore is memstate that counts the reads. A read can fail, and a
+// competing write can land right after the first one.
+type readStore struct {
 	*memstate.Store
-	loads, gauges, lists int
-	gaugeErr             error
-	afterGauge           func()
+	loads, lists int
+	loadErr      error
+	afterLoad    func()
 }
 
-func (s *gaugedStore) reads() int { return s.loads + s.gauges + s.lists }
-
-func (s *gaugedStore) Load(ctx context.Context, keys ...controlstate.Key) (controlstate.Snapshot, error) {
+func (s *readStore) Load(ctx context.Context, keys ...controlstate.Key) (controlstate.Snapshot, error) {
 	s.loads++
-	return s.Store.Load(ctx, keys...)
+	if s.loadErr != nil {
+		return nil, s.loadErr
+	}
+	snap, err := s.Store.Load(ctx, keys...)
+	if f := s.afterLoad; f != nil {
+		s.afterLoad = nil
+		f()
+	}
+	return snap, err
 }
 
-func (s *gaugedStore) List(ctx context.Context, kind string, match map[string]string) ([]controlstate.Entry, error) {
+func (s *readStore) List(ctx context.Context, kind string, match controlstate.Match) ([]controlstate.Entry, error) {
 	s.lists++
 	return s.Store.List(ctx, kind, match)
-}
-
-func (s *gaugedStore) Gauges(ctx context.Context, keys ...controlstate.Key) (map[controlstate.Key]map[string]int64, error) {
-	s.gauges++
-	if s.gaugeErr != nil {
-		return nil, s.gaugeErr
-	}
-	out := map[controlstate.Key]map[string]int64{}
-	for _, k := range keys {
-		alerts, err := s.Store.List(ctx, rulelife.KindAlert, map[string]string{alertlife.FieldRule: k.ID})
-		if err != nil {
-			return nil, err
-		}
-		for _, a := range alerts {
-			if out[k] == nil {
-				out[k] = map[string]int64{}
-			}
-			for asset, n := range a.Balances {
-				out[k][asset] += n
-			}
-		}
-	}
-	if s.afterGauge != nil {
-		s.afterGauge()
-	}
-	return out, nil
 }
 
 func evaluateOn(t *testing.T, s rulelife.Store, run alertlife.Run, outcomes ...alertlife.Outcome) (alertlife.Summary, []string, error) {
@@ -71,20 +51,19 @@ func evaluateOn(t *testing.T, s rulelife.Store, run alertlife.Run, outcomes ...a
 	return sum, seen, err
 }
 
-// A rule without an active alert is evaluated in two reads: its state, then
-// its gauge.
+// A rule without an active alert is evaluated in one read.
 func TestARuleWithoutActiveAlertsListsNone(t *testing.T) {
 	f := newFixture(t)
-	s := &gaugedStore{Store: f.s}
+	s := &readStore{Store: f.s}
 	_, _, err := evaluateOn(t, s, f.run(), pass("a"))
 	require.NoError(t, err)
-	assert.Equal(t, 2, s.reads())
+	assert.Equal(t, 1, s.loads)
 	assert.Zero(t, s.lists)
 
 	// So is a rule whose alerts are all resolved.
 	f.eval(fail("a", "-1"))
 	f.eval(pass("a"))
-	*s = gaugedStore{Store: f.s}
+	*s = readStore{Store: f.s}
 	_, _, err = evaluateOn(t, s, f.run(), pass("a"))
 	require.NoError(t, err)
 	assert.Zero(t, s.lists)
@@ -96,7 +75,8 @@ func TestARuleWithoutActiveAlertsListsNone(t *testing.T) {
 	assert.Zero(t, s.lists)
 }
 
-// An active alert of any status is listed, so the evaluation can resolve it.
+// An active alert of any status is listed, in one more read, so the evaluation
+// can resolve it.
 func TestARuleWithAnActiveAlertListsIt(t *testing.T) {
 	for name, act := range map[string]func(t *testing.T, f *fixture){
 		"open": func(*testing.T, *fixture) {},
@@ -113,38 +93,36 @@ func TestARuleWithAnActiveAlertListsIt(t *testing.T) {
 			f := newFixture(t)
 			f.eval(fail("a", "-1"))
 			act(t, f)
-			s := &gaugedStore{Store: f.s}
+			s := &readStore{Store: f.s}
 			sum, active, err := evaluateOn(t, s, f.run(), pass("a"))
 			require.NoError(t, err)
 			assert.Equal(t, []string{"a"}, active)
 			assert.Equal(t, 1, sum.Resolved)
-			assert.Equal(t, 3, s.lists)
+			assert.Equal(t, 1, s.loads)
+			assert.Equal(t, 1, s.lists)
 		})
 	}
 }
 
-// Race: another evaluation opens an alert right after the gauge was read at
+// Race: another evaluation opens an alert right after the counts were read at
 // zero. It took the sequence, so the commit conflicts, and the next attempt
 // finds the alert.
-func TestAnAlertOpenedAfterTheGaugeIsNotMissed(t *testing.T) {
+func TestAnAlertOpenedAfterTheReadIsNotMissed(t *testing.T) {
 	f := newFixture(t)
-	s := &gaugedStore{Store: f.s}
-	s.afterGauge = func() {
-		s.afterGauge = nil
-		f.eval(fail("a", "-1"))
-	}
+	s := &readStore{Store: f.s}
+	s.afterLoad = func() { f.eval(fail("a", "-1")) }
 	sum, active, err := evaluateOn(t, s, f.run(), pass("a"))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a"}, active, "the second attempt sees it")
 	assert.Equal(t, 1, sum.Resolved)
 }
 
-// A gauge that cannot be read is never taken for zero.
-func TestAnUnreadableGaugeStopsTheEvaluation(t *testing.T) {
+// A state that cannot be read is never taken for a rule without alerts.
+func TestAnUnreadableStateStopsTheEvaluation(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
 	boom := errors.New("ledger unreachable")
-	_, _, err := evaluateOn(t, &gaugedStore{Store: f.s, gaugeErr: boom}, f.run(), pass("a"))
+	_, _, err := evaluateOn(t, &readStore{Store: f.s, loadErr: boom}, f.run(), pass("a"))
 	require.ErrorIs(t, err, boom)
 	assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus])
 }

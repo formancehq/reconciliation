@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 )
 
@@ -22,17 +23,17 @@ func gaugeAccount(balances map[string]string) *commonpb.Account {
 	return acct
 }
 
-func TestGaugeCountsReadsNegativeBalancesAsCounts(t *testing.T) {
-	counts, err := gaugeCounts(gaugeAccount(map[string]string{"OPEN": "-3", "ACK": "0"}))
+func TestCountsReadsNegativeBalancesAsCounts(t *testing.T) {
+	counts, err := countsOf(controlstate.Key{}, gaugeAccount(map[string]string{"OPEN": "-3", "ACK": "0", assetVersion: "-7"}))
 	require.NoError(t, err)
-	assert.Equal(t, map[string]int64{"OPEN": 3}, counts)
+	assert.Equal(t, map[string]int64{"OPEN": 3}, counts.Balances)
 }
 
 // A gauge that holds units, or a count past int64, is a broken invariant.
 // It must fail the read: a silent zero would skip a sweep.
-func TestGaugeCountsNeverReadsABrokenGaugeAsZero(t *testing.T) {
+func TestCountsNeverReadsABrokenGaugeAsZero(t *testing.T) {
 	for _, dec := range []string{"1", "-9223372036854775809"} {
-		_, err := gaugeCounts(gaugeAccount(map[string]string{"OPEN": dec}))
+		_, err := countsOf(controlstate.Key{}, gaugeAccount(map[string]string{"OPEN": dec}))
 		assert.Error(t, err, dec)
 	}
 }

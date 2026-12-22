@@ -76,7 +76,7 @@ sequenceDiagram
 
     Trig->>Svc: evaluate(rule) at the service's clock (a tick also names its cron instant)
     Svc->>AL: Evaluate (on demand) · EvaluateTick (scheduled)
-    AL->>L: Load rule, sequence and 2 meta-alerts, then the gauge; list the period's alerts if it counts any
+    AL->>L: Load rule, sequence, 2 meta-alerts and alert counts; list the period's active alerts if it counts any
     Note over AL: rule deleted → 404 / RuleDeleted<br/>rule off → 409 / RuleDisabled
     AL->>Reg: Evaluate(spec, resolvers)
     loop Each named source
@@ -98,18 +98,17 @@ sequenceDiagram
 - **Live reads, no checkpoint** (ADR-003). Sources are read one after the other, so a rule with
   several sources has a read skew: see [§7](#7-read-consistency--live-reads--tolerance). Typed
   templates use **`big.Int` / `big.Rat` math**, without binary floating point.
-- **The period.** `PortService.run` derives the period from the rule's period type and the
-  evaluation instant (`rule.PeriodType.PeriodID(at)`). That instant is the service's clock, which
+- **The period.** `alertlife.Load` derives the period from the rule it reads and the
+  evaluation instant (`PeriodType.PeriodID(at)`). That instant is the service's clock, which
   is the read time; a caller cannot set it (no `at` parameter, RFC 0022). Only that period's alerts move. See
   [alert-period-model.md](./alert-period-model.md).
-- **What an evaluation loads.** The rule, its sequence, and the alerts of the period that are open,
-  acknowledged or accepted: one list per status, never the resolved history. The rule's gauge is read
-  first. When it counts no active alert, which is the usual case, nothing is listed: the evaluation
-  reads the control ledger three times before the sources (the rule, its state, its gauge) instead of
-  six (`alertlife.loadActive`). The template gets the
+- **What an evaluation loads.** One read brings the rule, its sequence, its two meta-alerts and its
+  alert counts (`alertlife.Load`). When it counts no active alert, which is the usual case, that is the only read.
+  Otherwise one list brings the period's alerts that are open,
+  acknowledged or accepted, never the resolved history. The template gets the
   fingerprints of those alerts (`EvalInput.Active`). After the read, the alerts of the failing
-  fingerprints that are not loaded yet, a resolved one to reopen, are loaded by their key, 200 at a
-  time (`alertlife.LoadFailing`). A rule with one alert per account keeps a short load however many
+  fingerprints that are not loaded yet, a resolved one to reopen, are loaded by their
+  key (`alertlife.LoadFailing`). A rule with one alert per account keeps a short load however many
   accounts it ever flagged.
 - **One unit of work.** `alertlife.Plan` is a pure function. From the state loaded before the
   sources were read and what the evaluation found, it builds the capture, which claims the next
@@ -259,8 +258,8 @@ flowchart LR
   alert stays accepted. A deletion behind an expiry closes the alert (`rule_deleted`). An evaluation in
   progress starts over.
 - **A rule deletion** is a rule change, then a sweep (`rulelife.CloseAlerts`) that resolves the
-  rule's open and acknowledged alerts in batches of 100. The sweep lists the rule's `open` alerts,
-  then its `ack` alerts, through the `status` and `rule` indexes, so it never reads a resolved or
+  rule's open and acknowledged alerts in batches of 100. The sweep lists the rule's `open` and
+  `ack` alerts through the `status` and `rule` indexes, so it never reads a resolved or
   accepted alert. Accepted alerts stay accepted. Before the sweep, the `DELETE` reads the rule's
   gauge `pool:rule:{id}`: when it counts no open and no acknowledged alert, there is nothing to sweep,
   so a repeated `DELETE` reads no alert. A rule whose gauge was never

@@ -148,7 +148,7 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 
 // loadAlert finds an alert by its API id: one list on the indexed id.
 func (s *PortService) loadAlert(ctx context.Context, id uuid.UUID) (controlstate.Entry, *models.Alert, error) {
-	found, err := s.cs.List(ctx, rulelife.KindAlert, map[string]string{alertlife.FieldID: id.String()})
+	found, err := s.cs.List(ctx, rulelife.KindAlert, controlstate.Match{alertlife.FieldID: {id.String()}})
 	if err != nil {
 		return controlstate.Entry{}, nil, portErr(err)
 	}
@@ -178,7 +178,7 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 	if err != nil {
 		return nil, err
 	}
-	match := map[string]string{}
+	match := controlstate.Match{}
 	// The active view by default, as the contract says: open, then
 	// acknowledged. Each status is one read in address order (rule,
 	// period, fingerprint), so a page never needs the whole list.
@@ -187,13 +187,13 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 	for k, v := range conds {
 		switch k {
 		case "id":
-			match[alertlife.FieldID] = v
+			match[alertlife.FieldID] = []string{v}
 		case "ruleID":
-			match[alertlife.FieldRule] = v
+			match[alertlife.FieldRule] = []string{v}
 		case "periodID":
-			match[alertlife.FieldPeriod] = v
+			match[alertlife.FieldPeriod] = []string{v}
 		case "fingerprint":
-			match[alertlife.FieldFingerprint] = v
+			match[alertlife.FieldFingerprint] = []string{v}
 		case "status":
 			switch models.AlertStatus(v) {
 			case models.AlertOpen:
@@ -214,7 +214,7 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 			if !validSeverity(models.Severity(v)) {
 				return nil, fmt.Errorf("%w: unknown severity %q", store.ErrInvalidQuery, v)
 			}
-			match[alertSeverity] = v
+			match[alertSeverity] = []string{v}
 		default:
 			return nil, fmt.Errorf("%w: unknown alert filter key %q", store.ErrInvalidQuery, k)
 		}
@@ -242,7 +242,7 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 	alerts := []models.Alert{}
 	for phase < len(statuses) && len(alerts) < limit {
 		m := maps.Clone(match)
-		m[alertlife.FieldStatus] = statuses[phase]
+		m[alertlife.FieldStatus] = statuses[phase : phase+1]
 		entries, next, err := s.cs.ListPage(ctx, rulelife.KindAlert, m, cursor, limit-len(alerts))
 		if err != nil {
 			return nil, portErr(err)
@@ -440,7 +440,7 @@ func (s *PortService) ResolveAlert(ctx context.Context, id uuid.UUID, req *Resol
 	if err != nil {
 		return nil, err
 	}
-	rule, _, err := s.loadRule(ctx, current.RuleID)
+	rule, err := s.loadRule(ctx, current.RuleID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
@@ -467,7 +467,7 @@ func (s *PortService) ResolveAlert(ctx context.Context, id uuid.UUID, req *Resol
 		// rule are resolved without the check.
 		return s.actOn(alertlife.Resolve(ctx, s.cs, a))
 	}
-	run := s.run(rule, a.At, "resolve", "")
+	run := s.run(rule.ID, a.At, "resolve", "")
 	_, err = alertlife.ResolveCheckedRun(ctx, s.cs, a, s.evaluator(run, nil), s.attempts, run)
 	return s.readBack(ctx, e.Key, err)
 }
@@ -495,7 +495,7 @@ func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *Accept
 	if err != nil {
 		return nil, err
 	}
-	rule, _, err := s.loadRule(ctx, current.RuleID)
+	rule, err := s.loadRule(ctx, current.RuleID)
 	if errors.Is(err, store.ErrNotFound) {
 		// The alert exists: its rule is deleted, and the deletion sweep
 		// resolves it. An acceptance would never expire, since no scheduler

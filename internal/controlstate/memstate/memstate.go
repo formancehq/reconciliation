@@ -68,10 +68,28 @@ func (s *Store) Load(ctx context.Context, keys ...controlstate.Key) (controlstat
 	defer s.mu.Unlock()
 	snap := make(controlstate.Snapshot, len(keys))
 	for _, k := range keys {
+		if k.Kind == controlstate.KindCounts {
+			snap[k] = controlstate.Entry{Key: k, Balances: s.counts(k)}
+			continue
+		}
 		e := s.entities[k]
 		snap[k] = controlstate.Entry{Key: k, Version: e.version, Fields: maps.Clone(e.fields), Balances: nonEmpty(e.balances)}
 	}
 	return snap, nil
+}
+
+// counts sums the units that the entities of a group hold. The caller holds
+// the lock.
+func (s *Store) counts(k controlstate.Key) map[string]int64 {
+	sum := map[string]int64{}
+	for entity, e := range s.entities {
+		if controlstate.CountsOf(entity) == k {
+			for asset, n := range e.balances {
+				sum[asset] += n
+			}
+		}
+	}
+	return nonEmpty(sum)
 }
 
 // Commit implements controlstate.ControlState.
@@ -277,7 +295,7 @@ func (s *Store) Feed(ctx context.Context, kind string, after uint64, limit int) 
 
 // List implements controlstate.Lister. Every field can be matched: the
 // reference adapter indexes everything.
-func (s *Store) List(ctx context.Context, kind string, match map[string]string) ([]controlstate.Entry, error) {
+func (s *Store) List(ctx context.Context, kind string, match controlstate.Match) ([]controlstate.Entry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -290,7 +308,7 @@ func (s *Store) List(ctx context.Context, kind string, match map[string]string) 
 		}
 		matches := true
 		for f, v := range match {
-			if e.fields[f] != v {
+			if !slices.Contains(v, e.fields[f]) {
 				matches = false
 				break
 			}
@@ -304,7 +322,7 @@ func (s *Store) List(ctx context.Context, kind string, match map[string]string) 
 
 // ListPage implements controlstate.Lister, in key order. The cursor is the
 // last key returned.
-func (s *Store) ListPage(ctx context.Context, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Entry, string, error) {
+func (s *Store) ListPage(ctx context.Context, kind string, match controlstate.Match, cursor string, limit int) ([]controlstate.Entry, string, error) {
 	all, err := s.List(ctx, kind, match)
 	if err != nil {
 		return nil, "", err

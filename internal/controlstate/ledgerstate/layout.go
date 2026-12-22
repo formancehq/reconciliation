@@ -20,6 +20,8 @@ type Layout interface {
 	// KeyOf reads an entity's key back from its address; false for an address
 	// that holds no entity, such as a gauge.
 	KeyOf(address string) (controlstate.Key, bool)
+	// Gauge is the account k posts from. The key of k's counts
+	// (controlstate.CountsOf) gives the same one.
 	Gauge(k controlstate.Key) (string, error)
 	// Reference is the transaction reference that takes version v of k.
 	Reference(k controlstate.Key, v controlstate.Version) string
@@ -141,6 +143,9 @@ func (Recon) Prefix(kind string) (string, error) {
 }
 
 func (r Recon) Gauge(k controlstate.Key) (string, error) {
+	if k.Kind == controlstate.KindCounts {
+		k.Kind = KindRule // every counted group is a rule
+	}
 	if _, err := r.Address(k); err != nil {
 		return "", err
 	}

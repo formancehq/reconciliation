@@ -81,6 +81,9 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"DisableStopsAScheduledTickInFlight", testDisableStopsAScheduledTickInFlight},
 		{"TurningARuleOnOrOffRequiresTheVersionRead", testTurningARuleOnOrOffRequiresTheVersionRead},
 		{"ListPageWalksEveryMatchOnce", testListPageWalksEveryMatchOnce},
+		{"AListMatchesAnyOfTheValues", testAListMatchesAnyOfTheValues},
+		{"CountsOfAGroup", testCountsOfAGroup},
+		{"LoadOfManyKeys", testLoadOfManyKeys},
 		{"ListSeesTheLatestWrite", testListSeesTheLatestWrite},
 		{"RecordsPageNewestFirst", testRecordsPageNewestFirst},
 		{"RecordsFilterOnAField", testRecordsFilterOnAField},
@@ -386,7 +389,7 @@ func testARemovedFieldIsAbsent(t *testing.T, s Store) {
 	require.NoError(t, commitErr(t.Context(), s, controlstate.UnitOfWork{Put: []controlstate.Write{w}}))
 	e = load(t, s, k)
 	assert.Equal(t, map[string]string{"name": "r", "enabled": "true"}, e.Fields)
-	active, err := s.List(t.Context(), "rule", map[string]string{"state": "active"})
+	active, err := s.List(t.Context(), "rule", controlstate.Match{"state": {"active"}})
 	require.NoError(t, err)
 	assert.False(t, slices.ContainsFunc(active, func(o controlstate.Entry) bool { return o.Key == k }), "the list matched a removed field")
 	rs := records(t, s, k)
@@ -678,16 +681,16 @@ func testDeletedRuleLeavesTheActiveList(t *testing.T, s Store) {
 	_, err := rulelife.Delete(t.Context(), s, nil, gone, controlstate.Absent, deletedAt, 3)
 	require.NoError(t, err)
 
-	active, err := s.List(t.Context(), rulelife.KindRule, map[string]string{rulelife.FieldState: rulelife.StateActive})
+	active, err := s.List(t.Context(), rulelife.KindRule, controlstate.Match{rulelife.FieldState: {rulelife.StateActive}})
 	require.NoError(t, err)
 	assert.Contains(t, ids(active), kept)
 	assert.NotContains(t, ids(active), gone, "a deleted rule leaves the default list")
 
-	enabled, err := s.List(t.Context(), rulelife.KindRule, map[string]string{rulelife.FieldEnabled: "true"})
+	enabled, err := s.List(t.Context(), rulelife.KindRule, controlstate.Match{rulelife.FieldEnabled: {"true"}})
 	require.NoError(t, err)
 	assert.NotContains(t, ids(enabled), gone, "the scheduler no longer sees it")
 
-	deleted, err := s.List(t.Context(), rulelife.KindRule, map[string]string{rulelife.FieldState: rulelife.StateDeleted})
+	deleted, err := s.List(t.Context(), rulelife.KindRule, controlstate.Match{rulelife.FieldState: {rulelife.StateDeleted}})
 	require.NoError(t, err)
 	assert.Contains(t, ids(deleted), gone, "a deleted rule can still be listed on purpose")
 	assert.NotContains(t, ids(deleted), kept)
@@ -777,7 +780,7 @@ func testDeleteClosesTheRuleAlerts(t *testing.T, s Store) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, n)
 
-	stillOpen, err := s.List(t.Context(), rulelife.KindAlert, map[string]string{rulelife.FieldRule: id, rulelife.FieldStatus: "open"})
+	stillOpen, err := s.List(t.Context(), rulelife.KindAlert, controlstate.Match{rulelife.FieldRule: {id}, rulelife.FieldStatus: {"open"}})
 	require.NoError(t, err)
 	assert.Empty(t, stillOpen, "the deleted rule's alerts leave the open list")
 
@@ -806,13 +809,13 @@ func testDisabledRuleLeavesTheSchedulerList(t *testing.T, s Store) {
 	_, err := SetEnabled(t.Context(), s, id, false, controlstate.Absent, deletedAt)
 	require.NoError(t, err)
 
-	active, err := s.List(t.Context(), rulelife.KindRule, map[string]string{rulelife.FieldState: rulelife.StateActive})
+	active, err := s.List(t.Context(), rulelife.KindRule, controlstate.Match{rulelife.FieldState: {rulelife.StateActive}})
 	require.NoError(t, err)
 	assert.Contains(t, ids(active), id, "a rule turned off is still listed")
-	enabled, err := s.List(t.Context(), rulelife.KindRule, map[string]string{rulelife.FieldEnabled: "true"})
+	enabled, err := s.List(t.Context(), rulelife.KindRule, controlstate.Match{rulelife.FieldEnabled: {"true"}})
 	require.NoError(t, err)
 	assert.NotContains(t, ids(enabled), id, "the scheduler no longer sees it")
-	off, err := s.List(t.Context(), rulelife.KindRule, map[string]string{rulelife.FieldState: rulelife.StateActive, rulelife.FieldEnabled: "false"})
+	off, err := s.List(t.Context(), rulelife.KindRule, controlstate.Match{rulelife.FieldState: {rulelife.StateActive}, rulelife.FieldEnabled: {"false"}})
 	require.NoError(t, err)
 	assert.Contains(t, ids(off), id)
 
@@ -823,7 +826,7 @@ func testDisabledRuleLeavesTheSchedulerList(t *testing.T, s Store) {
 	_, err = SetEnabled(t.Context(), s, id, true, controlstate.Absent, deletedAt)
 	require.NoError(t, err)
 	require.NoError(t, rulelife.Evaluable(load(t, s, seq)))
-	enabled, err = s.List(t.Context(), rulelife.KindRule, map[string]string{rulelife.FieldEnabled: "true"})
+	enabled, err = s.List(t.Context(), rulelife.KindRule, controlstate.Match{rulelife.FieldEnabled: {"true"}})
 	require.NoError(t, err)
 	assert.Contains(t, ids(enabled), id)
 
@@ -898,13 +901,88 @@ func testListSeesTheLatestWrite(t *testing.T, s Store) {
 	for i := range 30 {
 		n := strconv.Itoa(i + 1)
 		require.NoError(t, commitErr(t.Context(), s, replace(e, map[string]string{rulelife.FieldRule: rule, "n": n})))
-		found, err := s.List(t.Context(), "alert", map[string]string{rulelife.FieldRule: rule})
+		found, err := s.List(t.Context(), "alert", controlstate.Match{rulelife.FieldRule: {rule}})
 		require.NoError(t, err)
 		require.Len(t, found, 1)
 		require.Equal(t, e.Version+1, found[0].Version)
 		require.Equal(t, n, found[0].Fields["n"])
 		e = found[0]
 	}
+}
+
+// testAListMatchesAnyOfTheValues: a field matches any of the values given for
+// it, each entity comes once, whole or page by page, and in the same order.
+func testAListMatchesAnyOfTheValues(t *testing.T, s Store) {
+	rule, want := uuid.NewString(), []string{}
+	for i, status := range []string{rulelife.StatusOpen, "resolved", rulelife.StatusAck, rulelife.StatusOpen, rulelife.StatusAck} {
+		k := controlstate.Key{Kind: rulelife.KindAlert, ID: fmt.Sprintf("%s:2026-12:%02x", rule, i)}
+		create(t, s, k, map[string]string{rulelife.FieldRule: rule, rulelife.FieldStatus: status})
+		if status != "resolved" {
+			want = append(want, k.ID)
+		}
+	}
+	match := controlstate.Match{rulelife.FieldRule: {rule}, rulelife.FieldStatus: {rulelife.StatusOpen, rulelife.StatusAck}}
+	all, err := s.List(t.Context(), rulelife.KindAlert, match)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, want, ids(all))
+	var paged []string
+	for cursor := ""; ; {
+		page, next, err := s.ListPage(t.Context(), rulelife.KindAlert, match, cursor, 3)
+		require.NoError(t, err)
+		paged = append(paged, ids(page)...)
+		if cursor = next; next == "" {
+			break
+		}
+	}
+	assert.Equal(t, want, paged, "in address order")
+}
+
+// testLoadOfManyKeys: a Load is not bounded by what one call of the store
+// carries, and tells the entities that exist from the others.
+func testLoadOfManyKeys(t *testing.T, s Store) {
+	keys := make([]controlstate.Key, 1100)
+	for i := range keys {
+		keys[i] = newKey("rule")
+	}
+	exist := []int{0, 550, 1099}
+	for _, i := range exist {
+		create(t, s, keys[i], map[string]string{"n": strconv.Itoa(i)})
+	}
+	snap, err := s.Load(t.Context(), keys...)
+	require.NoError(t, err)
+	require.Len(t, snap, len(keys))
+	for i, k := range keys {
+		assert.Equal(t, slices.Contains(exist, i), snap.Get(k).Exists(), "key %d", i)
+	}
+}
+
+// testCountsOfAGroup: the counts of a rule are the units its alerts hold,
+// read in one Load with the rule, and no unit of work writes them.
+func testCountsOfAGroup(t *testing.T, s Store) {
+	rule := newKey("rule")
+	counts := controlstate.CountsOf(rule)
+	alert := func(n string) controlstate.Key {
+		return controlstate.Key{Kind: "alert", ID: rule.ID + ":2026-12:" + n}
+	}
+	require.Equal(t, counts, controlstate.CountsOf(alert("0a")), "a rule and its alerts are one group")
+	require.Empty(t, load(t, s, counts).Balances, "nothing was written yet")
+
+	create(t, s, rule, map[string]string{"name": "r"})
+	for n, asset := range map[string]string{"0a": "OPEN", "0b": "OPEN", "0c": "ACK"} {
+		require.NoError(t, commitErr(t.Context(), s, controlstate.UnitOfWork{Put: []controlstate.Write{{Key: alert(n), Fields: map[string]string{"n": n}, Move: map[string]int64{asset: 1}}}}))
+	}
+	snap, err := s.Load(t.Context(), rule, counts)
+	require.NoError(t, err)
+	assert.True(t, snap.Get(rule).Exists())
+	assert.Equal(t, controlstate.Entry{Key: counts, Balances: map[string]int64{"OPEN": 2, "ACK": 1}}, snap.Get(counts))
+
+	e := load(t, s, alert("0c"))
+	w := e.Write(e.Fields)
+	w.Move = map[string]int64{"ACK": -1}
+	require.NoError(t, commitErr(t.Context(), s, controlstate.UnitOfWork{Put: []controlstate.Write{w}}))
+	assert.Equal(t, map[string]int64{"OPEN": 2}, load(t, s, counts).Balances, "a unit given back is not counted")
+
+	assert.ErrorIs(t, commitErr(t.Context(), s, controlstate.UnitOfWork{Put: []controlstate.Write{{Key: counts, Fields: map[string]string{"n": "1"}}}}), controlstate.ErrInvalid)
 }
 
 // testListPageWalksEveryMatchOnce: a list read page by page returns every
@@ -926,7 +1004,7 @@ func testListPageWalksEveryMatchOnce(t *testing.T, s Store) {
 	cursor, pages := "", 0
 	for {
 		// The store may be shared with other scenarios: their rules show up too.
-		page, next, err := s.ListPage(ctx, rulelife.KindRule, map[string]string{rulelife.FieldEnabled: "true"}, cursor, 2)
+		page, next, err := s.ListPage(ctx, rulelife.KindRule, controlstate.Match{rulelife.FieldEnabled: {"true"}}, cursor, 2)
 		require.NoError(t, err)
 		require.LessOrEqual(t, len(page), 2)
 		pages++

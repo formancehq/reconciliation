@@ -16,7 +16,6 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/api/backend"
 	"github.com/formancehq/reconciliation/internal/api/service"
-	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/ledgerstate"
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledger"
@@ -318,13 +317,6 @@ func flagBool(cmd *cobra.Command, name string) bool {
 }
 
 var (
-	_ backend.Service         = (*service.PortService)(nil)
-	_ scheduler.TickService   = (*service.PortService)(nil)
-	_ ledgerstateStoreChecked = (*ledgerstate.Store)(nil)
+	_ backend.Service       = (*service.PortService)(nil)
+	_ scheduler.TickService = (*service.PortService)(nil)
 )
-
-// ledgerstateStoreChecked keeps the adapter's capabilities the service
-// detects at run time (the gauge read) visible at the wiring seam.
-type ledgerstateStoreChecked interface {
-	Gauges(ctx context.Context, keys ...controlstate.Key) (map[controlstate.Key]map[string]int64, error)
-}

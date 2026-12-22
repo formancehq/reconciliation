@@ -193,7 +193,7 @@ func TestSweepCrossesPages(t *testing.T) {
 	}
 	var pages []int
 	seen := map[string]bool{}
-	err := rulelife.Sweep(t.Context(), s, rulelife.KindAlert, map[string]string{rulelife.FieldRule: id}, func(page []controlstate.Entry) error {
+	err := rulelife.Sweep(t.Context(), s, rulelife.KindAlert, controlstate.Match{rulelife.FieldRule: {id}}, func(page []controlstate.Entry) error {
 		pages = append(pages, len(page))
 		for _, e := range page {
 			assert.False(t, seen[e.Key.ID], "read twice: %s", e.Key.ID)
@@ -211,7 +211,7 @@ func TestSweepCrossesPages(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, total, n)
 	left := 0
-	require.NoError(t, rulelife.Sweep(t.Context(), s, rulelife.KindAlert, map[string]string{rulelife.FieldRule: id, rulelife.FieldStatus: "open"}, func(page []controlstate.Entry) error {
+	require.NoError(t, rulelife.Sweep(t.Context(), s, rulelife.KindAlert, controlstate.Match{rulelife.FieldRule: {id}, rulelife.FieldStatus: {"open"}}, func(page []controlstate.Entry) error {
 		left += len(page)
 		return nil
 	}))
@@ -224,7 +224,7 @@ type listSpy struct {
 	seen []controlstate.Entry
 }
 
-func (s *listSpy) ListPage(ctx context.Context, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Entry, string, error) {
+func (s *listSpy) ListPage(ctx context.Context, kind string, match controlstate.Match, cursor string, limit int) ([]controlstate.Entry, string, error) {
 	page, next, err := s.Store.ListPage(ctx, kind, match, cursor, limit)
 	s.seen = append(s.seen, page...)
 	return page, next, err

@@ -26,7 +26,7 @@ func segment(s string) string {
 
 // Generic is a layout for any key, used by the contract suite: the address
 // is <ns>:<kind>:<id segments>, each ":"-separated segment of the ID kept
-// readable, and one gauge serves the whole namespace. Index lists, per
+// readable, and each group of entities has its gauge. Index lists, per
 // kind, the fields indexed for List; IndexRecords, per record kind, those
 // indexed for Records, the "" entry for every kind.
 type Generic struct {
@@ -64,7 +64,9 @@ func (g Generic) Prefix(kind string) (string, error) {
 	}
 	return g.NS + ":" + segment(kind) + ":", nil
 }
-func (g Generic) Gauge(controlstate.Key) (string, error) { return g.NS + ":pool", nil }
+func (g Generic) Gauge(k controlstate.Key) (string, error) {
+	return g.NS + ":pool:" + segment(controlstate.CountsOf(k).ID), nil
+}
 func (g Generic) Reference(k controlstate.Key, v controlstate.Version) string {
 	addr, _ := g.Address(k)
 	return fmt.Sprintf("%s:v%d", addr, v)

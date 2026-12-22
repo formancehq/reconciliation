@@ -53,6 +53,7 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
+	"github.com/formancehq/reconciliation/internal/models"
 )
 
 // Alert statuses, as the indexed field status holds them.
@@ -235,6 +236,7 @@ type State struct {
 	// than the one its capture would follow conflicts.
 	Rule   controlstate.Entry
 	Seq    controlstate.Entry
+	Period string               // the run's, else the rule's at the run's time
 	Alerts []controlstate.Entry // the rule's alerts in the evaluated period
 	Meta   map[string]controlstate.Entry
 }
@@ -271,6 +273,7 @@ type Summary struct {
 	// CaptureSeq is the position of the capture record (its transaction ID
 	// on a ledger), from the commit's receipt; 0 when the store gives none.
 	CaptureSeq uint64
+	Period     string // the period evaluated
 	// Replayed is true when the store replayed an earlier commit of the same
 	// plan instead of applying it.
 	Replayed bool
@@ -938,9 +941,6 @@ func (st State) Active() []string {
 	return out
 }
 
-// loadChunk bounds the keys of one Load.
-const loadChunk = 200
-
 // LoadFailing adds to st the alerts of the failing outcomes that it does not
 // hold: a resolved alert that fails again reopens instead of opening twice.
 // Load reads only the active alerts, so the resolved history of a period is
@@ -957,33 +957,39 @@ func LoadFailing(ctx context.Context, s rulelife.Store, run Run, st State, outco
 			keys = append(keys, k)
 		}
 	}
-	for chunk := range slices.Chunk(keys, loadChunk) {
-		snap, err := s.Load(ctx, chunk...)
-		if err != nil {
-			return State{}, err
-		}
-		for _, k := range chunk {
-			if e := snap.Get(k); e.Exists() {
-				st.Alerts = append(st.Alerts, e)
-			}
+	if len(keys) == 0 {
+		return st, nil
+	}
+	snap, err := s.Load(ctx, keys...)
+	if err != nil {
+		return State{}, err
+	}
+	for _, k := range keys {
+		if e := snap.Get(k); e.Exists() {
+			st.Alerts = append(st.Alerts, e)
 		}
 	}
 	return st, nil
 }
 
-// Load reads the state of one evaluation: the rule, its sequence and the meta-alerts
-// in one Load, then the period's active alerts (loadActive). It stops after
-// the first read when the rule may not be evaluated, or its tick is already
-// captured. A resolved alert is read only when the evaluation finds it failing
+// Load reads the state of one evaluation: the rule, its sequence, its
+// meta-alerts and its alert counts in one Load, then the period's active
+// alerts in one List, when the rule counts any. It stops after the first read
+// when the rule may not be evaluated, or its tick is already captured. A
+// resolved alert is read only when the evaluation finds it failing
 // (LoadFailing).
+//
+// Only an evaluation, which claims the sequence, makes an alert active on a
+// rule that counts none, so an alert opened after the first read makes the
+// commit conflict. The counts are of every period.
 func Load(ctx context.Context, s rulelife.Store, run Run) (State, error) {
 	ruleKey, seqKey := rulelife.Keys(run.RuleID)
-	metaKeys := MetaKeys(run.RuleID)
-	snap, err := s.Load(ctx, append([]controlstate.Key{ruleKey, seqKey}, metaKeys...)...)
+	countsKey, metaKeys := controlstate.CountsOf(ruleKey), MetaKeys(run.RuleID)
+	snap, err := s.Load(ctx, append([]controlstate.Key{ruleKey, seqKey, countsKey}, metaKeys...)...)
 	if err != nil {
 		return State{}, err
 	}
-	st := State{Rule: snap.Get(ruleKey), Seq: snap.Get(seqKey), Meta: map[string]controlstate.Entry{
+	st := State{Rule: snap.Get(ruleKey), Seq: snap.Get(seqKey), Period: run.Period, Meta: map[string]controlstate.Entry{
 		MetaEvaluationFailed: snap.Get(metaKeys[0]), MetaCap: snap.Get(metaKeys[1]),
 	}}
 	if err := rulelife.Evaluable(st.Seq); err != nil {
@@ -992,41 +998,14 @@ func Load(ctx context.Context, s rulelife.Store, run Run) (State, error) {
 	if err := checkTick(st.Seq, run.Tick); err != nil {
 		return State{}, err
 	}
-	if st.Alerts, err = loadActive(ctx, s, run); err != nil {
-		return State{}, err
+	if st.Period == "" {
+		st.Period = models.PeriodType(st.Rule.Fields[rulelife.FieldPeriodType]).PeriodID(run.At)
 	}
-	return st, nil
-}
-
-// loadActive reads the period's active alerts, in one List per status. Most
-// rules have none, and the rule's gauge says so in one read: then it lists
-// nothing.
-//
-// The gauge is read after the sequence. Only an evaluation, which claims the
-// sequence, makes an alert active on a rule that has none, so an alert opened
-// after the gauge was read makes the commit conflict. The gauge counts every
-// period, and an action can move an alert from one status to another between
-// two reads, so a count above zero skips no list.
-func loadActive(ctx context.Context, s rulelife.Store, run Run) ([]controlstate.Entry, error) {
-	if g, ok := controlstate.GaugesOf(s); ok {
-		ruleKey, _ := rulelife.Keys(run.RuleID)
-		gauges, err := g.Gauges(ctx, ruleKey)
-		if err != nil {
-			return nil, err
-		}
-		if c := gauges[ruleKey]; c[AssetOpen] == 0 && c[AssetAck] == 0 && c[AssetAccepted] == 0 {
-			return nil, nil
-		}
+	if c := snap.Get(countsKey).Balances; c[AssetOpen]+c[AssetAck]+c[AssetAccepted] == 0 {
+		return st, nil
 	}
-	var out []controlstate.Entry
-	for _, status := range activeStatuses {
-		found, err := s.List(ctx, rulelife.KindAlert, map[string]string{FieldRule: run.RuleID, FieldPeriod: run.Period, FieldStatus: status})
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, found...)
-	}
-	return out, nil
+	st.Alerts, err = s.List(ctx, rulelife.KindAlert, controlstate.Match{FieldRule: {run.RuleID}, FieldPeriod: {st.Period}, FieldStatus: activeStatuses})
+	return st, err
 }
 
 // ErrExhausted means the state kept moving for every attempt.
@@ -1038,11 +1017,13 @@ var ErrExhausted = errors.New("alertlife: state kept changing")
 // A conflict means the rule, its sequence or an alert moved: the next
 // attempt loads again and reads the sources again.
 func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, maxAttempts int) (Summary, error) {
+	asked := run
 	for range maxAttempts {
-		st, err := Load(ctx, s, run)
+		st, err := Load(ctx, s, asked)
 		if err != nil {
 			return Summary{}, err
 		}
+		run.Period = st.Period
 		outcomes, evalErr := eval(ctx, st.Rule, st.Active())
 		if evalErr == nil {
 			if st, err = LoadFailing(ctx, s, run, st, outcomes); err != nil {
@@ -1067,7 +1048,7 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 		if errors.Is(err, controlstate.ErrConflict) {
 			continue
 		}
-		sum.CaptureSeq = receipt.Records[st.Seq.Key]
+		sum.Period, sum.CaptureSeq = run.Period, receipt.Records[st.Seq.Key]
 		sum.Replayed = receipt.Replayed
 		return sum, err
 	}

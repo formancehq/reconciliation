@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -81,6 +82,20 @@ type Entry struct {
 	// Balances holds the entity's units per asset, other than its version:
 	// the unit of an alert's status (OPEN, ACK, ACCEPTED). Nil when empty.
 	Balances map[string]int64
+}
+
+// KindCounts is the kind of the counts of a group of entities (CountsOf). The
+// store keeps them: a unit of work cannot write one.
+const KindCounts = "counts"
+
+// CountsOf is the key of the counts of k's group, the entities whose ID starts
+// like k's up to the first colon: a rule and its alerts. The entry it loads
+// has no version. Its Balances hold the units the group's entities hold, per
+// asset: for a rule, its open, acknowledged and accepted alerts in every
+// period, the meta-alerts included.
+func CountsOf(k Key) Key {
+	group, _, _ := strings.Cut(k.ID, ":")
+	return Key{Kind: KindCounts, ID: group}
 }
 
 // Exists reports whether the entity exists.
@@ -195,6 +210,9 @@ func (u UnitOfWork) Validate() error {
 			return fmt.Errorf("%w: two writes to %s", ErrInvalid, w.Key)
 		}
 		written[w.Key] = true
+		if w.Key.Kind == KindCounts {
+			return fmt.Errorf("%w: %s: the store keeps the counts", ErrInvalid, w.Key)
+		}
 		if w.Version != Absent && w.Old == nil {
 			return fmt.Errorf("%w: write to %s without the fields it replaces: use Entry.Write", ErrInvalid, w.Key)
 		}
@@ -282,6 +300,7 @@ func validKey(k Key) error {
 type ControlState interface {
 	// Load returns the current entries of the given keys. A missing entity
 	// is returned with version Absent. The returned fields are copies.
+	// A key of CountsOf reads the counts of a group with the entities.
 	Load(ctx context.Context, keys ...Key) (Snapshot, error)
 	// Commit returns the receipt of the unit of work when it landed, now or
 	// when the same content was committed before. Otherwise it returns one of
@@ -305,19 +324,22 @@ type Receipt struct {
 	Claim uint64
 }
 
-// Lister lists the entities of one kind whose fields equal the given values,
-// so that an API can leave deleted rules or closed alerts out of a result
+// Match selects entities by field: each field must equal one of its values,
+// at least one per field.
+type Match map[string][]string
+
+// Lister lists the entities of one kind that match, so that an API can leave deleted rules or closed alerts out of a result
 // without loading every entity. An adapter answers only from the fields it
 // indexes (on Ledger v3, the account metadata its layout indexes); a match on
 // another field fails with ErrInvalid. The result
 // reflects every commit that returned before the call, in no given order.
 type Lister interface {
-	List(ctx context.Context, kind string, match map[string]string) ([]Entry, error)
+	List(ctx context.Context, kind string, match Match) ([]Entry, error)
 	// ListPage reads one page of the same list. cursor is the next value a
 	// previous page returned, empty for the first page; next is empty on the
 	// last page. limit bounds the page; 0 means the adapter's default. A
 	// sweep reads page by page instead of loading every match at once.
-	ListPage(ctx context.Context, kind string, match map[string]string, cursor string, limit int) (entries []Entry, next string, err error)
+	ListPage(ctx context.Context, kind string, match Match, cursor string, limit int) (entries []Entry, next string, err error)
 }
 
 // Recorded is a record as read back, with its position: Seq grows with every
@@ -362,29 +384,6 @@ type RecordReader interface {
 // has committed; the kind keeps the captures of routine evaluations out.
 type Feeder interface {
 	Feed(ctx context.Context, kind string, after uint64, limit int) ([]Recorded, error)
-}
-
-// GaugeReader is the optional capability of counting the status units of an
-// entity's group in one read: for a rule, its open, acknowledged and accepted
-// alerts in every period, the meta-alerts included. An entity whose gauge was
-// never written is absent from the result. A gauge that cannot be read is an
-// error, never a zero.
-type GaugeReader interface {
-	Gauges(ctx context.Context, keys ...Key) (map[Key]map[string]int64, error)
-}
-
-// GaugesOf finds the gauge capability of a store, under its wrappers.
-func GaugesOf(s any) (GaugeReader, bool) {
-	for {
-		if g, ok := s.(GaugeReader); ok {
-			return g, true
-		}
-		u, ok := s.(interface{ Unwrap() Store })
-		if !ok {
-			return nil, false
-		}
-		s = u.Unwrap()
-	}
 }
 
 // Store is what the reconciliation service needs from an adapter.

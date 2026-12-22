@@ -108,7 +108,7 @@ func TestAResolutionNeverSkipsTheOpeningCheckOnAnUnreadableDate(t *testing.T) {
 	r := f.rule(true)
 	f.evaluate(r.ID)
 	a := f.onlyAlert(r.ID)
-	found, err := f.cs.List(t.Context(), rulelife.KindAlert, map[string]string{alertlife.FieldID: a.ID.String()})
+	found, err := f.cs.List(t.Context(), rulelife.KindAlert, controlstate.Match{alertlife.FieldID: {a.ID.String()}})
 	require.NoError(t, err)
 	require.Len(t, found, 1)
 	// A booking committed an hour before the alert opened, and the rule

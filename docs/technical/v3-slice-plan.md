@@ -61,7 +61,7 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 ### S8, EN-2758: rule store with versions
 
-- **Take:** the `ledgerstate` adapter core (`Load` in one `ListAccounts`, `Commit` to one `Apply`, `List`, `ListPage`, `Records`, `Feed`, `Gauges`, error classification); `internal/controlstate/rulelife` (create, update, enable, delete with option B: a rule change claims the rule's sequence; paged sweep); `api/service/port_rule.go`.
+- **Take:** the `ledgerstate` adapter core (`Load` in one `ListAccounts`, `Commit` to one `Apply`, `List`, `ListPage`, `Records`, `Feed`, error classification); `internal/controlstate/rulelife` (create, update, enable, delete with option B: a rule change claims the rule's sequence; paged sweep); `api/service/port_rule.go`.
 - **Tests:** the contract scenarios on rule changes, deletion and on/off; `TestIntegration_ReconRuleDeletion`; `TestPortRuleLifecycle`, `TestPortPatchWithoutIfMatchDoesNotLoseAConcurrentChange`.
 - **Ticket predates the spike:** "a guarded token move". The version is the `V` balance, claimed by transaction reference; a `PATCH` without `If-Match` expects the version it read.
 

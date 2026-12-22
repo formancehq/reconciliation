@@ -39,11 +39,11 @@ func TestAnActionReturnsTheAlertAsStored(t *testing.T) {
 	} {
 		a := f.action("a")
 		a.Alert = f.alert("a")
-		s := &gaugedStore{Store: f.s}
+		s := &readStore{Store: f.s}
 		got, err := step.act(s, a)
 		require.NoError(t, err, step.name)
 		assert.Equal(t, f.alert("a"), got, step.name)
-		assert.Zero(t, s.reads(), step.name)
+		assert.Zero(t, s.loads+s.lists, step.name)
 	}
 
 	f.eval(fail("b", "-100"))

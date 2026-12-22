@@ -58,7 +58,8 @@ func (f *fixture) eval(outcomes ...alertlife.Outcome) alertlife.Summary {
 	}, 3)
 	require.NoError(f.t, err)
 	require.NotZero(f.t, sum.CaptureSeq, "the receipt names the capture")
-	sum.CaptureSeq = 0 // positions are checked by the contract suite
+	assert.Equal(f.t, period, sum.Period)
+	sum.CaptureSeq, sum.Period = 0, "" // positions are checked by the contract suite
 	return sum
 }
 

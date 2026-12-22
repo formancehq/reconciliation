@@ -224,13 +224,13 @@ func TestIntegration_ReconRuleDeletion(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, n, "a second sweep finds nothing")
 
-	active, err := store.List(ctx, ledgerstate.KindRule, map[string]string{"state": "active"})
+	active, err := store.List(ctx, ledgerstate.KindRule, controlstate.Match{"state": {"active"}})
 	require.NoError(t, err)
 	assert.Empty(t, active)
-	open, err := store.List(ctx, ledgerstate.KindAlert, map[string]string{"rule": rid, "status": "open"})
+	open, err := store.List(ctx, ledgerstate.KindAlert, controlstate.Match{"rule": {rid}, "status": {"open"}})
 	require.NoError(t, err)
 	assert.Empty(t, open)
-	_, err = store.List(ctx, ledgerstate.KindAlert, map[string]string{"evidence": "x"})
+	_, err = store.List(ctx, ledgerstate.KindAlert, controlstate.Match{"evidence": {"x"}})
 	require.ErrorIs(t, err, controlstate.ErrInvalid, "a list filters on indexed fields only")
 
 	acct, err := ledgertest.GetAccount(ctx, client, name, "pool:rule:"+rid)
@@ -302,7 +302,7 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 	assert.Equal(t, 1, evaluate([]alertlife.Outcome{{Fingerprint: "usd", Passed: true}}, nil).Resolved)
 
 	assert.Equal(t, "error", evaluate(nil, errors.New("ledger unavailable")).Verdict)
-	open, err := store.List(ctx, ledgerstate.KindAlert, map[string]string{"rule": rid, "status": "open"})
+	open, err := store.List(ctx, ledgerstate.KindAlert, controlstate.Match{"rule": {rid}, "status": {"open"}})
 	require.NoError(t, err)
 	require.Len(t, open, 1)
 	assert.Equal(t, alertlife.MetaEvaluationFailed, open[0].Fields[alertlife.FieldFingerprint])

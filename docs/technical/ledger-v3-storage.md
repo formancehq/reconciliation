@@ -89,7 +89,7 @@ amount: every occurrence takes the alert's version, so two writers never count f
 `V` and `CSR` belong to the adapter: the port refuses a unit of work that moves them
 (`controlstate.validAsset`). Other asset names follow the Ledger grammar `[A-Z][A-Z0-9]{0,16}`.
 
-**Colors.** The adapter reads only the uncolored bucket of each volume (`entryOf` and `Gauges` skip
+**Colors.** The adapter reads only the uncolored bucket of each volume (`entryOf` and `countsOf` skip
 a volume with a color). Reconciliation never posts a colored unit to the control ledger. Data-ledger
 reads are different: they sum colors (see [color-of-money.md](./color-of-money.md)).
 
@@ -131,7 +131,7 @@ reset, may have landed: it is `ErrUnavailable`, and a retry of the same unit of 
 batch. A read (`mapReadError`) classifies the same transport failure as `ErrUnavailable`, so the
 API answers `503` for it whether it cuts a read or a commit; an `Internal` that carries a reason is the
 Ledger's own error and stays `500`, except the reasons listed in `unavailableReasons`, such as
-`STORAGE_OPERATION_FAILED`. A failed `Gauges` read is classified like the other reads.
+`STORAGE_OPERATION_FAILED`.
 
 ### Idempotency-Key markers
 
@@ -242,12 +242,11 @@ and the evidence of a capture stays within 12 KiB, as does its list of transitio
 
 | Port call | Ledger call |
 |---|---|
-| `Load(keys...)` | One `ListAccounts` on an `or` of exact addresses. A missing entity has version 0 |
-| `List(kind, match)` | `ListAccounts` on the kind's prefix and an exact match per indexed field, every page |
+| `Load(keys...)` | One `ListAccounts` on an `or` of exact addresses, per 1,000 keys. A missing entity has version 0. The key `controlstate.CountsOf(rule)` reads the rule's gauge in the same call: each negative balance, negated |
+| `List(kind, match)` | `ListAccounts` on the kind's prefix and, per indexed field, an exact match on one of the values asked, every page |
 | `ListPage(kind, match, cursor, limit)` | One `ListAccounts` page, in address order (100 by default). The API's alert list reads one per status it crosses |
 | `Records(subject, query, cursor, limit)` | One `ListTransactions` page on the entity's address as destination, `cs_record_kind` (equal to the kind, or present when the query names none), an exact match per indexed record field, a range on the transaction timestamp when the query has a time bound, and a range on the transaction ID when it has a sequence bound (no index needed), newest first or, with `reverse`, oldest first. The API's captures, timelines and alert events read one such page per request |
 | `Feed(kind, after, limit)` | One `ListTransactions` page of the records of that kind above a transaction ID, oldest first. The event relay reads the `activity` records with it |
-| `Gauges(keys...)` | One `ListAccounts` on an `or` of exact gauge addresses. Returns each negative balance, negated |
 
 The reads use no `Barrier`. Ledger v3 reads are linearizable, and a read through a metadata index
 waits until the index has caught up.
@@ -260,7 +259,7 @@ The rules list reads its alert counts from the gauges: `−balance(pool:rule:{id
 rule's open alerts, and the same for `ACK` and `ACCEPTED`. A page of rules costs one `ListAccounts`
 call, with no scan of alerts. Startup recovery reads the gauges the same way, to find the deleted
 rules whose alerts are not closed yet, and the scheduler to find the rules with accepted alerts.
-An evaluation reads its rule's gauge and lists no alert when it counts none, and a repeated `DELETE` reads it
+An evaluation reads its rule's gauge with the rule and lists no alert when it counts none, and a repeated `DELETE` reads it
 to know whether its sweep is finished.
 
 Do not count alerts with `AggregateVolumes` over alert accounts without a `status` filter: it sums

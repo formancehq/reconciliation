@@ -215,9 +215,6 @@ func Claiming(next Store) Store { return claiming{Store: next} }
 
 type claiming struct{ Store }
 
-// Unwrap returns the wrapped store, for its optional capabilities.
-func (c claiming) Unwrap() Store { return c.Store }
-
 func (c claiming) Load(ctx context.Context, keys ...Key) (Snapshot, error) {
 	if in := ClaimIntentFrom(ctx); in != nil && len(keys) > 0 {
 		in.note(keys[0])
@@ -225,7 +222,7 @@ func (c claiming) Load(ctx context.Context, keys ...Key) (Snapshot, error) {
 	return c.Store.Load(ctx, keys...)
 }
 
-func (c claiming) List(ctx context.Context, kind string, match map[string]string) ([]Entry, error) {
+func (c claiming) List(ctx context.Context, kind string, match Match) ([]Entry, error) {
 	out, err := c.Store.List(ctx, kind, match)
 	if in := ClaimIntentFrom(ctx); in != nil && len(out) > 0 {
 		in.note(out[0].Key)

@@ -105,7 +105,7 @@ func TestALargeBacklogDrainsOverSeveralRuns(t *testing.T) {
 
 func (f *fixture) openAlerts() []string {
 	f.t.Helper()
-	found, err := f.s.List(f.t.Context(), rulelife.KindAlert, map[string]string{alertlife.FieldRule: f.rule, alertlife.FieldPeriod: period, alertlife.FieldStatus: alertlife.StatusOpen})
+	found, err := f.s.List(f.t.Context(), rulelife.KindAlert, controlstate.Match{alertlife.FieldRule: {f.rule}, alertlife.FieldPeriod: {period}, alertlife.FieldStatus: {alertlife.StatusOpen}})
 	require.NoError(f.t, err)
 	out := make([]string, 0, len(found))
 	for _, e := range found {

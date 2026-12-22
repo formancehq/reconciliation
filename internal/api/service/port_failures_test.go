@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,8 +69,8 @@ type failRuleCS struct {
 	rule string
 }
 
-func (f failRuleCS) ListPage(ctx context.Context, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Entry, string, error) {
-	if kind == rulelife.KindAlert && match[alertlife.FieldRule] == f.rule {
+func (f failRuleCS) ListPage(ctx context.Context, kind string, match controlstate.Match, cursor string, limit int) ([]controlstate.Entry, string, error) {
+	if kind == rulelife.KindAlert && slices.Equal(match[alertlife.FieldRule], []string{f.rule}) {
 		return nil, "", errors.New("listing refused")
 	}
 	return f.Store.ListPage(ctx, kind, match, cursor, limit)

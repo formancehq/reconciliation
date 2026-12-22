@@ -218,7 +218,7 @@ The sink remains the right tool to export a ledger's raw history.
   inside the write.
 - **Ledger errors.** A gRPC `Internal` or `Unknown` with no `ErrorInfo` reason, such as a stream
   reset, may have landed: it is `ErrUnavailable`, retried with the same idempotency key (a landed
-  batch replays), never a rejection. A failed gauge read is classified like the other reads.
+  batch replays), never a rejection. The gauges are read with the entities, in the same `Load`.
 - **Replicas** share the control ledger and hold no local state. Several schedulers are safe:
   `alertlife.EvaluateTick` lands one capture per scheduled tick (see [scheduler.md](./scheduler.md)).
 - **Recovery.** After startup `PortService.Recover` finishes, in the background, the rule deletions a

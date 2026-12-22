@@ -28,7 +28,7 @@ const (
 	ruleTemplate      = "template"
 	ruleSpec          = "spec"
 	ruleSeverity      = "severity"
-	rulePeriodType    = "periodType"
+	rulePeriodType    = rulelife.FieldPeriodType
 	ruleSchedule      = "schedule"
 	ruleLabels        = "labels"
 	ruleCreatedAt     = "createdAt"
@@ -92,10 +92,9 @@ func ruleOf(id uuid.UUID, e, seq controlstate.Entry) (*models.Rule, error) {
 
 // loadRule returns the rule, or store.ErrNotFound when it does not exist, is
 // deleted, or belongs to another contract than the request's.
-func (s *PortService) loadRule(ctx context.Context, id uuid.UUID) (*models.Rule, controlstate.Entry, error) {
-	r, snap, err := s.readRule(ctx, id)
-	ruleKey, _ := rulelife.Keys(id.String())
-	return r, snap.Get(ruleKey), err
+func (s *PortService) loadRule(ctx context.Context, id uuid.UUID) (*models.Rule, error) {
+	r, _, err := s.readRule(ctx, id)
+	return r, err
 }
 
 // readRule is loadRule with the read itself: the rule and its sequence, which
@@ -166,7 +165,7 @@ func (s *PortService) CreateRule(ctx context.Context, req *CreateRuleRequest) (*
 
 // GetRule returns one rule, or store.ErrNotFound for a deleted one.
 func (s *PortService) GetRule(ctx context.Context, id uuid.UUID) (*models.Rule, error) {
-	r, _, err := s.loadRule(ctx, id)
+	r, err := s.loadRule(ctx, id)
 	return r, err
 }
 
@@ -179,13 +178,13 @@ func (s *PortService) ListRules(ctx context.Context, q store.GetRulesQuery) (*bu
 	if err != nil {
 		return nil, err
 	}
-	match := map[string]string{rulelife.FieldState: rulelife.StateActive}
+	match := controlstate.Match{rulelife.FieldState: {rulelife.StateActive}}
 	for k, v := range conds {
 		switch k {
 		case "enabled":
-			match[rulelife.FieldEnabled] = v
+			match[rulelife.FieldEnabled] = []string{v}
 		case "templateKind":
-			match[ruleTemplate] = v
+			match[ruleTemplate] = []string{v}
 		case "id", "name", "lastVerdict":
 		default:
 			return nil, fmt.Errorf("%w: unknown rule filter key %q", store.ErrInvalidQuery, k)
@@ -353,7 +352,7 @@ func (s *PortService) deleteRule(ctx context.Context, id uuid.UUID) (bool, error
 	return true, nil
 }
 
-// sweepDeleted resolves the deleted rule's active alerts, when its gauge
+// sweepDeleted resolves the deleted rule's active alerts, when it
 // counts any. deletedNow says this request deleted it, so the sweep need not
 // read the rule again.
 func (s *PortService) sweepDeleted(ctx context.Context, id uuid.UUID, deletedNow bool) error {
@@ -369,62 +368,37 @@ func (s *PortService) sweepDeleted(ctx context.Context, id uuid.UUID, deletedNow
 	return err
 }
 
-// sweepPending reports whether the deleted rule may still hold open or
-// acknowledged alerts. The rule's gauge counts them in one read, so a DELETE
-// repeated after a finished sweep reads no alert. A store without gauges
-// always sweeps.
+// sweepPending reports whether the deleted rule still holds open or
+// acknowledged alerts. The rule's counts tell in one read, so a DELETE
+// repeated after a finished sweep reads no alert.
 func (s *PortService) sweepPending(ctx context.Context, id uuid.UUID) (bool, error) {
-	g, ok := controlstate.GaugesOf(s.cs)
-	if !ok {
-		return true, nil
-	}
-	k, _ := rulelife.Keys(id.String())
-	gauges, err := g.Gauges(ctx, k)
-	if err != nil {
-		return false, err
-	}
-	counts, written := gauges[k]
-	if !written {
-		// The gauge account is written by the rule's first alert and stays:
-		// a rule without one never opened an alert.
-		return false, nil
-	}
-	return counts[alertlife.AssetOpen] != 0 || counts[alertlife.AssetAck] != 0, nil
+	ruleKey, _ := rulelife.Keys(id.String())
+	k := controlstate.CountsOf(ruleKey)
+	snap, err := s.cs.Load(ctx, k)
+	return sweepable(snap.Get(k)), err
 }
 
-// AlertCountsByRule reads each rule's live alert counts from its gauge, one
-// read for the page. An adapter without gauges counts by listing.
+// sweepable reports whether a rule's counts leave alerts for the sweep of a
+// deletion to resolve.
+func sweepable(counts controlstate.Entry) bool {
+	return counts.Balances[alertlife.AssetOpen]+counts.Balances[alertlife.AssetAck] != 0
+}
+
+// AlertCountsByRule reads each rule's live alert counts, one read for the page.
 func (s *PortService) AlertCountsByRule(ctx context.Context, ruleIDs []uuid.UUID) (map[uuid.UUID]models.AlertCounts, error) {
-	out := make(map[uuid.UUID]models.AlertCounts, len(ruleIDs))
-	if g, ok := controlstate.GaugesOf(s.cs); ok {
-		keys := make([]controlstate.Key, 0, len(ruleIDs))
-		for _, id := range ruleIDs {
-			k, _ := rulelife.Keys(id.String())
-			keys = append(keys, k)
-		}
-		counts, err := g.Gauges(ctx, keys...)
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range ruleIDs {
-			k, _ := rulelife.Keys(id.String())
-			c := counts[k]
-			out[id] = models.AlertCounts{Open: c[alertlife.AssetOpen], Acknowledged: c[alertlife.AssetAck], Accepted: c[alertlife.AssetAccepted]}
-		}
-		return out, nil
-	}
+	keys := make([]controlstate.Key, 0, len(ruleIDs))
 	for _, id := range ruleIDs {
-		alerts, err := s.cs.List(ctx, rulelife.KindAlert, map[string]string{alertlife.FieldRule: id.String()})
-		if err != nil {
-			return nil, err
-		}
-		var c models.AlertCounts
-		for _, a := range alerts {
-			c.Open += a.Balances[alertlife.AssetOpen]
-			c.Acknowledged += a.Balances[alertlife.AssetAck]
-			c.Accepted += a.Balances[alertlife.AssetAccepted]
-		}
-		out[id] = c
+		k, _ := rulelife.Keys(id.String())
+		keys = append(keys, controlstate.CountsOf(k))
+	}
+	snap, err := s.cs.Load(ctx, keys...)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]models.AlertCounts, len(ruleIDs))
+	for i, id := range ruleIDs {
+		c := snap.Get(keys[i]).Balances
+		out[id] = models.AlertCounts{Open: c[alertlife.AssetOpen], Acknowledged: c[alertlife.AssetAck], Accepted: c[alertlife.AssetAccepted]}
 	}
 	return out, nil
 }

@@ -434,7 +434,7 @@ the list and compare on the client.
 
 The figures span every period of the rule, meta-alerts included. They come from the rule's gauge
 `pool:rule:{id}`: every status unit posted to the rule's alerts comes from it, so its balances count
-them. The whole page reads its gauges in one call (`ledgerstate.Store.Gauges`), whatever the number
+them. The whole page reads its gauges in one call (`Load` on `controlstate.CountsOf`), whatever the number
 of alerts. An accepted alert is still live (it reopens when its gap moves or its acceptance expires)
 and counts as `accepted`; a resolved alert is in no figure.
 

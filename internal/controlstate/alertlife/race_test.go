@@ -190,7 +190,7 @@ func TestExpiryOfSeveralBatches(t *testing.T) {
 	assert.Equal(t, before.Version+1+3, after.Version, "the evaluation, then three batches")
 	assert.Equal(t, "fail", after.Fields["lastVerdict"])
 	assert.Equal(t, rulelife.StateActive, after.Fields[rulelife.FieldState])
-	accepted, err := f.s.List(t.Context(), rulelife.KindAlert, map[string]string{rulelife.FieldRule: f.rule, rulelife.FieldStatus: alertlife.StatusAccepted})
+	accepted, err := f.s.List(t.Context(), rulelife.KindAlert, controlstate.Match{rulelife.FieldRule: {f.rule}, rulelife.FieldStatus: {alertlife.StatusAccepted}})
 	require.NoError(t, err)
 	assert.Empty(t, accepted)
 }

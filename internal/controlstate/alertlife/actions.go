@@ -161,12 +161,7 @@ func ResolveCheckedRun(ctx context.Context, s Store, a Action, eval Evaluator, m
 		return Summary{}, err
 	}
 	ruleID, period := e.Fields[FieldRule], e.Fields[FieldPeriod]
-	_, seqKey := rulelife.Keys(ruleID)
-	seq, err := s.Load(ctx, seqKey)
-	if err != nil {
-		return Summary{}, err
-	}
-	if period == MetaPeriod || notEvaluable(rulelife.Evaluable(seq.Get(seqKey))) {
+	if period == MetaPeriod {
 		_, err := Resolve(ctx, s, a)
 		return Summary{Resolved: 1}, err
 	}
@@ -479,7 +474,7 @@ func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time
 		if !seq.Exists() || rulelife.Deleted(seq) {
 			return reopened, nil
 		}
-		err = rulelife.Sweep(ctx, s, rulelife.KindAlert, map[string]string{FieldRule: ruleID, FieldStatus: StatusAccepted}, func(page []controlstate.Entry) error {
+		err = rulelife.Sweep(ctx, s, rulelife.KindAlert, controlstate.Match{FieldRule: {ruleID}, FieldStatus: {StatusAccepted}}, func(page []controlstate.Entry) error {
 			expired := slices.DeleteFunc(page, func(e controlstate.Entry) bool { return !AcceptanceExpired(e, at) })
 			if len(expired) == 0 {
 				return nil

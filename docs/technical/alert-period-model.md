@@ -62,8 +62,8 @@ timezone or fiscal calendar: a late-March instant in a western zone belongs to A
 
 ### 2. Evaluation derives and threads the period
 
-`PortService.run` ([port_eval.go](../../internal/api/service/port_eval.go)) computes
-`rule.PeriodType.PeriodID(at)` once and puts it in the `alertlife.Run` of the
+`alertlife.Load` ([plan.go](../../internal/controlstate/alertlife/plan.go)) computes
+`PeriodType.PeriodID(at)` from the rule it reads, on each attempt of the
 evaluation, on demand (`alertlife.Evaluate`) and on a scheduled tick
 (`alertlife.EvaluateTick`). `at` is the service's clock when the evaluation runs,
 which is its **read time**: the ledger reads are **live** (see
@@ -72,8 +72,8 @@ the period and stamps the capture. A caller cannot choose it:
 `POST /rules/{id}/evaluate` has no `at` parameter (RFC 0022). A scheduled run keeps the
 cron instant it came due at only as the tick's name (`lastTick`); its capture
 belongs to the period of its read time, even when a late tick runs after a
-cut-off. A re-plan after a conflict reads the sources again and keeps `at` and the
-period; the capture's `readStartedAt` and `readEndedAt` give the actual read.
+cut-off. A re-plan after a conflict reads the rule and the sources again and keeps `at`, so the
+period is the same unless the rule's period type changed; the capture's `readStartedAt` and `readEndedAt` give the actual read.
 
 `alertlife.Load` reads the rule's active alerts **of that period** only (open, acknowledged or accepted), and
 none when the rule's gauge counts none. `alertlife.LoadFailing` adds the resolved alerts that fail again, and
@@ -153,6 +153,6 @@ consumers can route and aggregate by period. `REOPENED_ALERT` means a
 | `PeriodType` + `PeriodID` derivation | [internal/models/rule.go](../../internal/models/rule.go) |
 | `period_id` on the alert | [internal/models/alert.go](../../internal/models/alert.go) |
 | Period-scoped dedup, resolution, meta-alerts (`MetaPeriod`) | `AlertKey`, `Load`, `LoadFailing`, `Plan` in [internal/controlstate/alertlife/plan.go](../../internal/controlstate/alertlife/plan.go) |
-| Period derivation + threading | `PortService.run` in [internal/api/service/port_eval.go](../../internal/api/service/port_eval.go) |
+| Period derivation + threading | `alertlife.Load` in [internal/controlstate/alertlife/plan.go](../../internal/controlstate/alertlife/plan.go) |
 | `periodType` on create | `PortService.CreateRule` in [internal/api/service/port_rule.go](../../internal/api/service/port_rule.go) |
 | Storage | the period is a segment of the alert's control-ledger address, `alert:rule:{rule}:per:{period}:fp:{fp}` in [internal/controlstate/ledgerstate/layout.go](../../internal/controlstate/ledgerstate/layout.go) |

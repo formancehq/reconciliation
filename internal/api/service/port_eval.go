@@ -29,9 +29,8 @@ import (
 const EvaluationTimeout = 5 * time.Minute
 
 // evalResult is what the last attempt of an evaluation found, for the
-// response, and the rule it evaluated.
+// response.
 type evalResult struct {
-	rule     *models.Rule
 	outcomes []templates.Outcome
 	err      error
 	started  time.Time
@@ -46,17 +45,20 @@ type evalResult struct {
 func (s *PortService) evaluator(run alertlife.Run, last *evalResult) alertlife.Evaluator {
 	capture := run.Capture
 	return func(ctx context.Context, entry controlstate.Entry, active []string) ([]alertlife.Outcome, error) {
+		started := s.now()
 		id, err := uuid.Parse(run.RuleID)
 		if err != nil {
 			return nil, err
 		}
 		rule, err := ruleOf(id, entry, controlstate.Entry{})
 		if err != nil {
+			if last != nil {
+				*last = evalResult{started: started, ended: started}
+			}
 			return nil, &alertlife.StageError{Stage: alertlife.StageEvaluate, Err: err}
 		}
 		describeRule(run, rule)
 		delete(capture, alertlife.FieldEvidence) // a previous attempt's
-		started := s.now()
 		var outcomes []templates.Outcome
 		ev, err := s.templates.Get(rule.TemplateKind)
 		if err != nil {
@@ -84,7 +86,7 @@ func (s *PortService) evaluator(run alertlife.Run, last *evalResult) alertlife.E
 		ended := s.now()
 		capture[captureReadStartedAt], capture[captureReadEndedAt] = stamp(started), stamp(ended)
 		if last != nil {
-			*last = evalResult{rule: rule, outcomes: outcomes, err: err, started: started, ended: ended}
+			*last = evalResult{outcomes: outcomes, err: err, started: started, ended: ended}
 		}
 		if err != nil {
 			return nil, err
@@ -113,11 +115,13 @@ func (s *PortService) evaluator(run alertlife.Run, last *evalResult) alertlife.E
 	}
 }
 
-// run builds the alertlife run of an evaluation of rule at the given time.
-func (s *PortService) run(rule *models.Rule, at time.Time, trigger, tickStamp string) alertlife.Run {
+// run builds the alertlife run of an evaluation of a rule at the given time.
+// What depends on the rule comes with each attempt's read of it: the period
+// (alertlife.Load) and the description (evaluator).
+func (s *PortService) run(ruleID uuid.UUID, at time.Time, trigger, tickStamp string) alertlife.Run {
 	evaluation := uuid.Must(uuid.NewV7()).String()
-	run := alertlife.Run{
-		RuleID: rule.ID.String(), Period: rule.PeriodType.PeriodID(at), At: at, Trigger: trigger, Tick: tickStamp,
+	return alertlife.Run{
+		RuleID: ruleID.String(), At: at, Trigger: trigger, Tick: tickStamp,
 		MaxTransitions: alertlife.DefaultMaxTransitions, EvaluationID: evaluation,
 		Capture: map[string]string{
 			"pit": stamp(at),
@@ -126,14 +130,12 @@ func (s *PortService) run(rule *models.Rule, at time.Time, trigger, tickStamp st
 			alertSeverity: string(models.SeverityHigh), alertEvaluation: evaluation,
 		},
 	}
-	describeRule(run, rule)
-	return run
 }
 
 // describeRule writes what a run keeps of the rule it evaluates: the template
 // and the revision on its capture, the labels on its meta-alerts.
 func describeRule(run alertlife.Run, rule *models.Rule) {
-	run.Capture["templateKind"], run.Capture["ruleRevision"] = string(rule.TemplateKind), rule.Revision
+	run.Capture[captureTemplateKind], run.Capture[captureRuleRevision] = string(rule.TemplateKind), rule.Revision
 	delete(run.Meta, alertLabels)
 	if len(rule.Labels) > 0 {
 		run.Meta[alertLabels] = encodeJSON(rule.Labels)
@@ -144,22 +146,18 @@ func describeRule(run alertlife.Run, rule *models.Rule) {
 // claims the next version of the rule's sequence, and every alert transition.
 // A conflict re-reads the state and the sources (alertlife.Evaluate).
 func (s *PortService) EvaluateRule(ctx context.Context, id uuid.UUID, req EvaluateRuleRequest) (*models.Capture, error) {
-	rule, _, err := s.loadRule(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if !rule.Enabled {
-		return nil, fmt.Errorf("%w: turn rule %s on to evaluate it", ErrRuleDisabled, rule.ID)
-	}
-	run := s.run(rule, s.now(), cmp.Or(req.Trigger, TriggerManual), "")
+	run := s.run(id, s.now(), cmp.Or(req.Trigger, TriggerManual), "")
 	controlstate.AnnotateClaim(ctx, ClaimEvaluationField, run.EvaluationID)
-	last := evalResult{rule: rule}
+	var last evalResult
 	sum, err := alertlife.Evaluate(ctx, s.cs, run, s.evaluator(run, &last), s.attempts)
+	if errors.Is(err, rulelife.ErrDisabled) {
+		return nil, fmt.Errorf("%w: turn rule %s on to evaluate it", ErrRuleDisabled, id)
+	}
 	if err != nil {
 		return nil, portErr(err)
 	}
 	s.committed()
-	return captureOfRun(run, sum, last)
+	return captureOfRun(id, run, sum, last)
 }
 
 // Capture fields of the read: when the evaluation started and finished
@@ -167,6 +165,12 @@ func (s *PortService) EvaluateRule(ctx context.Context, id uuid.UUID, req Evalua
 const (
 	captureReadStartedAt = "readStartedAt"
 	captureReadEndedAt   = "readEndedAt"
+)
+
+// Capture fields that describe the rule evaluated.
+const (
+	captureTemplateKind = "templateKind"
+	captureRuleRevision = "ruleRevision"
 )
 
 // readTracker passes the reads through and remembers whether one failed, so
@@ -196,12 +200,11 @@ func (r *readTracker) ListHoldings(ctx context.Context, ledger string, query jso
 
 // captureOfRun is the capture an evaluation committed, as POST
 // /rules/{id}/evaluate returns it (RFC 0022: "Evaluate returns a capture").
-func captureOfRun(run alertlife.Run, sum alertlife.Summary, last evalResult) (*models.Capture, error) {
-	rule := last.rule
+func captureOfRun(ruleID uuid.UUID, run alertlife.Run, sum alertlife.Summary, last evalResult) (*models.Capture, error) {
 	c := &models.Capture{
-		TransactionID: sum.CaptureSeq, RuleID: rule.ID,
-		PeriodID: run.Period, TemplateKind: string(rule.TemplateKind), Verdict: models.Verdict(sum.Verdict), Trigger: run.Trigger,
-		CapturedAt: last.ended, RuleRevision: rule.Revision, PIT: run.At, StartedAt: last.started,
+		TransactionID: sum.CaptureSeq, RuleID: ruleID,
+		PeriodID: sum.Period, TemplateKind: run.Capture[captureTemplateKind], Verdict: models.Verdict(sum.Verdict), Trigger: run.Trigger,
+		CapturedAt: last.ended, RuleRevision: run.Capture[captureRuleRevision], PIT: run.At, StartedAt: last.started,
 		TransitionCount: sum.Transitions, Notable: sum.Notable,
 		OccurrencesUnchanged: sum.Unchanged, ResolutionsDeferred: sum.Deferred,
 	}
@@ -241,19 +244,12 @@ func TickStamp(t time.Time) string {
 // Question 8). A deleted rule, a rule turned off and a tick already captured
 // write nothing.
 func (s *PortService) EvaluateScheduled(ctx context.Context, id uuid.UUID, at time.Time) (alertlife.TickOutcome, error) {
-	rule, _, err := s.loadRule(ctx, id)
-	if errors.Is(err, store.ErrNotFound) {
-		return alertlife.TickRuleDeleted, nil
-	}
-	if err != nil {
-		return 0, err
-	}
 	// The tick is named after the cron instant, so every scheduler names the
 	// same one; the run is dated by the service's clock, which is when the
 	// sources are read: a capture records its read time ("read at T") and
 	// belongs to that time's period, even when a late tick runs after a
 	// cut-off.
-	run := s.run(rule, s.now(), TriggerScheduled, TickStamp(at))
+	run := s.run(id, s.now(), TriggerScheduled, TickStamp(at))
 	out, err := alertlife.EvaluateTick(ctx, s.cs, run, s.evaluator(run, nil), s.attempts)
 	if err == nil {
 		s.committed()
@@ -288,7 +284,7 @@ type ScheduledRule struct {
 	Since time.Time
 	// MayExpire is false when no acceptance of the rule can expire, so the
 	// sweep has nothing to do: the rule is periodic, so its acceptances carry
-	// no expiresAt, or its gauge counts no accepted alert.
+	// no expiresAt, or it counts no accepted alert.
 	MayExpire bool
 	// ScheduleErr is set when the stored schedule does not decode: the rule
 	// cannot be scheduled, which the scheduler reports on every tick.
@@ -297,23 +293,19 @@ type ScheduledRule struct {
 
 // ActiveRules lists the rules that are not deleted, for the scheduler: the
 // ones that are on, to evaluate, and all of them, to sweep expired
-// acceptances. Their sequences give the last tick captured, and their gauges
-// tell which ones hold an accepted alert, in one read each.
+// acceptances. Their sequences give the last tick captured, and their counts
+// tell which ones hold an accepted alert, in one read.
 func (s *PortService) ActiveRules(ctx context.Context) ([]ScheduledRule, error) {
-	entries, err := s.cs.List(ctx, rulelife.KindRule, map[string]string{rulelife.FieldState: rulelife.StateActive})
+	entries, err := s.cs.List(ctx, rulelife.KindRule, controlstate.Match{rulelife.FieldState: {rulelife.StateActive}})
 	if err != nil {
 		return nil, portErr(err)
 	}
-	seqKeys := make([]controlstate.Key, 0, len(entries))
+	keys := make([]controlstate.Key, 0, 2*len(entries))
 	for _, e := range entries {
 		_, seq := rulelife.Keys(e.Key.ID)
-		seqKeys = append(seqKeys, seq)
+		keys = append(keys, seq, controlstate.CountsOf(e.Key))
 	}
-	seqs, err := s.cs.Load(ctx, seqKeys...)
-	if err != nil {
-		return nil, portErr(err)
-	}
-	counts, err := s.gauges(ctx, entries)
+	snap, err := s.cs.Load(ctx, keys...)
 	if err != nil {
 		return nil, portErr(err)
 	}
@@ -335,13 +327,13 @@ func (s *PortService) ActiveRules(ctx context.Context) ([]ScheduledRule, error) 
 		// A start that does not read back is reported, not taken as year 1.
 		d := &decoder{f: e.Fields}
 		r.Since = d.stamp(ruleCreatedAt, e.Fields[ruleCreatedAt])
-		if last := d.stamp(alertlife.FieldTick, seqs.Get(seqKey).Fields[alertlife.FieldTick]); !last.IsZero() {
+		if last := d.stamp(alertlife.FieldTick, snap.Get(seqKey).Fields[alertlife.FieldTick]); !last.IsZero() {
 			r.Since = last
 		}
 		if d.err != nil && r.ScheduleErr == nil {
 			r.ScheduleErr = fmt.Errorf("read the start of its window: %w", d.err)
 		}
-		if c, known := counts[e.Key]; known && c[alertlife.AssetAccepted] == 0 {
+		if snap.Get(controlstate.CountsOf(e.Key)).Balances[alertlife.AssetAccepted] == 0 {
 			r.MayExpire = false
 		}
 		out = append(out, r)
@@ -354,8 +346,8 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) (models.Capture, error
 	f := r.Fields
 	d := &decoder{f: f}
 	c := models.Capture{
-		TransactionID: r.Seq, RuleID: ruleID, PeriodID: f["period"], TemplateKind: f["templateKind"],
-		Verdict: models.Verdict(f["verdict"]), Trigger: f["trigger"], CapturedAt: d.stampOf(captureReadEndedAt, "at"), RuleRevision: f["ruleRevision"],
+		TransactionID: r.Seq, RuleID: ruleID, PeriodID: f["period"], TemplateKind: f[captureTemplateKind],
+		Verdict: models.Verdict(f["verdict"]), Trigger: f["trigger"], CapturedAt: d.stampOf(captureReadEndedAt, "at"), RuleRevision: f[captureRuleRevision],
 		PIT: d.stamp("pit", f["pit"]), StartedAt: d.stampOf(captureReadStartedAt, "at"), Error: f["error"], FailedStage: f[alertlife.FieldFailedStage],
 	}
 	c.TransitionCount = int(d.int("transitionCount"))

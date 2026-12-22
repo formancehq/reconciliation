@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"math/big"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
-	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/ledger"
@@ -131,35 +131,13 @@ func TestReplayedEvaluationReadsOneRecord(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
 
-// gaugeStore gives memstate the gauges a ledger keeps, summed from the
-// alerts, and counts the alert pages read.
-type gaugeStore struct {
+// alertPageStore counts the alert pages read.
+type alertPageStore struct {
 	*memstate.Store
 	alertPages atomic.Int32
 }
 
-func (s *gaugeStore) Gauges(ctx context.Context, keys ...controlstate.Key) (map[controlstate.Key]map[string]int64, error) {
-	out := map[controlstate.Key]map[string]int64{}
-	for _, k := range keys {
-		alerts, err := s.List(ctx, rulelife.KindAlert, map[string]string{alertlife.FieldRule: k.ID})
-		if err != nil {
-			return nil, err
-		}
-		if len(alerts) == 0 {
-			continue // a ledger has no gauge account before the rule's first alert
-		}
-		c := map[string]int64{}
-		for _, a := range alerts {
-			for asset, n := range a.Balances {
-				c[asset] += n
-			}
-		}
-		out[k] = c
-	}
-	return out, nil
-}
-
-func (s *gaugeStore) ListPage(ctx context.Context, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Entry, string, error) {
+func (s *alertPageStore) ListPage(ctx context.Context, kind string, match controlstate.Match, cursor string, limit int) ([]controlstate.Entry, string, error) {
 	if kind == rulelife.KindAlert {
 		s.alertPages.Add(1)
 	}
@@ -167,11 +145,11 @@ func (s *gaugeStore) ListPage(ctx context.Context, kind string, match map[string
 }
 
 // TestRepeatedDeleteReadsNoAlert: a DELETE sweeps the rule's open alerts; a
-// DELETE repeated after the sweep reads the rule's gauge, finds no active
+// DELETE repeated after the sweep reads the rule's counts, finds no active
 // alert, and lists none.
 func TestRepeatedDeleteReadsNoAlert(t *testing.T) {
 	f := newPortFixture(t)
-	cs := &gaugeStore{Store: f.cs}
+	cs := &alertPageStore{Store: f.cs}
 	svc := f.serviceOn(cs)
 
 	r := f.rule(true)
@@ -184,7 +162,7 @@ func TestRepeatedDeleteReadsNoAlert(t *testing.T) {
 
 	cs.alertPages.Store(0)
 	require.NoError(t, svc.DeleteRule(t.Context(), r.ID), "a repeated DELETE still answers 204")
-	require.Zero(t, cs.alertPages.Load(), "the gauge shows no active alert: no alert is listed")
+	require.Zero(t, cs.alertPages.Load(), "the counts show no active alert: no alert is listed")
 }
 
 // TestCaptureSaysWhetherTheRunIsNotable: the evaluation's response and its
@@ -208,10 +186,9 @@ func TestCaptureSaysWhetherTheRunIsNotable(t *testing.T) {
 	require.True(t, page.Data[1].Notable)
 }
 
-// loadCounter counts the Loads and Commits of a store, with the gauges of
-// gaugeStore.
+// loadCounter counts the Loads and Commits of a store.
 type loadCounter struct {
-	gaugeStore
+	*memstate.Store
 	loads, commits atomic.Int32
 }
 
@@ -227,10 +204,10 @@ func (s *loadCounter) Commit(ctx context.Context, uow controlstate.UnitOfWork) (
 
 // TestRuleWritesReadTheRuleOnce: a PATCH reads the rule once and commits once,
 // and answers the rule a GET then reads; a DELETE reads it once, commits, and
-// reads the gauge.
+// reads its counts.
 func TestRuleWritesReadTheRuleOnce(t *testing.T) {
 	f := newPortFixture(t)
-	cs := &loadCounter{gaugeStore: gaugeStore{Store: f.cs}}
+	cs := &loadCounter{Store: f.cs}
 	svc := f.serviceOn(cs)
 	r := f.rule(true)
 	f.evaluate(r.ID)
@@ -248,8 +225,66 @@ func TestRuleWritesReadTheRuleOnce(t *testing.T) {
 	cs.loads.Store(0)
 	cs.commits.Store(0)
 	require.NoError(t, svc.DeleteRule(t.Context(), r.ID))
-	require.EqualValues(t, 1, cs.loads.Load(), "one read of the rule; the sweep does not read it again")
+	require.EqualValues(t, 2, cs.loads.Load(), "the rule, then its counts; the sweep does not read the rule again")
 	require.EqualValues(t, 2, cs.commits.Load(), "the deletion, then the sweep of its open alert")
+}
+
+// TestAHealthyEvaluationReadsItsStateOnce: a rule without an active alert is
+// evaluated with one read and one write of the control state.
+func TestAHealthyEvaluationReadsItsStateOnce(t *testing.T) {
+	f := newPortFixture(t)
+	cs := &loadCounter{Store: f.cs}
+	svc := f.serviceOn(cs)
+	r := f.rule(true)
+	f.l.balances["control"]["USD/2"] = big.NewInt(100)
+	c, err := svc.EvaluateRule(t.Context(), r.ID, EvaluateRuleRequest{})
+	require.NoError(t, err)
+	require.Equal(t, models.VerdictPass, c.Verdict)
+	require.EqualValues(t, 1, cs.loads.Load())
+	require.EqualValues(t, 1, cs.commits.Load())
+}
+
+// periodChangeCS changes the rule's period type before its first commit.
+type periodChangeCS struct {
+	*memstate.Store
+	once   sync.Once
+	change func()
+}
+
+func (s *periodChangeCS) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
+	s.once.Do(s.change)
+	return s.Store.Commit(ctx, uow)
+}
+
+// TestARetriedEvaluationTakesTheRulesNewPeriod: a rule that becomes daily
+// while it is evaluated is evaluated again, for the day.
+func TestARetriedEvaluationTakesTheRulesNewPeriod(t *testing.T) {
+	f := newPortFixture(t)
+	r := f.rule(true)
+	ruleKey, _ := rulelife.Keys(r.ID.String())
+	seqKey := controlstate.Key{Kind: rulelife.KindSeq, ID: r.ID.String()}
+	cs := &periodChangeCS{Store: f.cs, change: func() {
+		f.corrupt(ruleKey, rulelife.FieldPeriodType, string(models.PeriodTypeDaily))
+		f.corrupt(seqKey, "touched", "yes") // a rule change moves both
+	}}
+	c, err := f.serviceOn(cs).EvaluateRule(t.Context(), r.ID, EvaluateRuleRequest{})
+	require.NoError(t, err)
+	require.Equal(t, models.PeriodTypeDaily.PeriodID(f.clock), c.PeriodID)
+	require.Equal(t, c.PeriodID, f.onlyAlert(r.ID).PeriodID)
+}
+
+// TestAnUnreadableRuleIsRecordedAsAFailedEvaluation: a stored rule that does
+// not read back leaves a capture that says so.
+func TestAnUnreadableRuleIsRecordedAsAFailedEvaluation(t *testing.T) {
+	f := newPortFixture(t)
+	r := f.rule(true)
+	ruleKey, _ := rulelife.Keys(r.ID.String())
+	f.corrupt(ruleKey, ruleCreatedAt, "yesterday")
+	c, err := f.svc.EvaluateRule(t.Context(), r.ID, EvaluateRuleRequest{})
+	require.NoError(t, err)
+	require.Equal(t, models.VerdictError, c.Verdict)
+	require.Contains(t, c.Error, ruleCreatedAt)
+	require.False(t, c.CapturedAt.IsZero())
 }
 
 // TestPatchRetriesWhenAnEvaluationMovesTheSequence: an evaluation that commits
@@ -325,15 +360,15 @@ func TestTransactionRefsAreReadAtOnce(t *testing.T) {
 	})
 }
 
-// racingGauges is gaugeStore with racingCS's hook: before its first commit,
+// racingStore is memstate with racingCS's hook: before its first commit,
 // a competing write lands.
-type racingGauges struct {
-	gaugeStore
+type racingStore struct {
+	*memstate.Store
 	once   sync.Once
 	before func()
 }
 
-func (r *racingGauges) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
+func (r *racingStore) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
 	r.once.Do(r.before)
 	return r.Store.Commit(ctx, uow)
 }
@@ -341,11 +376,11 @@ func (r *racingGauges) Commit(ctx context.Context, uow controlstate.UnitOfWork) 
 // TestDeleteRetriesWhenAnEvaluationMovesTheSequence: an evaluation that
 // commits between the DELETE's read and its write moves the sequence and
 // opens an alert; the deletion reads again and lands, and the sweep, which
-// reads the gauge after it, resolves that alert.
+// reads the counts after it, resolves that alert.
 func TestDeleteRetriesWhenAnEvaluationMovesTheSequence(t *testing.T) {
 	f := newPortFixture(t)
 	r := f.rule(true)
-	rc := &racingGauges{gaugeStore: gaugeStore{Store: f.cs}, before: func() { f.evaluate(r.ID) }}
+	rc := &racingStore{Store: f.cs, before: func() { f.evaluate(r.ID) }}
 	racing := f.serviceOn(rc)
 
 	require.NoError(t, racing.DeleteRule(t.Context(), r.ID))
@@ -354,31 +389,36 @@ func TestDeleteRetriesWhenAnEvaluationMovesTheSequence(t *testing.T) {
 	require.Equal(t, models.AlertResolved, f.onlyAlert(r.ID).Status, "the alert the racing evaluation opened is swept")
 }
 
-// TestDeleteOfARuleThatNeverAlertedReadsNoAlert: a rule whose gauge was never
-// written opened no alert, so the DELETE sweeps nothing.
+// TestDeleteOfARuleThatNeverAlertedReadsNoAlert: a rule that counts no
+// alert opened none, so the DELETE sweeps nothing.
 func TestDeleteOfARuleThatNeverAlertedReadsNoAlert(t *testing.T) {
 	f := newPortFixture(t)
-	cs := &gaugeStore{Store: f.cs}
+	cs := &alertPageStore{Store: f.cs}
 	svc := f.serviceOn(cs)
 	r := f.rule(true)
 
 	require.NoError(t, svc.DeleteRule(t.Context(), r.ID))
-	require.Zero(t, cs.alertPages.Load(), "no gauge: no alert listed")
+	require.Zero(t, cs.alertPages.Load(), "nothing counted: no alert listed")
 }
 
-// failingGauges is a store whose gauges cannot be read.
-type failingGauges struct{ *memstate.Store }
+// failingCounts is a store whose counts cannot be read.
+type failingCounts struct{ *memstate.Store }
 
-func (failingGauges) Gauges(context.Context, ...controlstate.Key) (map[controlstate.Key]map[string]int64, error) {
-	return nil, errors.New("ledger unreachable")
+func (s failingCounts) Load(ctx context.Context, keys ...controlstate.Key) (controlstate.Snapshot, error) {
+	for _, k := range keys {
+		if k.Kind == controlstate.KindCounts {
+			return nil, errors.New("ledger unreachable")
+		}
+	}
+	return s.Store.Load(ctx, keys...)
 }
 
-// TestDeleteFailsWhenTheGaugeCannotBeRead: a gauge that cannot be read is
+// TestDeleteFailsWhenTheCountsCannotBeRead: counts that cannot be read are
 // never taken for zero: the DELETE answers 503 with the sweep pending, and a
 // retry finishes it.
-func TestDeleteFailsWhenTheGaugeCannotBeRead(t *testing.T) {
+func TestDeleteFailsWhenTheCountsCannotBeRead(t *testing.T) {
 	f := newPortFixture(t)
-	svc := f.serviceOn(failingGauges{f.cs})
+	svc := f.serviceOn(failingCounts{f.cs})
 	r := f.rule(true)
 	f.evaluate(r.ID)
 
@@ -389,14 +429,4 @@ func TestDeleteFailsWhenTheGaugeCannotBeRead(t *testing.T) {
 
 	require.NoError(t, f.svc.DeleteRule(t.Context(), r.ID), "a retry finishes the sweep")
 	require.Equal(t, models.AlertResolved, f.onlyAlert(r.ID).Status)
-}
-
-// TestAnEvaluationReadsTheGaugeUnderTheWrappers: an evaluation finds the
-// ledger's gauges under the service's own wrapper of the store, and one that
-// cannot be read stops it.
-func TestAnEvaluationReadsTheGaugeUnderTheWrappers(t *testing.T) {
-	f := newPortFixture(t)
-	r := f.rule(true)
-	_, err := f.serviceOn(failingGauges{f.cs}).EvaluateRule(t.Context(), r.ID, EvaluateRuleRequest{})
-	require.ErrorContains(t, err, "ledger unreachable")
 }

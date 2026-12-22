@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/models"
@@ -70,7 +71,7 @@ func TestTheLargestAlertFitsTheLedger(t *testing.T) {
 	// What an alert may hold besides the text of the actions so far: the
 	// evidence twice, the labels, and the references and note of a resolution.
 	total := 2*alertlife.OutcomeEvidenceBytes + MaxLabelsBytes + len(encodeJSON(refs)) + 2*(MaxNoteBytes+MaxActorBytes)
-	entries, err := f.cs.List(t.Context(), rulelife.KindAlert, map[string]string{"id": alert.ID.String()})
+	entries, err := f.cs.List(t.Context(), rulelife.KindAlert, controlstate.Match{"id": {alert.ID.String()}})
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	for k, v := range entries[0].Fields {

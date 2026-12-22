@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -11,44 +10,13 @@ import (
 
 	"github.com/formancehq/go-libs/v5/pkg/query"
 
-	"github.com/formancehq/reconciliation/internal/controlstate"
-	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
-	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
-	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 )
 
-// gaugeState is memstate with the gauge capability of the Ledger adapter:
-// a rule's gauge counts the status units its alerts hold. With it the
-// service takes the path production takes (ledgerstate.Store.Gauges); bare
-// memstate makes the service fall back to listing alerts.
-type gaugeState struct{ *memstate.Store }
-
-func (g gaugeState) Gauges(ctx context.Context, keys ...controlstate.Key) (map[controlstate.Key]map[string]int64, error) {
-	out := map[controlstate.Key]map[string]int64{}
-	for _, k := range keys {
-		alerts, err := g.List(ctx, rulelife.KindAlert, map[string]string{alertlife.FieldRule: k.ID})
-		if err != nil {
-			return nil, err
-		}
-		counts := map[string]int64{}
-		for _, a := range alerts {
-			for _, asset := range []string{alertlife.AssetOpen, alertlife.AssetAck, alertlife.AssetAccepted} {
-				counts[asset] += a.Balances[asset]
-			}
-		}
-		out[k] = counts
-	}
-	return out, nil
-}
-
-// The counts and the recovery read the rules' gauges in production: on the
-// gauge path they give what listing the alerts gives.
-func TestPortGaugePath(t *testing.T) {
+// The counts, the scheduler's sweep and an expiry read each rule's counts.
+func TestPortAlertCounts(t *testing.T) {
 	f := newPortFixture(t)
-	gs := gaugeState{f.cs}
-	f.svc.cs = gs
 	ctx := t.Context()
 
 	open := f.rule(true)
@@ -64,18 +32,11 @@ func TestPortGaugePath(t *testing.T) {
 	require.NoError(t, err)
 
 	ids := []uuid.UUID{open.ID, acked.ID, accepted.ID}
-	viaGauges, err := f.svc.AlertCountsByRule(ctx, ids)
+	counts, err := f.svc.AlertCountsByRule(ctx, ids)
 	require.NoError(t, err)
-	f.svc.cs = f.cs // the listing fallback
-	viaList, err := f.svc.AlertCountsByRule(ctx, ids)
-	require.NoError(t, err)
-	assert.Equal(t, viaList, viaGauges)
-	assert.Equal(t, models.AlertCounts{Open: 1}, viaGauges[open.ID])
-	assert.Equal(t, models.AlertCounts{Acknowledged: 1}, viaGauges[acked.ID])
-	assert.Equal(t, models.AlertCounts{Accepted: 1}, viaGauges[accepted.ID])
+	assert.Equal(t, map[uuid.UUID]models.AlertCounts{open.ID: {Open: 1}, acked.ID: {Acknowledged: 1}, accepted.ID: {Accepted: 1}}, counts)
 
-	// The scheduler sweeps only the rule whose gauge counts an acceptance.
-	f.svc.cs = gs
+	// The scheduler sweeps only the rule that counts an acceptance.
 	active, err := f.svc.ActiveRules(ctx)
 	require.NoError(t, err)
 	sweep := map[uuid.UUID]bool{}
@@ -84,18 +45,18 @@ func TestPortGaugePath(t *testing.T) {
 	}
 	assert.Equal(t, map[uuid.UUID]bool{open.ID: false, acked.ID: false, accepted.ID: true}, sweep)
 
-	// The gauge follows the acceptance once it expires.
+	// The counts follow the acceptance once it expires.
 	f.advance(2 * time.Hour)
 	n, err := f.svc.ExpireAcceptances(ctx, accepted.ID)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
-	counts, err := f.svc.AlertCountsByRule(ctx, []uuid.UUID{accepted.ID})
+	counts, err = f.svc.AlertCountsByRule(ctx, []uuid.UUID{accepted.ID})
 	require.NoError(t, err)
 	assert.Equal(t, models.AlertCounts{Open: 1}, counts[accepted.ID])
 }
 
 // An acceptance on a periodic rule has no expiresAt, so the scheduler never
-// sweeps that rule, whatever its gauge counts: such acceptances pile up over
+// sweeps that rule, whatever it counts: such acceptances pile up over
 // the periods, and every wake used to read them all.
 func TestPortAPeriodicRuleIsNeverSwept(t *testing.T) {
 	f := newPortFixture(t)
@@ -109,13 +70,10 @@ func TestPortAPeriodicRuleIsNeverSwept(t *testing.T) {
 	_, err = f.svc.AcceptAlert(ctx, f.onlyAlert(r.ID).ID, &AcceptAlertRequest{Note: "known"})
 	require.NoError(t, err)
 
-	for name, cs := range map[string]controlstate.Store{"gauges": gaugeState{f.cs}, "listing": f.cs} {
-		f.svc.cs = cs
-		rules, err := f.svc.ActiveRules(ctx)
-		require.NoError(t, err, name)
-		require.Len(t, rules, 1, name)
-		assert.False(t, rules[0].MayExpire, name)
-	}
+	rules, err := f.svc.ActiveRules(ctx)
+	require.NoError(t, err)
+	require.Len(t, rules, 1)
+	assert.False(t, rules[0].MayExpire)
 }
 
 // The alert list filters by status (RESOLVED includes accepted alerts),

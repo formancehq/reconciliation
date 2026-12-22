@@ -36,7 +36,7 @@ It removes the dimension at the wire, deliberately:
 | `AggregateVolumes` | [client.go](../../internal/ledger/client.go) | sends `CollapseColors: true`; the result loop then keys by `GetAsset()` and adds, so buckets fold twice over |
 | `GetAccount`, in tests only | [ledgertest.go](../../internal/ledger/ledgertest/ledgertest.go) | sends `CollapseColors: true` — a point read returns one entry per asset with `color = ""` |
 | `ListAccounts` (streamed) | [resolver.go](../../internal/ledger/resolver.go) | **no collapse flag exists** on `ListAccountsRequest`, so rows arrive per `(asset, color)`. The `account_metadata` source reads addresses and metadata only, and `ledger.Account` carries no balance. `account_differences` reads the volumes: `holdingOf` ([holdings.go](../../internal/ledger/holdings.go)) adds every row of the asset, whatever its color (`TestListHoldings`) |
-| Control ledger (`Load`, `Gauges`) | [ledgerstate.go](../../internal/controlstate/ledgerstate/ledgerstate.go) | not summed: `entryOf` and `Gauges` read only the uncolored bucket and skip any colored row (§4) |
+| Control ledger (`Load`) | [ledgerstate.go](../../internal/controlstate/ledgerstate/ledgerstate.go) | not summed: `entryOf` and `countsOf` read only the uncolored bucket and skip any colored row (§4) |
 
 The two server flags are locked by
 [client_color_test.go](../../internal/ledger/client_color_test.go), which feeds an uncolored
@@ -100,7 +100,7 @@ Reconciliation's own state on the control ledger is unaffected:
   holds its status unit (`OPEN`, `ACK` or `ACCEPTED`), all posted from the rule's gauge `pool:rule:{id}`,
   or from `pool:relay` for the relay's cursor. An `Idempotency-Key` marker posts `CSR` from a gauge to itself. All of it lives in the `""` bucket
   (see [ledger-v3-storage.md](./ledger-v3-storage.md)).
-- The control store reads **only the uncolored bucket**. `entryOf` and `Gauges` in
+- The control store reads **only the uncolored bucket**. `entryOf` and `countsOf` in
   [ledgerstate.go](../../internal/controlstate/ledgerstate/ledgerstate.go) skip any volume row
   with a color. A colored unit posted to a control account by someone else would therefore not
   change a version, a status or a count.

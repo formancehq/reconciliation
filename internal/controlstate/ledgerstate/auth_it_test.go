@@ -84,7 +84,7 @@ func TestIntegration_LeastPrivilegeScopes(t *testing.T) {
 	}, 3)
 	require.NoError(t, err)
 	assert.Equal(t, 1, sum.Opened)
-	alerts, err := store.List(ctx, rulelife.KindAlert, map[string]string{alertlife.FieldRule: rid})
+	alerts, err := store.List(ctx, rulelife.KindAlert, controlstate.Match{alertlife.FieldRule: {rid}})
 	require.NoError(t, err)
 	require.Len(t, alerts, 1)
 	_, seq := rulelife.Keys(rid)

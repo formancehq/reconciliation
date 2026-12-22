@@ -19,7 +19,7 @@
 //
 // The rule's open and acknowledged alerts are resolved afterwards by
 // CloseAlerts, in batches: their number has no bound, so they cannot ride on
-// the deletion itself. Until it ends, the rule's gauge still counts them,
+// the deletion itself. Until it ends, the rule still counts them,
 // which is how a sweep that stopped half-way is found again.
 package rulelife
 
@@ -48,8 +48,10 @@ const (
 	FieldState     = "state"
 	FieldEnabled   = "enabled"
 	FieldDeletedAt = "deletedAt"
-	FieldRule      = "rule" // the alert's rule, indexed
-	FieldStatus    = "status"
+	// FieldPeriodType is the rule's models.PeriodType.
+	FieldPeriodType = "periodType"
+	FieldRule       = "rule" // the alert's rule, indexed
+	FieldStatus     = "status"
 
 	StateActive  = "active"
 	StateDeleted = "deleted"
@@ -268,7 +270,7 @@ type Store interface {
 
 // CloseAlerts resolves the open and acknowledged alerts of a deleted rule,
 // with the resolution rule_deleted, and gives back their status units, so the
-// rule's gauge counts none. Accepted and resolved alerts stay as they are.
+// rule counts none. Accepted and resolved alerts stay as they are.
 // It returns the number of alerts it resolved. It can run again at any time:
 // an alert already resolved is skipped, and an alert that moved meanwhile is
 // re-read on the next attempt.
@@ -318,23 +320,18 @@ func CloseDeletedAlerts(ctx context.Context, s Store, ruleID, at string, maxAtte
 	return closed, ErrExhausted
 }
 
-// sweepActive walks the rule's open alerts, then its acknowledged ones: the
-// status filter runs on the ledger, so the rule's resolved and accepted
-// alerts, which only accumulate, are never read.
+// sweepActive walks the rule's open and acknowledged alerts: the status filter
+// runs on the ledger, so the rule's resolved and accepted alerts, which only
+// accumulate, are never read.
 func sweepActive(ctx context.Context, s controlstate.Lister, ruleID string, fn func(page []controlstate.Entry) error) error {
-	for _, status := range []string{StatusOpen, StatusAck} {
-		if err := Sweep(ctx, s, KindAlert, map[string]string{FieldRule: ruleID, FieldStatus: status}, fn); err != nil {
-			return err
-		}
-	}
-	return nil
+	return Sweep(ctx, s, KindAlert, controlstate.Match{FieldRule: {ruleID}, FieldStatus: {StatusOpen, StatusAck}}, fn)
 }
 
 // Sweep walks a list one page of BatchSize entries at a time, so a sweep
 // holds one page in memory whatever the number of matches. fn may commit:
 // the ledger lists in address order and the cursor resumes after the last
 // address read, so an entry fn moved is not read twice in one walk.
-func Sweep(ctx context.Context, s controlstate.Lister, kind string, match map[string]string, fn func(page []controlstate.Entry) error) error {
+func Sweep(ctx context.Context, s controlstate.Lister, kind string, match controlstate.Match, fn func(page []controlstate.Entry) error) error {
 	cursor := ""
 	for {
 		page, next, err := s.ListPage(ctx, kind, match, cursor, BatchSize)

@@ -29,7 +29,7 @@ func (c *countingReads) Records(ctx context.Context, subject controlstate.Key, q
 	return c.Store.Records(ctx, subject, q, cursor, limit)
 }
 
-func (c *countingReads) ListPage(ctx context.Context, kind string, match map[string]string, cursor string, limit int) ([]controlstate.Entry, string, error) {
+func (c *countingReads) ListPage(ctx context.Context, kind string, match controlstate.Match, cursor string, limit int) ([]controlstate.Entry, string, error) {
 	c.pages.Add(1)
 	return c.Store.ListPage(ctx, kind, match, cursor, limit)
 }
