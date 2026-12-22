@@ -1006,8 +1006,8 @@ func LoadFailing(ctx context.Context, s rulelife.Store, run Run, st State, outco
 }
 
 // Load reads the state of one evaluation: the rule, its sequence and the meta-alerts
-// in one Load, the period's active alerts in one List per status. It stops
-// before the lists when the rule may not be evaluated, or its tick is already
+// in one Load, then the period's active alerts (loadActive). It stops after
+// the first read when the rule may not be evaluated, or its tick is already
 // captured. A resolved alert is read only when the evaluation finds it failing
 // (LoadFailing).
 func Load(ctx context.Context, s rulelife.Store, run Run) (State, error) {
@@ -1026,14 +1026,41 @@ func Load(ctx context.Context, s rulelife.Store, run Run) (State, error) {
 	if err := checkTick(st.Seq, run.Tick); err != nil {
 		return State{}, err
 	}
+	if st.Alerts, err = loadActive(ctx, s, run); err != nil {
+		return State{}, err
+	}
+	return st, nil
+}
+
+// loadActive reads the period's active alerts, in one List per status. Most
+// rules have none, and the rule's gauge says so in one read: then it lists
+// nothing.
+//
+// The gauge is read after the sequence. Only an evaluation, which claims the
+// sequence, makes an alert active on a rule that has none, so an alert opened
+// after the gauge was read makes the commit conflict. The gauge counts every
+// period, and an action can move an alert from one status to another between
+// two reads, so a count above zero skips no list.
+func loadActive(ctx context.Context, s rulelife.Store, run Run) ([]controlstate.Entry, error) {
+	if g, ok := controlstate.GaugesOf(s); ok {
+		ruleKey, _ := rulelife.Keys(run.RuleID)
+		gauges, err := g.Gauges(ctx, ruleKey)
+		if err != nil {
+			return nil, err
+		}
+		if c := gauges[ruleKey]; c[AssetOpen] == 0 && c[AssetAck] == 0 && c[AssetAccepted] == 0 {
+			return nil, nil
+		}
+	}
+	var out []controlstate.Entry
 	for _, status := range activeStatuses {
 		found, err := s.List(ctx, rulelife.KindAlert, map[string]string{FieldRule: run.RuleID, FieldPeriod: run.Period, FieldStatus: status})
 		if err != nil {
-			return State{}, err
+			return nil, err
 		}
-		st.Alerts = append(st.Alerts, found...)
+		out = append(out, found...)
 	}
-	return st, nil
+	return out, nil
 }
 
 // ErrExhausted means the state kept moving for every attempt.

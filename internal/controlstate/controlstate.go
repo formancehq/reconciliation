@@ -350,6 +350,29 @@ type Feeder interface {
 	Feed(ctx context.Context, kind string, after uint64, limit int) ([]Recorded, error)
 }
 
+// GaugeReader is the optional capability of counting the status units of an
+// entity's group in one read: for a rule, its open, acknowledged and accepted
+// alerts in every period, the meta-alerts included. An entity whose gauge was
+// never written is absent from the result. A gauge that cannot be read is an
+// error, never a zero.
+type GaugeReader interface {
+	Gauges(ctx context.Context, keys ...Key) (map[Key]map[string]int64, error)
+}
+
+// GaugesOf finds the gauge capability of a store, under its wrappers.
+func GaugesOf(s any) (GaugeReader, bool) {
+	for {
+		if g, ok := s.(GaugeReader); ok {
+			return g, true
+		}
+		u, ok := s.(interface{ Unwrap() Store })
+		if !ok {
+			return nil, false
+		}
+		s = u.Unwrap()
+	}
+}
+
 // Store is what the reconciliation service needs from an adapter.
 type Store interface {
 	ControlState

@@ -374,7 +374,7 @@ func (s *PortService) sweepDeleted(ctx context.Context, id uuid.UUID, deletedNow
 // repeated after a finished sweep reads no alert. A store without gauges
 // always sweeps.
 func (s *PortService) sweepPending(ctx context.Context, id uuid.UUID) (bool, error) {
-	g, ok := gaugesOf(s.cs)
+	g, ok := controlstate.GaugesOf(s.cs)
 	if !ok {
 		return true, nil
 	}
@@ -392,31 +392,11 @@ func (s *PortService) sweepPending(ctx context.Context, id uuid.UUID) (bool, err
 	return counts[alertlife.AssetOpen] != 0 || counts[alertlife.AssetAck] != 0, nil
 }
 
-// gaugeReader is the optional capability of reading the rules' gauges
-// (ledgerstate.Store.Gauges).
-type gaugeReader interface {
-	Gauges(ctx context.Context, keys ...controlstate.Key) (map[controlstate.Key]map[string]int64, error)
-}
-
-// gaugesOf finds the gauge capability of a store, under its wrappers.
-func gaugesOf(cs controlstate.Store) (gaugeReader, bool) {
-	for {
-		if g, ok := cs.(gaugeReader); ok {
-			return g, true
-		}
-		u, ok := cs.(interface{ Unwrap() controlstate.Store })
-		if !ok {
-			return nil, false
-		}
-		cs = u.Unwrap()
-	}
-}
-
 // AlertCountsByRule reads each rule's live alert counts from its gauge, one
 // read for the page. An adapter without gauges counts by listing.
 func (s *PortService) AlertCountsByRule(ctx context.Context, ruleIDs []uuid.UUID) (map[uuid.UUID]models.AlertCounts, error) {
 	out := make(map[uuid.UUID]models.AlertCounts, len(ruleIDs))
-	if g, ok := gaugesOf(s.cs); ok {
+	if g, ok := controlstate.GaugesOf(s.cs); ok {
 		keys := make([]controlstate.Key, 0, len(ruleIDs))
 		for _, id := range ruleIDs {
 			k, _ := rulelife.Keys(id.String())

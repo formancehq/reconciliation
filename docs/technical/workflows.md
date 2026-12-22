@@ -76,7 +76,7 @@ sequenceDiagram
 
     Trig->>Svc: evaluate(rule) at the service's clock (a tick also names its cron instant)
     Svc->>AL: Evaluate (on demand) · EvaluateTick (scheduled)
-    AL->>L: Load sequence + 2 meta-alerts, list the period's alerts
+    AL->>L: Load rule, sequence and 2 meta-alerts, then the gauge; list the period's alerts if it counts any
     Note over AL: rule deleted → 404 / RuleDeleted<br/>rule off → 409 / RuleDisabled
     AL->>Reg: Evaluate(spec, resolvers)
     loop Each named source
@@ -103,7 +103,10 @@ sequenceDiagram
   is the read time; a caller cannot set it (no `at` parameter, RFC 0022). Only that period's alerts move. See
   [alert-period-model.md](./alert-period-model.md).
 - **What an evaluation loads.** The rule, its sequence, and the alerts of the period that are open,
-  acknowledged or accepted: one list per status, never the resolved history. The template gets the
+  acknowledged or accepted: one list per status, never the resolved history. The rule's gauge is read
+  first. When it counts no active alert, which is the usual case, nothing is listed: the evaluation
+  reads the control ledger three times before the sources (the rule, its state, its gauge) instead of
+  six (`alertlife.loadActive`). The template gets the
   fingerprints of those alerts (`EvalInput.Active`). After the read, the alerts of the failing
   fingerprints that are not loaded yet, a resolved one to reopen, are loaded by their key, 200 at a
   time (`alertlife.LoadFailing`). A rule with one alert per account keeps a short load however many

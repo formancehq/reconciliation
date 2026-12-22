@@ -390,3 +390,13 @@ func TestDeleteFailsWhenTheGaugeCannotBeRead(t *testing.T) {
 	require.NoError(t, f.svc.DeleteRule(t.Context(), r.ID), "a retry finishes the sweep")
 	require.Equal(t, models.AlertResolved, f.onlyAlert(r.ID).Status)
 }
+
+// TestAnEvaluationReadsTheGaugeUnderTheWrappers: an evaluation finds the
+// ledger's gauges under the service's own wrapper of the store, and one that
+// cannot be read stops it.
+func TestAnEvaluationReadsTheGaugeUnderTheWrappers(t *testing.T) {
+	f := newPortFixture(t)
+	r := f.rule(true)
+	_, err := f.serviceOn(failingGauges{f.cs}).EvaluateRule(t.Context(), r.ID, EvaluateRuleRequest{})
+	require.ErrorContains(t, err, "ledger unreachable")
+}
