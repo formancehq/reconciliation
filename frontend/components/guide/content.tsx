@@ -228,7 +228,9 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 				<P>
 				A failed latest-result badge is a shortcut to the alert raised by that run. Select the rule name
 				or the rest of its header to open rule details instead. Under the name, each rule shows its
-				schedule and its latest gap; a rule that never ran says <em>Never evaluated</em>. The list is
+				schedule and its latest gap; a rule that never ran says <em>Never evaluated</em>. A run
+				that updates hundreds of alerts shows <em>Updating alerts…</em>{' '}until it is complete, and
+				<em>Last run interrupted</em>{' '}if it was cut short: run the rule again to complete it. The list is
 				sorted by <strong>Needs attention</strong>: failing rules first, then those that never ran, then
 				passing ones. Delete sits in the <strong>…</strong>{' '}menu of each rule, away from Run now.
 				</P>
@@ -353,7 +355,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					caption="Alerts about the check"
 					columns={['Alert', 'What it means', 'What to do']}
 					rows={[
-						[<strong key="err">evaluation.failed</strong>, 'The run gave no verdict: a ledger did not answer, a query failed, a budget ran out, or the run found more than 200 alerts to open at once. The alert says why. No other alert of the rule moved.', 'Read the reason. For a failed read, look at the rule’s configuration and the ledger connection. For too many alerts, the evaluation keeps a summary of what it found: this is one systemic failure, not hundreds of separate ones. Fix the cause or narrow the rule. The alert clears itself once a run completes.'],
+						[<strong key="err">evaluation.failed</strong>, 'The run gave no verdict: a ledger did not answer, a query failed, a budget ran out, or the run found more alerts to open at once than the rule allows (200 by default). The alert says why. No other alert of the rule moved.', 'Read the reason. For a failed read, look at the rule’s configuration and the ledger connection. For too many alerts, the evaluation keeps a summary of what it found: this is one systemic failure, not hundreds of separate ones. Fix the cause or narrow the rule. The alert clears itself once a run completes.'],
 					]}
 				/>
 				<Callout kind="info" title="Why none were opened rather than the first few">

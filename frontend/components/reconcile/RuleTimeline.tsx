@@ -31,11 +31,11 @@ import {
 } from "@workspace/ui/components/description-list"
 import { cn } from "@workspace/ui/lib/utils"
 import {
+  activityActor,
   activityDurationMs,
   activityLabel,
   activitySnapshot,
   alertActivityDetails,
-  deferredNote,
   describeAlertPayload,
   diffConfigurationSnapshots,
   evaluationActivityDetails,
@@ -397,7 +397,6 @@ function EvaluationActivityBody({
 }) {
   const details = evaluationActivityDetails(activity)
   const groups = evidenceGroups(details.evidence)
-  const deferred = deferredNote(details.changesDeferred)
   return (
     <div className="min-w-0 space-y-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -416,7 +415,7 @@ function EvaluationActivityBody({
           </span>
         )}
       </div>
-      {deferred && <p className="text-xs text-muted-foreground">{deferred}</p>}
+      {details.actor && <p className="text-xs break-words text-muted-foreground">by {details.actor}</p>}
       {details.startedAt && (
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer select-none hover:text-foreground">Technical details</summary>
@@ -490,6 +489,7 @@ function StandaloneActivityCard({
   onOpenAlert?: (alertID: string) => void
 }) {
   const ruleEvent = activity.category === "rule"
+  const actor = ruleEvent ? activityActor(activity) : undefined
   const snapshot = activitySnapshot(activity)
   const index = allActivities.findIndex((candidate) => candidate.id === activity.id)
   const olderSnapshot = previousLoadedRuleSnapshot(allActivities, index)
@@ -507,6 +507,7 @@ function StandaloneActivityCard({
         <div className="flex flex-wrap items-start gap-2">
           <div>
             <div className="text-sm font-medium">{activityLabel(activity.kind)}</div>
+            {actor && <p className="text-xs break-words text-muted-foreground">by {actor}</p>}
             <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
               transaction {activity.transactionID}
             </div>

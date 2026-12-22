@@ -188,8 +188,8 @@ export function describeRule(rule: Rule): string {
       return `${sourceName(spec.source)} within ${ranges.join(" · ")}${more > 0 ? ` · +${more} more` : ""}`
     }
     case "account_differences": {
-      const { accounts, limit, alertPer } = rule.templateSpec
-      return `each account of ${sourceName(accounts)} · ${formatAccountLimit(limit, accounts.asset)} · one alert per ${alertPer ?? "rule"}`
+      const { accounts, limit, alertPer, maxAlerts } = rule.templateSpec
+      return `each account of ${sourceName(accounts)} · ${formatAccountLimit(limit, accounts.asset)} · one alert per ${alertPer ?? "rule"}${maxAlerts ? ` · at most ${maxAlerts} opened per evaluation` : ""}`
     }
   }
 }

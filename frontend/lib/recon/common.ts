@@ -80,15 +80,26 @@ export function transitionsNote(count: number | undefined): string | undefined {
   return `${count} alert${count === 1 ? "" : "s"} updated`;
 }
 
+/** An evaluation that is writing its alerts, or was cut short while it did. */
+export interface RunningEvaluation {
+  evaluationID: string;
+  since: string;
+  alertCount: number;
+  interrupted: boolean;
+}
+
 /**
- * Why a passed run can leave alerts open: one evaluation updates a limited
- * number of alerts, and the capture's changesDeferred counts the rest.
+ * What a rule says while an evaluation writes many alerts: they appear batch
+ * after batch, and the run shows in the history once it is complete.
  */
-export function deferredNote(count: number | undefined): string | undefined {
-  if (!count || count <= 0) return undefined;
-  return count === 1
-    ? "1 more alert is left for the next evaluation to update."
-    : `${count} more alerts are left for the next evaluations to update.`;
+export function runningNote(
+  running: RunningEvaluation | undefined
+): string | undefined {
+  if (!running) return undefined;
+  const alerts = `${running.alertCount} alert${running.alertCount === 1 ? "" : "s"}`;
+  return running.interrupted
+    ? `The last evaluation was interrupted while it updated ${alerts}: some are up to date, others are not. Evaluate the rule again to complete it.`
+    : `An evaluation is updating ${alerts}. They appear as they are written, and the evaluation shows in the history once it is complete.`;
 }
 
 /**
@@ -248,7 +259,7 @@ export interface EvaluationActivityPayload extends Record<string, unknown> {
   startedAt?: string;
   error?: string;
   transitionCount?: number;
-  changesDeferred?: number;
+  actor?: Actor;
 }
 
 export interface AlertActivityPayload extends Record<string, unknown> {

@@ -51,7 +51,7 @@ import { toast } from "@/components/ui/toast"
 import {
   useReconResource,
   verdictResult,
-  deferredNote,
+  runningNote,
   transitionsNote,
   describeAnyRule,
   formatRelative,
@@ -210,20 +210,16 @@ function RulesList({
           rule.id)
         const result = verdictResult(evaluation.verdict)
         const moved = transitionsNote(evaluation.transitionCount)
-        const deferred = deferredNote(evaluation.changesDeferred)
         const line = `“${rule.name}” → ${result}`
         if (result === "PASS")
           toast.success(line, {
-            description: [moved && `${moved}.`, deferred].filter(Boolean).join(" ") || undefined,
+            description: moved && `${moved}.`,
           })
         else if (result === "FAIL")
           toast.warning(line, {
-            description: [
-              moved
-                ? `A break was recorded, ${moved} — see Alerts.`
-                : "A break was recorded — see Alerts.",
-              deferred,
-            ].filter(Boolean).join(" "),
+            description: moved
+              ? `A break was recorded, ${moved} — see Alerts.`
+              : "A break was recorded — see Alerts.",
           })
         else
           toast.error(line, {
@@ -718,6 +714,13 @@ function LastResult({
   rule: Rule
   onOpenAlert?: () => void
 }) {
+  const running = rule.runningEvaluation
+  if (running)
+    return (
+      <span className="px-2 text-xs text-warning-foreground" title={runningNote(running)}>
+        {running.interrupted ? "Last run interrupted" : "Updating alerts…"}
+      </span>
+    )
   const verdict = rule.lastVerdict
   const at = rule.lastEvaluatedAt
   if (!verdict || !at)

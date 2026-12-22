@@ -1,8 +1,8 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { activityDurationMs, activityLabel, describeAlertPayload, evaluationActivityDetails } from "./ruleActivity.ts"
-import { deferredNote, transitionsNote, verdictResult } from "./common.ts"
-import type { EvaluationCompletedActivity } from "./common.ts"
+import { activityActor, activityDurationMs, activityLabel, describeAlertPayload, evaluationActivityDetails } from "./ruleActivity.ts"
+import { runningNote, transitionsNote, verdictResult } from "./common.ts"
+import type { EvaluationCompletedActivity, RuleActivity } from "./common.ts"
 
 test("an audit row reads the control ledger's flat activity record", () => {
   assert.equal(
@@ -47,14 +47,16 @@ test("the transitions note names only a moved alert", () => {
   assert.equal(transitionsNote(3), "3 alerts updated")
 })
 
-test("a run that leaves alerts for the next ones says so", () => {
-  assert.equal(deferredNote(undefined), undefined)
-  assert.equal(deferredNote(0), undefined)
-  assert.equal(deferredNote(1), "1 more alert is left for the next evaluation to update.")
-  assert.equal(deferredNote(100), "100 more alerts are left for the next evaluations to update.")
-  const activity = {
-    id: "1", category: "evaluation", type: "evaluation.completed", occurredAt: "2026-12-22T10:00:00Z",
-    payload: { verdict: "pass", transitionCount: 200, changesDeferred: 100 },
-  } as unknown as EvaluationCompletedActivity
-  assert.equal(evaluationActivityDetails(activity).changesDeferred, 100)
+test("a rule says that an evaluation writes, or was interrupted", () => {
+  const running = { evaluationID: "e", since: "2026-12-22T10:00:00Z", alertCount: 750, interrupted: false }
+  assert.equal(runningNote(undefined), undefined)
+  assert.match(runningNote(running)!, /^An evaluation is updating 750 alerts\./)
+  assert.match(runningNote({ ...running, alertCount: 1, interrupted: true })!, /^The last evaluation was interrupted while it updated 1 alert:/)
+})
+
+test("an activity names who acted, when the token named someone", () => {
+  const by = (actor: unknown) => activityActor({ id: "1", category: "rule", kind: "rule.updated", payload: { actor } } as unknown as RuleActivity)
+  assert.equal(by({ source: "token", subject: "alice" }), "alice")
+  assert.equal(by({ source: "anonymous" }), undefined)
+  assert.equal(by(undefined), undefined)
 })

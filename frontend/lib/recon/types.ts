@@ -2,6 +2,7 @@ import type {
   AcceptAlertRequest,
   Ack,
   AckAlertRequest,
+  Actor,
   AlertEvent,
   AlertStatus,
   CursorResponse,
@@ -11,6 +12,7 @@ import type {
   Resolution,
   ResolveAlertRequest,
   RuleActivity,
+  RunningEvaluation,
   Schedule,
   Severity,
   Snooze,
@@ -136,6 +138,8 @@ export interface AccountDifferencesSpec {
   maxAccountsScanned?: number
   /** One alert for the whole set (the default), or one per account outside its limit. */
   alertPer?: "rule" | "account"
+  /** The most alerts one evaluation opens, 200 by default; with one per account only. */
+  maxAlerts?: number
 }
 
 export type TemplateSpec =
@@ -167,6 +171,8 @@ interface RuleCommon {
    * it wrote: an alert whose gap did not change keeps the ID of an older run.
    */
   lastEvaluationID?: string
+  /** The evaluation that is writing its alerts; its capture comes last. */
+  runningEvaluation?: RunningEvaluation
   /** Live alert tally, served on the rules list only. Absent means "not asked for". */
   alerts?: AlertCounts
 }
@@ -436,11 +442,8 @@ export interface Capture {
   error?: string
   /** How many alert transitions the evaluation made. */
   transitionCount?: number
-  /**
-   * The alerts to resolve or update past what one evaluation writes: they
-   * stay as they are until the next evaluations.
-   */
-  changesDeferred?: number
+  /** Who asked for the evaluation; absent on a scheduled one. */
+  actor?: Actor
   /**
    * The evaluation changed the verdict, or opened, reopened or resolved an
    * alert: the timeline's changes view shows it.

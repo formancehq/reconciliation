@@ -48,7 +48,7 @@ import {
   hiddenEvaluationNotice,
   evaluationShownFromResponse,
   verdictResult,
-  deferredNote,
+  runningNote,
   transitionsNote,
   DEFAULT_RULE_TIMELINE_FILTERS,
   type RuleTimelineFilters,
@@ -152,17 +152,16 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
         : undefined
       const result = verdictResult(evaluation.verdict)
       const moved = transitionsNote(evaluation.transitionCount)
-      const deferred = deferredNote(evaluation.changesDeferred)
       const sentences = (...parts: (string | undefined)[]) =>
         parts.filter(Boolean).join(" ") || undefined
       if (result === "PASS")
         toast.success(`Evaluation → PASS`, {
-          description: sentences(moved && `${moved}.`, deferred, hidden),
+          description: sentences(moved && `${moved}.`, hidden),
           action,
         })
       else if (result === "FAIL")
         toast.warning("Evaluation → FAIL", {
-          description: sentences(moved ? `A break was recorded, ${moved}.` : "A break was recorded.", deferred, hidden),
+          description: sentences(moved ? `A break was recorded, ${moved}.` : "A break was recorded.", hidden),
           action,
         })
       else
@@ -322,6 +321,11 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
               </>
             )}
           </div>
+          {rule && !deleted && rule.runningEvaluation && (
+            <p role="status" className="mt-2 text-xs text-warning-foreground">
+              {runningNote(rule.runningEvaluation)}
+            </p>
+          )}
           {rule && !deleted && !hasRuleForm(rule) && (
             <p className="mt-2 text-xs text-muted-foreground">
               This page cannot edit or duplicate a rule on this template. Change it through the API.
@@ -504,7 +508,9 @@ export function CurrentRuleConfiguration({
                 )}
               </span>
             ) : (
-              <span className="text-muted-foreground">Never evaluated</span>
+              <span className="text-muted-foreground">
+                {rule.runningEvaluation ? "No complete evaluation yet" : "Never evaluated"}
+              </span>
             )}
           </dd>
         </div>

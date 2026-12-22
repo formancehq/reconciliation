@@ -1479,7 +1479,7 @@ export function EvaluationHistory({
               // evaluation. Say which it is rather than leaving the reader to
               // guess: the eval id on the right is the one to match against.
               <span>
-                No capture retained for this evaluation — showing the evidence
+                No capture for this evaluation — showing the evidence
                 held on the alert
               </span>
             )}

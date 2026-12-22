@@ -39,8 +39,8 @@ export interface EvaluationActivityDetails {
   startedAt?: string
   result: EvaluationResult
   error?: string
-  /** Alerts this evaluation left for the next ones to update. */
-  changesDeferred?: number
+  /** Who asked for it, when the token named someone. */
+  actor?: string
 }
 
 export interface AlertActivityDetails {
@@ -134,8 +134,14 @@ export function evaluationActivityDetails(
     startedAt: read<string>(payload, "StartedAt", "startedAt"),
     result: verdictResult(verdict),
     error: read<string>(payload, "Error", "error"),
-    changesDeferred: payload.changesDeferred,
+    actor: activityActor(activity),
   }
+}
+
+/** Who changed the rule or asked for the evaluation, when the token named someone. */
+export function activityActor(activity: RuleActivity): string | undefined {
+  const actor = (activity.payload as { actor?: unknown } | undefined)?.actor
+  return isRecord(actor) && typeof actor.subject === "string" ? actor.subject : undefined
 }
 
 export function alertActivityDetails(

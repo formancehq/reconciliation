@@ -301,8 +301,8 @@ export type FindCapture = (query: CaptureRange & { order?: "asc" }) => Promise<C
 /**
  * The control-ledger range that holds one life's captures. A transition and
  * the capture of the evaluation that made it land in the same batch, in an
- * order the API does not promise, so each bound reads the nearest capture
- * and compares its evaluation: the opening run is the last capture before
+ * order the API does not promise, or the capture lands in a later one, so each
+ * bound reads the nearest capture and compares its evaluation: the opening run is the last capture before
  * the opening transition when it is the same evaluation, or else comes after
  * it; the resolving run is the first capture after the resolution when it is
  * the same evaluation, or else came before it, or there is none (a person's
