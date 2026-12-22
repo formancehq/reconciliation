@@ -132,7 +132,7 @@ func (s *PortService) evaluator(run alertlife.Run, last *evalResult) alertlife.E
 func (s *PortService) run(ruleID uuid.UUID, at time.Time, trigger, tickStamp string) alertlife.Run {
 	evaluation := uuid.Must(uuid.NewV7()).String()
 	return alertlife.Run{
-		RuleID: ruleID.String(), At: at, Trigger: trigger, Tick: tickStamp,
+		RuleID: ruleID.String(), At: at, Now: s.now, Trigger: trigger, Tick: tickStamp,
 		EvaluationID: evaluation,
 		MaxAlerts: func(rule controlstate.Entry) int {
 			return templates.MaxAlerts(models.TemplateKind(rule.Fields[ruleTemplate]), json.RawMessage(rule.Fields[ruleSpec]))
@@ -228,7 +228,7 @@ func captureOfRun(ruleID uuid.UUID, run alertlife.Run, sum alertlife.Summary, la
 	c := &models.Capture{
 		TransactionID: sum.CaptureSeq, RuleID: ruleID,
 		PeriodID: sum.Period, TemplateKind: run.Capture[captureTemplateKind], Verdict: models.Verdict(sum.Verdict), Trigger: run.Trigger,
-		CapturedAt: last.ended, RuleRevision: run.Capture[captureRuleRevision], PIT: run.At, StartedAt: last.started,
+		CapturedAt: last.ended, RuleRevision: run.Capture[captureRuleRevision], PIT: sum.At, StartedAt: last.started,
 		TransitionCount: sum.Transitions, Notable: sum.Notable,
 		OccurrencesUnchanged: sum.Unchanged, Actor: actor,
 	}

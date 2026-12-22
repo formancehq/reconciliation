@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
+	"github.com/formancehq/reconciliation/internal/models"
 )
 
 // racingStore runs a concurrent write once, right before the next commit:
@@ -52,6 +54,45 @@ func TestConcurrentAcksConflict(t *testing.T) {
 	_, err := alertlife.Ack(t.Context(), rs, second)
 	require.ErrorIs(t, err, controlstate.ErrConflict)
 	assert.Equal(t, alertlife.StatusAck, f.alert("a").Fields[alertlife.FieldStatus])
+}
+
+// An evaluation overtaken by another reads its sources again: what it writes
+// carries the time of that reading, and its period, so an alert is never
+// resolved before it opened.
+func TestANewReadingHasItsOwnTime(t *testing.T) {
+	f := newFixture(t)
+	r := uuid.NewString()
+	_, err := rulelife.Create(t.Context(), f.s, r, map[string]string{rulelife.FieldPeriodType: string(models.PeriodTypeDaily)}, nil)
+	require.NoError(t, err)
+	at := func(s string) time.Time {
+		v, err := time.Parse(time.RFC3339, s)
+		require.NoError(t, err)
+		return v
+	}
+	started, overtaken, again := at("2026-11-30T23:58:00Z"), at("2026-12-01T00:01:00Z"), at("2026-12-01T00:02:00Z")
+	rs := &racingStore{Store: f.s, before: func() {
+		_, err := alertlife.Evaluate(t.Context(), f.s, alertlife.Run{RuleID: r, At: overtaken, Trigger: "manual"}, finds(fail("a", "-1")), 1)
+		require.NoError(t, err)
+	}}
+	sum, err := alertlife.Evaluate(t.Context(), rs, alertlife.Run{
+		RuleID: r, At: started, Trigger: "manual", Now: func() time.Time { return again },
+	}, finds(pass("a")), 3)
+	require.NoError(t, err)
+	assert.Equal(t, again, sum.At)
+	assert.Equal(t, "2026-12-01", sum.Period)
+	assert.Equal(t, 1, sum.Resolved)
+
+	k := alertlife.AlertKey(r, "2026-12-01", "a")
+	snap, err := f.s.Load(t.Context(), k)
+	require.NoError(t, err)
+	a := snap.Get(k).Fields
+	assert.Equal(t, overtaken.Format(time.RFC3339Nano), a[alertlife.FieldOpenedAt])
+	assert.Equal(t, again.Format(time.RFC3339Nano), a[alertlife.FieldResolvedAt])
+	var ats []string
+	for _, c := range capturesOf(t, f.s, r) {
+		ats = append(ats, c.Fields["at"])
+	}
+	assert.ElementsMatch(t, []string{overtaken.Format(time.RFC3339Nano), again.Format(time.RFC3339Nano)}, ats)
 }
 
 // Two on-demand evaluations read the same sequence version: the second one

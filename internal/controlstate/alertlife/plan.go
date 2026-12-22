@@ -172,6 +172,10 @@ type Run struct {
 	Period  string
 	At      time.Time
 	Trigger string // "scheduled" or "manual"
+	// Now tells the time when the evaluation reads its sources again: the new
+	// reading replaces At, so a run never dates its writes before those of the
+	// evaluation or the rule change it reads again for. Nil keeps At.
+	Now func() time.Time
 	// Tick is the scheduled instant, empty on demand. It is written to the
 	// sequence as FieldTick.
 	Tick string
@@ -277,6 +281,9 @@ type Summary struct {
 	// on a ledger), from the commit's receipt; 0 when the store gives none.
 	CaptureSeq uint64
 	Period     string // the period evaluated
+	// At is the run's time as written: Run.At, or the time of the last reading
+	// when the sources were read again.
+	At time.Time
 	// Replayed is true when the store replayed an earlier commit of the same
 	// plan instead of applying it.
 	Replayed bool
@@ -1032,6 +1039,16 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 				return Summary{}, ErrSuperseded
 			}
 			r, done.keys = nil, nil
+			if run.Now != nil {
+				// The new reading has its own time, and may fall in the next period.
+				run.At = run.Now()
+				asked.At = run.At
+				if st, err = Load(ctx, s, asked); err != nil {
+					sum := Summary{}
+					sum.count(done.transitions)
+					return sum, err
+				}
+			}
 		}
 		run.Period = st.Period
 		if r == nil {
@@ -1068,7 +1085,7 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 			r.seq, done = st.Seq.Fields, st.landed
 			continue
 		}
-		sum.Period, sum.CaptureSeq = run.Period, receipt.Records[st.Seq.Key]
+		sum.Period, sum.At, sum.CaptureSeq = run.Period, run.At, receipt.Records[st.Seq.Key]
 		sum.Replayed = receipt.Replayed
 		return sum, err
 	}
