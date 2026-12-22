@@ -107,7 +107,7 @@ func New(svc TickService, interval time.Duration, logger v5log.Logger) *Schedule
 // the shutdown grace expires — so a caller that waits for Run to return has waited
 // for the drain. See defaultShutdownGrace for why the two contexts are split.
 func (s *Scheduler) Run(ctx context.Context) {
-	workCtx, cancelWork := context.WithCancel(context.WithoutCancel(ctx))
+	workCtx, cancelWork := context.WithCancel(v5log.ContextWithLogger(context.WithoutCancel(ctx), s.logger))
 	defer cancelWork()
 
 	s.logger.Infof("reconciliation scheduler started (poll %s, wakes on each cron firing)", s.interval)

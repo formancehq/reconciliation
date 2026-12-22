@@ -408,8 +408,13 @@ func (s *PortService) PreviewRule(ctx context.Context, req *PreviewRuleRequest) 
 	return s.base.PreviewRule(ctx, req)
 }
 
+// maxFilterDepth bounds the $and inside one another in a list filter. A list
+// has under ten filter keys, and $and takes any number of conditions side by side.
+const maxFilterDepth = 10
+
 // matchConditions reads a list query made of exact matches joined by $and,
-// the only shape the port's lists answer, into field = value pairs. none is
+// the only shape the port's lists answer, into field = value pairs. It bounds
+// the nesting, because each level decodes what is under it again. none is
 // true when a key is matched against two different values: equality on both
 // cannot hold, so the list is empty once the keys are checked.
 func matchConditions(raw store.Expression) (out map[string]string, none bool, err error) {
@@ -417,8 +422,11 @@ func matchConditions(raw store.Expression) (out map[string]string, none bool, er
 	if len(raw) == 0 || string(raw) == "null" {
 		return out, false, nil
 	}
-	var walk func(json.RawMessage) error
-	walk = func(node json.RawMessage) error {
+	var walk func(json.RawMessage, int) error
+	walk = func(node json.RawMessage, depth int) error {
+		if depth > maxFilterDepth {
+			return fmt.Errorf("%w: more than %d nested $and", store.ErrInvalidQuery, maxFilterDepth)
+		}
 		var obj map[string]json.RawMessage
 		if err := json.Unmarshal(node, &obj); err != nil || len(obj) != 1 {
 			return fmt.Errorf("%w: only $match and $and are supported", store.ErrInvalidQuery)
@@ -431,7 +439,7 @@ func matchConditions(raw store.Expression) (out map[string]string, none bool, er
 					return fmt.Errorf("%w: $and expects a list", store.ErrInvalidQuery)
 				}
 				for _, it := range items {
-					if err := walk(it); err != nil {
+					if err := walk(it, depth+1); err != nil {
 						return err
 					}
 				}
@@ -453,7 +461,7 @@ func matchConditions(raw store.Expression) (out map[string]string, none bool, er
 		}
 		return nil
 	}
-	if err := walk(raw); err != nil {
+	if err := walk(raw, 0); err != nil {
 		return nil, false, err
 	}
 	return maps.Clone(out), none, nil

@@ -308,6 +308,7 @@ A filter is exact matches joined by `$and`. Nothing else is supported
 | `$and` | All of a list of filters. | `{"$and": [{"$match": {"ruleID": "…"}}, {"$match": {"status": "OPEN"}}]}` |
 
 An `$and` that matches one key against two different values matches nothing: the list is empty.
+At most 10 `$and` nest inside one another; a deeper filter answers `400 VALIDATION`.
 The same value twice is one filter. Every key is still checked, so an unknown key returns
 `400 VALIDATION` even then.
 

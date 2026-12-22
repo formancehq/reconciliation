@@ -12,12 +12,14 @@ import (
 
 	"github.com/google/uuid"
 
+	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/engine"
+	"github.com/formancehq/reconciliation/internal/ledger"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/formancehq/reconciliation/internal/templates"
@@ -27,6 +29,24 @@ import (
 // and compute. Past it, the evaluation fails as a failed read: a capture and
 // evaluation.failed, not a rule that hangs in silence.
 const EvaluationTimeout = 5 * time.Minute
+
+// evaluateTemplate runs a template within EvaluationTimeout. The error it
+// returns is recorded and shown, so it names nothing of the transport; the
+// logs keep the cause.
+func evaluateTemplate(ctx context.Context, ev templates.Evaluator, spec json.RawMessage, eng *engine.Engine, res engine.Resolvers, in engine.EvalInput) ([]templates.Outcome, error) {
+	readCtx, cancel := context.WithTimeout(ctx, EvaluationTimeout)
+	defer cancel()
+	outcomes, err := ev.Evaluate(readCtx, spec, eng, res, in)
+	if err == nil {
+		return outcomes, nil
+	}
+	v5log.FromContext(ctx).Errorf("evaluate %s: %v", ev.Kind(), err)
+	err = ledger.PublicError(err)
+	if ctx.Err() == nil && errors.Is(readCtx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("the evaluation did not finish within %s: %w", EvaluationTimeout, err)
+	}
+	return nil, err
+}
 
 // evalResult is what the last attempt of an evaluation found, for the
 // response.
@@ -69,12 +89,7 @@ func (s *PortService) evaluator(run alertlife.Run, last *evalResult) alertlife.E
 			if resolvers.Ledger != nil {
 				resolvers.Ledger = reads
 			}
-			readCtx, cancel := context.WithTimeout(ctx, EvaluationTimeout)
-			outcomes, err = ev.Evaluate(readCtx, rule.TemplateSpec, s.engine, resolvers, engine.EvalInput{PIT: started, Active: active})
-			if err != nil && ctx.Err() == nil && errors.Is(readCtx.Err(), context.DeadlineExceeded) {
-				err = fmt.Errorf("the evaluation did not finish within %s: %w", EvaluationTimeout, err)
-			}
-			cancel()
+			outcomes, err = evaluateTemplate(ctx, ev, rule.TemplateSpec, s.engine, resolvers, engine.EvalInput{PIT: started, Active: active})
 			if err != nil {
 				stage := alertlife.StageEvaluate
 				if reads.failed {

@@ -322,7 +322,8 @@ moving a data alert. The meta-alert is an alert like the others: fingerprint `ev
 period `meta`, severity `high`, and in its fields the error, cut to 1 KiB (`alertlife.ErrorBytes`),
 and `failedStage`: `read` when a ledger read failed, `commit` when the evaluation found too many alerts
 to open (§6b) or the control ledger refused the plan for good, `evaluate` otherwise. The API returns the
-error on the alert. A repeat failure is an occurrence. The evaluation returns the
+error on the alert. A transport error is recorded as a sentence, such as `the Ledger is unavailable`
+(`ledger.PublicError`): its text names internal addresses, and goes to the logs only. A repeat failure is an occurrence. The evaluation returns the
 verdict `error` and its capture records the error, in the same unit of work. The next run that
 completes, whatever its verdict, resolves the meta-alert (`auto`).
 

@@ -62,7 +62,7 @@ func (s *Service) PreviewRule(ctx context.Context, req *PreviewRuleRequest) (*Ru
 
 	preview := &RulePreview{PIT: s.now()}
 	preview.StartedAt = s.now()
-	outcomes, evalErr := ev.Evaluate(ctx, req.TemplateSpec, s.engine, s.resolvers, engine.EvalInput{PIT: preview.PIT})
+	outcomes, evalErr := evaluateTemplate(ctx, ev, req.TemplateSpec, s.engine, s.resolvers, engine.EvalInput{PIT: preview.PIT})
 	preview.EndedAt = s.now()
 
 	if evalErr != nil {
