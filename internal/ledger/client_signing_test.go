@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
@@ -100,7 +101,7 @@ func TestSignedWriteIsVerifiableFromThePublicKeyAlone(t *testing.T) {
 	// ...and the signed bytes must be the real batch, not an empty or unrelated
 	// one: a signature over the wrong payload verifies just as happily.
 	var batch servicepb.ApplyBatch
-	require.NoError(t, batch.UnmarshalVT(signed.GetPayload()))
+	require.NoError(t, proto.Unmarshal(signed.GetPayload(), &batch))
 	require.Equal(t, "idem-1", batch.GetIdempotencyKey())
 	require.NotEmpty(t, batch.GetRequests(), "the signed payload carries no requests")
 }

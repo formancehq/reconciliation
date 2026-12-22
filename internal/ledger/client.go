@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/grpcprotocol"
@@ -195,7 +196,7 @@ func (c *Client) applyIdempotent(ctx context.Context, key string, requests []*se
 	// the signature on every log entry the batch produces — so a third party can
 	// later verify the entry from the public key alone (EN-1930, Phase 1).
 	if c.signer != nil && c.signer.CanSign() {
-		payload, err := batch.MarshalVT()
+		payload, err := proto.Marshal(batch)
 		if err != nil {
 			return nil, fmt.Errorf("marshal apply batch for signing: %w", err)
 		}

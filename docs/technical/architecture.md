@@ -28,7 +28,7 @@ internal/
 │   ├── rulelife/          Rule creation, change, on/off, deletion and the sweep of a deleted rule's alerts
 │   └── alertlife/         The evaluation planner, one capture per scheduled tick (EvaluateTick), the expiry
 │                          of acceptances and the alert actions (ack, resolve, accept, snooze)
-├── ledgerpb/         Generated Ledger v3 gRPC protos, only those called: common, bucket, raft_cmd, audit,
+├── ledgerpb/         Generated Ledger v3 gRPC protos, only those called: common, bucket, audit,
 │                     signature (`just sync-ledger-proto`; see proto/ledger/README.md)
 │                     and grpcprotocol, the protocol revision declared on every RPC
 ├── ledger/           Ledger v3 gRPC client: signed batches, provisioning, accounts, transactions,

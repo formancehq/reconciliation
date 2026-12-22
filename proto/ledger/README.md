@@ -9,7 +9,7 @@ hand-edit them: any local change is silently overwritten by the next sync.
 | Source | `github.com/formancehq/ledger`, `main` |
 | Synced at | `33b01bc66`, 2026-12-22, after the RC.7 renumbering; image `nightly-33b01bc66` |
 | Protocol revision | `40` — see [internal/ledgerpb/grpcprotocol](../../internal/ledgerpb/grpcprotocol/protocol.go) |
-| Generated | `common`, `bucket`, `raft_cmd`, `audit`, `signature`: the services and messages Reconciliation calls. The other files are kept as the vendored reference, without bindings. |
+| Generated | `common`, `bucket`, `audit`, `signature`: the services and messages Reconciliation calls. The other files are kept as the vendored reference, without bindings. |
 
 ## Re-syncing
 

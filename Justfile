@@ -44,21 +44,18 @@ sync-ledger-proto ledger_repo="../ledger":
 # messages Reconciliation calls (bucket, audit and their imports). The other
 # vendored .proto files stay as the reference the sync copies.
 generate-ledger-proto:
-    rm -f internal/ledgerpb/auditpb/*.pb.go internal/ledgerpb/commonpb/*.pb.go internal/ledgerpb/raftcmdpb/*.pb.go internal/ledgerpb/servicepb/*.pb.go internal/ledgerpb/signaturepb/*.pb.go
+    rm -f internal/ledgerpb/auditpb/*.pb.go internal/ledgerpb/commonpb/*.pb.go internal/ledgerpb/servicepb/*.pb.go internal/ledgerpb/signaturepb/*.pb.go
     protoc --go_out=. --go_opt=module=github.com/formancehq/reconciliation \
         --go-grpc_out=. --go-grpc_opt=module=github.com/formancehq/reconciliation \
-        --go-vtproto_out=. --go-vtproto_opt=module=github.com/formancehq/reconciliation \
-        --go-vtproto_opt=features=marshal+unmarshal+size+clone+equal \
         -I proto/ledger \
         proto/ledger/common.proto \
         proto/ledger/bucket.proto \
-        proto/ledger/raft_cmd.proto \
         proto/ledger/audit.proto \
         proto/ledger/signature.proto
 
 # Run hermetic tests with race detector and coverage
 #
-# coverpkg excludes the 5 generated internal/ledgerpb/*pb packages: they are
+# coverpkg excludes the 4 generated internal/ledgerpb/*pb packages: they are
 # ~96% of the statements in this module and ~1.6% covered, so including them
 # reports 4.5% where the hand-written figure is ~74%. grpcprotocol lives under
 # the same tree but is hand-written, so the filter matches only the `*pb`

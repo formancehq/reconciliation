@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 )
@@ -99,7 +100,7 @@ func TestExternalAuditorFlow(t *testing.T) {
 			},
 		}},
 	}
-	payload, err := batch.MarshalVT()
+	payload, err := proto.Marshal(batch)
 	require.NoError(t, err)
 	sig, err := key.Sign(payload)
 	require.NoError(t, err)

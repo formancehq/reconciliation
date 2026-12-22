@@ -59,7 +59,6 @@
             mockgen
             protoc-gen-go
             protoc-gen-go-grpc
-            protoc-gen-go-vtproto
           ];
           otherPackages = [
             pkgs.nur.repos.goreleaser.goreleaser-pro

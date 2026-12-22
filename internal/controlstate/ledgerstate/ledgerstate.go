@@ -35,6 +35,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/ledger"
@@ -128,7 +129,7 @@ func (s *Store) Provision(ctx context.Context) error {
 		want = append(want, commonpb.AccountMetadataIndexID(k))
 	}
 	for _, idx := range want {
-		if slices.ContainsFunc(existing, idx.EqualVT) {
+		if slices.ContainsFunc(existing, func(have *commonpb.IndexID) bool { return proto.Equal(have, idx) }) {
 			continue
 		}
 		if err := s.client.CreateIndex(ctx, s.ledger, &servicepb.CreateIndexRequest{Id: idx}); err != nil {
