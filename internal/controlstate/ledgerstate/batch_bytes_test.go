@@ -149,11 +149,6 @@ func TestUnitBytesBoundTheLedgerBatch(t *testing.T) {
 		Records:        []controlstate.Record{{Kind: "rule.created", Subject: rule, Fields: map[string]string{"by": "x", "notable": "true"}}},
 		Claim:          &controlstate.Claim{Ref: "idem:" + strings.Repeat("a", 64), Subject: rule, Fields: map[string]string{"fingerprint": strings.Repeat("f", 64)}},
 	}
-	units["a guard without a write"] = controlstate.UnitOfWork{
-		IdempotencyKey: "k",
-		Expect:         []controlstate.Precondition{{Key: rule, Version: 4}},
-		Records:        []controlstate.Record{{Kind: "activity", Subject: rule, Fields: map[string]string{"at": "now"}}},
-	}
 	for name, uow := range units {
 		got := commandBytes(batchOf(t, s, uow))
 		assert.LessOrEqual(t, got, uow.Bytes(), name)

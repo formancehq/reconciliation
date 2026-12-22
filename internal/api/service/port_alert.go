@@ -524,17 +524,6 @@ func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *Accept
 		Continuous: rule.PeriodType == models.PeriodTypeContinuous || rule.PeriodType == "",
 		ExpiresAt:  req.ExpiresAt, UpTo: req.Mode == alertlife.AcceptUpTo, Limit: req.Limit, MarginBps: req.MarginBps,
 	})
-	// The acceptance expects the rule as it read it: a deletion that landed
-	// meanwhile makes it conflict, or refuses it. Either way the answer is
-	// the one a request that came a moment later gets.
-	if errors.Is(err, alertlife.ErrRuleDeleted) {
-		return nil, acceptOnDeletedRule(current.RuleID)
-	}
-	if errors.Is(err, controlstate.ErrConflict) {
-		if _, _, rerr := s.loadRule(ctx, current.RuleID); errors.Is(rerr, store.ErrNotFound) {
-			return nil, acceptOnDeletedRule(current.RuleID)
-		}
-	}
 	return s.actOn(ctx, e.Key, err)
 }
 

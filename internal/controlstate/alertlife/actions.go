@@ -23,9 +23,6 @@ var (
 	// ErrInvalidTransition means the alert's status forbids the action, for
 	// example acknowledging a resolved alert. The API answers 409.
 	ErrInvalidTransition = errors.New("alertlife: invalid transition")
-	// ErrRuleDeleted refuses an action that must not land on an alert of a
-	// deleted rule. It is an invalid transition.
-	ErrRuleDeleted = fmt.Errorf("%w: the alert's rule is deleted", ErrInvalidTransition)
 	// ErrBadRequest means the person asked the action wrongly, whatever the
 	// alert's state: an acceptance without its expiresAt, or with a ceiling
 	// that does not fit the gap. The API answers 400 with the reason.
@@ -255,7 +252,10 @@ const (
 
 // Accept accepts an open or acknowledged alert as a business decision. The
 // acceptance holds while later failures stay within what was accepted (see
-// AcceptOptions), until expiresAt.
+// AcceptOptions), until expiresAt. It does not look at the alert's rule: the
+// caller refuses it on a deleted one. An acceptance that crosses the deletion
+// ends as one given just before it, since the deletion leaves accepted alerts
+// as they are.
 func Accept(ctx context.Context, cs controlstate.ControlState, a Action, opts AcceptOptions) (controlstate.Versions, error) {
 	expiresAt := opts.ExpiresAt
 	if a.Note == "" {
@@ -264,7 +264,7 @@ func Accept(ctx context.Context, cs controlstate.ControlState, a Action, opts Ac
 	if err := opts.CheckExpiry(a.At); err != nil {
 		return nil, err
 	}
-	return actOnLiveRule(ctx, cs, a, "alert.accepted", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
+	return act(ctx, cs, a, "alert.accepted", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
 		unit, err := liveUnit(e, "accepted")
 		if err != nil {
 			return nil, err
@@ -314,20 +314,6 @@ func liveUnit(e controlstate.Entry, to string) (string, error) {
 // expects the version read and moves the status unit, so a concurrent
 // transition makes it fail with ErrConflict, which the API answers with 409.
 func act(ctx context.Context, cs controlstate.ControlState, a Action, transition string, apply func(controlstate.Entry, map[string]string) (map[string]int64, error)) (controlstate.Versions, error) {
-	return actOn(ctx, cs, a, transition, apply, false)
-}
-
-// actOnLiveRule is act for an action that must not land on an alert of a
-// deleted rule: an acceptance, which the deletion sweep leaves as it is and
-// no scheduler would ever expire. It refuses the action when the rule is
-// deleted, and expects the rule at the version it read, so a deletion that
-// lands before the commit makes it conflict. The rule is not written: the
-// precondition goes through the store's guard.
-func actOnLiveRule(ctx context.Context, cs controlstate.ControlState, a Action, transition string, apply func(controlstate.Entry, map[string]string) (map[string]int64, error)) (controlstate.Versions, error) {
-	return actOn(ctx, cs, a, transition, apply, true)
-}
-
-func actOn(ctx context.Context, cs controlstate.ControlState, a Action, transition string, apply func(controlstate.Entry, map[string]string) (map[string]int64, error), liveRule bool) (controlstate.Versions, error) {
 	if a.At.IsZero() || a.Actor == "" {
 		return nil, fmt.Errorf("%w: time and actor are required", controlstate.ErrInvalid)
 	}
@@ -338,19 +324,6 @@ func actOn(ctx context.Context, cs controlstate.ControlState, a Action, transiti
 	e := snap.Get(a.Key)
 	if !e.Exists() {
 		return nil, ErrNotFound
-	}
-	expect := []controlstate.Precondition{controlstate.Expect(e)}
-	if liveRule {
-		ruleKey, _ := rulelife.Keys(e.Fields[FieldRule])
-		rs, err := cs.Load(ctx, ruleKey)
-		if err != nil {
-			return nil, err
-		}
-		rule := rs.Get(ruleKey)
-		if !rule.Exists() || rulelife.Deleted(rule) {
-			return nil, fmt.Errorf("%w: rule %s is deleted, its deletion resolves the alert", ErrRuleDeleted, e.Fields[FieldRule])
-		}
-		expect = append(expect, controlstate.Expect(rule))
 	}
 	if a.IfMatch != controlstate.Absent && e.Version != a.IfMatch {
 		return nil, fmt.Errorf("%w: alert %s is at v%d, the request read v%d", controlstate.ErrConflict, a.Key.ID, e.Version, a.IfMatch)
@@ -381,7 +354,7 @@ func actOn(ctx context.Context, cs controlstate.ControlState, a Action, transiti
 		// reference (ErrConflict, 409), not on the key. A transport retry of
 		// this same unit of work keeps the key and replays.
 		IdempotencyKey: fmt.Sprintf("%s:%s:v%d:%s", transition, a.Key.ID, e.Version, event),
-		Expect:         expect,
+		Expect:         []controlstate.Precondition{controlstate.Expect(e)},
 		Put:            []controlstate.Write{{Key: a.Key, Fields: f, Move: move}},
 		Records:        []controlstate.Record{{Kind: "activity", Subject: a.Key, Fields: activity}},
 	})
@@ -453,22 +426,46 @@ func AcceptanceExpired(e controlstate.Entry, at time.Time) bool {
 // as the planner's reopen does with the outcome's fields (severity, labels,
 // evidence…): each takes its current value, the latest occurrence's when it
 // belongs to this episode.
+//
+// A deletion of the rule may cross the sweep: the deletion's own sweep then
+// misses the alerts reopened behind it. So the rule is read again after the
+// last write, and the alerts of a deleted rule are closed as its deletion
+// does. A deletion that lands after that read finds them open and closes them
+// itself. If this read or the closing fails, startup recovery finishes it.
 func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time, maxAttempts int, keep ...string) (int, error) {
+	reopened, wrote, err := expireAcceptances(ctx, s, ruleID, at, maxAttempts, keep)
+	if !wrote {
+		return reopened, err
+	}
+	deleted, lerr := ruleGone(ctx, s, ruleID)
+	if lerr == nil && deleted {
+		_, lerr = rulelife.CloseAlerts(ctx, s, ruleID, at.UTC().Format(time.RFC3339Nano), maxAttempts)
+	}
+	return reopened, errors.Join(err, lerr)
+}
+
+// ruleGone reports whether a rule is deleted, or was never created.
+func ruleGone(ctx context.Context, cs controlstate.ControlState, ruleID string) (bool, error) {
+	key, _ := rulelife.Keys(ruleID)
+	snap, err := cs.Load(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	rule := snap.Get(key)
+	return !rule.Exists() || rulelife.Deleted(rule), nil
+}
+
+// expireAcceptances is the sweep of ExpireAcceptances. wrote reports whether
+// it sent a write, landed or not: an answer lost on the way may hide one that
+// did.
+func expireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time, maxAttempts int, keep []string) (reopened int, wrote bool, err error) {
 	stamp := at.UTC().Format(time.RFC3339Nano)
-	reopened := 0
-	ruleKey, _ := rulelife.Keys(ruleID)
 	for range maxAttempts {
 		// A deleted rule's alerts are closed by its deletion sweep: an expiry
-		// must not reopen one behind it. Each commit expects the rule's
-		// version, so a deletion that lands during the sweep fails it, and
-		// the next attempt sees the rule deleted.
-		snap, err := s.Load(ctx, ruleKey)
-		if err != nil {
-			return reopened, err
-		}
-		rule := snap.Get(ruleKey)
-		if !rule.Exists() || rulelife.Deleted(rule) {
-			return reopened, nil
+		// must not reopen one behind it.
+		gone, err := ruleGone(ctx, s, ruleID)
+		if err != nil || gone {
+			return reopened, wrote, err
 		}
 		conflict := false
 		err = rulelife.Sweep(ctx, s, rulelife.KindAlert, map[string]string{FieldRule: ruleID, FieldStatus: StatusAccepted}, func(page []controlstate.Entry) error {
@@ -477,7 +474,7 @@ func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time
 				return nil
 			}
 			slices.SortFunc(expired, func(a, b controlstate.Entry) int { return strings.Compare(a.Key.ID, b.Key.ID) })
-			uow := controlstate.UnitOfWork{Expect: []controlstate.Precondition{controlstate.Expect(rule)}}
+			uow := controlstate.UnitOfWork{}
 			for _, e := range expired {
 				amt := e.Fields[FieldAmount]
 				if LiveCurrent(e) {
@@ -504,6 +501,7 @@ func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time
 				}})
 			}
 			uow.IdempotencyKey = "expire:" + ruleID + ":" + versionsHash(uow) + ":" + stamp
+			wrote = true
 			_, err := s.Commit(ctx, uow)
 			switch {
 			case err == nil:
@@ -517,11 +515,11 @@ func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time
 			return nil
 		})
 		if err != nil {
-			return reopened, err
+			return reopened, wrote, err
 		}
 		if !conflict {
-			return reopened, nil
+			return reopened, wrote, nil
 		}
 	}
-	return reopened, ErrExhausted
+	return reopened, wrote, ErrExhausted
 }

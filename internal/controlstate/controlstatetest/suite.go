@@ -6,7 +6,7 @@
 // ledger in the 2026-10-07 review:
 //
 //   - a repeat failure that overwrites an acknowledgement (StaleVersion and
-//     GuardWithoutWrite);
+//     BumpHoldGuardsTheStatus);
 //   - two evaluations that open the same alert twice (CreateIfAbsent and
 //     ConcurrentCreates);
 //   - overlapping evaluations of one rule (ConcurrentEvaluationsOfOneRule).
@@ -54,7 +54,6 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"CreateIfAbsent", testCreateIfAbsent},
 		{"ConcurrentCreates", testConcurrentCreates},
 		{"StaleVersion", testStaleVersion},
-		{"GuardWithoutWrite", testGuardWithoutWrite},
 		{"FailedCommitWritesNothing", testFailedCommitWritesNothing},
 		{"RecordsLandWithCommit", testRecordsLandWithCommit},
 		{"ConcurrentEvaluationsOfOneRule", testConcurrentEvaluationsOfOneRule},
@@ -232,25 +231,6 @@ func testStaleVersion(t *testing.T, s Store) {
 	assert.Equal(t, "ACK", e.Fields["status"], "the acknowledgement survives")
 }
 
-// A precondition with no write on its key guards the state a unit of work
-// depends on without changing it, like the Numscript kept guard.
-func testGuardWithoutWrite(t *testing.T, s Store) {
-	alert := newKey("alert")
-	token := newKey("token")
-	readAlert := create(t, s, alert, map[string]string{"status": "OPEN"})
-	readToken := create(t, s, token, map[string]string{"run": "1"})
-
-	require.NoError(t, commitErr(t.Context(), s, replace(readAlert, map[string]string{"status": "ACK"})))
-
-	err := commitErr(t.Context(), s, controlstate.UnitOfWork{
-		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.Expect(readAlert), controlstate.Expect(readToken)},
-		Put:            []controlstate.Write{{Key: token, Fields: map[string]string{"run": "2"}}},
-	})
-	require.ErrorIs(t, err, controlstate.ErrConflict)
-	assert.Equal(t, controlstate.Version(1), load(t, s, token).Version, "the guarded write did not land")
-}
-
 func testFailedCommitWritesNothing(t *testing.T, s Store) {
 	rule := newKey("rule")
 	alert := newKey("alert")
@@ -415,6 +395,10 @@ func testInvalidUnitOfWork(t *testing.T, s Store) {
 			Expect: []controlstate.Precondition{controlstate.ExpectAbsent(a), controlstate.ExpectAbsent(b)},
 			Put:    []controlstate.Write{put(b)},
 		},
+		"precondition without a write": {
+			Expect: []controlstate.Precondition{controlstate.ExpectAbsent(b), {Key: a, Version: 1}},
+			Put:    []controlstate.Write{put(b)},
+		},
 		"two preconditions on one key": {
 			Expect: []controlstate.Precondition{controlstate.ExpectAbsent(a), {Key: a, Version: 1}},
 			Put:    []controlstate.Write{put(a)},
@@ -483,9 +467,8 @@ func assertOneWinner(t *testing.T, errs []error) {
 	assert.Equal(t, 1, won, "exactly one writer commits")
 }
 
-// Commit returns the version of every entity it wrote, for the ETag. A
-// guarded key that is not written is not in the result. A replay returns the
-// first result.
+// Commit returns the version of every entity it wrote, for the ETag, and no
+// other. A replay returns the first result.
 func testCommitReturnsNewVersions(t *testing.T, s Store) {
 	rule := newKey("rule")
 	token := newKey("token")
@@ -504,12 +487,12 @@ func testCommitReturnsNewVersions(t *testing.T, s Store) {
 
 	update := controlstate.UnitOfWork{
 		IdempotencyKey: newIdemKey(),
-		Expect:         []controlstate.Precondition{controlstate.Expect(load(t, s, rule)), controlstate.Expect(load(t, s, token))},
+		Expect:         []controlstate.Precondition{controlstate.Expect(load(t, s, rule))},
 		Put:            []controlstate.Write{{Key: rule, Fields: map[string]string{"name": "v2"}}},
 	}
 	got, err = s.Commit(t.Context(), update)
 	require.NoError(t, err)
-	assert.Equal(t, controlstate.Versions{rule: 2}, got, "the guarded token is not written")
+	assert.Equal(t, controlstate.Versions{rule: 2}, got, "the token is not written")
 	assert.Equal(t, load(t, s, rule).Version, got[rule], "the result matches what Load returns")
 
 	require.NoError(t, commitErr(t.Context(), s, replace(load(t, s, rule), map[string]string{"name": "v3"})))

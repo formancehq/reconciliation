@@ -41,9 +41,8 @@ func ParseScriptMode(s string) (ScriptMode, error) {
 }
 
 // scriptsVersion pins the stored programs. A version is immutable in the
-// ledger: change a program, change this version. 1.1.0: cs_guard and
-// cs_bump_hold read balances instead of using TRANSIENT accounts.
-const scriptsVersion = "1.1.0"
+// ledger: change a program, change this version.
+const scriptsVersion = "1.2.0"
 
 // maxSlots is the number of assets a program moves out, and in, at most. The
 // planner moves at most two each way (a reopen from accepted gives back
@@ -55,7 +54,7 @@ const padding = assetVersion + " 0"
 
 // programs are the adapter's Numscript programs, by name. Each one does what
 // its inline counterpart does (writeScript, bumpScript, holdScript,
-// guardScript, the record self-posting).
+// the record self-posting).
 var programs = map[string]string{
 	"cs_write": `vars {
 	account $entity
@@ -104,12 +103,14 @@ send $add2 (
 	"cs_bump_hold": `vars {
 	account $entity
 	account $gauge
-	asset $held
+	monetary $hold
 	monetary $add1
 	monetary $add2
-	monetary $have = balance($entity, $held)
 }
-save $have - [$held 1] from $entity
+send $hold (
+	source = $entity
+	destination = $entity
+)
 send $add1 (
 	source = $gauge allowing unbounded overdraft
 	destination = $entity
@@ -118,19 +119,6 @@ send $add2 (
 	source = $gauge allowing unbounded overdraft
 	destination = $entity
 )
-`,
-	"cs_guard": `vars {
-	account $entity
-	account $gauge
-	monetary $n
-	monetary $v = balance($entity, V)
-}
-send [CSR 1] (
-	source = $gauge allowing unbounded overdraft
-	destination = $gauge
-)
-save $v - $n from $entity
-save $n - $v from $entity
 `,
 	"cs_record": `vars {
 	account $gauge

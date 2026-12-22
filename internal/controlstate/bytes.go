@@ -18,15 +18,8 @@ const MaxUnitBytes = 768 << 10
 // The Ledger adapter's tests hold it to this bound.
 func (u UnitOfWork) Bytes() int {
 	n := 0
-	written := make(map[Key]bool, len(u.Put))
 	for _, w := range u.Put {
-		written[w.Key] = true
 		n += WriteBytes(w)
-	}
-	for _, p := range u.Expect {
-		if !written[p.Key] {
-			n += entryBytes(p.Key) // a precondition without a write
-		}
 	}
 	for _, b := range u.Bumps {
 		n += BumpBytes(b)

@@ -239,14 +239,18 @@ flowchart LR
   [templates.md](./templates.md#tolerance-and-acceptance)). `expiresAt` is required on a
   continuous rule (90 days at most) and refused on a periodic one. An alert of a deleted rule cannot
   be accepted (`409`): the deletion sweep resolves it. Nor can the alert of an `account_differences` rule,
-  which has no list of accounts to accept ([templates.md](./templates.md#tolerance-and-acceptance)). The acceptance expects the rule at the
-  version it read (`alertlife.Accept`), so a deletion that lands between the read and the commit
-  refuses it too; otherwise the sweep, which leaves accepted alerts, would leave it accepted for good.
+  which has no list of accounts to accept ([templates.md](./templates.md#tolerance-and-acceptance)). The service reads the rule
+  before it accepts and takes no lock on it: an acceptance that crosses a deletion lands, and the alert
+  stays accepted, as if the acceptance had come just before the deletion.
 - **Expiry** does not wait for a failure. On every tick, the scheduler runs
   `alertlife.ExpireAcceptances` for every rule whose gauge counts an accepted alert: it reopens
   the accepted alerts past their `expiresAt`, reason `acceptance_expired`. The reopened alert keeps
   the fields of its episode: severity, labels, evidence and evaluation, the
-  latest occurrence's when it wrote them. Startup recovery runs it too.
+  latest occurrence's when it wrote them. Startup recovery runs it too. A deletion of the rule may cross the
+  sweep, which would leave the alerts it reopens open behind the deletion's own sweep. So the expiry
+  reads the rule again after its last write, and closes the alerts of a deleted rule
+  (`rule_deleted`): such an alert records a reopening, then a resolution. If that fails, the next
+  startup closes them (`PortService.Recover`).
 - **A rule deletion** is a rule change, then a sweep (`rulelife.CloseAlerts`) that resolves the
   rule's open and acknowledged alerts in batches of 100. The sweep lists the rule's `open` alerts,
   then its `ack` alerts, through the `status` and `rule` indexes, so it never reads a resolved or

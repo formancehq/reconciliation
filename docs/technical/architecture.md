@@ -153,7 +153,7 @@ external and read-only to it. The layout is one account per entity (RFC 0022):
   Its idempotency key hashes the versions read and the intent (evaluation ID, time and trigger), so a
   retransmit is deduplicated and a concurrent writer loses on the version reference instead.
 
-The programs (`cs_write`, `cs_bump`, `cs_bump_hold`, `cs_guard`, `cs_record`) are stored Numscript,
+The programs (`cs_write`, `cs_bump`, `cs_bump_hold`, `cs_record`) are stored Numscript,
 in [`ledgerstate/scripts.go`](../../internal/controlstate/ledgerstate/scripts.go); the chart is in
 [`layout.go`](../../internal/controlstate/ledgerstate/layout.go).
 

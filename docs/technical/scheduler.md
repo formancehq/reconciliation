@@ -42,9 +42,10 @@ first firing can still run up to one interval late. On each wake:
 2. For a rule whose gauge counts an accepted alert
    (`ScheduledRule.MayHoldAccepted`), it reopens the accepted alerts whose
    `expiresAt` has passed (`ExpireAcceptances`, reason `acceptance_expired`).
-   This runs for rules that are off too, never for a deleted rule: each write
-   expects the rule's version, so a deletion during the sweep stops it. A rule
-   with no accepted alert costs no sweep.
+   This runs for rules that are off too, never for a deleted rule. After its last
+   write, the sweep reads the rule again: if a deletion landed meanwhile, it
+   closes the rule's alerts as the deletion does. A rule with no accepted
+   alert costs no sweep.
 3. A rule that is on, and whose stored schedule does not decode or whose
    creation date or last captured tick does not read back, is reported in the
    logs on every wake and is not evaluated: a start read as year 1 would be a window of two thousand

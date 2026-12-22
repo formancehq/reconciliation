@@ -21,8 +21,7 @@ import (
 // K failing fingerprints whose alerts are already open, so each is a bump.
 //
 //	none: the bump alone (the state before the guard)
-//	hold: the bump proves the alert holds its OPEN unit, in its own transaction
-//	guard: a TRANSIENT version guard per alert, one more transaction each
+//	hold: the bump proves the alert holds its OPEN unit, one more posting
 //
 // Run with RECON_BENCH=1; RECON_BENCH_REPS sets the commits per point.
 func TestIntegration_BenchOccurrenceGuard(t *testing.T) {
@@ -46,7 +45,7 @@ func TestIntegration_BenchOccurrenceGuard(t *testing.T) {
 		_, err := store.Commit(ctx, setup)
 		require.NoError(t, err)
 		version := controlstate.Version(1)
-		for _, mode := range []string{"none", "hold", "guard"} {
+		for _, mode := range []string{"none", "hold"} {
 			var lat latencies
 			for range reps {
 				uow := controlstate.UnitOfWork{IdempotencyKey: uuid.NewString(),
@@ -55,11 +54,8 @@ func TestIntegration_BenchOccurrenceGuard(t *testing.T) {
 					Records: []controlstate.Record{{Kind: "capture", Subject: seq, Fields: map[string]string{"verdict": "fail"}}}}
 				for _, a := range alerts {
 					b := controlstate.Bump{Key: a, Add: map[string]int64{"OCC": 1}, Live: map[string]string{"lastSeenAt": time.Now().String()}}
-					switch mode {
-					case "hold":
+					if mode == "hold" {
 						b.Hold = "OPEN"
-					case "guard":
-						uow.Expect = append(uow.Expect, controlstate.Precondition{Key: a, Version: 1})
 					}
 					uow.Bumps = append(uow.Bumps, b)
 				}
@@ -85,7 +81,7 @@ func TestIntegration_BenchOccurrenceGuardLoad(t *testing.T) {
 	store, _, _ := newStore(t, Generic{NS: "gl"}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
 	ctx := t.Context()
 	workers, reps, k := envInt("RECON_BENCH_WORKERS", 16), envInt("RECON_BENCH_REPS", 30), 20
-	for _, mode := range []string{"none", "hold", "guard"} {
+	for _, mode := range []string{"none", "hold"} {
 		type rule struct {
 			seq     controlstate.Key
 			alerts  []controlstate.Key
@@ -119,11 +115,8 @@ func TestIntegration_BenchOccurrenceGuardLoad(t *testing.T) {
 						Records: []controlstate.Record{{Kind: "capture", Subject: r.seq, Fields: map[string]string{"verdict": "fail"}}}}
 					for _, a := range r.alerts {
 						b := controlstate.Bump{Key: a, Add: map[string]int64{"OCC": 1}}
-						switch mode {
-						case "hold":
+						if mode == "hold" {
 							b.Hold = "OPEN"
-						case "guard":
-							uow.Expect = append(uow.Expect, controlstate.Precondition{Key: a, Version: 1})
 						}
 						uow.Bumps = append(uow.Bumps, b)
 					}

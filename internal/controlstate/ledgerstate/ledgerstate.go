@@ -11,13 +11,10 @@
 //   - A move posts one unit of a status asset between the gauge and the
 //     entity. Giving back a unit the entity does not hold fails on
 //     insufficient funds, so the move also proves the status it leaves.
-//   - A precondition without a write proves that the V balance still equals
-//     the version read: the script reads the balance v and saves v-n and
-//     n-v from the entity. A negative amount fails the script, so any other
-//     version rejects the batch, and nothing moves. A transaction needs a
-//     posting, so the guard carries one unit of the record asset from the
-//     gauge to itself.
-//   - A bump posts to a counter (OCC) and sets live metadata, without V.
+//   - A bump posts to a counter (OCC) and sets live metadata, without V. A
+//     bump that holds a status first posts one unit of it from the entity to
+//     itself: nothing moves, and an entity that holds none has insufficient
+//     funds.
 //   - A record is transaction metadata: on the transaction of its subject's
 //     write when there is one, otherwise on a transaction of its own that
 //     posts one unit from the gauge to itself.
@@ -393,7 +390,7 @@ func byKey(a, b controlstate.Key) int {
 	return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.ID, b.ID))
 }
 
-// requests builds the batch: one transaction per precondition, in key order,
+// requests builds the batch: one transaction per write, in key order,
 // then one per bump, in key order, then one per record not merged into its
 // subject's write, in the order given.
 //
@@ -438,15 +435,7 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 			return nil, nil, err
 		}
 		txMeta := s.txMeta(p.Key)
-		w, written := writes[p.Key]
-		if !written {
-			payload := &servicepb.CreateTransactionPayload{Metadata: commonpb.MetadataFromMap(txMeta)}
-			s.setScript(payload, "cs_guard", map[string]string{
-				"entity": addr, "gauge": gauge, "n": fmt.Sprintf("%s %d", assetVersion, p.Version),
-			}, guardScript(addr, gauge, uint64(p.Version)))
-			out = append(out, s.apply(payload))
-			continue
-		}
+		w := writes[p.Key] // Validate: every precondition comes with its write
 		encoded, err := encode(w.Fields)
 		if err != nil {
 			return nil, nil, fmt.Errorf("write %s: %w", p.Key, err)
@@ -496,7 +485,7 @@ func (s *Store) requests(uow controlstate.UnitOfWork, uowRef string) ([]*service
 		if b.Hold != "" {
 			script = holdScript(addr, b.Hold) + script
 			program = "cs_bump_hold"
-			vars["held"] = b.Hold
+			vars["hold"] = b.Hold + " 1"
 		}
 		if !fits {
 			vars = nil
@@ -606,22 +595,10 @@ func bumpScript(entity, gauge string, add map[string]int64) string {
 }
 
 // holdScript proves that the entity holds a unit of asset without moving it:
-// it saves balance-1, a negative amount when the entity holds none, which
-// fails the script. It needs a posting of its own to ride on: the bump's
-// counters (controlstate.UnitOfWork.Validate refuses a held bump that adds
-// nothing).
+// it posts the unit from the entity to itself, which fails on insufficient
+// funds when the entity holds none.
 func holdScript(entity, asset string) string {
-	return fmt.Sprintf("vars {\n\tmonetary $have = balance(@%s, %s)\n}\nsave $have - [%s 1] from @%s\n", entity, asset, asset, entity)
-}
-
-// guardScript proves that the entity's V balance is exactly n without
-// changing it: it saves v-n and n-v, and a negative amount fails the
-// script. The record unit from the gauge to itself is the posting a
-// transaction needs.
-func guardScript(entity, gauge string, n uint64) string {
-	return fmt.Sprintf("vars {\n\tmonetary $v = balance(@%s, %s)\n}\n", entity, assetVersion) +
-		send(assetRecord, 1, gauge+" allowing unbounded overdraft", gauge) +
-		fmt.Sprintf("save $v - [%s %d] from @%s\nsave [%s %d] - $v from @%s\n", assetVersion, n, entity, assetVersion, n, entity)
+	return send(asset, 1, entity, entity)
 }
 
 // encode stores fields as one JSON value. encoding/json sorts map keys, so
@@ -632,9 +609,9 @@ func encode(fields map[string]string) (string, error) {
 }
 
 // conflictReasons are the Ledger refusals that mean "the state moved on":
-// a version or create already taken, a status unit no longer held, or a
-// guard that found a later version. Any other refusal, such as an address
-// outside the chart, is returned as it is: retrying would not help.
+// a version or create already taken, or a status unit no longer held. Any
+// other refusal, such as an address outside the chart, is returned as it is:
+// retrying would not help.
 // Ledger ErrorInfo reasons, by what they mean for a unit of work (ledger main
 // 547874fe3, common.proto ErrorReason; Connectivity's classifier,
 // internal/application/engine/classify.go, as a reference). A reason that is
@@ -693,7 +670,7 @@ func mapError(err error) error {
 	switch {
 	case reason == ledger.ReasonIdempotencyKeyConflict:
 		return fmt.Errorf("%w: %s", controlstate.ErrKeyReused, st.Message())
-	case conflictReasons[reason], guardFailed(err, reason):
+	case conflictReasons[reason]:
 		return fmt.Errorf("%w: %s", controlstate.ErrConflict, st.Message())
 	case unavailableReasons[reason], st.Code() == codes.Unavailable, reason == "" && transientCodes[st.Code()]:
 		return fmt.Errorf("%w (%s): %s", controlstate.ErrUnavailable, cmp.Or(reason, st.Code().String()), st.Message())
@@ -711,16 +688,6 @@ func mapError(err error) error {
 		// conflict would answer 409 for an incompatible Ledger.
 		return fmt.Errorf("%w (%s): %s", controlstate.ErrRejected, cmp.Or(reason, st.Code().String()), st.Message())
 	}
-}
-
-// guardFailed reports a guard or a hold that found another balance: the
-// Ledger refuses a negative save with NUMSCRIPT_EXECUTION_ERROR and the
-// negative amount in the ErrorInfo metadata "amount" (checked live on Ledger
-// main d26078811, internal/domain/processing/numscript/vm.go:209-210). Only
-// cs_guard and the hold save a computed amount; every other amount the
-// adapter sends is a positive constant, so a negative one is always a guard.
-func guardFailed(err error, reason string) bool {
-	return reason == ledger.ReasonNumscriptExecution && strings.HasPrefix(ledger.ErrorMetadata(err, ledger.ErrorDomain)["amount"], "-")
 }
 
 // transportFailure reports Internal or Unknown with no reason: a failure of the

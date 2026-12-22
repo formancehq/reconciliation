@@ -814,7 +814,9 @@ reference; when several fail, the answer names the first in the request's order.
 `note` is required, and the alert must be open or acknowledged (`409 INVALID_TRANSITION`
 otherwise). An alert whose rule is deleted, before the deletion sweep resolves it, cannot be accepted
 either (`409 INVALID_TRANSITION`, not `404`): an acceptance on a rule no scheduler visits would
-never expire. That holds for a deletion that lands while the acceptance is written, too. Nor can the
+never expire. An acceptance that crosses
+the deletion counts as given just before it: it lands, and the alert stays accepted, as every accepted
+alert of a deleted rule does. Nor can the
 alert of an `account_differences` rule with one alert per rule be accepted (`409 INVALID_TRANSITION`):
 no list of accounts is stored, so nothing says what the acceptance covers. Its `evaluation.failed`
 alert can, and so can each alert of a rule with one alert per account, which covers that account's

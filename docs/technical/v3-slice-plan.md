@@ -35,9 +35,9 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 ### S3, EN-2753: Numscript library and provisioner
 
-- **Take:** `ledgerstate/scripts.go` (the programs `cs_write`, `cs_bump`, `cs_bump_hold`, `cs_guard`, `cs_record`, saved at a pinned version and run by reference); `Store.Provision` (account types, metadata types, indexes, scripts, additive); `ledgerstate/ownership.go` (`Claim`: the ledger created `STRICT` with `reconciliation.control = rfc0022/v1` in the same command, a ledger without it refused).
+- **Take:** `ledgerstate/scripts.go` (the programs `cs_write`, `cs_bump`, `cs_bump_hold`, `cs_record`, saved at a pinned version and run by reference); `Store.Provision` (account types, metadata types, indexes, scripts, additive); `ledgerstate/ownership.go` (`Claim`: the ledger created `STRICT` with `reconciliation.control = rfc0022/v1` in the same command, a ledger without it refused).
 - **Tests:** `scripts_test.go`, `TestIntegration_BenchScriptModes` (inline, vars and stored post the same), `ownership_test.go`, `TestIntegration_ClaimControlLedger`.
-- **Ticket predates the spike:** the guards. Not `kept`, not `oneof`, not a per-rule token: a write claims the next version by transaction reference, a status move fails when the unit is missing, an occurrence holds the status unit, and a guard without a write uses two `TRANSIENT` accounts. The ticket's "stamp the schema version in the initial metadata" is the ownership marker.
+- **Ticket predates the spike:** the guards. Not `kept`, not `oneof`, not a per-rule token: a write claims the next version by transaction reference, a status move fails when the unit is missing, an occurrence posts the status unit from the alert to itself, and nothing checks an entity the unit does not write. The ticket's "stamp the schema version in the initial metadata" is the ownership marker.
 - **Not in the spike:** comparing a stored script's content when its version already exists (`SaveNumscript` ignores `AlreadyExists`).
 
 ### S4, EN-2754: domain contract and ControlState port

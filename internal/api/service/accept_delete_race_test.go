@@ -13,7 +13,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/engine"
-	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/formancehq/reconciliation/internal/templates"
 )
 
@@ -36,11 +35,11 @@ func (d *deleteBeforeAccept) Commit(ctx context.Context, uow controlstate.UnitOf
 	return d.Store.Commit(ctx, uow)
 }
 
-// An acceptance that read the rule before its deletion must not land after
-// it. The deletion sweep leaves accepted alerts and no scheduler visits a
-// deleted rule, so the alert would stay accepted for good, past its
-// expiresAt, while the same request a moment later answers 409.
-func TestAnAcceptanceDoesNotLandAfterItsRuleIsDeleted(t *testing.T) {
+// An acceptance that crosses the deletion of its rule lands, and ends as one
+// given just before the deletion: the deletion leaves accepted alerts as they
+// are. The same request a moment later answers 409
+// (TestAcceptingAnAlertOfADeletedRuleIsAnInvalidTransition).
+func TestAnAcceptanceThatCrossesItsRuleDeletionStaysAccepted(t *testing.T) {
 	f := newPortFixture(t)
 	ctx := t.Context()
 	r := f.rule(true)
@@ -58,13 +57,11 @@ func TestAnAcceptanceDoesNotLandAfterItsRuleIsDeleted(t *testing.T) {
 
 	until := f.clock.Add(time.Hour)
 	_, err = accepting.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &until})
-	require.ErrorIs(t, err, ErrInvalidTransition, "the rule was deleted before the acceptance landed")
-	require.NotErrorIs(t, err, store.ErrNotFound)
+	require.NoError(t, err)
 
 	// The DELETE goes on with its sweep.
 	require.NoError(t, f.svc.DeleteRule(ctx, r.ID))
 	e, _, err := f.svc.loadAlert(ctx, a.ID)
 	require.NoError(t, err)
-	require.Equal(t, alertlife.StatusResolved, e.Fields[alertlife.FieldStatus], "accepted, the alert of a deleted rule would stay so for good")
-	require.Equal(t, rulelife.ResolutionRuleDeleted, e.Fields[alertlife.FieldResolution])
+	require.Equal(t, alertlife.StatusAccepted, e.Fields[alertlife.FieldStatus])
 }

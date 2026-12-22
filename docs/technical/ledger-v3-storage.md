@@ -99,9 +99,8 @@ writes (`Put`), bumps and records. Either every transaction commits or none does
 | Part | Transaction | Reference |
 |---|---|---|
 | Write | Posts `[V 1]` from the gauge to the entity, moves status units, counts `OCC` on an open or a reopen on a failure, sets the account metadata | `<kind>:<id>:v<n+1>` |
-| Precondition without a write | Proves that `V` still equals the version read (program `cs_guard`) | none |
 | Bump | Adds `OCC` and sets `live.*` metadata, without a new version | `<idempotency key>:<n>` |
-| Bump with a hold | Same, and first proves that the alert still holds its status unit | `<idempotency key>:<n>` |
+| Bump with a hold | Same, and first posts the alert's status unit from the alert to itself | `<idempotency key>:<n>` |
 | Record | Transaction metadata on its subject's write or bump, otherwise a transaction of its own | `<idempotency key>:<n>` |
 
 **Version references.** `Recon.Reference` builds the reference from the port key, not from the
@@ -109,16 +108,14 @@ address: `rule:<ruleId>:v3`, `eval:<ruleId>:v12`, `alert:<ruleId>:<period>:<fpHa
 `relay:events:v40`. A reference is unique for the life of the ledger. A writer that read an
 outdated version gets `TRANSACTION_REFERENCE_CONFLICT`, which the adapter returns as `ErrConflict`.
 
-**The guard without a write.** `cs_guard` reads the entity's balance `v` in `V` with Numscript
-`balance()` and saves `v - n` and `n - v` from the entity. A negative amount fails the script, so
-any other version fails the batch with `NUMSCRIPT_EXECUTION_ERROR` and the negative amount in the
-`ErrorInfo` metadata `amount`, which the adapter returns as `ErrConflict`. A save moves nothing. A
-transaction needs a posting, so the guard also posts `[CSR 1]` from the gauge to itself. The hold
-of a bump (`cs_bump_hold`) saves the status unit's balance minus one, and rides on the counters the
-bump adds: a held bump that adds nothing is invalid. The chart needs no TRANSIENT account, so the
-control ledger works on a Ledger that keeps NORMAL accounts only (formancehq/ledger#2842). Checked
-live on Ledger main `d26078811`: a later version and an earlier one both fail, the batch writes
-nothing, and the read sees an earlier write of the same batch.
+**The hold.** `cs_bump_hold` posts the status unit (`[OPEN 1]`, `[ACK 1]` or `[ACCEPTED 1]`) from the
+alert to itself. Nothing moves, and an alert that no longer holds the unit fails the whole batch with
+`INSUFFICIENT_FUNDS`, which the adapter returns as `ErrConflict`.
+
+**No check without a write.** The version a write takes is the only version check, so a precondition on
+an entity the unit does not write is invalid (`UnitOfWork.Validate`). A deletion that crosses an
+acceptance or an expiry needs no lock on the rule either: see
+[workflows.md](./workflows.md#3-alert-lifecycle).
 
 **Idempotency keys.** The key sent to the Ledger is `cs2:` followed by the hex SHA-256 of the
 control ledger's name, a zero byte and the unit of work's key. Ledger keys are global to the
@@ -169,15 +166,14 @@ the control ledger (`controlstate/claim.go`, `ledgerstate/claim.go`).
 
 ### Stored programs
 
-The programs are in `ledgerstate/scripts.go`, pinned at version `1.1.0`. A version is immutable in
+The programs are in `ledgerstate/scripts.go`, pinned at version `1.2.0`. A version is immutable in
 the Ledger: changing a program means changing the version.
 
 | Program | Effect |
 |---|---|
 | `cs_write` | Gives back up to two status units, takes `[V 1]`, takes up to two status units |
 | `cs_bump` | Adds up to two counters (`OCC`) from the gauge |
-| `cs_bump_hold` | Proves that the entity holds one status unit (`balance()` and a save), then adds the counters |
-| `cs_guard` | Proves that `V` equals the expected version (`balance()` and two saves), and posts `[CSR 1]` from the gauge to itself |
+| `cs_bump_hold` | Posts one status unit from the entity to itself, then adds the counters |
 | `cs_record` | Posts `[CSR 1]` from the gauge to itself, to carry the metadata of a record or a marker |
 
 `--control-scripts` chooses how the adapter sends them:
@@ -317,7 +313,7 @@ account type that already holds accounts, needs a migration plan.
 The chart has no EPHEMERAL account type. An alert keeps its account when it closes: it gives back
 its status unit and keeps its version, its occurrences and its metadata. What the Ledger removes when
 it purges an EPHEMERAL account therefore does not affect the control ledger. The chart has no
-TRANSIENT account either: the guard and the hold read balances instead.
+TRANSIENT account either: every check is an ordinary posting or a transaction reference.
 
 ## Verification
 

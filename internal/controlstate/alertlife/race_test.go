@@ -102,10 +102,11 @@ func TestExpireAcceptancesRetriesAfterAConcurrentChange(t *testing.T) {
 	assert.Empty(t, a.Balances["OPEN"]+a.Balances["ACCEPTED"], "no status unit: resolved once, not reopened")
 }
 
-// A rule deleted while the expiry sweep runs: its deletion closes the
-// alert, and the sweep's commit, which expects the rule's version, loses.
-// The re-read finds the rule deleted and reopens nothing behind it.
-func TestExpiryNeverReopensAnAlertOfADeletedRule(t *testing.T) {
+// A rule deleted while the expiry sweep runs: the sweep read the rule before
+// its deletion, and reopens the alert after the deletion closed the others.
+// It reads the rule again once it is done, and closes what it reopened: no
+// alert of a deleted rule stays open.
+func TestExpiryLeavesNoOpenAlertOnADeletedRule(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
 	soon := f.clock.Add(10 * time.Minute)
@@ -123,36 +124,52 @@ func TestExpiryNeverReopensAnAlertOfADeletedRule(t *testing.T) {
 	}
 	n, err := alertlife.ExpireAcceptances(t.Context(), rs, f.rule, at, 3)
 	require.NoError(t, err)
-	assert.Zero(t, n)
+	assert.Equal(t, 1, n)
 	a := f.alert("a")
-	assert.NotEqual(t, alertlife.StatusOpen, a.Fields[alertlife.FieldStatus], "not reopened behind the deletion")
+	assert.Equal(t, alertlife.StatusResolved, a.Fields[alertlife.FieldStatus])
+	assert.Equal(t, rulelife.ResolutionRuleDeleted, a.Fields[alertlife.FieldResolution])
 	assert.Zero(t, a.Balances[alertlife.AssetOpen])
+	assert.Zero(t, a.Balances[alertlife.AssetAccepted])
 
 	n, err = alertlife.ExpireAcceptances(t.Context(), f.s, f.rule, at, 3)
 	require.NoError(t, err)
 	assert.Zero(t, n, "a deleted rule is never swept")
 }
 
-// An acceptance that read the rule before its deletion conflicts when the
-// deletion lands first, and an acceptance on a deleted rule is refused: the
-// deletion sweep leaves accepted alerts, and no scheduler would expire one.
-func TestAnAcceptanceDoesNotLandAfterItsRuleIsDeleted(t *testing.T) {
+// lostAnswerStore commits, then reports the store unavailable once: the
+// commit landed, and its caller does not know.
+type lostAnswerStore struct {
+	racingStore
+	lost bool
+}
+
+func (l *lostAnswerStore) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Versions, error) {
+	v, err := l.racingStore.Commit(ctx, uow)
+	if err == nil && !l.lost {
+		l.lost = true
+		return nil, controlstate.ErrUnavailable
+	}
+	return v, err
+}
+
+// A reopening whose answer was lost may have landed, so the sweep checks the
+// rule after a failed commit too.
+func TestExpiryClosesAReopeningWhoseAnswerWasLost(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
-	soon := f.clock.Add(time.Hour)
-	rs := &racingStore{Store: f.s}
-	rs.before = func() {
-		_, err := rulelife.Delete(t.Context(), f.s, nil, f.rule, controlstate.Absent, f.clock.Format(time.RFC3339), 3)
+	soon := f.clock.Add(10 * time.Minute)
+	_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
+	require.NoError(t, err)
+
+	at := f.clock.Add(time.Hour)
+	ls := &lostAnswerStore{racingStore: racingStore{Store: f.s}}
+	ls.before = func() {
+		_, err := rulelife.Delete(t.Context(), f.s, nil, f.rule, controlstate.Absent, at.UTC().Format(time.RFC3339Nano), 3)
 		require.NoError(t, err)
 	}
-	_, err := alertlife.Accept(t.Context(), rs, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
-	require.ErrorIs(t, err, controlstate.ErrConflict)
-	assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus])
-
-	_, err = alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
-	require.ErrorIs(t, err, alertlife.ErrRuleDeleted)
-	require.ErrorIs(t, err, alertlife.ErrInvalidTransition)
-	assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus])
+	_, err = alertlife.ExpireAcceptances(t.Context(), ls, f.rule, at, 3)
+	require.ErrorIs(t, err, controlstate.ErrUnavailable)
+	assert.Equal(t, alertlife.StatusResolved, f.alert("a").Fields[alertlife.FieldStatus])
 }
 
 // The evaluation reads its active alerts before the sources, and the alerts of

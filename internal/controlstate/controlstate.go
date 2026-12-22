@@ -91,7 +91,10 @@ func (s Snapshot) Get(k Key) Entry {
 }
 
 // Precondition requires an entity to be at a version when the unit of work
-// commits. Version Absent requires the entity not to exist.
+// commits. Version Absent requires the entity not to exist. It comes with a
+// Write of the same key: the write is what takes the next version, so a check
+// of an entity the unit does not write is refused (Validate). To depend on
+// an alert's status without writing it, see Bump.Hold.
 type Precondition struct {
 	Key     Key
 	Version Version
@@ -100,8 +103,7 @@ type Precondition struct {
 // Expect builds the precondition that the entry is still as it was loaded.
 func Expect(e Entry) Precondition { return Precondition{Key: e.Key, Version: e.Version} }
 
-// ExpectAbsent builds the precondition that k does not exist. It must come with
-// a write that creates k in the same unit of work.
+// ExpectAbsent builds the precondition that k does not exist.
 func ExpectAbsent(k Key) Precondition { return Precondition{Key: k, Version: Absent} }
 
 // Write replaces the fields of an entity. Its key must carry a precondition
@@ -240,19 +242,13 @@ func (u UnitOfWork) Validate() error {
 			if written[b.Key] {
 				return fmt.Errorf("%w: bump of %s holds a status the same unit writes", ErrInvalid, b.Key)
 			}
-			// The ledger proves the hold inside the bump's transaction, which
-			// needs a posting: the counters it adds.
-			if len(b.Add) == 0 {
-				return fmt.Errorf("%w: bump of %s holds a status but adds to no counter", ErrInvalid, b.Key)
-			}
 		}
 	}
-	// An absent precondition only guards a create. A ledger can prove that an
-	// entity exists at a version, not that it is still absent without
-	// creating it, so every adapter requires the create alongside.
-	for k, v := range expected {
-		if v == Absent && !written[k] {
-			return fmt.Errorf("%w: absent precondition on %s without a write", ErrInvalid, k)
+	// The version a write takes is the check: a ledger refuses a version
+	// already taken, and has no check of a version nobody writes.
+	for k := range expected {
+		if !written[k] {
+			return fmt.Errorf("%w: precondition on %s without a write", ErrInvalid, k)
 		}
 	}
 	for _, r := range u.Records {

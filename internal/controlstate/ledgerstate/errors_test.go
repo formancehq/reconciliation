@@ -75,22 +75,10 @@ func TestMapErrorClassifiesEveryKind(t *testing.T) {
 		got := mapError(ledgerErr(t, tc.code, tc.reason, tc.msg))
 		assert.ErrorIs(t, got, tc.want, "%s %s", tc.code, tc.reason)
 	}
-	// A guard or a hold that found another balance: a negative save, read
-	// from the ErrorInfo metadata, never from the message.
-	for _, tc := range []struct {
-		md   map[string]string
-		want error
-	}{
-		{map[string]string{"amount": "-1"}, controlstate.ErrConflict},
-		{map[string]string{"amount": "-12"}, controlstate.ErrConflict},
-		{map[string]string{"amount": "5"}, controlstate.ErrRejected},
-		{nil, controlstate.ErrRejected},
-	} {
-		got := mapError(ledgerErrMeta(t, codes.FailedPrecondition, "NUMSCRIPT_EXECUTION_ERROR", "numscript negative amount", tc.md))
-		assert.ErrorIs(t, got, tc.want, "%v", tc.md)
-	}
-	got := mapError(ledgerErrMeta(t, codes.FailedPrecondition, "INVALID_SCRIPT", "", map[string]string{"amount": "-1"}))
-	assert.ErrorIs(t, got, controlstate.ErrRejected, "a negative amount under another reason")
+	// No unit of work sends a computed amount, so a negative one is a bug of
+	// the adapter, never a state that moved on.
+	got := mapError(ledgerErrMeta(t, codes.FailedPrecondition, "NUMSCRIPT_EXECUTION_ERROR", "numscript negative amount", map[string]string{"amount": "-1"}))
+	assert.ErrorIs(t, got, controlstate.ErrRejected)
 
 	plain := errors.New("not grpc")
 	assert.Equal(t, plain, mapError(plain))
