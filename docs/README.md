@@ -25,6 +25,7 @@ A change to a behavior updates the page that owns it, in the same change. [AGENT
 | Templates | [technical/templates.md](./technical/templates.md) |
 | Control ledger storage model | [technical/ledger-v3-storage.md](./technical/ledger-v3-storage.md) |
 | Scheduler | [technical/scheduler.md](./technical/scheduler.md) |
+| Configuration | [technical/configuration.md](./technical/configuration.md) |
 | Status of the v3.0.0 release | [technical/v3-handover.md](./technical/v3-handover.md) |
 | Decision index | [prd/adr-index.md](./prd/adr-index.md) |
 | Product requirements | [prd/README.md](./prd/README.md) |

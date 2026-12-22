@@ -18,7 +18,7 @@ State lives on a control ledger (RFC 0022): start with `docs/technical/architect
 | `internal/ledger`, `ledgerauth`, `ledgerpb`, `ledgerschema` | `architecture.md`, `ledger-grpc-audit.md`, `proto/ledger/README.md` | Calls only tests and `tools/` make live in `internal/ledger/ledgertest`. The transport retries `UNAVAILABLE` only, 5 attempts at most (`ledger.GRPCRetryPolicy`). A plaintext connection needs `--ledger-insecure`. The token claims the scopes the service calls, no more (`ledgerauth/token.go`). |
 | `internal/scheduler` | `scheduler.md` | One capture per tick, whatever the number of replicas: `alertlife.EvaluateTick` claims the rule's sequence. The Lease is an optimization only. |
 | `internal/templates`, `internal/engine` | `templates.md`, ADR-004, ADR-006, `color-of-money.md` | Templates are typed Go, with no expression language. A verdict change comes with a golden case in `internal/templates/testdata/golden`. |
-| `cmd` | `ledger-v3-storage.md` (startup and provisioning), `v3-handover.md` §6 | The Operator passes environment variables only. Check a renamed or removed flag against the Operator checkout before it lands. |
+| `cmd` | `configuration.md`, `ledger-v3-storage.md` (startup and provisioning), `v3-handover.md` §6 | The Operator passes environment variables only. Check a renamed or removed flag against the Operator checkout before it lands. |
 
 Docs live under `docs/technical/`, ADRs under `docs/prd/`. When sources disagree, trust them in this order:
 
@@ -67,6 +67,7 @@ A behavior change updates its doc in the same change:
 | Control-ledger accounts, assets, indexes | `docs/technical/ledger-v3-storage.md` |
 | Rule or alert lifecycle | `docs/technical/workflows.md` |
 | Scheduler | `docs/technical/scheduler.md` |
+| A flag of `serve` added, renamed or removed, or its default | `docs/technical/configuration.md` (`TestEveryOwnFlagIsDocumented`) |
 | Status of a release claim | `docs/technical/v3-handover.md` |
 | An ADR accepted, superseded, amended or implemented | `docs/prd/adr-index.md` |
 

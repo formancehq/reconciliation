@@ -119,7 +119,9 @@ sequenceDiagram
 - **Conflicts re-plan.** Every transition, an occurrence included, expects the alert's version. When a
   person acted on an alert, or its acceptance expired, the evaluation loads the state and plans again
   from the same reading: the sources did not change their answer. When the rule changed or another
-  evaluation committed, it reads the sources again (5 attempts). Every attempt reads the rule with its sequence or
+  evaluation committed, it reads the sources again (5 attempts). The run then takes the time of the new
+  reading (`Run.Now`), and the period of that time: with the time it started, an alert that the other evaluation
+  opened could read as resolved before it opened. Every attempt reads the rule with its sequence or
   after it, so a rule changed meanwhile is judged on its new definition, never on the old one. The idempotency key hashes the
   whole commit: the versions read, so a re-plan never reuses a rejected key, and the evaluation ID, time
   and trigger, so two evaluations never share one.
@@ -372,7 +374,7 @@ accepted alert that reopens 26, one per metadata field. `alertlife.Plan` cuts th
   complete. An evaluation that was cut short has none.
 - **Each batch claims the next version of the rule's sequence.** When a person acts on an alert between two
   batches, or an acceptance expires, the rest is planned again from the same reading; the alerts already written
-  stay as they are. A rule change makes the evaluation read the sources again. When another evaluation of the
+  stay as they are. A rule change makes the evaluation read the sources again, at a new time. When another evaluation of the
   rule starts to write, this one stops (`ErrSuperseded`, `409 CONFLICT` on demand): the newer reading judges
   every alert, those already written included.
 - **The rule says so.** The batches before the last set `runningEvaluation` on the sequence: the evaluation, the

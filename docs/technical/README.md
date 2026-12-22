@@ -12,6 +12,7 @@ Engineering reference for the Reconciliation service. Start with [architecture.m
 | Write a rule, or add a template | [templates.md](./templates.md) |
 | Change an account, an asset, an index or a stored program | [ledger-v3-storage.md](./ledger-v3-storage.md) |
 | Understand when a scheduled rule runs, and on which replica | [scheduler.md](./scheduler.md) |
+| Configure the service, or find the default of a flag | [configuration.md](./configuration.md) |
 | Understand why an alert belongs to a period | [alert-period-model.md](./alert-period-model.md) |
 | Know what a balance means on a ledger with colors | [color-of-money.md](./color-of-money.md) |
 | Check what is proven before the v3.0.0 release | [v3-handover.md](./v3-handover.md) |
@@ -31,6 +32,7 @@ These pages are authoritative. They describe what the code does now, with no his
 | [alert-period-model.md](./alert-period-model.md) | Period derivation and period status |
 | [scheduler.md](./scheduler.md) | Cron firings, several replicas, shutdown |
 | [color-of-money.md](./color-of-money.md) | Ledger colors in data-ledger reads |
+| [configuration.md](./configuration.md) | The flags and environment variables of `serve`, and their defaults |
 
 ## Release records
 
