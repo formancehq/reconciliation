@@ -183,7 +183,7 @@ type Alert struct {
 	CreatedAt  time.Time         `json:"createdAt"`
 	UpdatedAt  time.Time         `json:"updatedAt"`
 	// StateVersion is the alert's version on the control ledger (its V
-	// balance, RFC 0022), which an occurrence does not change; the API serves
+	// balance, RFC 0022), which every write on it increases; the API serves
 	// it as the ETag. Zero on a store that has no versions.
 	StateVersion uint64 `json:"-"`
 }

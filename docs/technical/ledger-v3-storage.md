@@ -42,14 +42,14 @@ When this page and the code disagree, the code is right.
 The chart is `ledgerstate.Recon`. Each entity of the port has one account for its whole life. A
 key `{kind, id}` maps to an address:
 
-| Account type | Pattern | Persistence | Port key | Holds |
-|---|---|---|---|---|
-| `gauge` | `pool:rule:{rule}` | NORMAL | none | The overdraft source of every posting of the rule |
-| `rule` | `rule:{rule}` | NORMAL | `{rule, <ruleId>}` | The rule: version and configuration |
-| `eval` | `eval:rule:{rule}` | NORMAL | `{eval, <ruleId>}` | The rule's sequence: last evaluation (`lastVerdict`, `lastCaptureAt`, `lastEvaluationID`), `lastTick`, and `state` and `enabled`, copied from the rule and checked by every evaluation; captures and rule activity are recorded on it |
-| `alert` | `alert:rule:{rule}:per:{period}:fp:{fp}` | NORMAL | `{alert, <ruleId>:<period>:<fpHash>}` | One alert: version, status unit, occurrences, fields |
-| `relay` | `relay:{name}` | NORMAL | `{relay, <name>}` | A cursor of the event relay (`relay:events`) |
-| `relay-gauge` | `pool:relay` | NORMAL | none | The overdraft source of the relay cursors |
+| Account type | Pattern | Port key | Holds |
+|---|---|---|---|
+| `gauge` | `pool:rule:{rule}` | none | The overdraft source of every posting of the rule |
+| `rule` | `rule:{rule}` | `{rule, <ruleId>}` | The rule: version and configuration |
+| `eval` | `eval:rule:{rule}` | `{eval, <ruleId>}` | The rule's sequence: last evaluation (`lastVerdict`, `lastCaptureAt`, `lastEvaluationID`), `lastTick`, and `state` and `enabled`, copied from the rule and checked by every evaluation; captures and rule activity are recorded on it. An expiry of acceptances claims it too, without a record |
+| `alert` | `alert:rule:{rule}:per:{period}:fp:{fp}` | `{alert, <ruleId>:<period>:<fpHash>}` | One alert: version, status unit, occurrences, fields |
+| `relay` | `relay:{name}` | `{relay, <name>}` | A cursor of the event relay (`relay:events`) |
+| `relay-gauge` | `pool:relay` | none | The overdraft source of the relay cursors |
 
 **Segment constraints.** The ledger enforces them, and `Recon.Address` checks them first, so a
 malformed key fails with `ErrInvalid` before anything reaches the Ledger:
@@ -117,8 +117,8 @@ acceptance or an expiry needs no lock on the rule either: see
 **Idempotency keys.** The key sent to the Ledger is `cs2:` followed by the hex SHA-256 of the
 control ledger's name, a zero byte and the hash of the unit of work's content
 (`UnitOfWork.ContentKey`: the writes, with the versions they replace and their records, and the claim). No caller
-builds a key. Two intents differ by content, since each carries its own event or evaluation ID, and a
-re-plan expects newer versions. Ledger keys are global to the
+builds a key. Two intents differ by content: an evaluation and an alert transition carry their own ID,
+and a rule change carries its time. A re-plan expects newer versions. Ledger keys are global to the
 cluster, so the ledger name keeps two control ledgers on one cluster apart. A retransmit inside the
 Ledger's idempotency window (24 hours by default) returns the first outcome. After the window, the
 references of the writes make the replay fail with `ErrConflict` instead of counting twice.
@@ -221,9 +221,9 @@ the `evaluation.failed` meta-alert keeps the same two fields. A rule change is a
 The Ledger enforces metadata limits per command. `Discover` reads them from the cluster policy at
 startup. The defaults are 128 entries per entity, 256 bytes per key, 16 KiB per value, 64 KiB per
 entity and 1 MiB per command. A command is one batch: the Ledger adds up the metadata of every
-transaction in it (Ledger `main` `f919af17d`, `internal/domain/processing/processor.go:285-288`).
+transaction in it (Ledger `main` `33b01bc66`, `internal/domain/processing/processor.go:259-262`).
 A limit that the policy leaves at 0 keeps the default. An idempotency retention of 0 means that the
-Ledger never expires a key (Ledger `main` `5df003428`, `misc/proto/common.proto:554`), and the
+Ledger never expires a key (Ledger `main` `33b01bc66`, `misc/proto/common.proto:546`), and the
 startup log then says that keys are kept forever. The adapter
 checks every batch against the metadata limits before it sends it, so a unit of work that breaks one fails with
 `ErrInvalid` and keeps its idempotency key free. The planners keep an evaluation's unit of work
@@ -241,7 +241,7 @@ and a capture stays within 12 KiB (see [templates.md](./templates.md#evidence-si
 | `List(kind, match)` | `ListAccounts` on the kind's prefix and an exact match per projected field, every page |
 | `ListPage(kind, match, cursor, limit)` | One `ListAccounts` page, in address order (100 by default). The API's alert list reads one per status it crosses |
 | `Records(subject, query, cursor, limit)` | One `ListTransactions` page on `cs_subject`, `cs_record_kind` (equal to the kind, or present when the query names none), an exact match per projected record field, a range on the transaction timestamp when the query has a time bound, and a range on the transaction ID when it has a sequence bound (no index needed), newest first or, with `reverse`, oldest first. The API's captures, timelines and alert events read one such page per request |
-| `Feed(after, limit)` | `ListTransactions` on transactions above an ID that carry `cs_record_kind`, oldest first. The event relay reads it |
+| `Feed(kind, after, limit)` | One `ListTransactions` page of the records of that kind above a transaction ID, oldest first. The event relay reads the `activity` records with it |
 | `Gauges(keys...)` | One `ListAccounts` on an `or` of exact gauge addresses. Returns each negative balance, negated |
 
 The reads use no `Barrier`. Ledger v3 reads are linearizable, and a read through a metadata index
@@ -255,6 +255,8 @@ The rules list reads its alert counts from the gauges: `−balance(pool:rule:{id
 rule's open alerts, and the same for `ACK` and `ACCEPTED`. A page of rules costs one `ListAccounts`
 call, with no scan of alerts. Startup recovery reads the gauges the same way, to find the deleted
 rules whose alerts are not closed yet, and the scheduler to find the rules with accepted alerts.
+An evaluation reads its rule's gauge and lists no alert when it counts none, and a repeated `DELETE` reads it
+to know whether its sweep is finished.
 
 Do not count alerts with `AggregateVolumes` over alert accounts without a `status` filter: it sums
 every asset of every account, resolved history included.
@@ -282,7 +284,7 @@ every asset of every account, resolved history included.
    ledger it did not create. The marker protects against a wrong name; it does not stop another
    service from writing to the control ledger.
 4. **`Provision`**: adds the account types the ledger lacks, declares the indexed metadata fields
-   as strings, creates the missing indexes, and in `stored` mode saves the programs. The first
+   as strings, creates the missing indexes, and saves the programs. The first
    three read first. The programs are sent at each start, and the Ledger refuses a version it already
    has. A restart therefore changes nothing. Besides the metadata indexes, it
    creates two builtin transaction indexes: `TX_BUILTIN_INDEX_REFERENCE`, for the
@@ -296,8 +298,7 @@ account type that already holds accounts, needs a migration plan.
 ## Accounts at zero stay
 
 An alert keeps its account when it closes: it gives back its status unit and keeps its version, its
-occurrences and its metadata. The Ledger keeps every account at zero (formancehq/ledger#2842 removed
-the account types that did not), so nothing in the control ledger ever disappears.
+occurrences and its metadata. The Ledger keeps every account at zero, so nothing in the control ledger ever disappears.
 
 ## Verification
 

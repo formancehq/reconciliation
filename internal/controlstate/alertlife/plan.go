@@ -203,7 +203,7 @@ type Run struct {
 	EvaluationID string
 }
 
-// FieldFailedStage is the stage an evaluation failed at: read or evaluate.
+// FieldFailedStage is the stage an evaluation failed at: read, evaluate or commit.
 const FieldFailedStage = "failedStage"
 
 // FieldEvidence is the Outcome.Extra field the capture collects: the

@@ -3,8 +3,13 @@
 > ⏳ The `/audit` routes this recipe calls are not served in `v3.0.0`: they were removed from the
 > spike on 2026-12-04 and come back with signing and the audit API (P1, P6). The last version that
 > serves them is `926ae329`.
+>
+> ⚠️ **2026-12-22: the recipe needs another source for the signed bytes.** On the RC.7 line, the Ledger's audit API
+> no longer returns the signed payload or the signature of an entry: `AuditEntryView` keeps `signing_key_id` only
+> (Ledger `main` `33b01bc66`, `misc/proto/audit.proto:97-115`). Step 2 and `verify-audit.mjs` depend on both, so
+> settle this before the audit API is built.
 
-Every write reconciliation makes to its control ledger — provisioning, each rule
+With a signing key configured, every write reconciliation makes to its control ledger — provisioning, each rule
 evaluation, every alert transition (open / acknowledge / resolve / accept /
 snooze) — is signed with reconciliation's Ed25519 key before it is committed. From
 the **public half of that key alone** you can prove, with no ledger credentials
@@ -54,23 +59,23 @@ take the same raw public key, payload, and signature.
 
 ### Notes
 
-- **Unsigned entries.** At most the very first key-registration is unsigned (the
+- **Unsigned entries.** With a signing key configured, at most the very first key-registration is unsigned (the
   ledger accepts an unsigned registration only while its keystore is still empty —
   the bootstrap window); every write after the key is active is signed. The
   reference script counts these separately so you can see there is nothing else.
 - **Key rotation.** Retired public keys stay published and stay verifiable; an
   entry names the `keyId` that signed it, so historical entries verify against the
   key that was active when they were written.
-- **One key across restarts.** Reconciliation refuses to start without a signing
-  seed (`AUDIT_SIGNING_KEY_SEED`, `--audit-signing-key-seed` or
-  `--audit-signing-key-seed-file`), so it signs with the same key after a restart.
+- **One key across restarts.** Signing is optional. With a seed (`AUDIT_SIGNING_KEY_SEED`,
+  `--audit-signing-key-seed` or `--audit-signing-key-seed-file`), it signs with the same key after a restart.
+  Without one, writes are unsigned, and startup fails only when the cluster requires signatures.
   `--audit-signing-key-ephemeral` allows a key generated at boot, for development
   only: that key changes on every restart, and a ledger that already holds a key
   refuses the new one. The seed is never logged.
 - **Only the control ledger.** `GET /audit/entries/{sequence}` answers `404` for an
   entry that does not touch the control ledger: the sequence is bucket-wide.
   A Ledger outage answers `503`, never an empty list.
-- **Spot-check from the screen.** In the app, expanding any event on an alert's
+- **Spot-check from the screen (planned, with the audit API).** Expanding any event on an alert's
   timeline resolves that action to its signed audit entry and verifies the
   signature in-browser — the same check as the script, per action. That path is a
   convenience over the public verification here, not a substitute for it.

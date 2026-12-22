@@ -31,7 +31,7 @@ The types are the v2.5.0 ones, so existing webhook subscriptions keep matching.
 | Type | Record action | Published when | `event.type` |
 |---|---|---|---|
 | `OPENED_ALERT` | `alert.opened` | An evaluation fails a check that has no live alert | `fail` |
-| `UPDATED_ALERT` | `alert.occurred` | A later evaluation fails again on an open, acknowledged or accepted alert: an occurrence | `fail` |
+| `UPDATED_ALERT` | `alert.occurred` | A later evaluation finds another gap or another evidence on an open, acknowledged or accepted alert: an occurrence | `fail` |
 | `ACKNOWLEDGED_ALERT` | `alert.acknowledged` | A person acknowledges an `OPEN` alert | `ack` |
 | `RESOLVED_ALERT` | `alert.resolved` | A passing evaluation (`auto`), a person (`fixed_by_booking`), an evaluation that no longer reports the fingerprint (`not_reported`) or a rule deletion (`rule_deleted`) closes the alert | `pass`, or `resolve` for a person |
 | `ACCEPTED_ALERT` | `alert.accepted` | A person accepts the discrepancy | `accept` |
@@ -39,7 +39,7 @@ The types are the v2.5.0 ones, so existing webhook subscriptions keep matching.
 | `SNOOZED_ALERT` | `alert.snoozed` | A person snoozes an `OPEN` or `ACKNOWLEDGED` alert | `snooze` |
 | `UNSNOOZED_ALERT` | `alert.unsnoozed` | A person lifts a snooze | `unsnooze` |
 
-- **Every occurrence publishes `UPDATED_ALERT`**, whether the evidence changed or not. An occurrence does not change the alert version.
+- **Every occurrence publishes `UPDATED_ALERT`** and takes the alert's next version. An evaluation that finds the same gap and the same evidence writes nothing on the alert and publishes nothing. A meta-alert has no evidence to compare: every evaluation that fails the same way is an occurrence.
 - **A snoozed alert still publishes.** The consumer holds the notifications of an alert whose `snooze.until` is ahead. Every transition that closes an alert clears its snooze.
 - **Acceptance expiry does not wait for a failure.** The scheduler reopens an acceptance past its `expiresAt` at the rule's next tick, which publishes `REOPENED_ALERT` with `acceptance_expired`.
 - **Meta-alerts** use the same types. Their `alert.fingerprint` is `evaluation.failed` (an evaluation could not read, evaluate or write) or `alert.cap` (an evaluation planned more transitions than one batch allows), and their `periodID` is `meta`. A consumer that only wants business discrepancies filters them out by fingerprint.
@@ -79,7 +79,7 @@ Example `RESOLVED_ALERT` payload, after a corrective booking:
     "createdAt": "2026-12-01T09:00:00Z",
     "updatedAt": "2026-12-01T14:05:12Z"
   },
-  "alertVersion": 3,
+  "alertVersion": 7,
   "event": {
     "id": "0193a1c4-7e2b-7c41-9d0e-5b8f2a6c1d34",
     "alertID": "6f0d6c1e-2a4b-4c8e-9f51-0b7c2d3e4f50",
@@ -90,7 +90,7 @@ Example `RESOLVED_ALERT` payload, after a corrective booking:
       "action": "alert.resolved",
       "at": "2026-12-01T14:05:12Z",
       "event": "0193a1c4-7e2b-7c41-9d0e-5b8f2a6c1d34",
-      "fromVersion": "2",
+      "fromVersion": "6",
       "fromStatus": "ack",
       "toStatus": "resolved",
       "actor": "ops@example.com",
@@ -111,7 +111,7 @@ Example `RESOLVED_ALERT` payload, after a corrective booking:
 - **At least once.** The cursor is an entity of the control ledger (`relay:events`), moved with compare-and-swap. A broker failure, or a crash between publish and cursor, publishes the same events again with the same IDs. A restore rewinds the cursor with the records, so the relay never republishes what the restore removed.
 - **No duplicate webhook deliveries.** Webhooks deduplicates on the broker message UUID, which is the event ID.
 - **One relay per Stack.** The relay runs on the replica that runs the scheduler, and only with a broker configured. Without a broker, the events wait in the control ledger and go out, from the first one, once a broker is configured.
-- **Ordering.** One relay publishes in commit order. After a retry, two events of one alert may arrive out of order. Keep the `alert` with the highest `alertVersion`, and deduplicate on `event.id`. Several events can carry the same `alertVersion`: occurrences keep it, and events published from one page see the same state.
+- **Ordering.** One relay publishes in commit order. After a retry, two events of one alert may arrive out of order. Keep the `alert` with the highest `alertVersion`, and deduplicate on `event.id`. Several events can carry the same `alertVersion`: `alert` is read when the event is published, so events published from one page see the same state. `event.payload.fromVersion` is the version each transition started from.
 - **No Ledger events sink.** The sink filters on event types only, publishes ledger log events, and identifies them by a log sequence that a restore reuses. Reconciliation does not use it (Jira EN-2724 is not needed).
 
 ## Evolution
@@ -126,7 +126,7 @@ Within v3 the payload only grows. Later minors add fields and enum values, such 
 | Payload | `{alert, event}`, with the v2 alert event row | `{alert, alertVersion, event}` |
 | `idempotency_key` | The alert event row ID | The event ID, a UUIDv7 stored with the transition; also the message UUID |
 | Snooze events | Published | Published (snooze ships in v3.0.0) |
-| Repeat failure | `UPDATED_ALERT` on every failing run | `UPDATED_ALERT` on every occurrence; the alert version does not change |
+| Repeat failure | `UPDATED_ALERT` on every failing run | `UPDATED_ALERT` when the gap or the evidence changed; the alert takes a new version |
 | Reopen reasons | None | `failed_again`, `amount_changed`, `acceptance_expired` |
 
 When the events slice (S13, EN-2763) lands on `main`, the schema is generated from the Go types into `docs/events/`, as Ledger does with `docs events --write-dir docs/events`, and this draft moves there.

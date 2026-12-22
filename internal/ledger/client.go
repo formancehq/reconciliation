@@ -372,7 +372,7 @@ func (c *Client) CreateLedgerWithMetadata(ctx context.Context, name string, sche
 // path that brings a previously-created control ledger up to the current chart
 // (F8), so an *additive* chart change (a new account type) no longer requires
 // recreating the ledger. A conflicting redefinition (same name, different
-// pattern/persistence — or a type that already holds accounts) still surfaces
+// pattern — or a type that already holds accounts) still surfaces
 // its error: changing an existing type is not an additive evolution.
 func (c *Client) AddAccountType(ctx context.Context, ledger string, accountType *commonpb.AccountType) error {
 	_, err := c.Apply(ctx, &servicepb.Request{

@@ -36,11 +36,11 @@ type Layout interface {
 
 // Recon is the reconciliation chart of RFC 0022 (9959818):
 //
-//	pool:rule:{ruleId}                            gauge, NORMAL
+//	pool:rule:{ruleId}                            gauge
 //	rule:{ruleId}                                 key {rule, ruleId}
 //	eval:rule:{ruleId}                            key {eval, ruleId}
 //	alert:rule:{ruleId}:per:{period}:fp:{fpHash}  key {alert, ruleId:period:fpHash}
-//	pool:relay                                    gauge of the relay cursors, NORMAL
+//	pool:relay                                    gauge of the relay cursors
 //	relay:{name}                                  key {relay, name}: the event relay's cursor
 //
 // No transaction carries its rule: no read filters transactions on it, and an

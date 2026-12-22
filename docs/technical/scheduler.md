@@ -70,14 +70,15 @@ The guard is in memory, so it covers one scheduler. Run now and a second
 replica can still read beside it, and the sequence keeps one capture per tick
 (`TestTick_DoesNotStartARuleStillRunning`).
 
-**Time limits.** An evaluation has five minutes to read its sources and compute
+**Time limits.** Each attempt of an evaluation has five minutes to read its sources and compute
 (`service.EvaluationTimeout`). Past them it is a failed read: an `ERROR` capture
 (`failedStage=read`) and the `evaluation.failed` meta-alert. The limit also
 applies to Run now and to the check of a resolution. The scheduler gives ten
 minutes to each call it waits for (`runTimeout`): the list of rules, and the
 sweep and evaluation of one rule together. Only a control ledger that does not
 answer, or a run that starts over several times, reaches it. The run is then
-canceled and logged, writes nothing, and is tried again at the next wake.
+canceled and logged, and is tried again at the next wake. Its evaluation writes nothing; the expiry batches
+already committed stay.
 Without these limits, a call that never answers would hold its rule back until
 a restart (`TestRun_GoesOnAfterACallThatHangs`,
 `TestPortAnEvaluationThatHangsIsRecordedAsAFailedRead`).
@@ -156,10 +157,9 @@ replica would publish the same events again
 
 An evaluation is one unit of work on the control ledger, so a canceled
 evaluation leaves no partial state: either its capture and transitions commit
-together, or nothing does. Canceling one still costs a run: the control read
-the ledgers and recorded nothing for that tick, which is the silent
-non-execution this product exists to catch, and it would land on every rolling
-deploy.
+together, or nothing does. Canceling one still costs its reads, and
+delays its tick to the next start: the control runs late, on a later read. If a newer firing has come due by
+then, only that one runs. It would happen on every rolling deploy.
 
 So the scheduler keeps two contexts apart:
 
@@ -185,7 +185,7 @@ the scheduler keeps ticking through it. So `GRACE_PERIOD`, the 10 s drain and
 the other `OnStop` hooks share the 25 s: a five-second routing grace and the
 drain fit (`TestShutdownGraceFitsTheStopBudget`), and a longer `GRACE_PERIOD`
 cuts the drain when the budget runs out; the hook logs it. An evaluation killed
-past that loses its tick, not its state: its commit is all or nothing.
+past that runs late, after the restart, and leaves no partial state: its commit is all or nothing.
 
 The grace is a *shutdown* budget, not a bound on how long an evaluation may run.
 That bound is `EvaluationTimeout`.

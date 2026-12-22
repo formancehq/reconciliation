@@ -5,8 +5,7 @@ Reconciliation reads is the **sum across those buckets**. This page states what 
 does not cost. The design of a source that selects a bucket is in
 [color-scoped-sources.md](./color-scoped-sources.md).
 
-Verified against the ledger at `0b4676d97` (color landed in `59f7ce86c`,
-`feat!: color of money — segregated balances per (account, asset, color)`) and the
+Verified against Ledger `main` `33b01bc66` and the
 vendored contract in [common.proto](../../proto/ledger/common.proto) /
 [bucket.proto](../../proto/ledger/bucket.proto). The upstream reference is
 `docs/technical/architecture/data-model/color-of-money.md` in `formancehq/ledger`.
@@ -41,7 +40,7 @@ It removes the dimension at the wire, deliberately:
 
 The two server flags are locked by
 [client_color_test.go](../../internal/ledger/client_color_test.go), which feeds an uncolored
-and a `RESERVED` row for the same asset and asserts the single summed total. Every source
+and a `RESERVED` row for the same asset and asserts the single summed total. Every `ledger` source
 balance goes through `AggregateVolumes`, and the balance of each account of `account_differences`
 through `holdingOf`. Both refuse a value they cannot read (`ledger.volumeBalance` in
 [client.go](../../internal/ledger/client.go) for the first).
@@ -98,8 +97,8 @@ Reconciliation's own state on the control ledger is unaffected:
 
 - Every posting the v3 control store emits is **uncolored**. The layout is one account per
   entity: each rule, sequence and alert account holds `V` (its version), and an alert also
-  holds its status unit (`OPEN`, `ACK` or `ACCEPTED`), all posted from the rule's gauge `pool:rule:{id}`;
-  record transactions post `CSR` from the gauge to itself. All of it lives in the `""` bucket
+  holds its status unit (`OPEN`, `ACK` or `ACCEPTED`), all posted from the rule's gauge `pool:rule:{id}`,
+  or from `pool:relay` for the relay's cursor. An `Idempotency-Key` marker posts `CSR` from a gauge to itself. All of it lives in the `""` bucket
   (see [ledger-v3-storage.md](./ledger-v3-storage.md)).
 - The control store reads **only the uncolored bucket**. `entryOf` and `Gauges` in
   [ledgerstate.go](../../internal/controlstate/ledgerstate/ledgerstate.go) skip any volume row
@@ -110,8 +109,5 @@ Reconciliation's own state on the control ledger is unaffected:
   `INSUFFICIENT_FUNDS` to `ErrConflict`. The
   upstream `ColorKnown` asymmetry, where a Numscript insufficient-funds error omits the `color`
   key while a direct-posting failure carries it, never reaches this logic.
-- The streamed-account path for data ledgers reads no balance, so uncollapsed rows cannot be
-  folded wrongly there. Should it read one again, the fold must **accumulate** per asset rather
-  than assign: rows arrive sorted by `(asset, color)` ascending, which is exactly the shape that
-  punishes an assigning fold. It must also refuse a value it cannot read, as
-  `ledger.volumeBalance` does.
+- The streamed-account path for data ledgers returns one row per `(asset, color)`. `holdingOf` adds every
+  row of the asset and refuses a volume it cannot read, so no bucket is lost.

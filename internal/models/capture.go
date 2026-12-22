@@ -41,14 +41,14 @@ type Capture struct {
 	EvaluationID  uuid.UUID       `json:"evaluationID"`
 	TemplateKind  string          `json:"templateKind"`
 	Verdict       Verdict         `json:"verdict"`
-	Trigger       string          `json:"trigger"` // "scheduled" | "manual"
+	Trigger       string          `json:"trigger"` // "scheduled" | "manual" | "resolve"
 	CapturedAt    time.Time       `json:"capturedAt"`
 	Evidence      json.RawMessage `json:"evidence,omitempty"`
 	RuleRevision  string          `json:"ruleRevision,omitempty"`
 	PIT           time.Time       `json:"pit,omitzero"`
 	StartedAt     time.Time       `json:"startedAt,omitzero"`
 	Error         string          `json:"error,omitempty"`
-	// FailedStage is where a failed evaluation stopped: read or evaluate.
+	// FailedStage is where a failed evaluation stopped: read, evaluate or commit.
 	FailedStage string `json:"failedStage,omitempty"`
 	// TransitionCount is how many alert transitions the evaluation made. The
 	// rule's timeline lists the first 50 at most; the rule's alerts hold

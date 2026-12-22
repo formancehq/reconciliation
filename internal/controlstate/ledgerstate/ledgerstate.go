@@ -11,9 +11,9 @@
 //   - A move posts units of a status asset (OPEN) between
 //     the gauge and the entity. Giving back a unit the entity does not hold fails on
 //     insufficient funds, so the move also proves the status it leaves.
-//   - A record is transaction metadata: on the transaction of its subject's
-//     write when there is one, otherwise on a transaction of its own that
-//     posts one unit from the gauge to itself.
+//   - A record is transaction metadata: on the transaction of the write
+//     it describes. A claim marker has a transaction of its own, which posts
+//     one unit from a gauge to itself.
 //
 // The gauge is the overdraft source of every posting. Its negative balances
 // are counts: with the reconciliation layout, one gauge per rule gives the
@@ -611,7 +611,6 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, q control
 	return out, next, nil
 }
 
-// txTime reads a transaction's timestamp, microseconds since the epoch.
 // txTime is the commit time of a record's transaction. The Ledger dates every
 // transaction, so one without a date is an error, never year 1 (AGENTS.md,
 // invariant 2).

@@ -75,16 +75,18 @@ belongs to the period of its read time, even when a late tick runs after a
 cut-off. A re-plan after a conflict reads the sources again and keeps `at` and the
 period; the capture's `readStartedAt` and `readEndedAt` give the actual read.
 
-`alertlife.Load` reads the rule's alerts **of that period** only, and `alertlife.Plan`
-plans against them:
+`alertlife.Load` reads the rule's active alerts **of that period** only (open, acknowledged or accepted), and
+none when the rule's gauge counts none. `alertlife.LoadFailing` adds the resolved alerts that fail again, and
+`alertlife.Plan` plans against them:
 
 - **Identity.** The alert's key is `(rule, period, fingerprint)`, so its account is
   `alert:rule:{id}:per:{period}:fp:{hash}`. The period is a segment of the address
   and a projected field (`periodID` in the API).
 - **Open / occurrence / reopen.** The first failure in a period opens the alert
-  (`OPENED_ALERT`); a later one is an occurrence (`UPDATED_ALERT`); a failure after
+  (`OPENED_ALERT`); a later one is an occurrence (`UPDATED_ALERT`) when its evidence or
+  amount changed, and records nothing otherwise; a failure after
   a resolution *in the same period* reopens it (`REOPENED_ALERT`, reason
-  `failed_again`). A failure in a *new* period opens a fresh alert.
+  `failed_again`). An accepted alert reopens with `amount_changed` or `acceptance_expired`. A failure in a *new* period opens a fresh alert.
 - **Resolution is scoped to the period.** A passing fingerprint, or one the
   evaluation no longer reports (`not_reported`), closes its case for *this* period
   only; an evaluation never moves the alerts of other periods. This is the anti-"cook the books"
@@ -98,9 +100,9 @@ reconcile" — so they are filed in the reserved period `meta`, whatever the rul
 period type:
 
 - `evaluation.failed`: the sources could not be read or evaluated (resolver
-  timeout, budget exceeded, unknown template kind), or the control ledger refused
-  the result for good.
-- `alert.cap`: an evaluation planned more alert writes than the cap, or more
+  timeout, budget exceeded, unknown template kind), the planner cannot use the outcomes (a fingerprint
+  reported twice, an amount that is not an integer), or the control ledger refused the result for good.
+- `alert.cap`: an evaluation planned more opens and reopens than the cap, or more
   metadata than the planner's byte budget, so no data alert moved.
 
 The next run that completes resolves `evaluation.failed`, whatever its verdict. The
@@ -150,7 +152,7 @@ consumers can route and aggregate by period. `REOPENED_ALERT` means a
 |---|---|
 | `PeriodType` + `PeriodID` derivation | [internal/models/rule.go](../../internal/models/rule.go) |
 | `period_id` on the alert | [internal/models/alert.go](../../internal/models/alert.go) |
-| Period-scoped dedup, resolution, meta-alerts (`MetaPeriod`) | `AlertKey`, `Load`, `Plan` in [internal/controlstate/alertlife/plan.go](../../internal/controlstate/alertlife/plan.go) |
+| Period-scoped dedup, resolution, meta-alerts (`MetaPeriod`) | `AlertKey`, `Load`, `LoadFailing`, `Plan` in [internal/controlstate/alertlife/plan.go](../../internal/controlstate/alertlife/plan.go) |
 | Period derivation + threading | `PortService.run` in [internal/api/service/port_eval.go](../../internal/api/service/port_eval.go) |
 | `periodType` on create | `PortService.CreateRule` in [internal/api/service/port_rule.go](../../internal/api/service/port_rule.go) |
 | Storage | the period is a segment of the alert's control-ledger address, `alert:rule:{rule}:per:{period}:fp:{fp}` in [internal/controlstate/ledgerstate/layout.go](../../internal/controlstate/ledgerstate/layout.go) |

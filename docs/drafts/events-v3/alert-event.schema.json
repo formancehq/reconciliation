@@ -16,7 +16,7 @@
         "alertVersion": {
           "type": "integer",
           "minimum": 1,
-          "description": "The alert's version on the control ledger when the event is published. An occurrence keeps it, so several events can carry the same value. Keep the alert with the highest alertVersion."
+          "description": "The alert's version on the control ledger when the event is published. The relay reads the alert at publish time, so several events can carry the same value. Keep the alert with the highest alertVersion."
         },
         "event": {
           "$ref": "#/$defs/AlertEvent"
@@ -72,7 +72,7 @@
               "enum": ["auto", "manual", "not_reported", "rule_deleted"],
               "description": "For alert.resolved, in the control ledger's terms: manual is fixed_by_booking in the alert's resolution."
             },
-            "amount": { "type": "string", "description": "For alert.occurred: the signed gap in minor units." },
+            "amount": { "type": "string", "description": "For alert.occurred: the signed gap, an integer in the gap's unit: minor units, or basis points for exchange_rate_bounds." },
             "actor": { "type": "string", "description": "The person behind an action." },
             "by": { "type": "string", "description": "Copy of actor." },
             "note": { "type": "string" }
@@ -131,8 +131,7 @@
       "required": ["source"],
       "properties": {
         "subject": { "type": "string", "description": "The verified subject of the caller's token." },
-        "source": { "type": "string", "enum": ["token", "declared"] },
-        "declared": { "type": "string", "description": "The by the caller sent. Not a trust anchor." }
+        "source": { "type": "string", "enum": ["token", "anonymous"], "description": "token: the verified subject of the caller's token. anonymous: authentication is off." }
       }
     },
     "Ack": {
@@ -157,7 +156,7 @@
         "evidenceSnapshot": { "type": "object", "description": "For an acceptance: the evidence accepted." },
         "expiresAt": { "type": "string", "format": "date-time" },
         "actor": { "$ref": "#/$defs/Actor" },
-        "acceptedAmount": { "type": "string", "description": "The gap accepted, a signed integer in minor units." },
+        "acceptedAmount": { "type": "string", "description": "The gap accepted, a signed integer in the gap's unit: minor units, or basis points for exchange_rate_bounds." },
         "acceptMode": { "type": "string", "enum": ["exact", "up_to"] },
         "acceptLimit": { "type": "string", "description": "The ceiling of an up_to acceptance." },
         "acceptMarginBps": { "type": "integer" }

@@ -11,7 +11,7 @@ are read **live** (no query checkpoints), and each evaluation writes an immutabl
 (see [ADR-003](../prd/adr-003-checkpoint-anchor-and-crosscheck.md)).
 
 The service is `PortService` ([internal/api/service](../../internal/api/service/port.go)). The
-lifecycle itself is in three packages under `internal/controlstate`:
+lifecycle itself is in two packages under `internal/controlstate`:
 [`rulelife`](../../internal/controlstate/rulelife/rulelife.go) (rule changes),
 [`alertlife`](../../internal/controlstate/alertlife/plan.go) (the evaluation planner, one
 capture per scheduled tick, and the alert actions).
@@ -53,8 +53,8 @@ sequenceDiagram
   `eval:rule:{id}` is created with it, in one unit of work; both start with `state=active`.
 - The `rule.created` record carries the rule's revision (a SHA-256 of its configuration) and a
   snapshot. It starts the rule's timeline.
-- Create and `PATCH` share the rule checks: `name` is not empty, `severity` is a known level, and
-  `schedule.kind` is `on_demand` or `cron`, with a valid cron expression.
+- Create and `PATCH` share the rule checks: `name` is not empty, `severity` is a known level,
+  `labels` holds at most 32 entries and 1,024 bytes of JSON, and `schedule.kind` is `on_demand` or `cron`, with a valid cron expression.
 - The template validates the spec in Go. Nothing parses or stores an expression
   ([ADR-006](../prd/adr-006-templates-without-cel.md)).
 - Every later rule change (`PATCH`, `DELETE`) also claims the next version of the sequence
@@ -122,7 +122,8 @@ sequenceDiagram
   whole commit: the versions read, so a re-plan never reuses a rejected key, and the evaluation ID, time
   and trigger, so two evaluations never share one.
 - **The capture** is a record on the sequence: verdict, trigger, rule revision, PIT, period, and
-  each outcome's evidence, passes included. It lists up to 50 alert transitions
+  each outcome's evidence, passes included. A rule with one alert per account keeps the evidence of its
+  summary only. It lists up to 50 alert transitions
   (`transitionCount` gives the total). An outcome's evidence above 4 KiB is kept as a summary
   (`evidenceTruncated`, `evidenceDigest`, `evidenceBytes`). A capture stays under 12 KiB: its
   evidence is summarized first, then it lists fewer transitions (`transitionsListed`).
@@ -135,8 +136,8 @@ sequenceDiagram
   to one interval late. Missed firings collapse into the latest. See [scheduler.md](./scheduler.md).
 - **Errors.** A read or evaluation failure moves no data alert. The capture records the error and
   its `failedStage` (`read`, `evaluate` or `commit`), and the `evaluation.failed` meta-alert opens (§6).
-- **The cap.** A plan with more alert transitions than the cap moves no data alert and opens the
-  `alert.cap` meta-alert (§6b).
+- **The cap.** A plan with more opens and reopens than the cap, or more metadata than the byte budget, moves
+  no data alert and opens the `alert.cap` meta-alert. Resolutions past the cap wait for the next runs (§6b).
 
 ---
 
@@ -178,6 +179,9 @@ and the captures say that it is still there. A template whose evidence moves on 
 time for instance, still records an occurrence each time. A meta-alert carries no evidence to compare,
 so every run that fails the same way records an occurrence on it.
 
+Since an unchanged failure writes nothing, a resolution or an acceptance written while the evaluation reads the
+sources does not conflict with it: it lands, and the next failing run reopens a resolved alert.
+
 An open, acknowledged or accepted alert of the period that the evaluation no longer reports is
 resolved with `not_reported`: after a rule change that renamed its sources, the gap did not pass,
 it left the result. Alerts of other periods never move.
@@ -193,13 +197,13 @@ it left the result. Alerts of other periods never move.
 - **Occurrences** add one to the alert's `occurrences` field and replace the evidence, the amount, the evaluation and `lastSeenAt`.
   They keep what people wrote on the alert (acknowledgement, acceptance, snooze) and its severity and
   labels, written when it opened: a rule edit of its severity or labels reaches an alert when it next
-  opens. A resolution or acceptance written while the evaluation read the sources makes the commit
-  conflict, and the re-plan reopens the alert or applies the acceptance.
+  opens. A resolution or acceptance written while the evaluation read the sources makes the commit of an
+  occurrence conflict, and the re-plan reopens the alert or applies the acceptance.
 - **Records.** Every transition, occurrences included, writes an `activity` record on the alert in
   the same unit of work, with an event ID (UUIDv7). `GET /alerts/{id}/events` reads them, and the
   relay publishes them (§8).
-- **A reopen** keeps the alert's identity (`id`, rule, period, fingerprint, `firstSeenAt`) and
-  drops the previous acknowledgement, resolution and acceptance, which stay in the records.
+- **A reopen** keeps the alert's identity (`id`, rule, period, fingerprint, `firstSeenAt`) and its
+  occurrence count, to which a failure adds one and an expiry nothing. It drops the previous acknowledgement, resolution and acceptance, which stay in the records.
 - **Snooze** is a write with no status move (§5).
 
 ---
@@ -240,8 +244,8 @@ flowchart LR
   `up_to` it holds up to a ceiling (`limit` or `marginBps`), in the gap's unit (see
   [templates.md](./templates.md#tolerance-and-acceptance)). `expiresAt` is required on a
   continuous rule (90 days at most) and refused on a periodic one. An alert of a deleted rule cannot
-  be accepted (`409`): the deletion sweep resolves it. Nor can the alert of an `account_differences` rule,
-  which has no list of accounts to accept ([templates.md](./templates.md#tolerance-and-acceptance)). The service reads the rule
+  be accepted (`409`): the deletion sweep resolves it. Nor can the alert of an `account_differences` rule with one alert
+  per rule, which has no list of accounts to accept ([templates.md](./templates.md#tolerance-and-acceptance)). The service reads the rule
   before it accepts and takes no lock on it: an acceptance that crosses a deletion lands, and the alert
   stays accepted, as if the acceptance had come just before the deletion.
 - **Expiry** does not wait for a failure. On every tick, the scheduler runs
@@ -332,44 +336,44 @@ without the check.
 
 ```mermaid
 flowchart TB
-    Plan[alertlife.Plan] --> Count{"alert writes<br/>> MaxTransitions<br/>or > byte budget?"}
+    Plan[alertlife.Plan] --> Count{"opens and reopens<br/>> MaxTransitions<br/>or > byte budget?"}
     Count -- no --> Drive[Commit capture + every transition<br/>resolve alert.cap if open]
     Count -- yes --> Hold["Commit capture only<br/>no data alert moves"]
     Hold --> Meta["Open alert.cap meta-alert<br/>period meta<br/>plannedTransitions, maxTransitions,<br/>plannedBytes, maxBytes"]
 ```
 
-A fan-out rule — one whose sources declare asset `*`, so it emits an outcome per asset — turns
-matched assets into alerts, and only this cap bounds how many. A rule that
+A fan-out rule — one whose sources declare asset `*`, or `account_differences` with one alert per account —
+turns matched assets or accounts into alerts, and only this cap bounds how many. A rule that
 finds hundreds of new breaks at once is reporting one systemic failure; opening hundreds of tickets
 buries it. One unit of work also has to fit in one ledger batch.
 
-So the planner counts the alert writes of a plan: every open, reopen and resolution, and the
-metadata they carry. A unit of work commits as one Ledger batch, and the Ledger refuses a batch
+So the planner bounds the opens and reopens of a plan, and the metadata they carry. A unit of work commits as one Ledger batch, and the Ledger refuses a batch
 above 1 MiB of metadata by default, counted over the whole batch (Ledger `main` `f919af17d`,
 `internal/domain/processing/processor.go:285-288`): 200 opens with 4 KiB of evidence and 20
 labels each carry 1.18 MB. The planner measures a plan with `UnitOfWork.Bytes`, an upper
 bound of what the Ledger adapter writes, against `controlstate.MaxUnitBytes` (768 KiB), of which
-it keeps 56 KiB for the capture, the sequence and the meta-alerts. If the writes exceed
+it keeps 56 KiB for the capture, the sequence and the meta-alerts. If they exceed
 `MaxTransitions` (`alertlife.DefaultMaxTransitions`, 200; 0 means the default) or that byte budget,
 it moves **no** data alert and opens one `alert.cap` meta-alert with the planned count and size and
-both bounds, which the API returns as the alert's `cap`. Its `maxBytes` is the part of the budget
+both bounds (the count includes the resolutions held back, the size does not), which the API returns as the alert's `cap`. Its `maxBytes` is the part of the budget
 left to the alert writes, 712 KiB. A repeat updates the four figures, and a later run that fits
 resolves the alert.
 
-Three properties are load-bearing:
+Four properties are load-bearing:
 
 - **Opens and reopens are all or nothing, never a subset.** Applying part of them would leave the
   skipped outcomes out of this evaluation, and an alert the evaluation does not report is resolved
   as `not_reported`: a truncated plan would resolve alerts *because* there were too many problems
   to report.
 - **Resolutions take what is left.** When the opens and reopens fit, the resolutions fill the rest
-  of the cap and of the byte budget, in fingerprint order. The others wait for the next runs, which
+  of the cap and of the byte budget: first the alerts that pass, in fingerprint order, then the ones no longer
+  reported. The others wait for the next runs, which
   resolve them in turn, and the capture records `resolutionsDeferred`. A deferred alert keeps its
   status during the run. A backlog of 1,000 alerts that pass at once closes in five runs, with no
   `alert.cap` (`TestALargeBacklogDrainsOverSeveralRuns`). A checked manual resolution is never
   deferred.
 - **Occurrences do not count.** If they did, a period with more open alerts than the cap would stay
-  capped for good: every run counts an occurrence per alert, so nothing would open or resolve in it
+  capped for good: a run can record an occurrence on every open alert, so nothing would open or resolve in it
   again. Occurrences have their own bound, `MaxOccurrences`
   (`alertlife.DefaultMaxOccurrences`, 200): past it, the alerts seen longest ago get theirs, the
   others wait for a later run, and the capture records `occurrencesSkipped`. The occurrences also
@@ -385,7 +389,8 @@ A manual resolution whose checking evaluation plans more than the cap is refused
 is written.
 
 The accounts budget (`MaxAccountsScanned`, 50 000) is another bound: it counts the accounts listed for
-`account_metadata` sources. An aggregate lists none, so the budget never limits a rule on asset `*`.
+`account_metadata` sources and by `account_differences`, whose `maxAccountsScanned` can lower it. An aggregate
+lists none, so the budget never limits a rule on asset `*`.
 
 ---
 

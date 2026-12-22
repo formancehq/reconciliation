@@ -26,8 +26,8 @@ internal/
 │   ├── memstate/          In-memory adapter, the reference behavior for the contract suite
 │   ├── controlstatetest/  The contract suite every adapter passes
 │   ├── rulelife/          Rule creation, change, on/off, deletion and the sweep of a deleted rule's alerts
-│   ├── alertlife/         The evaluation planner and the alert actions (ack, resolve, accept, snooze)
-│   └── tick/              One capture per scheduled tick, whatever the number of schedulers
+│   └── alertlife/         The evaluation planner, one capture per scheduled tick (EvaluateTick), the expiry
+│                          of acceptances and the alert actions (ack, resolve, accept, snooze)
 ├── ledgerpb/         Generated Ledger v3 gRPC protos, only those called: common, bucket, raft_cmd, audit,
 │                     signature (`just sync-ledger-proto`; see proto/ledger/README.md)
 │                     and grpcprotocol, the protocol revision declared on every RPC
@@ -59,7 +59,7 @@ flowchart TB
         HTTP[HTTP handlers] --> Svc[PortService]
     end
     Svc --> Reg[templates.Registry]
-    Svc --> Life["rulelife / alertlife / tick"]
+    Svc --> Life["rulelife / alertlife"]
     Life --> Port[controlstate.Store]
     Port --> Recon[("control ledger (gRPC)<br/>rules, alerts, captures, activity")]
     Reg --> Eng[engine.Engine]
@@ -84,10 +84,11 @@ flowchart TB
 
 Templates are typed Go ([ADR-006](../prd/adr-006-templates-without-cel.md)). At **rule creation**
 and **rule change** the template validates its spec in Go. An evaluation reads each source once, live
-(ADR-003). Nothing parses, stores or evaluates an expression. The `Engine`
-carries the resolvers and the limits: `MaxAccountsScanned` caps how many accounts one evaluation
-may list for its `account_metadata` sources. The service bounds the
-evaluation itself to five minutes (`EvaluationTimeout`, [scheduler.md](./scheduler.md#how-it-works)).
+(ADR-003). `account_differences` with one alert per account also reads again the accounts whose alert is
+active and that the query no longer returned. Nothing parses, stores or evaluates an expression. The `Engine`
+carries the resolvers and the limits: `MaxAccountsScanned` (50,000) caps how many accounts one evaluation
+may list, for its `account_metadata` sources or for `account_differences`. The service gives each attempt
+five minutes to read its sources and compute (`EvaluationTimeout`, [scheduler.md](./scheduler.md#how-it-works)).
 
 The templates use exact `big.Int` / `big.Rat` arithmetic on integers in minor units.
 `balance_equation` evaluates a signed integer-coefficient sum; `source_consensus` evaluates the
@@ -124,7 +125,7 @@ external and read-only to it. The layout is one account per entity (RFC 0022):
 | Account | Role |
 |---|---|
 | `rule:{id}` | The rule: its version, its configuration as metadata, `state` (`active` or `deleted`) |
-| `eval:rule:{id}` | The rule's sequence: the last evaluation, `lastTick`, and the rule's `state` and `enabled`, which every evaluation checks here. A rule change claims it too (option B) |
+| `eval:rule:{id}` | The rule's sequence: the last evaluation, `lastTick`, and the rule's `state` and `enabled`, which every evaluation checks here. A rule change (option B) and an expiry of acceptances claim it too |
 | `alert:rule:{id}:per:{period}:fp:{fp}` | One alert: version, status unit, occurrence count, evidence and resolution as metadata |
 | `pool:rule:{id}` | The rule's gauge: every unit posted to the rule's entities comes from it, so its balances count them |
 | `relay:events`, `pool:relay` | The event relay's cursor and its gauge |
@@ -168,11 +169,11 @@ atomic multi-ledger read of live balances. What each read guarantees, where the 
 how a period is attested are in
 [workflows.md](./workflows.md#7-read-consistency--live-reads--tolerance).
 
-Every evaluation is recorded as an **immutable capture** on the rule's sequence: verdict, trigger,
+Every evaluation that commits is recorded as an **immutable capture** on the rule's sequence: verdict, trigger,
 rule revision, PIT and each outcome's evidence, passes included. The evidence holds the source values
 of the verdict, so the decision can be checked after the ledgers move on. Above the
 [evidence budget](./templates.md#evidence-size), the capture keeps a summary and the digest of the full
-evidence instead.
+evidence instead. A rule preview, and a manual resolution refused by its check, record nothing.
 
 ---
 
@@ -191,15 +192,15 @@ The relay runs on the replica that runs the scheduler, and only with a broker co
 ### Why not the Ledger events sink
 
 A Ledger events sink would deliver the control ledger's writes too, but as the wrong events and with
-an identity that a restore breaks (checked on Ledger `main` `5df003428`):
+an identity that a restore breaks (checked on Ledger `main` `33b01bc66`):
 
-- **Scope.** `SinkConfig` (`misc/proto/common.proto:719`) filters on `event_types` only. It has no
-  ledger field, so a sink reads the log of every ledger of the cluster.
-- **Format.** A sink publishes ledger log events, such as `COMMITTED_TRANSACTION`. Every consumer
-  would have to decode Reconciliation's metadata, and the control ledger's layout would become a
+- **Scope.** `SinkConfig` (`misc/proto/common.proto:707`) filters on `event_types` only. It has no
+  ledger field, so a sink reads the audit entries of every ledger of the cluster.
+- **Format.** A sink publishes one `AuditEvent` per committed proposal: the audit entry and its logs
+  (`misc/proto/events.proto:28`). Every consumer would have to decode Reconciliation's metadata, and the control ledger's layout would become a
   public format.
-- **Identity after a restore.** A sink event is identified by its log sequence
-  (`internal/application/events/event.go:28`). Logs written after a restore take sequences that the
+- **Identity after a restore.** A sink event is identified by its audit sequence, which a restore takes
+  back to the last entry restored (`docs/ops/backup-restore.md:743`). Entries written after it take sequences that the
   lost tail had already published, so a consumer that deduplicates on the sequence drops new events.
   The relay's event ID is stored with the transition, so a re-sent event keeps its ID and a new
   event gets a new one.
@@ -212,8 +213,8 @@ The sink remains the right tool to export a ledger's raw history.
 
 - **Engine** is concurrency-safe and holds no mutable state.
 - **Writes** are guarded by version references on the control ledger, not by an application lock.
-  A write that lost the race gets `ErrConflict`: the planner re-plans, and an API call with
-  `If-Match` answers `409 CONFLICT` with the current `ETag`. Only the service checks `If-Match`,
+  A write that lost the race gets `ErrConflict`: the planner re-plans, and an alert
+  action or a rule edit answers `409 CONFLICT` with the current `ETag`, with or without `If-Match`. Only the service checks `If-Match`,
   inside the write.
 - **Ledger errors.** A gRPC `Internal` or `Unknown` with no `ErrorInfo` reason, such as a stream
   reset, may have landed: it is `ErrUnavailable`, retried with the same idempotency key (a landed

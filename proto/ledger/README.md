@@ -35,6 +35,11 @@ with `FailedPrecondition` before any handler runs. That turns a silent
 misdecode into a loud startup failure — but only if the vendored revision is
 bumped in the same change as the protos. Update both, or neither.
 
+**The Ledger does not always move the revision itself.** rc.6 and the RC.7 line
+both announce `40` with different field numbers. The guard then lets the calls
+through: `serve` refuses the other line only because the version it reads from
+`Discovery` decodes empty. Compare the protos, not only the revision.
+
 Also note: the hot read path (`Transaction`, `Account`, `Volumes`,
 `QueryFilter`, `ListOptions`, `AggregateResult`, `MetadataValue`) and
 `Request` tags 1–8 — which carry `apply`, the variant behind every transaction

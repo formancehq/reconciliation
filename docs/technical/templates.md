@@ -27,13 +27,13 @@ Every template:
 1. **Validates** the spec in Go at rule-create and rule-patch time. Failures return `ErrInvalidSpec` (→ HTTP 400).
 2. **Scouts** the asset universe at evaluation time (queries resolvers).
 3. **Evaluates** with exact typed arithmetic.
-4. **Returns `[]Outcome`** — one per asset, one per source pair for `exchange_rate_bounds`, or one for the whole account set for `account_differences`, with fingerprint, pass/fail, and evidence.
+4. **Returns `[]Outcome`** — one per asset, one per source pair for `exchange_rate_bounds`, or one for the whole account set for `account_differences` (plus one per account with `alertPer: account`), with fingerprint, pass/fail, and evidence.
 
 Golden cases in [testdata/golden](../../internal/templates/testdata/golden) describe the expected
 verdicts independently of the code, and [golden_test.go](../../internal/templates/golden_test.go)
 runs them against the templates.
 
-Balance reads are centralized in a shared **Source** primitive ([source.go](../../internal/templates/source.go)): a ledger account-set descriptor (`ledger` + `query`) that knows how to resolve to per-asset balances. Every template composes its sources through it, so there is one code path for "read a balance source".
+Balance reads are centralized in a shared **Source** primitive ([source.go](../../internal/templates/source.go)): a ledger account-set descriptor (`ledger` + `query`) that knows how to resolve to per-asset balances. Every aggregate read goes through it. `account_metadata` sources and `account_differences` list accounts instead.
 
 Every template uses **named sources**. Every source has a
 stable `id` and one declared `asset`; operations refer to IDs rather than positional left/right
@@ -50,7 +50,7 @@ declared asset), by `exchange_rate_bounds` (a rate names its pair), and by `acco
 limit in minor units means nothing across currencies).
 
 > **A discovered universe can lose an asset.** Under `*` the universe is the assets the sources
-> *hold*. An asset whose volume drains to zero can be evicted by the ledger, leave the union, and take
+> *hold*. An asset leaves the union when its accounts leave the query, a tag removed for instance, and takes
 > its outcome with it — and an active alert whose fingerprint an evaluation stops emitting is
 > resolved as `not_reported`. For an equality check that is usually harmless (nothing on
 > either side means the equation holds). For a **minimum** it is backwards, which is exactly why
@@ -61,9 +61,9 @@ balance per asset — the sum over the matched account set. A query matching a s
 and "set of accounts" differ only in the query, never in the read. There is no second scope: no spec
 carries a `scope` field.
 
-> **No per-account fan-out.** An aggregate break does not say which account drifted, and two opposite
+> **No per-account fan-out over an aggregate.** An aggregate break does not say which account drifted, and two opposite
 > differences cancel out in it. [`account_differences`](#6-account_differences) checks each account of
-> one source alone, and still gives one outcome for the set. Comparing two sources account by account
+> one source alone, with one outcome for the set or, with `alertPer: account`, one per account. Comparing two sources account by account
 > would need an explicit alignment key and a rule for missing rows; the decision is in the
 > [ADR-004 amendment](../prd/adr-004-multi-source-comparisons.md).
 
@@ -71,15 +71,15 @@ carries a `scope` field.
 - `address` — `$match` only: trailing-`*` prefix, else exact.
 - `metadata[<key>]` — `$match` (string / bool / integer equality), `$gt`/`$gte`/`$lt`/`$lte` (numeric or datetime-micros comparison), `$exists` (bool). `$like`/`$in` are not supported. A number is an integer in the `int64` range, written in digits: it reaches the Ledger exactly, never through a float, so `9007199254740993` filters on itself and not on `2^53`. A fraction (`1.5`, `2.0`), an exponent (`1e3`) or a value past `int64` is refused.
 
-A `metadata[<key>]` filter needs the target ledger to have declared that key's type **and** built its accounts index; the ledger enforces this at query time. So create, `PATCH` and preview validate every query against its ledger up front (`Reader.ValidateQuery`, dry-run probe) — a query on an unindexed / type-incompatible key (Ledger reason `INDEX_NOT_FOUND`), or a condition the target refuses (`FILTER_COMPILATION_ERROR`), is rejected as `400 VALIDATION` naming the key, rather than left to ERROR at evaluation. A ledger that does not exist or was deleted (`LEDGER_NOT_FOUND`, `LEDGER_DELETED`, or a bare `NotFound`, which is what the Ledger answers an account read on a missing ledger) is a `400` too. A ledger that cannot be reached answers `503`. The refusal is classified by its `ErrorInfo` reason: any other refusal, one without a reason included (a Ledger behind the protocol gate), is not the rule's fault and answers `500`. `address`-only queries need no index, except in `account_differences`, whose read also needs the ledger's account-asset index (`Reader.ValidateHoldingsQuery` probes it).
+A `metadata[<key>]` filter needs the target ledger to have declared that key's type **and** built its accounts index; the ledger enforces this at query time. So create, preview and a `PATCH` that carries the template validate every query against its ledger up front (`Reader.ValidateQuery`, dry-run probe) — a query on an unindexed / type-incompatible key (Ledger reason `INDEX_NOT_FOUND`), or a condition the target refuses (`FILTER_COMPILATION_ERROR`), is rejected as `400 VALIDATION` naming the key, rather than left to ERROR at evaluation. A ledger that does not exist or was deleted (`LEDGER_NOT_FOUND`, `LEDGER_DELETED`, or a bare `NotFound`, which is what the Ledger answers an account read on a missing ledger) is a `400` too. A ledger that cannot be reached answers `503`. The refusal is classified by its `ErrorInfo` reason: any other refusal, one without a reason included (a Ledger behind the protocol gate), is not the rule's fault and answers `500`. `address`-only queries need no index, except in `account_differences`, whose read also needs the ledger's account-asset index (`Reader.ValidateHoldingsQuery` probes it).
 
 ---
 
 ## Alert cap
 
-An evaluation that plans more than 200 alert writes, or more metadata than its byte budget, moves no
-data alert and opens the meta-alert `alert.cap`. A template that fans out over many assets can reach
-it. The bounds and the reasons are in
+An evaluation that plans more than 200 opens and reopens, or more metadata than its byte budget, moves no
+data alert and opens the meta-alert `alert.cap`. A rule that fans out over many assets, or
+with one alert per account, can reach it. The bounds and the reasons are in
 [workflows.md §6b](./workflows.md#6b-the-alert-cap--withholding-a-runaway-plan).
 
 ## Evidence size
@@ -104,7 +104,8 @@ Two more bounds apply:
   lists are cut from the end. `transitionCount` still counts them all, and each transition is also an
   activity record of its alert.
 - **An alert** stays within 14 KiB (`alertlife.AlertFieldsBytes`). Above that, the evidence it was
-  accepted on, then its current evidence, become a summary of at most 1 KiB (`alertlife.FitAlert`).
+  accepted on, then its current evidence, become a summary of at most 1 KiB, then its longest
+  plain text, such as a note, is cut (`alertlife.FitAlert`).
 
 The code is in
 [evidence.go](../../internal/controlstate/alertlife/evidence.go).
@@ -121,7 +122,7 @@ Reconciliation compares amounts exactly, the way the Ledger keeps them. Checked 
 - **A malformed amount stops the evaluation.** An aggregated volume whose input or output is not a canonical big integer, or which has no asset, makes the read fail (`ERROR`, meta-alert `evaluation.failed`). It is never read as zero.
 - **Metadata sources** (`account_metadata`) sum integer metadata values that the source declares to be minor units of its asset. A missing or non-integer value on a matched account is an error, not zero. A source that matches no account reads `"0"` with `present: false`, like an absent asset.
 - **Tolerances are per asset.** `balance_equation` and `source_consensus` take `tolerances`, a map of asset code to a non-negative integer string in minor units of that asset: `{"USD/2": "5"}` tolerates 5 cents. An asset without an entry is checked exactly. There is no default tolerance and no `*` key: one number cannot mean the same amount on assets of different precision or value. With a fixed-asset source, an entry for any other asset is refused, so a mistyped key cannot leave the asset checked exactly. Under a wildcard, each outcome looks up its own asset, and its evidence reports the `tolerance` applied (`"0"` without an entry). The ratio templates keep their basis-point `toleranceBps`.
-- **Specs are decoded strictly.** An unknown field, at the top level or inside a source, is refused at rule creation with `unknown field "<name>"`. A scalar `tolerance` is refused with `tolerance was replaced by tolerances, a map of asset to an integer in minor units`.
+- **Specs are decoded strictly.** An unknown field, at the top level or inside a source, is refused at rule creation with `unknown field "<name>"`. On a template with `tolerances`, a scalar `tolerance` is refused with `tolerance was replaced by tolerances, a map of asset to an integer in minor units`.
 
 ## Tolerance and acceptance
 
@@ -129,7 +130,7 @@ Two places say that a gap is fine, on purpose. A template's tolerance is part of
 versioned with the spec and applies to every evaluation, and a gap within it passes. An acceptance
 ([api.md](./api.md#post-alertsidaccept--business-acceptance)) is a person's decision on one failing
 alert: it carries a note, ends with `expiresAt` or the period, and never changes the verdict. A
-failing run on an accepted alert still counts as an occurrence.
+failing run on an accepted alert still records an occurrence when its evidence or amount changed.
 
 An acceptance compares the gap that the evidence reports (`templates.GapAmount`). It never reads the
 rule's tolerance:
@@ -141,9 +142,10 @@ rule's tolerance:
 | `balance_bounds` | none: the bounds are the limit | `excursion` beyond the bound crossed | minor units |
 | `coverage_ratio_bounds` | `ratio`: relative to the target, `toleranceBps` or `{min,max}` | `excursion` of the numerator beyond the band | minor units |
 | `exchange_rate_bounds` | `rate`: relative to the target, `toleranceBps` or `{min,max}` | `excursionBps` beyond the band | basis points of the bound crossed |
-| `account_differences` | none: `limit` applies to each account | none: its alert cannot be accepted | — |
+| `account_differences`, one alert per rule | none: `limit` applies to each account | none: its alert cannot be accepted | — |
+| `account_differences`, one alert per account | none: `limit` applies to each account | `balance` of the account, whole | minor units |
 
-An alert of an `account_differences` rule reports no single gap. A total would hide differences that
+With one alert per rule, the alert of an `account_differences` rule reports no single gap. A total would hide differences that
 cancel out, so an acceptance has to cover named accounts with their balances, and no list of accounts
 is stored. The service refuses it (`409 INVALID_TRANSITION`). Acknowledge and snooze work as on any
 alert, and so does the acceptance of the rule's `evaluation.failed` alert.
@@ -192,7 +194,7 @@ Every template uses the shared named-source shape below.
 | `ledger` | Required ledger name. |
 | `query` | Required, with at least one predicate; validated against the ledger before persistence. An empty query (`{}`, `""`) is refused as missing: it would read the whole ledger, whose balances sum to zero in double entry, so the rule would pass without checking anything. |
 | `asset` | Required: a valid asset code, or `*` on a `ledger` source. With a code, one source produces one declared asset amount, summed across every Ledger color bucket (see below). |
-| `metadataKey` | Required only for `account_metadata`; the matched accounts' integer values are summed. |
+| `metadataKey` | Required for `account_metadata`, refused on a `ledger` source; the matched accounts' integer values are summed. |
 
 A spec with `sources` accepts 2 to 32 of them; `exchange_rate_bounds` requires exactly two,
 `balance_bounds` takes a single `source`, and `account_differences` a single `accounts`. A ledger source whose declared asset is absent, or an
@@ -257,7 +259,7 @@ The following rule expresses `receivable + cash = obligation`:
 **Validation**
 
 - Every source is referenced exactly once by `terms`; unknown, duplicate, or unused source IDs are rejected.
-- `coefficient` is a non-zero signed 64-bit integer.
+- `coefficient` is a non-zero signed 64-bit integer; the minimum, `-2^63`, is refused.
 - All sources declare the same asset.
 - `tolerances` is optional. Each key is a valid asset code, never `*`, and is the declared asset unless the
   sources are wildcards; each value is a non-negative base-10 integer string of at most 78 digits, in that
@@ -385,7 +387,7 @@ rounded display value.
 - `baseSource` and `quoteSource` refer to different declared source IDs.
 - The source array contains exactly those two sources.
 - `min`, `max`, and `target` are positive plain-decimal strings, with no sign or exponent and at
-  most 18 fractional digits.
+  most 18 fractional digits and 78 characters.
 - Explicit bounds require both values and `min <= max`.
 - Target mode requires `toleranceBps` from 0 through 9,999 (10,000 would make the minimum 0). Its exact inclusive bounds are
   `target × (10,000 ± toleranceBps) / 10,000`.
@@ -511,7 +513,7 @@ For example, liquid cash plus eligible securities can be compared with customer 
 
 - Every source declares the same asset and is assigned exactly once across `numeratorTerms` and
   `denominatorTerms`; unused, duplicated, and unknown IDs are rejected.
-- Both portfolios contain at least one term. Coefficients are non-zero signed 64-bit integers.
+- Both portfolios contain at least one term. Coefficients are non-zero signed 64-bit integers; the minimum, `-2^63`, is refused.
 - `ratio` accepts the same exact `{min,max}` or `{target,toleranceBps}` shapes as
   `exchange_rate_bounds`; bounds are inclusive and no binary floating point is used.
 - A source that reports nothing for the asset appears in the evidence with `present: false` and
@@ -544,7 +546,7 @@ equation between sources cannot express a bound on a single balance.
   "source": {
     "id": "operating",
     "label": "Operating treasury",
-    "ledger": "acme",
+    "ledger": "treasury",
     "query": { "$match": { "address": "treasury:operating:*" } },
     "asset": "*"
   },
@@ -558,7 +560,7 @@ equation between sources cannot express a bound on a single balance.
 
 **Its asset universe is declared, not discovered — and that is the point.** Under `*`, the
 other templates build their universe from the assets their sources hold. A bounds rule cannot: a floor
-of 1,000.00 USD on a set that has drained to nothing must keep failing, and a drained asset can be
+of 1,000.00 USD on a set that no longer matches any account must keep failing, and its asset is then
 absent from that union — so the outcome would disappear, and the one alert that matters would resolve
 as `not_reported`. The keys of `bounds` are therefore exactly the assets checked, wildcard or not:
 
@@ -661,7 +663,7 @@ other, and since no two accounts are compared, the skew between pages moves no v
 | Its balance is zero, always within its limit | `accountsOk` |
 | Its balance is within its limit, not zero | `accountsOk` and `accountsWithin` |
 | Its balance is outside its limit | `accountsAbove` |
-| `of` is missing on it, or is not a base-10 integer, and its balance is not zero | `accountsAbove` and `accountsUnreadable` |
+| `of` is missing on it, is not a base-10 integer or is longer than 78 digits, and its balance is not zero | `accountsAbove` and `accountsUnreadable` |
 
 An unreadable amount fails its own account and not the run: one badly tagged account must not hide the
 differences of the others. A negative amount counts by its absolute value. An amount written in major
@@ -724,7 +726,8 @@ accepted and snoozed alone. The read and the verdict of each account are the sam
   the evaluation, and nothing moves. An active alert of another ledger or asset gives no outcome and resolves
   as `not_reported`.
 
-**Evidence of an account's alert** stays under 1 KiB: the context values are cut shorter until it fits.
+**Evidence of an account's alert** aims at 1 KiB: the context values are cut shorter until it fits. `state` is
+`above`, `within` or `zero`. An `above` account has a `reason`: `over_limit`, or `reported_amount_unreadable`.
 
 ```json
 {
@@ -744,12 +747,12 @@ accepted and snoozed alone. The read and the verdict of each account are the sam
 With basis points it also holds `reported` and `limitApplied`, rounded down for display. A context
 value is cut at 128 bytes and marked `cut`, and a missing key is marked `missing`. These values leave
 the data ledger, so the context keys must not hold secrets or personal data. An account read by its address holds
-`found`, and no `limit`. The amount of the alert is `balance`, so an acceptance compares the difference of
+`found`, and no `limit`; that outcome passes, so it shows only in the answer of an evaluation on demand. The amount of the alert is `balance`, so an acceptance compares the difference of
 that account alone, and an evaluation records an occurrence only when that evidence changed: the balance, the
 limit or a context value ([workflows.md](./workflows.md#3-alert-lifecycle)).
 
 The account's address and its context values are in the alert, its events and the control ledger, which
-keeps them for life. Changing `alertPer` closes the alerts of the former mode as `not_reported` at the next
+keeps them for life. The address is also in the transitions a capture lists, so in the rule's timeline. Changing `alertPer` closes the alerts of the former mode as `not_reported` at the next
 run. Above 200 accounts that cross their limit at once, no alert opens and `alert.cap` opens; resolutions
 spread over several runs ([workflows.md](./workflows.md#6b-the-alert-cap--withholding-a-runaway-plan)).
 

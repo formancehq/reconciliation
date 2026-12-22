@@ -456,7 +456,7 @@ func AcceptanceExpired(e controlstate.Entry, at time.Time) bool {
 // expiresAt, with the reason acceptance_expired, in batches. A rule that is
 // not evaluated any more would otherwise keep them accepted for good: the
 // planner only reopens them on the next failure. The scheduler runs it on
-// every tick of every rule, evaluated or not. It can run again at any time.
+// every tick of each rule that may hold one, evaluated or not. It can run again at any time.
 //
 // keep names the fields of the episode that the reopened alert carries on,
 // as the planner's reopen does with the outcome's fields (severity, labels,

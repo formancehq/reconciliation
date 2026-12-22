@@ -81,21 +81,28 @@ The re-implementation must keep the K/V store a drop-in change. Four rules apply
 1. **One storage port for mutable state.** The service builds a unit of work, and the adapter commits it in one atomic call:
 
    ```go
-   // ControlState commits every precondition, write and record of a unit of
-   // work atomically, or none of them.
+   // ControlState commits every write of a unit of work, with its record,
+   // atomically, or none of them.
    type ControlState interface {
        // Load returns the current values and versions of the given keys.
        Load(ctx context.Context, keys ...Key) (Snapshot, error)
-       // Commit returns the new version of every written key, or
-       // ErrConflict when any precondition fails.
-       Commit(ctx context.Context, uow UnitOfWork) (Versions, error)
+       // Commit lands every write or none of them, and returns the new
+       // versions, or ErrConflict when any version read is no longer current.
+       Commit(ctx context.Context, uow UnitOfWork) (Receipt, error)
    }
 
+   // The content of a unit of work is its idempotency key.
    type UnitOfWork struct {
-       IdempotencyKey string         // from business identity and the versions read
-       Expect         []Precondition // a key at a version, or a key that is absent
-       Put            []Write        // new values
-       Records        []Record       // immutable capture and activity records
+       Put   []Write
+       Claim *Claim // the marker of an API Idempotency-Key
+   }
+
+   type Write struct {
+       Key     Key
+       Version Version           // the version read; Absent creates the entity
+       Fields  map[string]string // the new values
+       Move    map[string]int64  // status units
+       Record  *Record           // the capture or activity record of this write
    }
    ```
 
@@ -105,7 +112,7 @@ The re-implementation must keep the K/V store a drop-in change. Four rules apply
 
    Listing with filters and pagination goes through a separate query port. In both worlds the ledger metadata index backs it, unless the K/V store offers scans.
 2. **Versions are explicit integers.** Every mutable entity carries a monotonic version. The content hash (`revision`) stays as the identity of a rule configuration in captures. The API exposes the version as an `ETag`. `PATCH /rules/{id}` and the alert actions accept `If-Match` and answer `409 Conflict` on a stale version. The spike does this since 2026-12-01: the service checks `If-Match` inside the write, and a write that lost the race answers `409 CONFLICT`, not `500`.
-3. **Ledger details stay in the adapter.** Account addresses, assets, Numscript programs, markers and idempotency-key formats never reach the service. The Ledger v3 adapter maps a precondition to a transaction that posts one unit to the entity's single account under the reference `{kind}:{id}:v{n+1}` (an absent key takes `v1`), a write to account metadata in that transaction, and a record to transaction metadata, all in one `ApplyBatch`. A stale writer gets `AlreadyExists`. This replaced the prototype's token moved across one account per version (`ver:{entity}:{n}` to `ver:{entity}:{n+1}`), which created an account on every write (RFC 0022, `536fd9a`). A K/V adapter keeps that reference guard, because the draft store has no compare-and-swap, and moves large values to K/V `Put` in the same `Apply`. Records stay ledger transactions.
+3. **Ledger details stay in the adapter.** Account addresses, assets, Numscript programs, markers and idempotency-key formats never reach the service. The Ledger v3 adapter maps a write to a transaction that posts one unit to the entity's single account under the reference `{kind}:{id}:v{n+1}` (an absent key takes `v1`), its fields to account metadata in that transaction, and its record to transaction metadata, all in one `ApplyBatch`. A stale writer gets `TRANSACTION_REFERENCE_CONFLICT`. This replaced the prototype's token moved across one account per version (`ver:{entity}:{n}` to `ver:{entity}:{n+1}`), which created an account on every write (RFC 0022, `536fd9a`). A K/V adapter keeps that reference guard, because the draft store has no compare-and-swap, and moves large values to K/V `Put` in the same `Apply`. Records stay ledger transactions.
 4. **One contract test suite runs against every adapter.** It covers the three reproduced races, a conflict followed by a retry with a fresh key, a replay inside the TTL, and an evaluation batch that fails as a whole.
 
 With these rules, the K/V migration changes the adapter and its tests. The service, the API and the evaluation planner stay as they are.

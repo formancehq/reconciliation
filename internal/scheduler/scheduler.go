@@ -36,9 +36,8 @@ import (
 // evaluations already in flight.
 //
 // An evaluation commits its capture and every alert transition in one unit of
-// work, so cancelling it leaves no partial state. It still loses the run: the
-// control read the ledgers and recorded nothing for that tick, which is the
-// silent-non-execution failure this product exists to catch.
+// work, so cancelling it leaves no partial state. It still loses the reads
+// and delays the tick to the next start, where only the latest firing due runs.
 //
 // It sits inside the process's stop budget: go-libs bounds every OnStop hook
 // together by --total-stop-timeout (25s by default, since v5.9.0), and
@@ -185,7 +184,7 @@ func (s *Scheduler) drain() {
 	case <-done:
 		s.logger.Infof("reconciliation scheduler stopped")
 	case <-time.After(s.shutdownGrace):
-		s.logger.Errorf("reconciliation scheduler: evaluations still running after %s — cancelling them; their ticks record nothing", s.shutdownGrace)
+		s.logger.Errorf("reconciliation scheduler: evaluations still running after %s — cancelling them; their ticks run after the next start", s.shutdownGrace)
 	}
 }
 
@@ -201,8 +200,8 @@ type TickService interface {
 
 // tick evaluates every rule that came due in (last, now], for the cron
 // instant it came due at, not for the wall clock, so two replicas that run the
-// same tick name the same one and only one capture lands. Every rule that is
-// not deleted, on or off, has its expired acceptances reopened. A rule still
+// same tick name the same one and only one capture lands. Every rule that may
+// hold one (MayExpire), on or off, has its expired acceptances reopened. A rule still
 // running from an earlier wake is skipped: the window of a later wake starts at
 // its last captured tick, so the latest firing it missed runs then.
 //

@@ -29,8 +29,8 @@ const (
 	// its source holds — a floor must keep failing when a set drains to nothing.
 	TemplateBalanceBounds TemplateKind = "balance_bounds"
 	// TemplateAccountDifferences checks each account of one source alone
-	// against a limit, and gives one outcome for the whole set. Two opposite
-	// differences never cancel out.
+	// against a limit, and gives one outcome for the whole set, or one per
+	// account with one alert per account. Two opposite differences never cancel out.
 	TemplateAccountDifferences TemplateKind = "account_differences"
 )
 
@@ -154,7 +154,7 @@ type Rule struct {
 	LastEvaluatedAt *time.Time `json:"lastEvaluatedAt,omitempty"`
 	LastVerdict     Verdict    `json:"lastVerdict,omitempty"`
 	// LastEvaluationID names that evaluation, as its capture and the alerts
-	// it moved do (lastEvaluationID on an alert). uuid.Nil for a rule last
+	// it recorded a failure on do (lastEvaluationID on an alert). uuid.Nil for a rule last
 	// evaluated before it was recorded.
 	LastEvaluationID uuid.UUID `json:"lastEvaluationID,omitzero"`
 }

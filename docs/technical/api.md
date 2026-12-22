@@ -159,7 +159,8 @@ tolerance of its asset. Evidence names the minimum and maximum sources and lists
 ```
 
 Every source is assigned exactly once to a signed portfolio. Evidence preserves both totals, every
-contribution, and the exact reduced ratio. A zero denominator is a typed failed outcome.
+contribution, and the exact reduced ratio. A zero or negative denominator, or a source that
+reports nothing, is a typed failed outcome.
 
 ### Account differences
 
@@ -175,13 +176,15 @@ contribution, and the exact reduced ratio. A zero denominator is a typed failed 
       "asset": "EUR/2"
     },
     "limit": { "bps": 10, "of": "reportedAmount" },
+    "alertPer": "account",
     "contextKeys": ["network"]
   }
 }
 ```
 
-Each account is checked alone, so two opposite differences never cancel out. The rule opens one alert,
-which carries figures and no account.
+Each account is checked alone, so two opposite differences never cancel out. By default
+(`"alertPer": "rule"`) the rule opens one alert, which carries figures and names no account. With `"account"`,
+as here, each account above its limit has its own alert, which names it.
 
 ### Validation errors
 
@@ -375,8 +378,9 @@ Takes the `templateKind` and `templateSpec` a create would send, validates them 
 (`400 VALIDATION`, a data ledger that does not exist included; `503 UNAVAILABLE` when the Ledger
 cannot be reached), and evaluates them on the current balances. It writes nothing: no rule, capture
 or alert. It answers `200` with `result` (`PASS`, `FAIL` or `ERROR`), the `evidence` in the capture
-format, `error` when the sources could not be read, `pit`, `startedAt` and `endedAt`. On an
-`account_differences` configuration, the outcome also lists accounts, as an evaluation does.
+format, `error` when the sources could not be read, `pit`, `startedAt` and `endedAt`. For
+`account_differences`, a preview names no account with one alert per rule; with one alert per account, `evidence`
+holds the summary, then one outcome per account above its limit.
 
 #### `GET /rules` — cursor-paginated list
 
@@ -408,7 +412,7 @@ most recent evaluation, read from the rule's sequence:
 |---|---|
 | `lastEvaluatedAt` | The time of the rule's last evaluation: the `pit` of its last capture. |
 | `lastVerdict` | `pass` · `fail` · `error` — `error` means the sources could not be read or evaluated (resolver timeout, budget exceeded), not a data break. |
-| `lastEvaluationID` | That evaluation's ID. Its capture (`evaluationID`) and the alerts it opened or moved (`lastEvaluationID`) carry the same one, so a client links a rule's last run to its alerts without reading a capture. |
+| `lastEvaluationID` | That evaluation's ID. Its capture (`evaluationID`) and the alerts it opened, reopened or recorded an occurrence on (`lastEvaluationID`) carry the same one. An alert it resolved or found unchanged keeps the ID of its last recorded failure. |
 
 **All three are absent until the rule has run at least once.** A rule with no `lastEvaluatedAt` has never
 been evaluated, which is *not* the same as a rule that evaluated and passed — a consumer that renders
@@ -517,14 +521,16 @@ The evaluation commits its capture and every alert transition in one unit of wor
 
 `evidence` lists every passing and failing fingerprint with the values used for its verdict. The
 response carries it whole, even where the stored capture keeps a summary; on an error it is
-`{"error": "…"}`.
+`{"error": "…"}`. A replay under the same `Idempotency-Key` returns the stored capture.
 On an `account_differences` rule with one alert per rule, the response names no account, like the
-stored capture ([templates.md](./templates.md#6-account_differences)).
+stored capture ([templates.md](./templates.md#6-account_differences)). With one alert per account, it holds the
+summary, then one outcome per account above its limit or with an active alert; the stored capture keeps the summary only.
 `transactionID` is the control-ledger transaction of the capture. `startedAt` and `capturedAt` are
 when the read of the sources started and ended (`readStartedAt`, `readEndedAt` on the record), so
 their difference is the read's duration; `pit` is the run's time, which names the period. A failure to read or evaluate the
 sources is not an HTTP error: the verdict is `error`, the capture records `error` and
-`failedStage`, and the `evaluation.failed` meta-alert opens. `verdict` is the outcome; the
+`failedStage`, and the `evaluation.failed` meta-alert opens. An evaluation that does not read its sources and compute within
+five minutes fails the same way (`failedStage` is `read`). `verdict` is the outcome; the
 capture has no separate `result`. `transitionCount` is how many alert transitions the evaluation
 made, `0` when it moved none. `occurrencesUnchanged` counts the failing alerts whose evidence did not
 change, which record no occurrence and send no event; `resolutionsDeferred` the resolutions left to the next runs past the cap
@@ -539,7 +545,7 @@ A rule that is turned off returns `409 INVALID_TRANSITION`. A deleted rule retur
 
 The immutable capture each evaluation writes (ADR-003): a record on the rule's sequence, with the
 verdict, the trigger (`scheduled`, `manual`, or `resolve` for the check of a resolution), the rule
-revision, the PIT and each outcome's evidence, passes included. Newest first, cursor-paginated on
+revision, the PIT and each outcome's evidence, passes included (the summary only with one alert per account). Newest first, cursor-paginated on
 the control ledger. Optional `?periodID=` keeps one reconciliation period and `?verdict=` (`pass`,
 `fail` or `error`) one verdict; both are filtered by the ledger, so every page is full.
 `?afterTransactionID=` and `?beforeTransactionID=` keep the captures recorded strictly between two
@@ -593,7 +599,7 @@ readable.
 
 An outcome's evidence above 4 KiB, and the evidence of a capture above 12 KiB, is a summary (see
 [templates.md](./templates.md#evidence-size)). A capture of an `ERROR` evaluation carries
-`error`, cut to 1 KiB (`alertlife.ErrorBytes`), and `failedStage`: `read` when a ledger read
+`error`, cut to 1 KiB (`alertlife.ErrorBytes`; whole in the response of the evaluation), and `failedStage`: `read` when a ledger read
 failed, `commit` when the control ledger refused the result for good (for example past its
 metadata limits; the result is then replaced by the capture of the refusal), `evaluate` otherwise,
 including outcomes the planner cannot use. The `evaluation.failed` meta-alert does not return these
@@ -637,8 +643,9 @@ An `alert.cap` alert carries `cap`, the figures of the last capped evaluation:
 "cap": { "plannedTransitions": 230, "maxTransitions": 200, "plannedBytes": 148200, "maxBytes": 729088 }
 ```
 
-The evaluation passed the bound that its planned figure exceeds: here, 230 alerts to open, reopen
-or resolve, for 200 allowed.
+An evaluation is capped when the alerts to open and reopen exceed `maxTransitions`, or their writes exceed
+`maxBytes`. `plannedTransitions` also counts the resolutions held back with them, which never cap an evaluation
+alone; `plannedBytes` does not.
 
 #### `GET /alerts` — list
 
@@ -697,7 +704,7 @@ view, open and acknowledged.
   "lastEvaluationID": "0193…",
   "evidence":         { … },
   "ack":              { "by": "…", "at": "…", "note": "…", "actor": { … } },
-  "snooze":           { "until": "…", "by": "…", "at": "…", "note": "…" },
+  "snooze":           { "until": "…", "by": "…", "at": "…", "note": "…", "actor": { … } },
   "labels":           { "team": "treasury" },
   "createdAt":        "…",
   "updatedAt":        "…",
@@ -708,9 +715,11 @@ view, open and acknowledged.
 - `version` is the alert's ETag. Every change takes a new one, an occurrence included.
 - `evidence`, `ack`, `resolution`, `snooze` and `labels` are absent when the alert has none, never
   `null`. A meta-alert has no `evidence`: read the capture its `lastEvaluationID` names.
-- `occurrenceCount` counts the failures of this alert across its reopens **within its period**
-  (for a `continuous` rule, its whole life). One evaluation records at most 200 occurrences, the
-  alerts seen longest ago first; a skipped alert is counted by a later run.
+- `occurrenceCount` counts the failures recorded on this alert **within its period** (for a `continuous`
+  rule, its whole life): its opening, its reopenings on a failure and its occurrences. A run that finds
+  the same evidence and amount changes neither it, nor `lastSeenAt`, nor `lastEvaluationID`. One evaluation
+  records at most 200 occurrences, fewer when its byte budget is full, the alerts seen longest ago first;
+  a skipped alert is counted by a later run.
 - `evidence` is the latest recorded failure's, or its summary above 4 KiB.
 - `severity` and `labels` are the rule's when the alert opened, or last reopened. A `PATCH` of the
   rule's severity or labels reaches an alert when it next opens: an alert that stays open keeps
@@ -731,7 +740,7 @@ records written on the alert's account, each in the same unit of work as the cha
 
 Each event has an `id` (the event's UUIDv7, the same ID as the published message), a `type`, a
 `prevStatus` / `newStatus`, the `evaluationID` that caused it when there is one, the record's
-fields as `payload` (for example `reason` on a reopen, `resolution` on a resolve), and `at`.
+fields as `payload` (for example `reason` on a reopen, `resolution` when an evaluation or a rule deletion resolved it), and `at`.
 
 | `type` | Records |
 |---|---|
@@ -844,10 +853,12 @@ latest amount is kept as `resolution.acceptedAmount`, and the evidence as
 Each of these mistakes answers `400 VALIDATION`, with a message that names it (for example
 `give a limit or a margin, not both`), and nothing is written.
 
-While the acceptance holds, a failing run adds an occurrence and the alert stays accepted. A run
+While the acceptance holds, the alert stays accepted. A failing run whose evidence or amount changed adds an
+occurrence; one that finds the same gap writes nothing on the alert. A run
 whose amount is outside it reopens the alert (reason `amount_changed`). A passing run resolves it
-(`auto`). After `expiresAt`, the scheduler's next tick reopens it with the reason
-`acceptance_expired`, whether the rule fails or not. Deleting the rule leaves an accepted alert as it
+(`auto`). After `expiresAt`, the scheduler's next wake reopens it with the reason
+`acceptance_expired`, whether the rule fails or not. An evaluation that runs before that wake reopens it when it
+fails and resolves it when it passes. Deleting the rule leaves an accepted alert as it
 is (see [`DELETE /rules/{id}`](#delete-rulesid)).
 
 #### `POST /alerts/{id}/snooze` — mute notifications until a future instant
@@ -941,7 +952,7 @@ use the Ledger events sink, for the reasons in
 | Type | Fires when |
 |---|---|
 | `OPENED_ALERT` | The first failure of a fingerprint in a period. |
-| `UPDATED_ALERT` | An occurrence: a repeat failure on an open, acknowledged or accepted alert. |
+| `UPDATED_ALERT` | An occurrence: a repeat failure on an open, acknowledged or accepted alert, whose evidence or amount changed. A meta-alert has no evidence, so each repeat counts. |
 | `REOPENED_ALERT` | A resolved or accepted alert fails again (`reason`: `failed_again`, `amount_changed`, `acceptance_expired`). |
 | `ACKNOWLEDGED_ALERT` | A person acknowledged it. |
 | `RESOLVED_ALERT` | A run passed, a run no longer reports it, a person resolved it, or the rule was deleted. |
@@ -996,7 +1007,7 @@ All endpoints share the `ErrorResponse` shape. The mapping is in
 | 404 | `NOT_FOUND`                 | Resource doesn't exist, or the rule is deleted. Also a path no route serves (`no route GET /path`), answered before auth |
 | 405 | `VALIDATION`                | A method the path does not take (`method PUT is not allowed on /rules`), answered before auth. The `Allow` header lists the methods it takes. The enum has no code of its own for it |
 | 409 | `CONFLICT`                  | A stale `If-Match`, or a write that lost a race to a concurrent one |
-| 409 | `INVALID_TRANSITION`        | The entity's state forbids the action: evaluating a rule that is off, acknowledging an alert that is not open, resolving, accepting or snoozing a closed alert, resolving a continuous rule's alert that still fails |
+| 409 | `INVALID_TRANSITION`        | The entity's state forbids the action: evaluating a rule that is off, acknowledging an alert that is not open, resolving, accepting or snoozing a closed alert, accepting the alert of a deleted rule or the one alert of an `account_differences` rule, resolving a continuous rule's alert that still fails |
 | 409 | `TRANSACTION_REF_MISMATCH`  | A transaction reference does not back the resolution |
 | 409 | `IDEMPOTENCY_KEY_REUSED`    | The `Idempotency-Key` was used for another request on the same operation |
 | 503 | `UNAVAILABLE`               | The control ledger or the data ledgers cannot be read; the check of a resolution could not run |

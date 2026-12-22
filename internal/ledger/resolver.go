@@ -54,8 +54,8 @@ func (r *Reader) AggregateBalance(ctx context.Context, ledgerName string, query 
 	return r.client.AggregateVolumes(ctx, ledgerName, filter)
 }
 
-// ListAccounts returns the accounts in ledgerName matching query, read live,
-// each carrying its per-asset balance. Used by sources read per account
+// ListAccounts returns the accounts in ledgerName matching query, read live:
+// their address and metadata, no balance. Used by sources read per account
 // (account_metadata). It aborts with an error —
 // never silently truncates — once more than limit accounts have been seen,
 // enforcing the evaluation's accounts budget mid-stream (no fetch-all).

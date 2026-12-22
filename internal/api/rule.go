@@ -41,7 +41,7 @@ type ruleResponse struct {
 	LastEvaluatedAt *time.Time `json:"lastEvaluatedAt,omitempty"`
 	LastVerdict     string     `json:"lastVerdict,omitempty"`
 	// LastEvaluationID names the last evaluation: its capture, and the alerts
-	// it opened or moved, carry the same ID.
+	// it opened, reopened or recorded an occurrence on, carry the same ID.
 	LastEvaluationID string `json:"lastEvaluationID,omitempty"`
 	// Alerts is the rule's live tally, served on the list endpoint. Absent on the
 	// single-rule reads, where it would cost a second round trip for a number the

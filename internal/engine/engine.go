@@ -29,7 +29,7 @@ func New(resolvers Resolvers, limits Limits) (*Engine, error) {
 
 // MaxAccountsScanned is the per-evaluation cap on accounts a template may fetch
 // via ListAccounts. Sources read account by account (account_metadata, which
-// sums one metadata value per account) pass this as the resolver's limit so an
+// sums one metadata value per account, and account_differences) pass this as the resolver's limit so an
 // unbounded ledger can't blow up a single evaluation.
 func (e *Engine) MaxAccountsScanned() int { return e.limits.MaxAccountsScanned }
 

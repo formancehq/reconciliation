@@ -1,6 +1,6 @@
 # Reconciliation v3: from the spike to the slices
 
-This page maps the spike branch `spike/control-ledger-layout` (2026-12-01) to the slices S0 to S13 of epic EN-2746. Use it when `feat/reconciliation-v3` starts, after RFC 0022 is accepted: for each slice it names what to take from the spike, the tests that prove it, where the slice ticket predates a spike decision, and what the spike does not cover yet.
+This page maps the spike branch `spike/control-ledger-layout` (written 2026-12-01, checked against the code on 2026-12-22) to the slices S0 to S13 of epic EN-2746. Use it when `feat/reconciliation-v3` starts, after RFC 0022 is accepted: for each slice it names what to take from the spike, the tests that prove it, where the slice ticket predates a spike decision, and what the spike does not cover yet.
 
 The spike is a reference, not a source to merge. Each slice is rewritten on `feat/reconciliation-v3` from `main`, with the spike's files as the starting point and its tests as the acceptance bar. Line counts below are the spike's, as an order of size.
 
@@ -29,7 +29,7 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 ### S2, EN-2752: control-ledger chart and query translator
 
-- **Take:** `ledgerstate/layout.go` (`Recon`: one account per entity, labelled segments, the gauge `pool:rule:{id}`, the `relay` cursor, projected and indexed fields, transaction indexes `rule` and `cs_record_kind`, `STRICT` account types); `internal/ledgerschema/filters.go` (exact, prefix, metadata, reference, transaction ID range) and `query.go`.
+- **Take:** `ledgerstate/layout.go` (`Recon`: one account per entity, labelled segments, the gauge `pool:rule:{id}`, the `relay` cursor, projected and indexed fields, transaction indexes `cs_record_kind`, `period`, `verdict` and `notable`, `STRICT` account types); `internal/ledgerschema/filters.go` (exact, prefix, metadata, reference, transaction ID range) and `query.go`.
 - **Tests:** `TestIntegration_ReconChart`, `ledgerschema/filters_test.go`, `query_test.go`.
 - **Ticket predates the spike:** the indexes `activity_rule_id` and `activity_alert_id` and the prototype address layout. Freeze the RFC 0022 layout instead (`1ba7e0b`, `9959818`).
 
@@ -42,13 +42,13 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 ### S4, EN-2754: domain contract and ControlState port
 
-- **Take:** `internal/controlstate/controlstate.go` (`Load`, `Commit(UnitOfWork)`, `Receipt`, `Lister.ListPage`, `RecordReader`, `Feeder`, errors `ErrConflict`, `ErrInvalid`, `ErrUnavailable`, `ErrRejected`); `memstate` (the reference adapter); `controlstatetest/suite.go` (33 scenarios); `internal/models`; `internal/engine` (resolvers and limits, no CEL since `897bed30`).
+- **Take:** `internal/controlstate/controlstate.go` (`Load`, `Commit(UnitOfWork)`, `Receipt`, `Lister.ListPage`, `RecordReader`, `Feeder`, errors `ErrConflict`, `ErrInvalid`, `ErrUnavailable`, `ErrRejected`); `memstate` (the reference adapter); `controlstatetest/suite.go` (42 scenarios); `internal/models`; `internal/engine` (resolvers and limits, no CEL since `897bed30`).
 - **Tests:** the contract suite on memory (`memstate`) and on Ledger `main` (`TestIntegration_ControlStateContract`), `TestIntegration_RejectedBatchFreesItsReferences`.
 - **Ticket predates the spike:** `ErrBusinessRule` (422). RFC 0022 has no 422: a business-rule breach is `VALIDATION`, a forbidden action `INVALID_TRANSITION` (409).
 
 ### S5, EN-2755, and S6, EN-2756 and EN-2767: templates
 
-- **Take:** `internal/templates` (five templates registered; the exact-math core, signed integer gaps, strict ledger amounts). `stale_holds` was removed from the spike on 2026-12-04 and ports with P7 from [`f2456dc4`](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/internal/templates/stale_holds.go), `internal/engine`.
+- **Take:** `internal/templates` (six templates registered, `account_differences` included; the exact-math core, signed integer gaps, strict ledger amounts). `stale_holds` was removed from the spike on 2026-12-04 and ports with P7 from [`f2456dc4`](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/internal/templates/stale_holds.go), `internal/engine`.
 - **Tests:** the golden cases (`testdata/golden`), 150,000 property cases against a `math/big` reference (`d0e63d2d`), the ratio audit cases (`897bed30`), `asset_wildcard_test.go`.
 - **Ticket predates the spike:** S5's "mandatory `defaultTolerance` in major units". RFC 0022 keeps per-asset integer tolerances in minor units and no default.
 
@@ -56,7 +56,7 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 - **Take:** `internal/ledger/resolver.go` (grouped aggregates, collapsed colors, an amount that is not a canonical integer fails the read), `internal/ledgerresolver`.
 - **Tests:** `client_color_test.go`, `client_grouped_test.go`, `volume_balance_test.go`, `translate_query_test.go`, `resolver_it_test.go`, `ledgerresolver` tests.
-- **Not in the spike:** per-RPC deadlines, the read time per source in the capture.
+- **Not in the spike:** per-RPC deadlines, the read time per source in the capture. An evaluation as a whole has five minutes to read its sources (`22a1703a`).
 - **Not planned:** parallel source reads (decided 2026-12-04). With EN-1480, a rule's ledger sources are read in one call at one cut, so a parallel loop would only read values already in memory. It would still help `account_metadata` sources and a Ledger without the batched read, which does not justify the goroutines, cancellation and bursts of reads it adds. Sources stay read one by one as the fallback. Reopen only if EN-1480 misses Ledger 3.0.
 
 ### S8, EN-2758: rule store with versions
@@ -75,7 +75,7 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 - **Take:** `alertlife.Evaluate` and `Plan` (capture and every transition in one unit of work, re-plan on conflict); `api/service/port_eval.go`.
 - **Tests:** `TestConcurrentEvaluationsReplan`, `TestPortEvaluationAndAlertLifecycle`, `TestPortAcceptanceAndExpiry`.
-- **Ticket predates the spike:** the key. It derives from the versions read and the evaluation's own identity (ID, time, trigger), never from versions alone (`371b26eb`): two writers on the same versions must conflict on the version reference, not share a key.
+- **Ticket predates the spike:** the key. It is the hash of the unit of work's content (`UnitOfWork.ContentKey`, `d82d8baa`). Two evaluations on the same versions carry their own IDs, so they conflict on the version reference and never share a key.
 
 ### S12, EN-2762: HTTP API and boot
 
@@ -103,4 +103,4 @@ Each slice updates the documents that own what it changes, as listed in [AGENTS.
 ## Next steps
 
 1. Update the slice tickets where they predate the spike, as listed above. Each slice keeps its scope; only the mechanisms change.
-2. Push the CI change parked on `ci/ledger-main-nightly` (integration suite on Ledger `main` nightly images), so that the slices run their integration tests in CI from the first one.
+2. Done on 2026-12-09: the integration suite runs in CI on every push to `spike/*`, on the pinned Ledger (`ledger_it_image`). `feat/*` branches run it through their pull request.

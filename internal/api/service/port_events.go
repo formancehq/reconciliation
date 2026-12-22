@@ -47,8 +47,8 @@ var eventTypes = map[string]string{
 }
 
 // AlertEventPayload is the v3 payload: the transition, and the alert as it
-// stands when the event is published, with its version. A consumer orders an
-// alert's events by that version; the event ID is for identity only.
+// stands when the event is published, with its version. A consumer orders
+// the events by event.transactionID; the event ID is for identity only.
 type AlertEventPayload struct {
 	Alert        *models.Alert      `json:"alert"`
 	AlertVersion uint64             `json:"alertVersion"`

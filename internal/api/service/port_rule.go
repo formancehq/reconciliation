@@ -385,8 +385,8 @@ func (s *PortService) sweepPending(ctx context.Context, id uuid.UUID) (bool, err
 	}
 	counts, written := gauges[k]
 	if !written {
-		// The gauge is a NORMAL account, written by the rule's first alert
-		// and never purged: a rule without one never opened an alert.
+		// The gauge account is written by the rule's first alert and stays:
+		// a rule without one never opened an alert.
 		return false, nil
 	}
 	return counts[alertlife.AssetOpen] != 0 || counts[alertlife.AssetAck] != 0, nil
