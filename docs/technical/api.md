@@ -933,8 +933,8 @@ use the Ledger events sink, for the reasons in
 - **Identity.** Each transition stores a UUIDv7 event ID when it is written. The message UUID and
   the idempotency key are that ID, so a re-send keeps it, even after a restore.
 - **A bad record.** An event whose alert cannot be read into the API model is skipped and
-  reported in the logs. It does not block the events after it. `GET /alerts` leaves out an
-  alert with no valid `id`, without a log.
+  reported in the logs. It does not block the events after it. `GET /alerts` fails on
+  such an alert.
 - **At least once.** A broker failure, or a crash between publish and cursor, publishes the same
   events again with the same IDs. Webhooks deduplicates on the message UUID.
 - **After a restore of the control ledger.** The records, their event IDs and the relay's cursor

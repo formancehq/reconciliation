@@ -10,7 +10,6 @@ import (
 	"github.com/formancehq/go-libs/v5/pkg/authn/jwt"
 	"github.com/formancehq/go-libs/v5/pkg/authn/licence"
 	"github.com/formancehq/go-libs/v5/pkg/fx/authnfx"
-	"github.com/formancehq/go-libs/v5/pkg/fx/messagingfx"
 	"github.com/formancehq/go-libs/v5/pkg/fx/observefx"
 	"github.com/formancehq/go-libs/v5/pkg/messaging/publish"
 	"github.com/formancehq/go-libs/v5/pkg/observe"
@@ -81,7 +80,7 @@ func runServer(version string) func(cmd *cobra.Command, args []string) error {
 				Icon:    "scale",
 				UIURL:   uiURL,
 			}, listen),
-			messagingfx.PublishModuleFromFlags(cmd, service.IsDebug(cmd)),
+			brokerModule(cmd),
 			authnfx.LicenceModuleFromFlags(cmd, ServiceName),
 			scheduler.FXModuleFromFlags(cmd),
 		)

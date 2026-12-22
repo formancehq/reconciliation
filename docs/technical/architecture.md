@@ -188,6 +188,11 @@ restore. The event types, the payload and the delivery guarantees are in
 
 The relay runs on the replica that runs the scheduler, and only with a broker configured.
 
+An event the broker does not take waits in the control ledger, and the relay sends it at a later poll. The
+service keeps running. NATS has one exception: when the server refuses the same login twice, its client gives
+up and go-libs stops the process, so that a restart reads the current credentials. With NATS, the service
+also starts only if the broker answers.
+
 ### Why not the Ledger events sink
 
 A Ledger events sink would deliver the control ledger's writes too, but as the wrong events and with
