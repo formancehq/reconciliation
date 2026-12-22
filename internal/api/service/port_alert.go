@@ -348,13 +348,21 @@ func alertEventOf(alertID uuid.UUID, r controlstate.Recorded) (models.AlertEvent
 
 // action builds the alertlife action of a request on the alert entry.
 func (s *PortService) action(ctx context.Context, e controlstate.Entry, by, note string) alertlife.Action {
-	return alertlife.Action{Key: e.Key, IfMatch: ifMatch(ctx), Actor: by, Note: note, At: s.now(), Extra: map[string]string{}}
+	return alertlife.Action{Key: e.Key, Alert: e, IfMatch: ifMatch(ctx), Actor: by, Note: note, At: s.now(), Extra: map[string]string{}}
 }
 
-// actOn returns the alert as it stands after an action. It reads it back by
-// its exact address, from the main store, not through the id index: the
-// write it follows is already visible there.
-func (s *PortService) actOn(ctx context.Context, key controlstate.Key, err error) (*models.Alert, error) {
+// actOn returns the alert as an action wrote it: nothing is read back.
+func (s *PortService) actOn(written controlstate.Entry, err error) (*models.Alert, error) {
+	if err != nil {
+		return nil, portErr(err)
+	}
+	s.committed()
+	return alertOf(written)
+}
+
+// readBack returns the alert as it stands after a checked resolution, whose
+// evaluation wrote it.
+func (s *PortService) readBack(ctx context.Context, key controlstate.Key, err error) (*models.Alert, error) {
 	if err != nil {
 		return nil, portErr(err)
 	}
@@ -402,8 +410,7 @@ func (s *PortService) AckAlert(ctx context.Context, id uuid.UUID, req *AckAlertR
 	if actor != nil {
 		a.Extra[alertActor] = encodeJSON(actor)
 	}
-	_, err = alertlife.Ack(ctx, s.cs, a)
-	return s.actOn(ctx, e.Key, err)
+	return s.actOn(alertlife.Ack(ctx, s.cs, a))
 }
 
 // ResolveAlert resolves an alert by hand. On a continuous rule that is on, an
@@ -455,17 +462,14 @@ func (s *PortService) ResolveAlert(ctx context.Context, id uuid.UUID, req *Resol
 	if actor != nil {
 		a.Extra[alertResolveActor] = encodeJSON(actor)
 	}
-	if rule == nil {
-		_, err = alertlife.Resolve(ctx, s.cs, a) // the rule is gone: nothing to evaluate
-		return s.actOn(ctx, e.Key, err)
-	}
-	if !isContinuous(rule.PeriodType) {
-		_, err = alertlife.Resolve(ctx, s.cs, a)
-		return s.actOn(ctx, e.Key, err)
+	if rule == nil || !isContinuous(rule.PeriodType) {
+		// A deleted rule cannot be evaluated, and the alerts of a periodic
+		// rule are resolved without the check.
+		return s.actOn(alertlife.Resolve(ctx, s.cs, a))
 	}
 	run := s.run(rule, a.At, "resolve", "")
 	_, err = alertlife.ResolveCheckedRun(ctx, s.cs, a, s.evaluator(run, nil), s.attempts, run)
-	return s.actOn(ctx, e.Key, err)
+	return s.readBack(ctx, e.Key, err)
 }
 
 // AcceptAlert accepts an alert as a business decision, with the terms of
@@ -511,11 +515,10 @@ func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *Accept
 	if actor != nil {
 		a.Extra[alertResolveActor] = encodeJSON(actor)
 	}
-	_, err = alertlife.Accept(ctx, s.cs, a, alertlife.AcceptOptions{
+	return s.actOn(alertlife.Accept(ctx, s.cs, a, alertlife.AcceptOptions{
 		Continuous: isContinuous(rule.PeriodType),
 		ExpiresAt:  req.ExpiresAt, UpTo: req.Mode == alertlife.AcceptUpTo, Limit: req.Limit, MarginBps: req.MarginBps,
-	})
-	return s.actOn(ctx, e.Key, err)
+	}))
 }
 
 // acceptOnDeletedRule refuses an acceptance on an alert of a deleted rule.
@@ -546,8 +549,7 @@ func (s *PortService) SnoozeAlert(ctx context.Context, id uuid.UUID, req *Snooze
 	if actor != nil {
 		a.Extra[alertSnoozeActor] = encodeJSON(actor)
 	}
-	_, err = alertlife.Snooze(ctx, s.cs, a, req.Until)
-	return s.actOn(ctx, e.Key, err)
+	return s.actOn(alertlife.Snooze(ctx, s.cs, a, req.Until))
 }
 
 // UnsnoozeAlert lifts a snooze; an alert that is not snoozed is returned as
@@ -568,6 +570,5 @@ func (s *PortService) UnsnoozeAlert(ctx context.Context, id uuid.UUID, req *Unsn
 	if actor != nil {
 		a.Extra[alertSnoozeActor] = encodeJSON(actor)
 	}
-	_, err = alertlife.Unsnooze(ctx, s.cs, a)
-	return s.actOn(ctx, e.Key, err)
+	return s.actOn(alertlife.Unsnooze(ctx, s.cs, a))
 }

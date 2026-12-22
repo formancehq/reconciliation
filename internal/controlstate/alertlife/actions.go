@@ -67,6 +67,10 @@ const MaxAcceptance = 90 * 24 * time.Hour
 // Action is what a person does on an alert.
 type Action struct {
 	Key controlstate.Key
+	// Alert is the alert as the caller just read it. The action is planned on
+	// it, so a change since then makes the commit conflict. When it is empty,
+	// the action loads the alert itself.
+	Alert controlstate.Entry
 	// IfMatch is the alert version the person read; Absent skips the check.
 	// An occurrence takes a version, so an action based on the gap read
 	// before it conflicts.
@@ -80,8 +84,32 @@ type Action struct {
 	Extra map[string]string
 }
 
-// Ack acknowledges an open alert.
-func Ack(ctx context.Context, cs controlstate.ControlState, a Action) (controlstate.Versions, error) {
+// read returns the alert the action is planned on.
+func (a Action) read(ctx context.Context, cs controlstate.ControlState) (controlstate.Entry, error) {
+	e := a.Alert
+	if !e.Exists() {
+		snap, err := cs.Load(ctx, a.Key)
+		if err != nil {
+			return controlstate.Entry{}, err
+		}
+		if e = snap.Get(a.Key); !e.Exists() {
+			return controlstate.Entry{}, ErrNotFound
+		}
+	}
+	return e, nil
+}
+
+// checkVersion checks the version the person read, when they sent one.
+func (a Action) checkVersion(e controlstate.Entry) error {
+	if a.IfMatch != controlstate.Absent && e.Version != a.IfMatch {
+		return fmt.Errorf("%w: alert %s is at v%d, the request read v%d", controlstate.ErrConflict, a.Key.ID, e.Version, a.IfMatch)
+	}
+	return nil
+}
+
+// Ack acknowledges an open alert. Like every action, it returns the alert as
+// it wrote it.
+func Ack(ctx context.Context, cs controlstate.ControlState, a Action) (controlstate.Entry, error) {
 	return act(ctx, cs, a, "alert.acknowledged", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
 		if status(e) != StatusOpen {
 			return nil, &TransitionError{Status: status(e), Action: "acknowledged"}
@@ -96,7 +124,7 @@ func Ack(ctx context.Context, cs controlstate.ControlState, a Action) (controlst
 // note, without checking the sources. It serves periodic rules after their
 // cut-off, which cannot be evaluated again, rules that are turned off, and
 // the meta-alerts. A continuous rule uses ResolveCheckedRun.
-func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (controlstate.Versions, error) {
+func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (controlstate.Entry, error) {
 	return act(ctx, cs, a, "alert.resolved", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
 		unit, err := liveUnit(e, "resolved")
 		if err != nil {
@@ -128,13 +156,9 @@ func ResolveCheckedRun(ctx context.Context, s Store, a Action, eval Evaluator, m
 	if a.At.IsZero() || a.Actor == "" {
 		return Summary{}, fmt.Errorf("%w: time and actor are required", controlstate.ErrInvalid)
 	}
-	snap, err := s.Load(ctx, a.Key)
+	e, err := a.read(ctx, s)
 	if err != nil {
 		return Summary{}, err
-	}
-	e := snap.Get(a.Key)
-	if !e.Exists() {
-		return Summary{}, ErrNotFound
 	}
 	ruleID, period := e.Fields[FieldRule], e.Fields[FieldPeriod]
 	_, seqKey := rulelife.Keys(ruleID)
@@ -146,6 +170,7 @@ func ResolveCheckedRun(ctx context.Context, s Store, a Action, eval Evaluator, m
 		_, err := Resolve(ctx, s, a)
 		return Summary{Resolved: 1}, err
 	}
+	a.Alert = controlstate.Entry{} // the check takes time: read the alert again after it
 	run := base
 	run.RuleID, run.Period, run.At, run.Trigger, run.Resolve, run.Tick = ruleID, period, a.At, "resolve", &a, ""
 	sum, err := Evaluate(ctx, s, run, eval, maxAttempts)
@@ -255,13 +280,13 @@ const (
 // caller refuses it on a deleted one. An acceptance that crosses the deletion
 // ends as one given just before it, since the deletion leaves accepted alerts
 // as they are.
-func Accept(ctx context.Context, cs controlstate.ControlState, a Action, opts AcceptOptions) (controlstate.Versions, error) {
+func Accept(ctx context.Context, cs controlstate.ControlState, a Action, opts AcceptOptions) (controlstate.Entry, error) {
 	expiresAt := opts.ExpiresAt
 	if a.Note == "" {
-		return nil, badRequest("an acceptance needs a note")
+		return controlstate.Entry{}, badRequest("an acceptance needs a note")
 	}
 	if err := opts.CheckExpiry(a.At); err != nil {
-		return nil, err
+		return controlstate.Entry{}, err
 	}
 	return act(ctx, cs, a, "alert.accepted", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
 		unit, err := liveUnit(e, "accepted")
@@ -306,29 +331,27 @@ func liveUnit(e controlstate.Entry, to string) (string, error) {
 	return "", &TransitionError{Status: status(e), Action: to}
 }
 
-// act loads the alert, checks If-Match, and commits the transition: it
+// act takes the alert as read, checks If-Match, and commits the transition: it
 // expects the version read and moves the status unit, so a concurrent
 // transition makes it fail with ErrConflict, which the API answers with 409.
-func act(ctx context.Context, cs controlstate.ControlState, a Action, transition string, apply func(controlstate.Entry, map[string]string) (map[string]int64, error)) (controlstate.Versions, error) {
+// It returns the alert as committed: the unit of work holds every field, and
+// the receipt gives the version, so nothing is read back.
+func act(ctx context.Context, cs controlstate.ControlState, a Action, transition string, apply func(controlstate.Entry, map[string]string) (map[string]int64, error)) (controlstate.Entry, error) {
 	if a.At.IsZero() || a.Actor == "" {
-		return nil, fmt.Errorf("%w: time and actor are required", controlstate.ErrInvalid)
+		return controlstate.Entry{}, fmt.Errorf("%w: time and actor are required", controlstate.ErrInvalid)
 	}
-	snap, err := cs.Load(ctx, a.Key)
+	e, err := a.read(ctx, cs)
 	if err != nil {
-		return nil, err
+		return controlstate.Entry{}, err
 	}
-	e := snap.Get(a.Key)
-	if !e.Exists() {
-		return nil, ErrNotFound
-	}
-	if a.IfMatch != controlstate.Absent && e.Version != a.IfMatch {
-		return nil, fmt.Errorf("%w: alert %s is at v%d, the request read v%d", controlstate.ErrConflict, a.Key.ID, e.Version, a.IfMatch)
+	if err := a.checkVersion(e); err != nil {
+		return controlstate.Entry{}, err
 	}
 	f := maps.Clone(e.Fields)
 	maps.Copy(f, a.Extra)
 	move, err := apply(e, f)
 	if err != nil {
-		return nil, err
+		return controlstate.Entry{}, err
 	}
 	FitAlert(f)
 	activity := maps.Clone(a.Extra)
@@ -354,7 +377,27 @@ func act(ctx context.Context, cs controlstate.ControlState, a Action, transition
 		Put:            []controlstate.Write{{Key: a.Key, Fields: f, Move: move}},
 		Records:        []controlstate.Record{{Kind: "activity", Subject: a.Key, Fields: activity}},
 	})
-	return receipt.Versions, err
+	if err != nil {
+		return controlstate.Entry{}, err
+	}
+	return controlstate.Entry{Key: a.Key, Version: receipt.Versions[a.Key], Fields: f, Balances: moved(e.Balances, move)}, nil
+}
+
+// moved returns the balances after a move, without the assets at zero, as a
+// store loads them.
+func moved(balances, move map[string]int64) map[string]int64 {
+	out := maps.Clone(balances)
+	if out == nil {
+		out = map[string]int64{}
+	}
+	for asset, n := range move {
+		out[asset] += n
+	}
+	maps.DeleteFunc(out, func(_ string, n int64) bool { return n == 0 })
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // Snooze mutes an alert's notifications until the given time, without
@@ -362,9 +405,9 @@ func act(ctx context.Context, cs controlstate.ControlState, a Action, transition
 // counting. It takes a version, so an action that read the alert before the
 // snooze conflicts. A snooze ends at its time, by Unsnooze, or when the alert
 // closes (rulelife.SnoozeFields); a reopened alert starts unmuted.
-func Snooze(ctx context.Context, cs controlstate.ControlState, a Action, until time.Time) (controlstate.Versions, error) {
+func Snooze(ctx context.Context, cs controlstate.ControlState, a Action, until time.Time) (controlstate.Entry, error) {
 	if !until.After(a.At) {
-		return nil, badRequest("a snooze must end in the future")
+		return controlstate.Entry{}, badRequest("a snooze must end in the future")
 	}
 	return act(ctx, cs, a, "alert.snoozed", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
 		if _, err := liveUnit(e, "snoozed"); err != nil {
@@ -378,17 +421,15 @@ func Snooze(ctx context.Context, cs controlstate.ControlState, a Action, until t
 
 // Unsnooze lifts a snooze. An alert that is not snoozed is returned as it is,
 // with no write.
-func Unsnooze(ctx context.Context, cs controlstate.ControlState, a Action) (controlstate.Versions, error) {
-	snap, err := cs.Load(ctx, a.Key)
+func Unsnooze(ctx context.Context, cs controlstate.ControlState, a Action) (controlstate.Entry, error) {
+	e, err := a.read(ctx, cs)
 	if err != nil {
-		return nil, err
+		return controlstate.Entry{}, err
 	}
-	if e := snap.Get(a.Key); e.Exists() && e.Fields[FieldSnoozedUntil] == "" {
-		if a.IfMatch != controlstate.Absent && e.Version != a.IfMatch {
-			return nil, fmt.Errorf("%w: alert %s is at v%d, the request read v%d", controlstate.ErrConflict, a.Key.ID, e.Version, a.IfMatch)
-		}
-		return nil, nil
+	if e.Fields[FieldSnoozedUntil] == "" {
+		return e, a.checkVersion(e)
 	}
+	a.Alert = e
 	return act(ctx, cs, a, "alert.unsnoozed", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
 		rulelife.ClearSnooze(f)
 		return nil, nil

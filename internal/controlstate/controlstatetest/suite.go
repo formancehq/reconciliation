@@ -79,6 +79,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"DisableStopsAScheduledTickInFlight", testDisableStopsAScheduledTickInFlight},
 		{"TurningARuleOnOrOffRequiresTheVersionRead", testTurningARuleOnOrOffRequiresTheVersionRead},
 		{"ListPageWalksEveryMatchOnce", testListPageWalksEveryMatchOnce},
+		{"ListSeesTheLatestWrite", testListSeesTheLatestWrite},
 		{"RecordsPageNewestFirst", testRecordsPageNewestFirst},
 		{"RecordsFilterOnAField", testRecordsFilterOnAField},
 		{"RecordsBetweenTimes", testRecordsBetweenTimes},
@@ -957,6 +958,25 @@ func testTurningARuleOnOrOffRequiresTheVersionRead(t *testing.T, s Store) {
 	require.NoError(t, err)
 	_, err = SetEnabled(t.Context(), s, id, true, controlstate.Absent, deletedAt)
 	require.ErrorIs(t, err, rulelife.ErrNotFound, "a deleted rule cannot be turned on")
+}
+
+// testListSeesTheLatestWrite: a list right after a write returns the entity as
+// written, not an earlier version. The actions on an alert find it by a list
+// and plan on what the list returned, with no second read.
+func testListSeesTheLatestWrite(t *testing.T, s Store) {
+	rule := uuid.NewString()
+	k := newKey("alert")
+	e := create(t, s, k, map[string]string{rulelife.FieldRule: rule, "n": "0"})
+	for i := range 30 {
+		n := strconv.Itoa(i + 1)
+		require.NoError(t, commitErr(t.Context(), s, replace(e, map[string]string{rulelife.FieldRule: rule, "n": n})))
+		found, err := s.List(t.Context(), "alert", map[string]string{rulelife.FieldRule: rule})
+		require.NoError(t, err)
+		require.Len(t, found, 1)
+		require.Equal(t, e.Version+1, found[0].Version)
+		require.Equal(t, n, found[0].Fields["n"])
+		e = found[0]
+	}
 }
 
 // testListPageWalksEveryMatchOnce: a list read page by page returns every

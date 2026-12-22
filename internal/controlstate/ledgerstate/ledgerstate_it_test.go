@@ -316,8 +316,9 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 	assert.Equal(t, int64(2), occurrences(alert()))
 	assert.Equal(t, controlstate.Version(2), alert().Version)
 
-	_, err = alertlife.Ack(ctx, store, action())
+	acked, err := alertlife.Ack(ctx, store, action())
 	require.NoError(t, err)
+	assert.Equal(t, alert(), acked, "the action returns the alert as the ledger stores it")
 	exp := clock.Add(24 * time.Hour)
 	_, err = alertlife.Accept(ctx, store, action(), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &exp})
 	require.NoError(t, err)

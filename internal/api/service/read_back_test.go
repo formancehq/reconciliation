@@ -18,7 +18,7 @@ func (downStore) Load(context.Context, ...controlstate.Key) (controlstate.Snapsh
 	return nil, controlstate.ErrUnavailable
 }
 
-// The read-back after a committed action pauses between its tries, not after
+// The read-back after a checked resolution pauses between its tries, not after
 // the last one, and stops pausing when the request is gone: it held the
 // handler 600 ms whatever happened.
 func TestTheReadBackAfterAnActionWaitsOnlyWhileItMatters(t *testing.T) {
@@ -29,7 +29,7 @@ func TestTheReadBackAfterAnActionWaitsOnlyWhileItMatters(t *testing.T) {
 	t.Run("every try fails", func(t *testing.T) {
 		t.Parallel()
 		start := time.Now()
-		_, err := s.actOn(t.Context(), key, nil)
+		_, err := s.readBack(t.Context(), key, nil)
 		require.ErrorIs(t, err, ErrRecordedReadFailed)
 		require.Less(t, time.Since(start), 450*time.Millisecond, "100 + 200 ms between three tries")
 	})
@@ -38,7 +38,7 @@ func TestTheReadBackAfterAnActionWaitsOnlyWhileItMatters(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		time.AfterFunc(20*time.Millisecond, cancel)
 		start := time.Now()
-		_, err := s.actOn(ctx, key, nil)
+		_, err := s.readBack(ctx, key, nil)
 		require.ErrorIs(t, err, ErrRecordedReadFailed)
 		require.Less(t, time.Since(start), 80*time.Millisecond)
 	})
