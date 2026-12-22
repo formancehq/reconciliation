@@ -221,9 +221,9 @@ The sink remains the right tool to export a ledger's raw history.
   batch replays), never a rejection. A failed gauge read is classified like the other reads.
 - **Replicas** share the control ledger and hold no local state. Several schedulers are safe:
   `tick.Commit` lands one capture per scheduled tick (see [scheduler.md](./scheduler.md)).
-- **Recovery.** After startup `PortService.Recover` finishes, in the background, the sweeps a crash
-  cut short: closing a deleted rule's alerts and reopening expired acceptances. A failing rule does
-  not stop the others.
+- **Recovery.** After startup `PortService.Recover` finishes, in the background, the rule deletions a
+  crash cut short: it closes the alerts of the deleted rules that still have active ones. A failing
+  rule does not stop the others. Expired acceptances are reopened by the scheduler only.
 - **Rule configuration identity** is a content-derived SHA-256 revision. Captures keep it, so an
   observation stays tied to the configuration evaluated.
 

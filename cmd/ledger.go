@@ -143,18 +143,17 @@ func controlStoreModule(cmd *cobra.Command) fx.Option {
 						return err
 					}
 					logger.Infof("control store v3 on ledger %q (STRICT, RFC 0022 layout)", name)
-					// Finish the sweeps a crash cut short, in the background:
-					// the walk reads every rule, which may outlast the start
-					// budget. A failure is logged, not fatal. The next start
-					// or a second DELETE finishes a deletion sweep; the next
-					// tick or start, an expiry sweep.
+					// Finish the rule deletions a crash cut short, in the
+					// background: the walk may outlast the start budget. A
+					// failure is logged, not fatal: the next start or a second
+					// DELETE finishes the deletion.
 					if port, ok := svc.(*service.PortService); ok {
 						go func() {
 							rec, err := port.Recover(recoverCtx)
 							if err != nil {
 								logger.Errorf("startup recovery: %d rules failed: %s", rec.Failed, err)
 							}
-							logger.Infof("startup recovery: %d deleted rules finished (%d alerts closed), %d expired acceptances reopened, %d rules failed", rec.DeletedRules, rec.AlertsClosed, rec.AcceptancesReopened, rec.Failed)
+							logger.Infof("startup recovery: %d deleted rules finished (%d alerts closed), %d rules failed", rec.DeletedRules, rec.AlertsClosed, rec.Failed)
 						}()
 					}
 					return nil

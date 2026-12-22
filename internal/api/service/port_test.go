@@ -424,7 +424,9 @@ func TestPortResolveChecksTransactionRefs(t *testing.T) {
 	assert.Equal(t, []string{"control#42"}, resolved.Resolution.TransactionRefs)
 }
 
-func TestPortRecoverFinishesCutSweeps(t *testing.T) {
+// Recover finishes the deletion a crash cut short, and nothing else: an
+// expired acceptance waits for the scheduler's next tick.
+func TestPortRecoverFinishesCutDeletions(t *testing.T) {
 	f := newPortFixture(t)
 	ctx := t.Context()
 	deleted, accepted := f.rule(true), f.rule(true)
@@ -444,8 +446,13 @@ func TestPortRecoverFinishesCutSweeps(t *testing.T) {
 
 	rec, err := f.svc.Recover(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, Recovery{DeletedRules: 1, AlertsClosed: 1, AcceptancesReopened: 1}, rec)
+	assert.Equal(t, Recovery{DeletedRules: 1, AlertsClosed: 1}, rec)
 	assert.Equal(t, models.AlertResolved, f.onlyAlert(deleted.ID).Status)
+	assert.Equal(t, models.AlertResolved, f.onlyAlert(accepted.ID).Status, "accepted reads as resolved")
+
+	n, err := f.svc.ExpireAcceptances(ctx, accepted.ID) // the scheduler's tick
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
 	assert.Equal(t, models.AlertOpen, f.onlyAlert(accepted.ID).Status)
 
 	rec, err = f.svc.Recover(ctx)

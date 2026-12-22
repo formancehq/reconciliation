@@ -242,7 +242,8 @@ flowchart LR
 - **Expiry** does not wait for a failure. On every tick, the scheduler runs
   `alertlife.ExpireAcceptances` for every rule whose gauge counts an accepted alert: it reopens
   the accepted alerts past their `expiresAt`, reason `acceptance_expired`. The reopened alert keeps
-  the fields of its episode: severity, labels, evidence and evaluation. Startup recovery runs it too. A deletion of the rule may cross the
+  the fields of its episode: severity, labels, evidence and evaluation. Nothing else runs it: with
+  no scheduler enabled, an expired acceptance reopens only on a failing evaluation. A deletion of the rule may cross the
   sweep, which would leave the alerts it reopens open behind the deletion's own sweep. So the expiry
   reads the rule again after its last write, and closes the alerts of a deleted rule
   (`rule_deleted`): such an alert records a reopening, then a resolution. If that fails, the next

@@ -15,24 +15,24 @@ type Recovery struct {
 	// DeletedRules is the number of deleted rules whose alert sweep was cut
 	// short; AlertsClosed the alerts it resolved for them.
 	DeletedRules, AlertsClosed int
-	// AcceptancesReopened counts the expired acceptances reopened.
-	AcceptancesReopened int
 	// Failed counts the rules whose sweep failed. Recover goes on with the
 	// next rule and returns their errors joined.
 	Failed int
 }
 
-// Recover finishes the sweeps a crash or a restart cut short, at startup.
-// The rules' gauges find them without listing alerts: a deleted rule whose
-// gauge still counts open or acknowledged alerts has an unfinished deletion
-// sweep, and a rule whose gauge counts accepted alerts may hold expired
-// acceptances. Rules are read one page at a time, and each page's gauges in
-// one read. An adapter without gauges runs both sweeps for every rule.
+// Recover finishes, at startup, the rule deletions a crash or a restart cut
+// short: a deleted rule whose gauge still counts open or acknowledged alerts
+// has an unfinished sweep. The scheduler lists no deleted rule, so nothing else
+// finishes one but a second DELETE. Expired acceptances are the scheduler's.
+//
+// Deleted rules are read one page at a time, and each page's gauges in one
+// read. An adapter without gauges sweeps every deleted rule.
 func (s *PortService) Recover(ctx context.Context) (Recovery, error) {
 	var out Recovery
 	var failures []error
-	at := s.now()
-	err := rulelife.Sweep(ctx, s.cs, rulelife.KindRule, nil, func(page []controlstate.Entry) error {
+	at := stamp(s.now())
+	deleted := map[string]string{rulelife.FieldState: rulelife.StateDeleted}
+	err := rulelife.Sweep(ctx, s.cs, rulelife.KindRule, deleted, func(page []controlstate.Entry) error {
 		counts, err := s.gauges(ctx, page)
 		if err != nil {
 			return err
@@ -41,34 +41,20 @@ func (s *PortService) Recover(ctx context.Context) (Recovery, error) {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			c, known := counts[e.Key]
-			switch {
-			case rulelife.Deleted(e):
-				if known && c[alertlife.AssetOpen]+c[alertlife.AssetAck] == 0 {
-					continue
-				}
-				n, err := rulelife.CloseAlerts(ctx, s.cs, e.Key.ID, stamp(at), s.attempts)
-				if err != nil {
-					// One rule that keeps failing must not leave the
-					// others unswept: record it and go on.
-					out.Failed++
-					failures = append(failures, fmt.Errorf("finish the deletion of rule %s: %w", e.Key.ID, err))
-					continue
-				}
-				if n > 0 {
-					out.DeletedRules++
-					out.AlertsClosed += n
-				}
-			default:
-				if known && c[alertlife.AssetAccepted] == 0 {
-					continue
-				}
-				n, err := alertlife.ExpireAcceptances(ctx, s.cs, e.Key.ID, at, s.attempts, episodeFields...)
-				out.AcceptancesReopened += n
-				if err != nil {
-					out.Failed++
-					failures = append(failures, fmt.Errorf("expire the acceptances of rule %s: %w", e.Key.ID, err))
-				}
+			if c, known := counts[e.Key]; known && c[alertlife.AssetOpen]+c[alertlife.AssetAck] == 0 {
+				continue
+			}
+			n, err := rulelife.CloseAlerts(ctx, s.cs, e.Key.ID, at, s.attempts)
+			if err != nil {
+				// One rule that keeps failing must not leave the others
+				// unswept: record it and go on.
+				out.Failed++
+				failures = append(failures, fmt.Errorf("finish the deletion of rule %s: %w", e.Key.ID, err))
+				continue
+			}
+			if n > 0 {
+				out.DeletedRules++
+				out.AlertsClosed += n
 			}
 		}
 		return nil

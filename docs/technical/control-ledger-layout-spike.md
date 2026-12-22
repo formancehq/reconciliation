@@ -331,11 +331,13 @@ Known limits of `PortService`:
 
 ## Recovery, pagination and the occurrence guard
 
+**Changed on 2026-12-22.** Startup recovery finishes deletions only; the scheduler alone reopens expired acceptances, within a tick (one minute by default). The rest of this section describes the first version.
+
 **Startup recovery.** `PortService.Recover` runs at startup, after provisioning. It walks the rules one page at a time, reads each page's gauges in one call, and finishes two kinds of sweep that a crash or a restart cut short:
 - a deleted rule whose gauge still counts open or acknowledged alerts gets its `CloseAlerts` sweep;
 - a rule whose gauge counts accepted alerts gets `ExpireAcceptances`.
 
-A rule whose gauge counts neither is skipped without listing its alerts. It runs in the background, so a large estate does not hold up the start. A rule whose sweep fails is counted and logged, and the walk goes on with the next rule. The next start or a second `DELETE` finishes a deletion sweep; the next tick or start, an expiry sweep. Tests: `TestPortRecoverFinishesCutSweeps`, `TestPortRecoverGoesOnPastAFailingRule`.
+A rule whose gauge counts neither is skipped without listing its alerts. It runs in the background, so a large estate does not hold up the start. A rule whose sweep fails is counted and logged, and the walk goes on with the next rule. The next start or a second `DELETE` finishes a deletion sweep; the next tick or start, an expiry sweep. Tests: `TestPortRecoverFinishesCutDeletions`, `TestPortRecoverGoesOnPastAFailingRule`.
 
 **Pagination.** `controlstate.Lister` gained `ListPage(kind, match, cursor, limit)`, one `ListAccounts` page on Ledger v3. `rulelife.Sweep` walks a list page by page (100 entries), and `CloseAlerts`, `ExpireAcceptances` and `Recover` use it, so a sweep holds one page in memory. `controlstate.RecordReader.Records(subject, kind, match, cursor, limit)` reads records newest first, one `ListTransactions` page on `cs_subject` and `cs_record_kind`, which the adapter now always indexes.
 

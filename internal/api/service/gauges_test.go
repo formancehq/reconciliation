@@ -84,11 +84,11 @@ func TestPortGaugePath(t *testing.T) {
 	}
 	assert.Equal(t, map[uuid.UUID]bool{open.ID: false, acked.ID: false, accepted.ID: true}, sweep)
 
-	// Recover reopens the expired acceptance, found through the gauges.
+	// The gauge follows the acceptance once it expires.
 	f.advance(2 * time.Hour)
-	rec, err := f.svc.Recover(ctx)
+	n, err := f.svc.ExpireAcceptances(ctx, accepted.ID)
 	require.NoError(t, err)
-	assert.Equal(t, 1, rec.AcceptancesReopened)
+	assert.Equal(t, 1, n)
 	counts, err := f.svc.AlertCountsByRule(ctx, []uuid.UUID{accepted.ID})
 	require.NoError(t, err)
 	assert.Equal(t, models.AlertCounts{Open: 1}, counts[accepted.ID])
