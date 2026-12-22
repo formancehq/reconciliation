@@ -112,7 +112,7 @@ proposal, so an item drained and funded again inside one proposal keeps its old 
   "warnWithin": null,              // a limit, required with mode "approaching"
   "groupBy": { "addressSegment": 2 },   // optional, evidence breakdown only
   "topK": 5,                       // oldest items kept in evidence, 1 to 10
-  "maxItemsScanned": 20000         // optional, at most the engine budget
+  "maxItemsScanned": 20000         // optional, at most the default budget
 }
 ```
 
@@ -130,7 +130,7 @@ The fields, and why each one has its shape:
 | `mode`, `warnWithin` | As in `stale_holds`: `approaching` selects the band `now < deadline <= now + warnWithin`, so an item that becomes late leaves the warning rule and its warning alert resolves as the overdue alert opens. |
 | `groupBy` | `addressSegment` (0-based index in the `:`-separated address) or `metadata` (a key). It adds a breakdown to the evidence. It never adds a fingerprint (see [Grouping](#grouping)). |
 | `topK` | How many of the oldest late items the evidence names. Default 5, at most 10. |
-| `maxItemsScanned` | Lowers the read budget below the engine's `MaxAccountsScanned` (50,000). It cannot raise it. |
+| `maxItemsScanned` | Lowers the read budget below `engine.MaxAccountsScanned` (50,000). It cannot raise it. |
 
 ### Segments instead of a layout
 

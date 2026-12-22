@@ -75,8 +75,7 @@ func evaluatePerAccount(t *testing.T, spec AccountDifferencesSpec, l *bookLedger
 	t.Helper()
 	ev, raw := NewAccountDifferences(), mustJSON(t, spec)
 	require.NoError(t, ev.Validate(raw))
-	eng, resolvers := newTestEngine(t, l)
-	return ev.Evaluate(t.Context(), raw, eng, resolvers, engine.EvalInput{Active: active})
+	return ev.Evaluate(t.Context(), raw, l, active)
 }
 
 func byFingerprint(out []Outcome) map[string]Outcome {

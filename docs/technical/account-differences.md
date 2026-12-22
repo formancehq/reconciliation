@@ -102,7 +102,7 @@ configured keeps working as in step 1 after step 2 ships.
 | `alertPer` | `rule`, one alert for the set (the default), or `account`, one alert per account above its limit (D12, D30). |
 | `listWithin` | Step 2, not built: whether the file also lists the accounts within the limit that are not at zero (D19). Off by default: with `min: "0"` alone, every positive wallet is within. The service refuses it until the file exists. |
 | `maxAlerts` | 1 to 5,000, 200 by default, with `alertPer: account` only (2026-12-22): how many alerts one evaluation may open or reopen. |
-| `maxAccountsScanned` | Lowers the engine's budget of 50,000. It cannot raise it. |
+| `maxAccountsScanned` | Lowers the budget of 50,000 accounts per evaluation. It cannot raise it. |
 
 **Zero is always accepted.** An EPHEMERAL account at zero is not in the read, so a rule that asks for at least
 100 euros on each account would pass on an emptied one. The service refuses such a limit.

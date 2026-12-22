@@ -108,7 +108,7 @@ sequenceDiagram
   alert counts (`alertlife.Load`). When it counts no active alert, which is the usual case, that is the only read.
   Otherwise one list brings the period's alerts that are open,
   acknowledged or accepted, never the resolved history. The template gets the
-  fingerprints of those alerts (`EvalInput.Active`). After the read, the alerts of the failing
+  fingerprints of those alerts (`Evaluate`'s `active`). After the read, the alerts of the failing
   fingerprints that are not loaded yet, a resolved one to reopen, are loaded by their
   key (`alertlife.LoadFailing`). A rule with one alert per account keeps a short load however many
   accounts it ever flagged.

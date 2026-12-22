@@ -36,10 +36,7 @@ func (fixedLedgers) ListAccounts(context.Context, string, json.RawMessage, int) 
 // schedule and evaluated by a tick: the whole path, on the real service.
 func TestTickOnTheService(t *testing.T) {
 	t.Parallel()
-	res := engine.Resolvers{Ledger: fixedLedgers{"sub": 100, "control": 50}}
-	eng, err := engine.New(res, engine.DefaultLimits)
-	require.NoError(t, err)
-	svc := service.NewPortService(memstate.New(), eng, templates.DefaultRegistry(), res)
+	svc := service.NewPortService(memstate.New(), templates.DefaultRegistry(), fixedLedgers{"sub": 100, "control": 50})
 	ctx := t.Context()
 
 	spec := json.RawMessage(`{"sources":[{"id":"sub","ledger":"sub","query":{"$match":{"address":"a"}},"asset":"USD/2"},

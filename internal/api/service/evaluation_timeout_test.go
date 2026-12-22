@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
-	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/formancehq/reconciliation/internal/templates"
@@ -34,10 +33,7 @@ func TestPortAnEvaluationThatHangsIsRecordedAsAFailedRead(t *testing.T) {
 		f := newPortFixture(t)
 		ctx := t.Context()
 		r := f.rule(true)
-		res := engine.Resolvers{Ledger: hangingLedger{f.l}}
-		eng, err := engine.New(res, engine.DefaultLimits)
-		require.NoError(t, err)
-		svc := NewPortService(f.cs, eng, templates.DefaultRegistry(), res, WithPortClock(f.now))
+		svc := NewPortService(f.cs, templates.DefaultRegistry(), hangingLedger{f.l}, WithPortClock(f.now))
 
 		at, began := f.now(), time.Now()
 		out, err := svc.EvaluateScheduled(ctx, r.ID, at)

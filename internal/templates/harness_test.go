@@ -51,16 +51,6 @@ func (f *fakeLedger) ListHoldings(_ context.Context, ledger string, query json.R
 	return engine.Holdings{Accounts: accts}, nil
 }
 
-func newTestEngine(t *testing.T, l engine.LedgerResolver) (*engine.Engine, engine.Resolvers) {
-	t.Helper()
-	r := engine.Resolvers{Ledger: l}
-	eng, err := engine.New(r, engine.DefaultLimits)
-	if err != nil {
-		t.Fatalf("engine.New: %v", err)
-	}
-	return eng, r
-}
-
 func mustJSON(t *testing.T, v any) json.RawMessage {
 	t.Helper()
 	b, err := json.Marshal(v)

@@ -1,6 +1,6 @@
 //go:build it
 
-package ledgerresolver_test
+package ledger_test
 
 import (
 	"context"
@@ -14,22 +14,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledger"
 	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
-	"github.com/formancehq/reconciliation/internal/ledgerresolver"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/templates"
 )
 
-// TestIntegration_ResolverServesATemplate runs a template through the
-// resolver the service wires in production (api.provideResolvers): a ledger
-// source aggregates postings, a metadata source sums a key across accounts,
-// and the create-time guard checks each query. The two agree, then a new
-// statement makes them disagree.
-func TestIntegration_ResolverServesATemplate(t *testing.T) {
+// TestIntegration_ReaderServesATemplate runs a template through the reader
+// the service wires in production: a ledger source aggregates postings, a
+// metadata source sums a key across accounts, and the create-time guard checks
+// each query. The two agree, then a new statement makes them disagree.
+func TestIntegration_ReaderServesATemplate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 
@@ -64,10 +61,7 @@ func TestIntegration_ResolverServesATemplate(t *testing.T) {
 	}
 	closing(1500)
 
-	resolver := ledgerresolver.New(ledger.NewReader(client))
-	resolvers := engine.Resolvers{Ledger: resolver}
-	eng, err := engine.New(resolvers, engine.DefaultLimits)
-	require.NoError(t, err)
+	reader := ledger.NewReader(client)
 	ev, err := templates.DefaultRegistry().Get(models.TemplateSourceConsensus)
 	require.NoError(t, err)
 	spec := json.RawMessage(fmt.Sprintf(`{"sources":[
@@ -79,12 +73,12 @@ func TestIntegration_ResolverServesATemplate(t *testing.T) {
 	queries, err := ev.Queries(spec)
 	require.NoError(t, err)
 	for _, q := range queries {
-		require.NoError(t, resolver.ValidateQuery(ctx, q.Ledger, q.Query), "the create-time guard accepts %s", q.Query)
+		require.NoError(t, reader.ValidateQuery(ctx, q.Ledger, q.Query), "the create-time guard accepts %s", q.Query)
 	}
-	require.Error(t, resolver.ValidateQuery(ctx, "recon-it-missing-"+run, queries[0].Query), "a missing ledger is refused at create time")
+	require.Error(t, reader.ValidateQuery(ctx, "recon-it-missing-"+run, queries[0].Query), "a missing ledger is refused at create time")
 
 	passed := func(c *assert.CollectT) bool {
-		out, err := ev.Evaluate(ctx, spec, eng, resolvers, engine.EvalInput{})
+		out, err := ev.Evaluate(ctx, spec, reader, nil)
 		if !assert.NoError(c, err) || !assert.Len(c, out, 1) {
 			return false
 		}
@@ -99,7 +93,7 @@ func TestIntegration_ResolverServesATemplate(t *testing.T) {
 		assert.False(c, passed(c), "the statement says 1,400")
 	}, 10*time.Second, 50*time.Millisecond)
 
-	accounts, err := resolver.ListAccounts(ctx, name, queries[1].Query, 1)
+	accounts, err := reader.ListAccounts(ctx, name, queries[1].Query, 1)
 	require.NoError(t, err)
 	require.Len(t, accounts, 1)
 	require.Equal(t, statement, accounts[0].Address)
@@ -107,7 +101,7 @@ func TestIntegration_ResolverServesATemplate(t *testing.T) {
 }
 
 // TestIntegration_AccountDifferences runs account_differences through the
-// resolver the service wires in production, on a book with a positive, a
+// reader the service wires in production, on a book with a positive, a
 // negative, a zero and an unreadable account. The create-time guard refuses
 // the rule until the ledger has its account-asset index.
 func TestIntegration_AccountDifferences(t *testing.T) {
@@ -160,10 +154,7 @@ func TestIntegration_AccountDifferences(t *testing.T) {
 		map[string]*commonpb.MetadataValue{"status": {Type: &commonpb.MetadataValue_StringValue{StringValue: "completed"}}}))
 	require.NoError(t, err)
 
-	resolver := ledgerresolver.New(ledger.NewReader(client))
-	resolvers := engine.Resolvers{Ledger: resolver}
-	eng, err := engine.New(resolvers, engine.DefaultLimits)
-	require.NoError(t, err)
+	reader := ledger.NewReader(client)
 	ev, err := templates.DefaultRegistry().Get(models.TemplateAccountDifferences)
 	require.NoError(t, err)
 	const query = `{"$and":[{"$or":[{"$match":{"address":"batch:*"}},{"$match":{"address":"kept"}}]},{"$match":{"metadata[status]":"completed"}}]}`
@@ -178,10 +169,10 @@ func TestIntegration_AccountDifferences(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
 	guard := func() error {
-		return resolver.ValidateHoldingsQuery(ctx, sources[0].Ledger, sources[0].Query, sources[0].Asset)
+		return reader.ValidateHoldingsQuery(ctx, sources[0].Ledger, sources[0].Query, sources[0].Asset)
 	}
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		assert.NoError(c, resolver.ValidateQuery(ctx, name, sources[0].Query), "the rule's own query is ready")
+		assert.NoError(c, reader.ValidateQuery(ctx, name, sources[0].Query), "the rule's own query is ready")
 	}, 15*time.Second, 50*time.Millisecond)
 	missing := guard()
 	require.ErrorIs(t, missing, ledger.ErrQueryIndex, "no account-asset index yet")
@@ -193,7 +184,7 @@ func TestIntegration_AccountDifferences(t *testing.T) {
 
 	evaluate := func(spec json.RawMessage) templates.Outcome {
 		t.Helper()
-		out, err := ev.Evaluate(ctx, spec, eng, resolvers, engine.EvalInput{})
+		out, err := ev.Evaluate(ctx, spec, reader, nil)
 		require.NoError(t, err)
 		require.Len(t, out, 1)
 		return out[0]
@@ -213,7 +204,7 @@ func TestIntegration_AccountDifferences(t *testing.T) {
 	require.Equal(t, []any{6, 4, 2, 2, 0, "1001", "0", "2500", "-2500"}, figures(evaluate(specOf(`{"bps":10,"ofVolume":"input"}`, ""))))
 	require.Equal(t, []any{6, 3, 1, 3, 0, "1", "0", "3500", "-2500"}, figures(evaluate(specOf(`{"min":"-500","max":"500"}`, ""))))
 
-	_, err = ev.Evaluate(ctx, specOf(`{"max":"0"}`, `,"maxAccountsScanned":4`), eng, resolvers, engine.EvalInput{})
+	_, err = ev.Evaluate(ctx, specOf(`{"max":"0"}`, `,"maxAccountsScanned":4`), reader, nil)
 	require.ErrorContains(t, err, "matched more than 4 accounts", "over the budget is an error")
 
 	// Written off, the two differences read zero at once.
@@ -229,9 +220,7 @@ func TestIntegration_AccountDifferences(t *testing.T) {
 	require.NoError(t, err)
 	perAccount := specOf(`{"min":"-500","max":"500"}`, `,"alertPer":"account"`)
 	fp := func(address string) string { return "ledger:" + name + "|asset:EUR/2|account:" + address }
-	out, err := ev.Evaluate(ctx, perAccount, eng, resolvers, engine.EvalInput{
-		Active: []string{fp("batch:less"), fp("batch:more"), fp("batch:untagged"), fp("batch:within")},
-	})
+	out, err := ev.Evaluate(ctx, perAccount, reader, []string{fp("batch:less"), fp("batch:more"), fp("batch:untagged"), fp("batch:within")})
 	require.NoError(t, err)
 	got := map[string]templates.Outcome{}
 	for _, o := range out {

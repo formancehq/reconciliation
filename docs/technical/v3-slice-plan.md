@@ -54,8 +54,8 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 ### S7, EN-2757: live data-ledger reads
 
-- **Take:** `internal/ledger/resolver.go` (grouped aggregates, collapsed colors, an amount that is not a canonical integer fails the read), `internal/ledgerresolver`.
-- **Tests:** `client_color_test.go`, `client_grouped_test.go`, `volume_balance_test.go`, `translate_query_test.go`, `resolver_it_test.go`, `ledgerresolver` tests.
+- **Take:** `internal/ledger/resolver.go` (grouped aggregates, collapsed colors, an amount that is not a canonical integer fails the read).
+- **Tests:** `client_color_test.go`, `client_grouped_test.go`, `volume_balance_test.go`, `translate_query_test.go`, `resolver_it_test.go`, `templates_it_test.go`.
 - **Not in the spike:** per-RPC deadlines, the read time per source in the capture. An evaluation as a whole has five minutes to read its sources (`22a1703a`).
 - **Not planned:** parallel source reads (decided 2026-12-04). With EN-1480, a rule's ledger sources are read in one call at one cut, so a parallel loop would only read values already in memory. It would still help `account_metadata` sources and a Ledger without the batched read, which does not justify the goroutines, cancellation and bursts of reads it adds. Sources stay read one by one as the fallback. Reopen only if EN-1480 misses Ledger 3.0.
 

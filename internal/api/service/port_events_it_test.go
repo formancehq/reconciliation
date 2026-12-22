@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/reconciliation/internal/controlstate/ledgerstate"
-	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledger"
 	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/models"
@@ -42,10 +41,7 @@ func TestIntegration_EventRelayOnTheControlLedger(t *testing.T) {
 	l := &orchestrationLedger{balances: map[string]map[string]*big.Int{
 		"sub": {"USD/2": big.NewInt(100)}, "control": {"USD/2": big.NewInt(50)},
 	}}
-	res := engine.Resolvers{Ledger: l}
-	eng, err := engine.New(res, engine.DefaultLimits)
-	require.NoError(t, err)
-	svc := NewPortService(st, eng, templates.DefaultRegistry(), res)
+	svc := NewPortService(st, templates.DefaultRegistry(), l)
 
 	enabled := true
 	r, err := svc.CreateRule(ctx, &CreateRuleRequest{

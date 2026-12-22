@@ -151,7 +151,7 @@ func (s *PortService) CreateRule(ctx context.Context, req *CreateRuleRequest) (*
 	if err := ev.Validate(req.TemplateSpec); err != nil {
 		return nil, err
 	}
-	if err := s.base.validateQueries(ctx, ev, req.TemplateSpec); err != nil {
+	if err := s.validateQueries(ctx, ev, req.TemplateSpec); err != nil {
 		return nil, err
 	}
 	_, actor, err := resolveActor(ctx)
@@ -337,7 +337,7 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 		if err := ev.Validate(next.TemplateSpec); err != nil {
 			return nil, err
 		}
-		if err := s.base.validateQueries(ctx, ev, next.TemplateSpec); err != nil {
+		if err := s.validateQueries(ctx, ev, next.TemplateSpec); err != nil {
 			return nil, err
 		}
 	}
@@ -444,11 +444,6 @@ func (s *PortService) sweepPending(ctx context.Context, id uuid.UUID) (bool, err
 // deletion to resolve.
 func sweepable(counts controlstate.Entry) bool {
 	return counts.Balances[alertlife.AssetOpen]+counts.Balances[alertlife.AssetAck] != 0
-}
-
-// PreviewRule evaluates a rule that is not saved, and writes nothing.
-func (s *PortService) PreviewRule(ctx context.Context, req *PreviewRuleRequest) (*RulePreview, error) {
-	return s.base.PreviewRule(ctx, req)
 }
 
 // maxFilterDepth bounds the $and inside one another in a list filter. A list

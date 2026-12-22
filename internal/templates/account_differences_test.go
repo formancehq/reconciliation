@@ -30,8 +30,8 @@ func evaluateBatches(t *testing.T, spec AccountDifferencesSpec, accounts ...engi
 	t.Helper()
 	ev, raw := NewAccountDifferences(), mustJSON(t, spec)
 	require.NoError(t, ev.Validate(raw))
-	eng, resolvers := newTestEngine(t, &fakeLedger{holdings: map[string][]engine.Holding{"books|" + batchQuery + "|EUR/2": accounts}})
-	out, err := ev.Evaluate(t.Context(), raw, eng, resolvers, engine.EvalInput{})
+	ledger := &fakeLedger{holdings: map[string][]engine.Holding{"books|" + batchQuery + "|EUR/2": accounts}}
+	out, err := ev.Evaluate(t.Context(), raw, ledger, nil)
 	require.NoError(t, err)
 	require.Len(t, out, 1, "one outcome per rule, whatever the number of accounts")
 	return out[0]
@@ -54,24 +54,23 @@ func TestAccountDifferences_RuleEvidenceNamesNoAccount(t *testing.T) {
 	require.NotContains(t, string(evidence), "visa", "nor a context value")
 }
 
-// The rule's own budget replaces the engine's only when it is lower.
+// The rule's own budget replaces the default only when it is lower.
 func TestAccountDifferences_Budget(t *testing.T) {
 	t.Parallel()
-	lower, higher := 7, 20_000
-	for want, set := range map[int]*int{100: nil, 7: &lower, 101: &higher} {
+	for name, tc := range map[string]struct {
+		set  *int
+		want int
+	}{
+		"none":   {nil, engine.MaxAccountsScanned},
+		"lower":  {new(7), 7},
+		"higher": {new(engine.MaxAccountsScanned + 1), engine.MaxAccountsScanned},
+	} {
 		spec := batches(AccountLimit{Max: "0"})
-		spec.MaxAccountsScanned = set
+		spec.MaxAccountsScanned = tc.set
 		ledger := &budgetLedger{}
-		limits := engine.DefaultLimits
-		if limits.MaxAccountsScanned = want; set == &lower {
-			limits.MaxAccountsScanned = 100
-		}
-		resolvers := engine.Resolvers{Ledger: ledger}
-		eng, err := engine.New(resolvers, limits)
-		require.NoError(t, err)
-		_, err = NewAccountDifferences().Evaluate(t.Context(), mustJSON(t, spec), eng, resolvers, engine.EvalInput{})
+		_, err := NewAccountDifferences().Evaluate(t.Context(), mustJSON(t, spec), ledger, nil)
 		require.ErrorIs(t, err, errRead, "a failed read fails the run")
-		require.Equal(t, want, ledger.limit)
+		require.Equal(t, tc.want, ledger.limit, name)
 	}
 }
 

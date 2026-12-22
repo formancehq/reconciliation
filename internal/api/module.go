@@ -19,9 +19,6 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/api/service"
 	"github.com/formancehq/reconciliation/internal/controlstate"
-	"github.com/formancehq/reconciliation/internal/engine"
-	"github.com/formancehq/reconciliation/internal/ledger"
-	"github.com/formancehq/reconciliation/internal/ledgerresolver"
 	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/formancehq/reconciliation/internal/templates"
 )
@@ -76,31 +73,12 @@ func HTTPModule(serviceInfo api.ServiceInfo, moduleInfo ModuleInfo, bind string)
 		// UI for the console shell to discover and embed (UI federation).
 		fx.Supply(moduleInfo),
 
-		// V1 engine + templates wiring. Reconciliation is strictly ledger↔ledger:
-		// balances are read from the data ledgers live through the gRPC
-		// control-plane client (ADR-003).
-		fx.Provide(provideResolvers),
-		fx.Provide(provideEngine),
 		fx.Provide(templates.DefaultRegistry),
 
 		// The router's backend.Service comes from the storage wiring (cmd): the
 		// service on the controlstate port.
 		fx.Provide(newRouter),
 	)
-}
-
-// provideResolvers builds the engine.Resolvers fan-out. The ledger resolver
-// reads data ledgers live via the gRPC control-plane client (ADR-003). Kept
-// here (not in the engine package) because assembling the concrete transport is
-// an api-layer wiring concern.
-func provideResolvers(ledgerClient *ledger.Client) engine.Resolvers {
-	return engine.Resolvers{
-		Ledger: ledgerresolver.New(ledger.NewReader(ledgerClient)),
-	}
-}
-
-func provideEngine(resolvers engine.Resolvers) (*engine.Engine, error) {
-	return engine.New(resolvers, engine.DefaultLimits)
 }
 
 // badPathID answers a path parameter that is not a UUID: 400 VALIDATION,

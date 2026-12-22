@@ -431,11 +431,6 @@ func (w *propWorld) fixedSource(id, asset string, balance *big.Int, present bool
 	return w.ledgerSource(id, asset, holds)
 }
 
-func (w *propWorld) engine(t *testing.T) (*engine.Engine, engine.Resolvers) {
-	t.Helper()
-	return newTestEngine(t, w.ledger)
-}
-
 // refSourceEvidence is the documented source snapshot.
 func refSourceEvidence(s V2NamedSource, asset string, h refHolding) map[string]any {
 	kind := string(s.Kind)
@@ -467,13 +462,12 @@ func evalTwice(t *testing.T, f *propFailures, ev Evaluator, spec json.RawMessage
 		f.fail("%s: generated spec rejected: %v\nspec: %s", ctx, err, spec)
 		return nil, false
 	}
-	eng, resolvers := w.engine(t)
-	first, err := ev.Evaluate(context.Background(), spec, eng, resolvers, engine.EvalInput{})
+	first, err := ev.Evaluate(context.Background(), spec, w.ledger, nil)
 	if err != nil {
 		f.fail("%s: Evaluate: %v\nspec: %s", ctx, err, spec)
 		return nil, false
 	}
-	second, err := ev.Evaluate(context.Background(), spec, eng, resolvers, engine.EvalInput{})
+	second, err := ev.Evaluate(context.Background(), spec, w.ledger, nil)
 	if err != nil {
 		f.fail("%s: second Evaluate: %v", ctx, err)
 		return nil, false
@@ -721,8 +715,7 @@ func edgeEval(t *testing.T, ev Evaluator, spec any, l *fakeLedger) []Outcome {
 	if err := ev.Validate(raw); err != nil {
 		t.Fatalf("Validate: %v\nspec: %s", err, raw)
 	}
-	eng, resolvers := newTestEngine(t, l)
-	out, err := ev.Evaluate(context.Background(), raw, eng, resolvers, engine.EvalInput{})
+	out, err := ev.Evaluate(context.Background(), raw, l, nil)
 	if err != nil {
 		t.Fatalf("Evaluate: %v\nspec: %s", err, raw)
 	}

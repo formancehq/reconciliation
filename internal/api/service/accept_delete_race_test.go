@@ -12,7 +12,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
-	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/templates"
 )
 
@@ -50,13 +49,10 @@ func TestAnAcceptanceThatCrossesItsRuleDeletionStaysAccepted(t *testing.T) {
 		_, err := rulelife.Delete(ctx, f.cs, nil, r.ID.String(), controlstate.Absent, f.now().Format(time.RFC3339), 3, nil)
 		require.NoError(t, err)
 	}}
-	res := engine.Resolvers{Ledger: f.l}
-	eng, err := engine.New(res, engine.DefaultLimits)
-	require.NoError(t, err)
-	accepting := NewPortService(racing, eng, templates.DefaultRegistry(), res, WithPortClock(f.now), WithTransactionChecker(f))
+	accepting := NewPortService(racing, templates.DefaultRegistry(), f.l, WithPortClock(f.now), WithTransactionChecker(f))
 
 	until := f.clock.Add(time.Hour)
-	_, err = accepting.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &until})
+	_, err := accepting.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &until})
 	require.NoError(t, err)
 
 	// The DELETE goes on with its sweep.

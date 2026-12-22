@@ -636,7 +636,7 @@ With basis points, a small amount has a small limit: 10 basis points of 10 euros
   combined: split the accounts between two rules, with a tag in each query.
 - `contextKeys` holds at most 8 distinct metadata keys. Only the evidence of an account's alert copies
   them, with `alertPer: account`.
-- `maxAccountsScanned` is from 1 to 50,000. It lowers the engine's accounts budget for this rule.
+- `maxAccountsScanned` is from 1 to 50,000. It lowers the accounts budget of an evaluation for this rule.
 - `alertPer` is `rule`, the default, or `account` ([one alert per account](#one-alert-per-account)).
 - `maxAlerts` is from 1 to 5,000, 200 by default, and needs `alertPer: account`.
 
@@ -795,8 +795,8 @@ func (*MyTemplate) Queries(spec json.RawMessage) ([]SourceSpec, error) {
     // validate each query against its ledger before a rule is saved.
 }
 
-func (*MyTemplate) Evaluate(ctx, spec, eng, resolvers, in) ([]Outcome, error) {
-    // 1. Scout asset/account universe via resolvers, capped by eng.MaxAccountsScanned().
+func (*MyTemplate) Evaluate(ctx, spec, ledger, active) ([]Outcome, error) {
+    // 1. Scout asset/account universe through ledger, capped by engine.MaxAccountsScanned.
     // 2. For each fingerprint axis value, compute the verdict with exact typed arithmetic.
     // 3. Return one Outcome per axis value.
 }

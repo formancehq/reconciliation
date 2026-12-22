@@ -51,10 +51,7 @@ func (k *knownLedgers) ListAccounts(_ context.Context, name string, _ json.RawMe
 func newKnownLedgersFixture(t *testing.T, l *knownLedgers) *portFixture {
 	t.Helper()
 	f := newPortFixture(t)
-	res := engine.Resolvers{Ledger: l}
-	eng, err := engine.New(res, engine.DefaultLimits)
-	require.NoError(t, err)
-	f.svc = NewPortService(f.cs, eng, templates.DefaultRegistry(), res, WithPortClock(f.now), WithTransactionChecker(f))
+	f.svc = NewPortService(f.cs, templates.DefaultRegistry(), l, WithPortClock(f.now), WithTransactionChecker(f))
 	return f
 }
 

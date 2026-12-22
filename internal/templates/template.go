@@ -61,16 +61,17 @@ type Evaluator interface {
 	// unmarshal. Called after Validate, so the spec is otherwise well-formed.
 	Queries(spec json.RawMessage) ([]SourceSpec, error)
 
-	// Evaluate runs the full template flow against live resolvers. Returns
-	// one Outcome per fingerprint. Resolver errors
-	// are returned as a single non-nil error — the caller raises an
-	// evaluation.failed meta-alert in that case.
+	// Evaluate reads the sources live and returns one Outcome per fingerprint.
+	// A read that fails is returned as a single non-nil error — the caller
+	// raises an evaluation.failed meta-alert in that case. active holds the
+	// fingerprints of the rule's active alerts in the evaluated period, sorted:
+	// a template that reports only failures uses them to report the alerts it
+	// can resolve.
 	Evaluate(
 		ctx context.Context,
 		spec json.RawMessage,
-		eng *engine.Engine,
-		resolvers engine.Resolvers,
-		in engine.EvalInput,
+		ledger engine.LedgerResolver,
+		active []string,
 	) ([]Outcome, error)
 }
 

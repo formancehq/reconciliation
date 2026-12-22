@@ -32,10 +32,8 @@ type PortService struct {
 	// cs is the adapter behind controlstate.Claiming: the first commit of a
 	// request with an Idempotency-Key carries its claim marker.
 	cs        controlstate.Store
-	base      *Service // the template, engine and preview helpers
-	engine    *engine.Engine
 	templates *templates.Registry
-	resolvers engine.Resolvers
+	ledgers   engine.LedgerResolver // reads the monitored ledgers
 
 	attempts int
 	now      func() time.Time
@@ -60,21 +58,19 @@ func WithTransactionChecker(c TransactionChecker) PortOption {
 	return func(s *PortService) { s.refs = c }
 }
 
-// NewPortService returns the service on the given adapter.
-func NewPortService(cs controlstate.Store, eng *engine.Engine, reg *templates.Registry, res engine.Resolvers, opts ...PortOption) *PortService {
+// NewPortService returns the service on the given adapter. ledgers reads the
+// sources of the rules.
+func NewPortService(cs controlstate.Store, reg *templates.Registry, ledgers engine.LedgerResolver, opts ...PortOption) *PortService {
 	s := &PortService{
 		cs:        controlstate.Claiming(cs),
-		base:      NewService(eng, reg, res),
-		engine:    eng,
 		templates: reg,
-		resolvers: res,
+		ledgers:   ledgers,
 		attempts:  5,
 		now:       func() time.Time { return time.Now().UTC() },
 	}
 	for _, opt := range opts {
 		opt(s)
 	}
-	s.base.now = s.now
 	return s
 }
 

@@ -88,19 +88,16 @@ func (*CoverageRatioBounds) Queries(raw json.RawMessage) ([]SourceSpec, error) {
 	return v2Queries(spec.Sources), nil
 }
 
-func (t *CoverageRatioBounds) Evaluate(ctx context.Context, raw json.RawMessage, eng *engine.Engine, resolvers engine.Resolvers, _ engine.EvalInput) ([]Outcome, error) {
+func (t *CoverageRatioBounds) Evaluate(ctx context.Context, raw json.RawMessage, ledger engine.LedgerResolver, _ []string) ([]Outcome, error) {
 	var spec CoverageRatioBoundsSpec
 	if err := unmarshalSpec(raw, &spec); err != nil {
-		return nil, err
-	}
-	if err := requireResolvers(resolvers, "ledger"); err != nil {
 		return nil, err
 	}
 	minimum, maximum, err := spec.Ratio.bounds()
 	if err != nil {
 		return nil, err
 	}
-	return evaluatePerAsset(ctx, spec.Sources, resolvers, eng.MaxAccountsScanned(),
+	return evaluatePerAsset(ctx, spec.Sources, ledger,
 		func(asset string, resolved map[string]resolvedV2Source) (Outcome, error) {
 			return coverageRatioOutcome(&spec, asset, resolved, minimum, maximum), nil
 		})

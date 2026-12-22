@@ -90,6 +90,6 @@ func (s SourceSpec) validateAs(field, label string) error {
 // aggregate reads a ledger source's per-asset aggregate, live (ADR-003): one
 // internally consistent snapshot. An account_metadata source is read by
 // resolveV2Source, and is never a wildcard.
-func (s SourceSpec) aggregate(ctx context.Context, resolvers engine.Resolvers) (map[string]*big.Int, error) {
-	return resolvers.Ledger.AggregateBalance(ctx, s.Ledger, s.Query)
+func (s SourceSpec) aggregate(ctx context.Context, ledger engine.LedgerResolver) (map[string]*big.Int, error) {
+	return ledger.AggregateBalance(ctx, s.Ledger, s.Query)
 }

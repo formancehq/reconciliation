@@ -25,7 +25,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/api/service"
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
-	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/templates"
 )
 
@@ -323,7 +322,7 @@ func TestIdempotencyKeyReplayOfADeletedRule(t *testing.T) {
 
 func TestReplayWithoutWhatItNeeds(t *testing.T) {
 	t.Parallel()
-	b := service.NewPortService(memstate.New(), nil, templates.DefaultRegistry(), engine.Resolvers{})
+	b := service.NewPortService(memstate.New(), templates.DefaultRegistry(), nil)
 	held := controlstate.Claimed{Seq: 7, Fields: map[string]string{claimFingerprint: "fp"}}
 	for name, replay := range map[string]replayFunc{"create": replayCreatedRule, "evaluate": replayEvaluation} {
 		t.Run(name, func(t *testing.T) {
@@ -401,10 +400,7 @@ func (f failingClaims) CommitClaim(ctx context.Context, in *controlstate.ClaimIn
 func routerWith(t *testing.T, wrap func(*service.PortService) backend.Service) (http.Handler, *balances) {
 	t.Helper()
 	l := &balances{by: map[string]*big.Int{"sub": big.NewInt(100), "control": big.NewInt(50)}}
-	res := engine.Resolvers{Ledger: l}
-	eng, err := engine.New(res, engine.DefaultLimits)
-	require.NoError(t, err)
-	svc := service.NewPortService(memstate.New(), eng, templates.DefaultRegistry(), res)
+	svc := service.NewPortService(memstate.New(), templates.DefaultRegistry(), l)
 	return newRouter(wrap(svc), sharedapi.ServiceInfo{}, ModuleInfo{},
 		auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger), l
 }
@@ -448,7 +444,7 @@ func TestCanonicalJSON(t *testing.T) {
 
 func TestReadHeldWithoutAPosition(t *testing.T) {
 	t.Parallel()
-	s := failingClaims{PortService: service.NewPortService(memstate.New(), nil, nil, engine.Resolvers{})}
+	s := failingClaims{PortService: service.NewPortService(memstate.New(), nil, nil)}
 	_, err := readHeld(t.Context(), s, "missing", 0)
 	assert.Error(t, err, "a refusal on a marker nobody can read is an error")
 }

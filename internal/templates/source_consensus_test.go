@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,7 +51,6 @@ func TestSourceConsensus_ExactSpread(t *testing.T) {
 		"bank|" + qB:  {"USD/2": new(big.Int).Add(new(big.Int).Set(base), big.NewInt(10))},
 		"proc|" + qC:  {"USD/2": new(big.Int).Add(new(big.Int).Set(base), big.NewInt(7))},
 	}}
-	eng, resolvers := newTestEngine(t, ledger)
 	spec := SourceConsensusSpec{
 		Sources: []V2NamedSource{
 			v2LedgerSource("book", "books", qA, "USD/2"),
@@ -61,7 +61,7 @@ func TestSourceConsensus_ExactSpread(t *testing.T) {
 	}
 	raw := mustJSON(t, spec)
 	tmpl := NewSourceConsensus()
-	outcomes, err := tmpl.Evaluate(context.Background(), raw, eng, resolvers, engine.EvalInput{})
+	outcomes, err := tmpl.Evaluate(context.Background(), raw, ledger, nil)
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}
@@ -81,7 +81,6 @@ func TestSourceConsensus_MissingSourceFails(t *testing.T) {
 		"books|" + q: {"USD/2": big.NewInt(0)},
 		"bank|" + q:  {},
 	}}
-	eng, resolvers := newTestEngine(t, ledger)
 	spec := SourceConsensusSpec{
 		Sources: []V2NamedSource{
 			v2LedgerSource("book", "books", q, "USD/2"),
@@ -90,7 +89,7 @@ func TestSourceConsensus_MissingSourceFails(t *testing.T) {
 	}
 	raw := mustJSON(t, spec)
 	tmpl := NewSourceConsensus()
-	outcomes, err := tmpl.Evaluate(context.Background(), raw, eng, resolvers, engine.EvalInput{})
+	outcomes, err := tmpl.Evaluate(context.Background(), raw, ledger, nil)
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}
@@ -110,14 +109,13 @@ func TestSourceConsensus_EmptyMetadataQueryIsMissing(t *testing.T) {
 		"book|" + q: {{Address: "mirror:book", Metadata: map[string]string{"amount": "0"}}},
 		"bank|" + q: nil,
 	}}
-	eng, resolvers := newTestEngine(t, ledger)
 	spec := SourceConsensusSpec{
 		Sources: []V2NamedSource{
 			{ID: "book", Kind: SourceAccountMetadata, Ledger: "book", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 			{ID: "bank", Kind: SourceAccountMetadata, Ledger: "bank", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 		},
 	}
-	outcomes, err := NewSourceConsensus().Evaluate(context.Background(), mustJSON(t, spec), eng, resolvers, engine.EvalInput{})
+	outcomes, err := NewSourceConsensus().Evaluate(context.Background(), mustJSON(t, spec), ledger, nil)
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}
@@ -137,7 +135,6 @@ func TestSourceConsensus_MissingSourceStillResolvesLaterInvalidSource(t *testing
 		"book|" + q: nil,
 		"bank|" + q: {{Address: "mirror:bank", Metadata: map[string]string{"amount": "invalid"}}},
 	}}
-	eng, resolvers := newTestEngine(t, ledger)
 	spec := SourceConsensusSpec{
 		Sources: []V2NamedSource{
 			{ID: "book", Kind: SourceAccountMetadata, Ledger: "book", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
@@ -146,7 +143,7 @@ func TestSourceConsensus_MissingSourceStillResolvesLaterInvalidSource(t *testing
 	}
 	raw := mustJSON(t, spec)
 	tmpl := NewSourceConsensus()
-	if _, err := tmpl.Evaluate(context.Background(), raw, eng, resolvers, engine.EvalInput{}); err == nil {
+	if _, err := tmpl.Evaluate(context.Background(), raw, ledger, nil); err == nil {
 		t.Fatal("direct evaluation must reject later invalid metadata")
 	}
 }
@@ -155,21 +152,16 @@ func TestV2MetadataSourcesShareEvaluationAccountBudget(t *testing.T) {
 	t.Parallel()
 	const q = anyQuery
 	ledger := &fakeLedger{accounts: map[string][]engine.Account{
-		"book|" + q: {{Address: "mirror:book", Metadata: map[string]string{"amount": "10"}}},
+		"book|" + q: slices.Repeat([]engine.Account{{Address: "mirror:book", Metadata: map[string]string{"amount": "10"}}}, engine.MaxAccountsScanned),
 		"bank|" + q: {{Address: "mirror:bank", Metadata: map[string]string{"amount": "10"}}},
 	}}
-	resolvers := engine.Resolvers{Ledger: ledger}
-	eng, err := engine.New(resolvers, engine.Limits{MaxAccountsScanned: 1})
-	if err != nil {
-		t.Fatalf("engine.New: %v", err)
-	}
 	spec := SourceConsensusSpec{
 		Sources: []V2NamedSource{
 			{ID: "book", Kind: SourceAccountMetadata, Ledger: "book", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 			{ID: "bank", Kind: SourceAccountMetadata, Ledger: "bank", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 		},
 	}
-	_, err = NewSourceConsensus().Evaluate(context.Background(), mustJSON(t, spec), eng, resolvers, engine.EvalInput{})
+	_, err := NewSourceConsensus().Evaluate(context.Background(), mustJSON(t, spec), ledger, nil)
 	if err == nil || !strings.Contains(err.Error(), "budget") {
 		t.Fatalf("expected cumulative evaluation budget error, got %v", err)
 	}
@@ -179,14 +171,9 @@ func TestV2MetadataSourcesAllowZeroMatchAtExhaustedBudget(t *testing.T) {
 	t.Parallel()
 	const q = anyQuery
 	ledger := &fakeLedger{accounts: map[string][]engine.Account{
-		"book|" + q: {{Address: "mirror:book", Metadata: map[string]string{"amount": "10"}}},
+		"book|" + q: slices.Repeat([]engine.Account{{Address: "mirror:book", Metadata: map[string]string{"amount": "10"}}}, engine.MaxAccountsScanned),
 		"bank|" + q: nil,
 	}}
-	resolvers := engine.Resolvers{Ledger: ledger}
-	eng, err := engine.New(resolvers, engine.Limits{MaxAccountsScanned: 1})
-	if err != nil {
-		t.Fatalf("engine.New: %v", err)
-	}
 	spec := SourceConsensusSpec{
 		Sources: []V2NamedSource{
 			{ID: "book", Kind: SourceAccountMetadata, Ledger: "book", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
@@ -194,7 +181,7 @@ func TestV2MetadataSourcesAllowZeroMatchAtExhaustedBudget(t *testing.T) {
 		},
 	}
 
-	outcomes, err := NewSourceConsensus().Evaluate(context.Background(), mustJSON(t, spec), eng, resolvers, engine.EvalInput{})
+	outcomes, err := NewSourceConsensus().Evaluate(context.Background(), mustJSON(t, spec), ledger, nil)
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}

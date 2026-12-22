@@ -159,11 +159,11 @@ type resolvedV2Source struct {
 	Present bool
 }
 
-func resolveV2Sources(ctx context.Context, sources []V2NamedSource, resolvers engine.Resolvers, maxAccounts int) (map[string]resolvedV2Source, error) {
+func resolveV2Sources(ctx context.Context, sources []V2NamedSource, ledger engine.LedgerResolver, maxAccounts int) (map[string]resolvedV2Source, error) {
 	resolved := make(map[string]resolvedV2Source, len(sources))
 	remaining := maxAccounts
 	for _, source := range sources {
-		value, scanned, err := resolveV2Source(ctx, source, resolvers, remaining)
+		value, scanned, err := resolveV2Source(ctx, source, ledger, remaining)
 		if err != nil {
 			return nil, err
 		}
@@ -173,10 +173,10 @@ func resolveV2Sources(ctx context.Context, sources []V2NamedSource, resolvers en
 	return resolved, nil
 }
 
-func resolveV2Source(ctx context.Context, source V2NamedSource, resolvers engine.Resolvers, limit int) (resolvedV2Source, int, error) {
+func resolveV2Source(ctx context.Context, source V2NamedSource, ledger engine.LedgerResolver, limit int) (resolvedV2Source, int, error) {
 	spec := source.sourceSpec()
 	if spec.kind() == SourceAccountMetadata {
-		accounts, err := resolvers.Ledger.ListAccounts(ctx, spec.Ledger, spec.Query, limit)
+		accounts, err := ledger.ListAccounts(ctx, spec.Ledger, spec.Query, limit)
 		if err != nil {
 			return resolvedV2Source{}, 0, fmt.Errorf("resolve Source %q: %w", source.displayLabel(), err)
 		}
@@ -187,7 +187,7 @@ func resolveV2Source(ctx context.Context, source V2NamedSource, resolvers engine
 		return resolvedV2Source{Spec: source, Balance: total, Present: len(accounts) > 0}, len(accounts), nil
 	}
 
-	balances, err := spec.aggregate(ctx, resolvers)
+	balances, err := spec.aggregate(ctx, ledger)
 	if err != nil {
 		return resolvedV2Source{}, 0, fmt.Errorf("resolve Source %q: %w", source.displayLabel(), err)
 	}
@@ -213,12 +213,11 @@ func resolveV2Source(ctx context.Context, source V2NamedSource, resolvers engine
 func evaluatePerAsset(
 	ctx context.Context,
 	sources []V2NamedSource,
-	resolvers engine.Resolvers,
-	maxAccounts int,
+	ledger engine.LedgerResolver,
 	outcome func(asset string, resolved map[string]resolvedV2Source) (Outcome, error),
 ) ([]Outcome, error) {
 	if !wildcardSources(sources) {
-		resolved, err := resolveV2Sources(ctx, sources, resolvers, maxAccounts)
+		resolved, err := resolveV2Sources(ctx, sources, ledger, engine.MaxAccountsScanned)
 		if err != nil {
 			return nil, err
 		}
@@ -229,7 +228,7 @@ func evaluatePerAsset(
 		return []Outcome{single}, nil
 	}
 
-	balances, err := resolveV2SourceBalances(ctx, sources, resolvers)
+	balances, err := resolveV2SourceBalances(ctx, sources, ledger)
 	if err != nil {
 		return nil, err
 	}
@@ -270,11 +269,11 @@ func evaluatePerAsset(
 func resolveV2SourceBalances(
 	ctx context.Context,
 	sources []V2NamedSource,
-	resolvers engine.Resolvers,
+	ledger engine.LedgerResolver,
 ) (map[string]map[string]*big.Int, error) {
 	out := make(map[string]map[string]*big.Int, len(sources))
 	for _, source := range sources {
-		balances, err := source.sourceSpec().aggregate(ctx, resolvers)
+		balances, err := source.sourceSpec().aggregate(ctx, ledger)
 		if err != nil {
 			return nil, fmt.Errorf("resolve Source %q: %w", source.displayLabel(), err)
 		}

@@ -310,7 +310,7 @@ func (t *AccountDifferences) Validate(raw json.RawMessage) error {
 	if spec.MaxAlerts != nil && (*spec.MaxAlerts < 1 || *spec.MaxAlerts > MaxAlertsPerEvaluation) {
 		return fmt.Errorf("%w: maxAlerts must be between 1 and %d (got %d) (field: maxAlerts)", ErrInvalidSpec, MaxAlertsPerEvaluation, *spec.MaxAlerts)
 	}
-	if most := engine.DefaultLimits.MaxAccountsScanned; spec.MaxAccountsScanned != nil && (*spec.MaxAccountsScanned < 1 || *spec.MaxAccountsScanned > most) {
+	if most := engine.MaxAccountsScanned; spec.MaxAccountsScanned != nil && (*spec.MaxAccountsScanned < 1 || *spec.MaxAccountsScanned > most) {
 		return fmt.Errorf("%w: maxAccountsScanned must be between 1 and %d (got %d) (field: maxAccountsScanned)", ErrInvalidSpec, most, *spec.MaxAccountsScanned)
 	}
 	return nil
@@ -329,28 +329,24 @@ func (t *AccountDifferences) Queries(raw json.RawMessage) ([]SourceSpec, error) 
 func (t *AccountDifferences) Evaluate(
 	ctx context.Context,
 	raw json.RawMessage,
-	eng *engine.Engine,
-	resolvers engine.Resolvers,
-	in engine.EvalInput,
+	ledger engine.LedgerResolver,
+	alerted []string,
 ) ([]Outcome, error) {
 	var spec AccountDifferencesSpec
 	if err := unmarshalSpec(raw, &spec); err != nil {
-		return nil, err
-	}
-	if err := requireResolvers(resolvers, "ledger"); err != nil {
 		return nil, err
 	}
 	limit, err := spec.Limit.resolve()
 	if err != nil {
 		return nil, err
 	}
-	budget := eng.MaxAccountsScanned()
+	budget := engine.MaxAccountsScanned
 	if spec.MaxAccountsScanned != nil {
 		budget = min(budget, *spec.MaxAccountsScanned)
 	}
 
 	source := spec.Accounts
-	read, err := resolvers.Ledger.ListHoldings(ctx, source.Ledger, source.Query, source.Asset, budget)
+	read, err := ledger.ListHoldings(ctx, source.Ledger, source.Query, source.Asset, budget)
 	if err != nil {
 		return nil, fmt.Errorf("resolve Source %q: %w", source.displayLabel(), err)
 	}
@@ -358,7 +354,7 @@ func (t *AccountDifferences) Evaluate(
 	tally := newAccountTally()
 	var perAccount []Outcome
 	active := map[string]bool{}
-	for _, fp := range in.Active {
+	for _, fp := range alerted {
 		active[fp] = true
 	}
 	for _, h := range read.Accounts {
@@ -370,7 +366,7 @@ func (t *AccountDifferences) Evaluate(
 		}
 	}
 	if spec.perAccount() {
-		gone, err := spec.recheck(ctx, resolvers.Ledger, active)
+		gone, err := spec.recheck(ctx, ledger, active)
 		if err != nil {
 			return nil, fmt.Errorf("resolve Source %q: read the accounts of active alerts: %w", source.displayLabel(), err)
 		}

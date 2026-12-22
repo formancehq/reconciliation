@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
@@ -212,7 +213,7 @@ func TestIntegration_MetadataOperators(t *testing.T) {
 	existsQuery := json.RawMessage(fmt.Sprintf(
 		`{"$and":[{"$match":{"address":%q}},{"$exists":{"metadata[tier]":true}}]}`, prefix+"*"))
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		byAddr := map[string]Account{}
+		byAddr := map[string]engine.Account{}
 		accts, lerr := reader.ListAccounts(ctx, ledgerName, existsQuery, 10)
 		if !assert.NoError(c, lerr) {
 			return
@@ -272,13 +273,13 @@ func TestIntegration_ValidateQueryOnAMissingLedger(t *testing.T) {
 }
 
 // listByAddress reads the matched accounts live and indexes them by address.
-func listByAddress(ctx context.Context, t *testing.T, r *Reader, ledgerName string, q json.RawMessage, limit int) map[string]Account {
+func listByAddress(ctx context.Context, t *testing.T, r *Reader, ledgerName string, q json.RawMessage, limit int) map[string]engine.Account {
 	t.Helper()
 
 	accts, err := r.ListAccounts(ctx, ledgerName, q, limit)
 	require.NoError(t, err, "list accounts on %s", ledgerName)
 
-	out := make(map[string]Account, len(accts))
+	out := make(map[string]engine.Account, len(accts))
 	for _, a := range accts {
 		out[a.Address] = a
 	}

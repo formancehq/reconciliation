@@ -56,7 +56,6 @@ func TestExchangeRateBounds_ExactSignedAtMaximumTolerance(t *testing.T) {
 		"books|" + qBase: {"EUR/2": base},
 		"bank|" + qQuote: {"USD/6": quote},
 	}}
-	eng, resolvers := newTestEngine(t, ledger)
 	spec := ExchangeRateBoundsSpec{
 		Sources: []V2NamedSource{
 			v2LedgerSource("eur", "books", qBase, "EUR/2"),
@@ -68,7 +67,7 @@ func TestExchangeRateBounds_ExactSignedAtMaximumTolerance(t *testing.T) {
 	}
 	raw := mustJSON(t, spec)
 	tmpl := NewExchangeRateBounds()
-	outcomes, err := tmpl.Evaluate(context.Background(), raw, eng, resolvers, engine.EvalInput{})
+	outcomes, err := tmpl.Evaluate(context.Background(), raw, ledger, nil)
 	if err != nil {
 		t.Fatalf("direct Evaluate: %v", err)
 	}
@@ -91,7 +90,6 @@ func TestExchangeRateBounds_BaseZeroIsUndefinedFailure(t *testing.T) {
 		"books|" + q: {"EUR/2": big.NewInt(0)},
 		"bank|" + q:  {"USD/2": big.NewInt(0)},
 	}}
-	eng, resolvers := newTestEngine(t, ledger)
 	spec := ExchangeRateBoundsSpec{
 		Sources: []V2NamedSource{
 			v2LedgerSource("eur", "books", q, "EUR/2"),
@@ -102,7 +100,7 @@ func TestExchangeRateBounds_BaseZeroIsUndefinedFailure(t *testing.T) {
 	}
 	raw := mustJSON(t, spec)
 	tmpl := NewExchangeRateBounds()
-	outcomes, err := tmpl.Evaluate(context.Background(), raw, eng, resolvers, engine.EvalInput{})
+	outcomes, err := tmpl.Evaluate(context.Background(), raw, ledger, nil)
 	if err != nil {
 		t.Fatalf("direct Evaluate: %v", err)
 	}
@@ -118,7 +116,6 @@ func TestExchangeRateBounds_BaseZeroStillResolvesInvalidQuote(t *testing.T) {
 		balances: map[string]map[string]*big.Int{"books|" + q: {"EUR/2": big.NewInt(0)}},
 		accounts: map[string][]engine.Account{"bank|" + q: {{Address: "mirror:bank", Metadata: map[string]string{"amount": "invalid"}}}},
 	}
-	eng, resolvers := newTestEngine(t, ledger)
 	spec := ExchangeRateBoundsSpec{
 		Sources: []V2NamedSource{
 			v2LedgerSource("eur", "books", q, "EUR/2"),
@@ -129,7 +126,7 @@ func TestExchangeRateBounds_BaseZeroStillResolvesInvalidQuote(t *testing.T) {
 	}
 	raw := mustJSON(t, spec)
 	tmpl := NewExchangeRateBounds()
-	if _, err := tmpl.Evaluate(context.Background(), raw, eng, resolvers, engine.EvalInput{}); err == nil {
+	if _, err := tmpl.Evaluate(context.Background(), raw, ledger, nil); err == nil {
 		t.Fatal("direct evaluation must reject invalid quote metadata")
 	}
 }

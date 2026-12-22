@@ -80,12 +80,9 @@ func (*BalanceEquation) Queries(raw json.RawMessage) ([]SourceSpec, error) {
 	return v2Queries(spec.Sources), nil
 }
 
-func (t *BalanceEquation) Evaluate(ctx context.Context, raw json.RawMessage, eng *engine.Engine, resolvers engine.Resolvers, _ engine.EvalInput) ([]Outcome, error) {
+func (t *BalanceEquation) Evaluate(ctx context.Context, raw json.RawMessage, ledger engine.LedgerResolver, _ []string) ([]Outcome, error) {
 	var spec BalanceEquationSpec
 	if err := unmarshalSpec(raw, &spec); err != nil {
-		return nil, err
-	}
-	if err := requireResolvers(resolvers, "ledger"); err != nil {
 		return nil, err
 	}
 	if len(spec.Sources) == 0 {
@@ -99,7 +96,7 @@ func (t *BalanceEquation) Evaluate(ctx context.Context, raw json.RawMessage, eng
 	// One outcome per asset, each checked against its own tolerance entry (0
 	// without one). A fixed-asset spec has an asset universe of one; a wildcard
 	// spec fans out per asset held.
-	return evaluatePerAsset(ctx, spec.Sources, resolvers, eng.MaxAccountsScanned(),
+	return evaluatePerAsset(ctx, spec.Sources, ledger,
 		func(asset string, resolved map[string]resolvedV2Source) (Outcome, error) {
 			residual := new(big.Int)
 			sourceEvidence := make([]map[string]any, 0, len(spec.Terms))

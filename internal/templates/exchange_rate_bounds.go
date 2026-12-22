@@ -79,19 +79,16 @@ func (*ExchangeRateBounds) Queries(raw json.RawMessage) ([]SourceSpec, error) {
 	return v2Queries(spec.Sources), nil
 }
 
-func (t *ExchangeRateBounds) Evaluate(ctx context.Context, raw json.RawMessage, eng *engine.Engine, resolvers engine.Resolvers, _ engine.EvalInput) ([]Outcome, error) {
+func (t *ExchangeRateBounds) Evaluate(ctx context.Context, raw json.RawMessage, ledger engine.LedgerResolver, _ []string) ([]Outcome, error) {
 	var spec ExchangeRateBoundsSpec
 	if err := unmarshalSpec(raw, &spec); err != nil {
-		return nil, err
-	}
-	if err := requireResolvers(resolvers, "ledger"); err != nil {
 		return nil, err
 	}
 	minRate, maxRate, err := spec.Rate.bounds()
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := resolveV2Sources(ctx, spec.Sources, resolvers, eng.MaxAccountsScanned())
+	resolved, err := resolveV2Sources(ctx, spec.Sources, ledger, engine.MaxAccountsScanned)
 	if err != nil {
 		return nil, err
 	}

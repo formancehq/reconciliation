@@ -6,9 +6,6 @@ import (
 	"errors"
 	"math/big"
 	"testing"
-	"time"
-
-	"github.com/formancehq/reconciliation/internal/engine"
 )
 
 func v2LedgerSource(id, ledger, query, asset string) V2NamedSource {
@@ -82,7 +79,6 @@ func TestBalanceEquation_ExactBigInt(t *testing.T) {
 		"books|" + qB: {"USD/2": b},
 		"books|" + qC: {"USD/2": c},
 	}}
-	eng, resolvers := newTestEngine(t, ledger)
 	spec := BalanceEquationSpec{
 		Sources: []V2NamedSource{
 			v2LedgerSource("a", "books", qA, "USD/2"),
@@ -97,7 +93,7 @@ func TestBalanceEquation_ExactBigInt(t *testing.T) {
 	}
 	raw := mustJSON(t, spec)
 	tmpl := NewBalanceEquation()
-	outcomes, err := tmpl.Evaluate(context.Background(), raw, eng, resolvers, engine.EvalInput{PIT: time.Now()})
+	outcomes, err := tmpl.Evaluate(context.Background(), raw, ledger, nil)
 	if err != nil {
 		t.Fatalf("direct Evaluate: %v", err)
 	}
@@ -119,7 +115,6 @@ func TestBalanceEquation_MissingLedgerAssetIsExplicitZero(t *testing.T) {
 		"books|" + q: {"USD/2": big.NewInt(0)},
 		"empty|" + q: {},
 	}}
-	eng, resolvers := newTestEngine(t, ledger)
 	raw := mustJSON(t, BalanceEquationSpec{
 		Sources: []V2NamedSource{
 			v2LedgerSource("a", "books", q, "USD/2"),
@@ -127,7 +122,7 @@ func TestBalanceEquation_MissingLedgerAssetIsExplicitZero(t *testing.T) {
 		},
 		Terms: []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 	})
-	outcomes, err := NewBalanceEquation().Evaluate(context.Background(), raw, eng, resolvers, engine.EvalInput{})
+	outcomes, err := NewBalanceEquation().Evaluate(context.Background(), raw, ledger, nil)
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}

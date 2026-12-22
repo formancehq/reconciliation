@@ -36,8 +36,7 @@ internal/
 │   └── ledgertest/        The Ledger calls only tests make (scratch ledgers, seeded metadata)
 ├── ledgerauth/       Ed25519 request signing and TLS; refuses an insecure transport by default
 ├── ledgerschema/     The record metadata keys, the query filter builders and the query translator
-├── ledgerresolver/   Adapter: ledger.Reader (live) → engine.LedgerResolver
-├── engine/           Shared evaluation dependencies: resolvers, limits, asset helpers
+├── engine/           What a template reads through (LedgerResolver), the accounts budget, asset helpers
 ├── templates/        The template catalog, evaluated in Go
 ├── scheduler/        The in-process cron scheduler
 └── api/
@@ -62,8 +61,7 @@ flowchart TB
     Svc --> Life["rulelife / alertlife"]
     Life --> Port[controlstate.Store]
     Port --> Recon[("control ledger (gRPC)<br/>rules, alerts, captures, activity")]
-    Reg --> Eng[engine.Engine]
-    Eng --> LR["Ledger resolver<br/>live Reader adapter"]
+    Reg --> LR["ledger.Reader<br/>(engine.LedgerResolver)"]
     LR --> Data[("data ledgers A/B/C/...<br/>(live)")]
     Svc --> Relay[EventRelay] --> Broker[(broker, topic reconciliation)]
 ```
@@ -75,8 +73,7 @@ flowchart TB
 | **Lifecycle** | Plans every write as units of work: every alert transition of an evaluation, then its capture; or one action | `rulelife`, `alertlife` |
 | **Port** | Versioned entities, status moves, counters, records; conflicts as `ErrConflict` | `controlstate.Store`, `ledgerstate.Store` |
 | **Templates** | Typed specs; per-fingerprint outcomes; exact integer and rational arithmetic | `Evaluator`, `Outcome`, `Registry` |
-| **Engine** | Resolvers and evaluation limits shared by every template | `Engine`, `EvalInput`, `Resolvers`, `Limits` |
-| **Resolvers** | Ledger reads, live, strictly ledger to ledger | `ledgerresolver.Resolver` (over `ledger.Reader`) |
+| **Reads** | Ledger reads, live, strictly ledger to ledger, and their accounts budget | `engine.LedgerResolver`, `engine.MaxAccountsScanned`, `ledger.Reader` |
 
 ---
 
@@ -85,8 +82,8 @@ flowchart TB
 Templates are typed Go ([ADR-006](../prd/adr-006-templates-without-cel.md)). At **rule creation**
 and **rule change** the template validates its spec in Go. An evaluation reads each source once, live
 (ADR-003). `account_differences` with one alert per account also reads again the accounts whose alert is
-active and that the query no longer returned. Nothing parses, stores or evaluates an expression. The `Engine`
-carries the resolvers and the limits: `MaxAccountsScanned` (50,000) caps how many accounts one evaluation
+active and that the query no longer returned. Nothing parses, stores or evaluates an expression.
+`engine.MaxAccountsScanned` (50,000) caps how many accounts one evaluation
 may list, for its `account_metadata` sources or for `account_differences`. The service gives each attempt
 five minutes to read its sources and compute (`EvaluationTimeout`, [scheduler.md](./scheduler.md#how-it-works)).
 
@@ -97,7 +94,7 @@ asset precisions; and `coverage_ratio_bounds` compares two signed portfolio tota
 ledger values or decimal bounds to binary floating point. The catalog is in
 [templates.md](./templates.md).
 
-Resolvers (ADR-003): reconciliation is strictly **ledger to ledger**, and every read is **live** (see
+Reads (ADR-003): reconciliation is strictly **ledger to ledger**, and every read is **live** (see
 [Reads](#reads-live-then-a-capture)).
 
 Ledger v3 segregates balances by `(account, asset, color)`. Source contracts remain asset-based:
@@ -106,8 +103,8 @@ same asset. So an observed `USD/2` balance is the total of its uncolored and col
 Selecting or comparing an individual color is not exposed by any template; see
 [color-of-money.md](./color-of-money.md).
 
-See [engine/engine.go](../../internal/engine/engine.go)
-and the adapter [ledgerresolver/resolver.go](../../internal/ledgerresolver/resolver.go).
+See [engine/resolvers.go](../../internal/engine/resolvers.go), the reads a template makes, and
+[ledger/resolver.go](../../internal/ledger/resolver.go), which makes them.
 
 ## One contract
 

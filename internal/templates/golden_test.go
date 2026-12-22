@@ -83,9 +83,8 @@ func runGoldenCase(t *testing.T, evaluator Evaluator, tc goldenCase) {
 
 	ledger, err := newGoldenLedger(evaluator, spec, tc.Reads)
 	require.NoError(t, err)
-	eng, resolvers := newTestEngine(t, ledger)
 
-	outcomes, err := evaluator.Evaluate(t.Context(), spec, eng, resolvers, engine.EvalInput{})
+	outcomes, err := evaluator.Evaluate(t.Context(), spec, ledger, nil)
 	if tc.EvaluationError {
 		require.Error(t, err)
 		return

@@ -162,15 +162,11 @@ func (t *BalanceBounds) Queries(raw json.RawMessage) ([]SourceSpec, error) {
 func (t *BalanceBounds) Evaluate(
 	ctx context.Context,
 	raw json.RawMessage,
-	eng *engine.Engine,
-	resolvers engine.Resolvers,
-	_ engine.EvalInput,
+	ledger engine.LedgerResolver,
+	_ []string,
 ) ([]Outcome, error) {
 	var spec BalanceBoundsSpec
 	if err := unmarshalSpec(raw, &spec); err != nil {
-		return nil, err
-	}
-	if err := requireResolvers(resolvers, "ledger"); err != nil {
 		return nil, err
 	}
 	bounds, err := spec.resolveBounds()
@@ -178,7 +174,7 @@ func (t *BalanceBounds) Evaluate(
 		return nil, err
 	}
 
-	balances, present, err := spec.readBalances(ctx, resolvers, eng.MaxAccountsScanned())
+	balances, present, err := spec.readBalances(ctx, ledger)
 	if err != nil {
 		return nil, err
 	}
@@ -222,11 +218,10 @@ func (t *BalanceBounds) Evaluate(
 // `present` means the same thing here as in every other V2 template.
 func (spec *BalanceBoundsSpec) readBalances(
 	ctx context.Context,
-	resolvers engine.Resolvers,
-	maxAccounts int,
+	ledger engine.LedgerResolver,
 ) (map[string]*big.Int, map[string]bool, error) {
 	if spec.Source.wildcard() {
-		byID, err := resolveV2SourceBalances(ctx, []V2NamedSource{spec.Source}, resolvers)
+		byID, err := resolveV2SourceBalances(ctx, []V2NamedSource{spec.Source}, ledger)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -238,7 +233,7 @@ func (spec *BalanceBoundsSpec) readBalances(
 		return balances, present, nil
 	}
 
-	resolved, _, err := resolveV2Source(ctx, spec.Source, resolvers, maxAccounts)
+	resolved, _, err := resolveV2Source(ctx, spec.Source, ledger, engine.MaxAccountsScanned)
 	if err != nil {
 		return nil, nil, err
 	}

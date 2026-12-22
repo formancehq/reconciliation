@@ -10,8 +10,6 @@ import (
 	"reflect"
 	"sort"
 	"strings"
-
-	"github.com/formancehq/reconciliation/internal/engine"
 )
 
 // zeroIfNil normalises a missing per-asset balance to 0. Shared by every
@@ -23,12 +21,6 @@ func zeroIfNil(v *big.Int) *big.Int {
 	}
 	return v
 }
-
-// ErrResolverUnavailable is returned when a template requires a resolver
-// (ledger) the engine wasn't wired with. Distinct from ErrInvalidSpec so
-// callers can decide whether the operator's config is wrong (404-class) vs the
-// engine's wiring is wrong (500-class).
-var ErrResolverUnavailable = errors.New("required resolver is not configured")
 
 // fingerprintFor builds a deterministic fingerprint string from a sequence of
 // (axis, value) pairs. The axes are joined by '|' in input order — so callers
@@ -69,25 +61,6 @@ func unionAssets[V any](maps ...map[string]V) []string {
 		}
 	}
 	return sortedKeys(seen)
-}
-
-// requireResolvers checks that every resolver the caller names is wired up
-// before the template tries to call it. Calling AggregateBalance / etc. on a
-// nil interface value panics with a nil-pointer dereference, which surfaces
-// to the API as a 500 with no useful detail — this returns a clear error
-// instead so the operator sees "engine resolver X is not configured".
-func requireResolvers(r engine.Resolvers, needs ...string) error {
-	for _, name := range needs {
-		switch name {
-		case "ledger":
-			if r.Ledger == nil {
-				return fmt.Errorf("%w: ledger", ErrResolverUnavailable)
-			}
-		default:
-			return fmt.Errorf("%w: unknown resolver %q", ErrResolverUnavailable, name)
-		}
-	}
-	return nil
 }
 
 // unmarshalSpec decodes a template spec strictly and returns ErrInvalidSpec-

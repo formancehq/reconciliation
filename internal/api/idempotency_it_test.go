@@ -23,7 +23,6 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/api/service"
 	"github.com/formancehq/reconciliation/internal/controlstate/ledgerstate"
-	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledger"
 	"github.com/formancehq/reconciliation/internal/ledger/ledgertest"
 	"github.com/formancehq/reconciliation/internal/templates"
@@ -47,10 +46,7 @@ func ledgerRouter(t *testing.T) (http.Handler, *balances) {
 	require.NoError(t, st.Provision(t.Context()))
 
 	l := &balances{by: map[string]*big.Int{"sub": big.NewInt(100), "control": big.NewInt(50)}}
-	res := engine.Resolvers{Ledger: l}
-	eng, err := engine.New(res, engine.DefaultLimits)
-	require.NoError(t, err)
-	svc := service.NewPortService(st, eng, templates.DefaultRegistry(), res)
+	svc := service.NewPortService(st, templates.DefaultRegistry(), l)
 	return newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{},
 		auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger), l
 }

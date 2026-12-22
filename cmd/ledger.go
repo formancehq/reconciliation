@@ -17,7 +17,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/api/backend"
 	"github.com/formancehq/reconciliation/internal/api/service"
 	"github.com/formancehq/reconciliation/internal/controlstate/ledgerstate"
-	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledger"
 	"github.com/formancehq/reconciliation/internal/ledgerauth"
 	"github.com/formancehq/reconciliation/internal/scheduler"
@@ -123,79 +122,77 @@ func ledgerClientModule(cmd *cobra.Command) fx.Option {
 // controlStoreModule provides the service on the controlstate port, on the
 // RFC 0022 control ledger layout.
 func controlStoreModule(cmd *cobra.Command) fx.Option {
-	{
-		name := flagStr(cmd, controlLedgerV3Flag)
-		return fx.Options(
-			fx.Provide(func(client *ledger.Client) *ledgerstate.Store {
-				return ledgerstate.New(client, name, ledgerstate.Recon{})
-			}),
-			fx.Provide(func(st *ledgerstate.Store, client *ledger.Client, eng *engine.Engine, reg *templates.Registry, res engine.Resolvers) backend.Service {
-				return service.NewPortService(st, eng, reg, res,
-					service.WithTransactionChecker(service.LedgerTransactions{Client: client}))
-			}),
-			fx.Invoke(func(lc fx.Lifecycle, st *ledgerstate.Store, client *ledger.Client, svc backend.Service, logger v5log.Logger) {
-				recoverCtx, stopRecover := context.WithCancel(context.Background())
-				lc.Append(fx.Hook{OnStart: func(ctx context.Context) error {
-					if err := provisionV3(ctx, client, st, name, logger); err != nil {
-						return err
+	name := flagStr(cmd, controlLedgerV3Flag)
+	return fx.Options(
+		fx.Provide(func(client *ledger.Client) *ledgerstate.Store {
+			return ledgerstate.New(client, name, ledgerstate.Recon{})
+		}),
+		fx.Provide(func(st *ledgerstate.Store, client *ledger.Client, reg *templates.Registry) *service.PortService {
+			// Reconciliation is strictly ledger to ledger: the sources are
+			// read live through the same gRPC client (ADR-003).
+			return service.NewPortService(st, reg, ledger.NewReader(client),
+				service.WithTransactionChecker(service.LedgerTransactions{Client: client}))
+		}),
+		fx.Provide(
+			func(svc *service.PortService) backend.Service { return svc },
+			func(svc *service.PortService) scheduler.TickService { return svc },
+		),
+		fx.Invoke(func(lc fx.Lifecycle, st *ledgerstate.Store, client *ledger.Client, svc *service.PortService, logger v5log.Logger) {
+			recoverCtx, stopRecover := context.WithCancel(context.Background())
+			lc.Append(fx.Hook{OnStart: func(ctx context.Context) error {
+				if err := provisionV3(ctx, client, st, name, logger); err != nil {
+					return err
+				}
+				logger.Infof("control store v3 on ledger %q (STRICT, RFC 0022 layout)", name)
+				// Finish the rule deletions a crash cut short, in the
+				// background: the walk may outlast the start budget. A
+				// failure is logged, not fatal: the next start or a second
+				// DELETE finishes the deletion.
+				go func() {
+					rec, err := svc.Recover(recoverCtx)
+					if err != nil {
+						logger.Errorf("startup recovery: %d rules failed: %s", rec.Failed, err)
 					}
-					logger.Infof("control store v3 on ledger %q (STRICT, RFC 0022 layout)", name)
-					// Finish the rule deletions a crash cut short, in the
-					// background: the walk may outlast the start budget. A
-					// failure is logged, not fatal: the next start or a second
-					// DELETE finishes the deletion.
-					if port, ok := svc.(*service.PortService); ok {
-						go func() {
-							rec, err := port.Recover(recoverCtx)
-							if err != nil {
-								logger.Errorf("startup recovery: %d rules failed: %s", rec.Failed, err)
-							}
-							logger.Infof("startup recovery: %d deleted rules finished (%d alerts closed), %d rules failed", rec.DeletedRules, rec.AlertsClosed, rec.Failed)
-						}()
+					logger.Infof("startup recovery: %d deleted rules finished (%d alerts closed), %d rules failed", rec.DeletedRules, rec.AlertsClosed, rec.Failed)
+				}()
+				return nil
+			}, OnStop: func(context.Context) error {
+				stopRecover()
+				return nil
+			}})
+		}),
+		fx.Invoke(func(lc fx.Lifecycle, st *ledgerstate.Store, svc *service.PortService, pub message.Publisher, logger v5log.Logger) {
+			// Without a broker, go-libs publishes into an in-memory channel
+			// nobody reads: the relay would move its cursor past events
+			// no consumer saw. The events wait in the control ledger
+			// instead, and go out once a broker is configured.
+			if run, reason := relayMode(cmd); !run {
+				logger.Infof("alert events: the relay is off on this replica: %s; events wait in the control ledger", reason)
+				return
+			}
+			relay := service.NewEventRelay(st, pub, svc)
+			runCtx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			lc.Append(fx.Hook{
+				OnStart: func(context.Context) error {
+					go func() {
+						defer close(done)
+						relay.Run(runCtx, func(err error) { logger.Errorf("alert events relay: %s", err) })
+					}()
+					logger.Infof("alert events: relay on, topic %q", service.EventTopic)
+					return nil
+				},
+				OnStop: func(ctx context.Context) error {
+					cancel()
+					select {
+					case <-done:
+					case <-ctx.Done():
 					}
 					return nil
-				}, OnStop: func(context.Context) error {
-					stopRecover()
-					return nil
-				}})
-			}),
-			fx.Invoke(func(lc fx.Lifecycle, st *ledgerstate.Store, svc backend.Service, pub message.Publisher, logger v5log.Logger) {
-				port, ok := svc.(*service.PortService)
-				if !ok {
-					return
-				}
-				// Without a broker, go-libs publishes into an in-memory channel
-				// nobody reads: the relay would move its cursor past events
-				// no consumer saw. The events wait in the control ledger
-				// instead, and go out once a broker is configured.
-				if run, reason := relayMode(cmd); !run {
-					logger.Infof("alert events: the relay is off on this replica: %s; events wait in the control ledger", reason)
-					return
-				}
-				relay := service.NewEventRelay(st, pub, port)
-				runCtx, cancel := context.WithCancel(context.Background())
-				done := make(chan struct{})
-				lc.Append(fx.Hook{
-					OnStart: func(context.Context) error {
-						go func() {
-							defer close(done)
-							relay.Run(runCtx, func(err error) { logger.Errorf("alert events relay: %s", err) })
-						}()
-						logger.Infof("alert events: relay on, topic %q", service.EventTopic)
-						return nil
-					},
-					OnStop: func(ctx context.Context) error {
-						cancel()
-						select {
-						case <-done:
-						case <-ctx.Done():
-						}
-						return nil
-					},
-				})
-			}),
-		)
-	}
+				},
+			})
+		}),
+	)
 }
 
 // provisionV3 claims the control ledger (creates it in STRICT mode with the
@@ -315,8 +312,3 @@ func flagBool(cmd *cobra.Command, name string) bool {
 	v, _ := cmd.Flags().GetBool(name)
 	return v
 }
-
-var (
-	_ backend.Service       = (*service.PortService)(nil)
-	_ scheduler.TickService = (*service.PortService)(nil)
-)

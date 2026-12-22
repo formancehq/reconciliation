@@ -6,8 +6,6 @@ import (
 	"math/big"
 	"strings"
 	"testing"
-
-	"github.com/formancehq/reconciliation/internal/engine"
 )
 
 func boundsSpec(t *testing.T, asset string, bounds map[string]BalanceBound) json.RawMessage {
@@ -23,8 +21,8 @@ func boundsSpec(t *testing.T, asset string, bounds map[string]BalanceBound) json
 
 func evaluateBounds(t *testing.T, spec json.RawMessage, balances map[string]*big.Int) []Outcome {
 	t.Helper()
-	eng, resolvers := newTestEngine(t, &fakeLedger{balances: map[string]map[string]*big.Int{"book|" + anyQuery: balances}})
-	outcomes, err := NewBalanceBounds().Evaluate(context.Background(), spec, eng, resolvers, engine.EvalInput{})
+	ledger := &fakeLedger{balances: map[string]map[string]*big.Int{"book|" + anyQuery: balances}}
+	outcomes, err := NewBalanceBounds().Evaluate(context.Background(), spec, ledger, nil)
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}

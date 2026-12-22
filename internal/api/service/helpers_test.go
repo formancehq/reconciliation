@@ -95,10 +95,7 @@ func paritySpec(t *testing.T, leftLedger, rightLedger, query string, tol map[str
 func newPortOn(t *testing.T, l engine.LedgerResolver) (*PortService, *memstate.Store) {
 	t.Helper()
 	cs := memstate.New()
-	res := engine.Resolvers{Ledger: l}
-	eng, err := engine.New(res, engine.DefaultLimits)
-	require.NoError(t, err)
-	return NewPortService(cs, eng, templates.DefaultRegistry(), res), cs
+	return NewPortService(cs, templates.DefaultRegistry(), l), cs
 }
 
 // requireNothingStored checks that the control state holds no record: no

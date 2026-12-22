@@ -15,10 +15,10 @@ import (
 	"github.com/formancehq/reconciliation/internal/templates"
 )
 
-// queryValidator is the optional capability the production ledger resolver
-// (internal/ledgerresolver) carries to validate a data-ledger query against its
-// target ledger before a rule is persisted. It is deliberately not on
-// engine.LedgerResolver (the kernel's read contract) and is detected by type
+// queryValidator is the optional capability ledger.Reader carries to validate
+// a data-ledger query against its target ledger before a rule is persisted. It
+// is deliberately not on engine.LedgerResolver (what a template reads) and is
+// detected by type
 // assertion, so in-memory test resolvers can omit it — validation is then skipped,
 // not failed.
 type queryValidator interface {
@@ -36,8 +36,8 @@ type queryValidator interface {
 // retry). It is a no-op when the resolver cannot validate (tests) or is unset.
 // Any other error is returned unwrapped (500). Call after Validate — the spec is
 // well-formed by then.
-func (s *Service) validateQueries(ctx context.Context, ev templates.Evaluator, spec json.RawMessage) error {
-	v, ok := s.resolvers.Ledger.(queryValidator)
+func (s *PortService) validateQueries(ctx context.Context, ev templates.Evaluator, spec json.RawMessage) error {
+	v, ok := s.ledgers.(queryValidator)
 	if !ok {
 		return nil
 	}

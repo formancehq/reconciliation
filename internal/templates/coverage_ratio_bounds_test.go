@@ -5,8 +5,6 @@ import (
 	"errors"
 	"math/big"
 	"testing"
-
-	"github.com/formancehq/reconciliation/internal/engine"
 )
 
 func TestCoverageRatioBounds_Validate(t *testing.T) {
@@ -68,7 +66,6 @@ func TestCoverageRatioBounds_ExactPortfoliosAtMaximumTolerance(t *testing.T) {
 		"books|" + qSec:  {"USD/2": new(big.Int).Mul(big.NewInt(40), scale)},
 		"books|" + qLiab: {"USD/2": new(big.Int).Mul(big.NewInt(80), scale)},
 	}}
-	eng, resolvers := newTestEngine(t, ledger)
 	spec := CoverageRatioBoundsSpec{
 		Sources: []V2NamedSource{
 			v2LedgerSource("cash", "books", qCash, "USD/2"),
@@ -81,7 +78,7 @@ func TestCoverageRatioBounds_ExactPortfoliosAtMaximumTolerance(t *testing.T) {
 	}
 	raw := mustJSON(t, spec)
 	tmpl := NewCoverageRatioBounds()
-	outcomes, err := tmpl.Evaluate(context.Background(), raw, eng, resolvers, engine.EvalInput{})
+	outcomes, err := tmpl.Evaluate(context.Background(), raw, ledger, nil)
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}
@@ -102,7 +99,6 @@ func TestCoverageRatioBounds_ZeroDenominatorIsFailure(t *testing.T) {
 		"assets|" + q:      {"USD/2": big.NewInt(100)},
 		"liabilities|" + q: {"USD/2": big.NewInt(0)},
 	}}
-	eng, resolvers := newTestEngine(t, ledger)
 	spec := CoverageRatioBoundsSpec{
 		Sources: []V2NamedSource{
 			v2LedgerSource("assets", "assets", q, "USD/2"),
@@ -114,7 +110,7 @@ func TestCoverageRatioBounds_ZeroDenominatorIsFailure(t *testing.T) {
 	}
 	raw := mustJSON(t, spec)
 	tmpl := NewCoverageRatioBounds()
-	outcomes, err := tmpl.Evaluate(context.Background(), raw, eng, resolvers, engine.EvalInput{})
+	outcomes, err := tmpl.Evaluate(context.Background(), raw, ledger, nil)
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}

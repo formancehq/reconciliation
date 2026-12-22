@@ -3,11 +3,9 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
-	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/templates"
 )
@@ -36,12 +34,9 @@ type RulePreview struct {
 // validated as on create, so an invalid configuration is an ErrInvalidSpec
 // (400); a failure while reading the sources is a preview with result error,
 // as the same failure on a saved rule would be an ERROR evaluation.
-func (s *Service) PreviewRule(ctx context.Context, req *PreviewRuleRequest) (*RulePreview, error) {
+func (s *PortService) PreviewRule(ctx context.Context, req *PreviewRuleRequest) (*RulePreview, error) {
 	if req == nil {
 		return nil, fmt.Errorf("%w: request is nil", templates.ErrInvalidSpec)
-	}
-	if s.engine == nil || s.templates == nil {
-		return nil, errors.New("service: engine + templates registry are required to preview rules")
 	}
 	if req.TemplateKind == "" {
 		return nil, fmt.Errorf("%w: templateKind is required", templates.ErrInvalidSpec)
@@ -62,7 +57,7 @@ func (s *Service) PreviewRule(ctx context.Context, req *PreviewRuleRequest) (*Ru
 
 	preview := &RulePreview{PIT: s.now()}
 	preview.StartedAt = s.now()
-	outcomes, evalErr := evaluateTemplate(ctx, ev, req.TemplateSpec, s.engine, s.resolvers, engine.EvalInput{PIT: preview.PIT})
+	outcomes, evalErr := evaluateTemplate(ctx, ev, req.TemplateSpec, s.ledgers, nil)
 	preview.EndedAt = s.now()
 
 	if evalErr != nil {

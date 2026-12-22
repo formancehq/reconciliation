@@ -225,7 +225,7 @@ On 2026-12-01 the spike brought `coverage_ratio_bounds` and `exchange_rate_bound
 
 On 2026-12-01 the spike removed CEL, as ADR-006 decided for S5:
 
-- `internal/engine` keeps only the resolvers, the evaluation limits, `EvalInput` and the metadata sum. The CEL environment, `Compile`, `Evaluate`, the builtins and the CEL value types are gone (about 1,000 lines).
+- `internal/engine` keeps only the ledger reads, the accounts budget and the metadata sum. The CEL environment, `Compile`, `Evaluate`, the builtins and the CEL value types are gone (about 1,000 lines).
 - Templates lose `Explain` and every expression renderer. Outcome evidence no longer carries `compiledCEL`, and rules no longer store `compiled_cel`. A spec the template accepts is never rejected by a second parser.
 - The tests that compared each template with its CEL form are removed; the direct assertions they held stay.
 - `github.com/google/cel-go` and its indirect dependencies leave `go.mod`.
@@ -520,7 +520,7 @@ Once the service, the console, the events and the review fixes ran on the port, 
 
 - The layout benchmark that compared the two stores (`TestIntegration_BenchLayouts`) went with them; its results stay in Benchmark above.
 - `--ledger-control-name` was kept as a deprecated flag with no effect until 2026-12-02, then removed; the control ledger is named by `--ledger-control-v3-name`.
-- `Service` keeps only what rule validation and the preview need (the engine, the template registry and the resolvers). The query-validation and preview tests now run on `PortService`.
+- `Service` kept only what rule validation and the preview need, until it merged into `PortService` on 2026-12-22. The query-validation and preview tests now run on `PortService`.
 - The prototype stays on `feat/reconciliation-ledger-v3`, frozen. Pages that describe it on this branch carry a banner.
 
 A verification pass followed: it compared what the deleted tests proved with what the `PortService` tests still prove, and looked for exported code with no caller.

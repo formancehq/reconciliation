@@ -33,10 +33,10 @@ const EvaluationTimeout = 5 * time.Minute
 // evaluateTemplate runs a template within EvaluationTimeout. The error it
 // returns is recorded and shown, so it names nothing of the transport; the
 // logs keep the cause.
-func evaluateTemplate(ctx context.Context, ev templates.Evaluator, spec json.RawMessage, eng *engine.Engine, res engine.Resolvers, in engine.EvalInput) ([]templates.Outcome, error) {
+func evaluateTemplate(ctx context.Context, ev templates.Evaluator, spec json.RawMessage, ledgers engine.LedgerResolver, active []string) ([]templates.Outcome, error) {
 	readCtx, cancel := context.WithTimeout(ctx, EvaluationTimeout)
 	defer cancel()
-	outcomes, err := ev.Evaluate(readCtx, spec, eng, res, in)
+	outcomes, err := ev.Evaluate(readCtx, spec, ledgers, active)
 	if err == nil {
 		return outcomes, nil
 	}
@@ -84,12 +84,8 @@ func (s *PortService) evaluator(run alertlife.Run, last *evalResult) alertlife.E
 		if err != nil {
 			err = &alertlife.StageError{Stage: alertlife.StageEvaluate, Err: fmt.Errorf("template kind %q is not available in this build: %w", rule.TemplateKind, err)}
 		} else {
-			reads := &readTracker{next: s.resolvers.Ledger}
-			resolvers := s.resolvers
-			if resolvers.Ledger != nil {
-				resolvers.Ledger = reads
-			}
-			outcomes, err = evaluateTemplate(ctx, ev, rule.TemplateSpec, s.engine, resolvers, engine.EvalInput{PIT: started, Active: active})
+			reads := &readTracker{next: s.ledgers}
+			outcomes, err = evaluateTemplate(ctx, ev, rule.TemplateSpec, reads, active)
 			if err != nil {
 				stage := alertlife.StageEvaluate
 				if reads.failed {

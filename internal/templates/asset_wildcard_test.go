@@ -6,8 +6,6 @@ import (
 	"math/big"
 	"strings"
 	"testing"
-
-	"github.com/formancehq/reconciliation/internal/engine"
 )
 
 // A V1 rule carries a map of per-asset tolerances and emits one outcome per
@@ -27,7 +25,6 @@ func TestAssetWildcard_FansOutPerAsset(t *testing.T) {
 			"EUR/2": big.NewInt(200), // 50 short: this asset alone breaks
 		},
 	}}
-	eng, resolvers := newTestEngine(t, ledger)
 
 	spec := mustJSON(t, BalanceEquationSpec{
 		Sources: []V2NamedSource{
@@ -40,7 +37,7 @@ func TestAssetWildcard_FansOutPerAsset(t *testing.T) {
 		t.Fatalf("a wildcard spec must validate: %v", err)
 	}
 
-	outcomes, err := NewBalanceEquation().Evaluate(context.Background(), spec, eng, resolvers, engine.EvalInput{})
+	outcomes, err := NewBalanceEquation().Evaluate(context.Background(), spec, ledger, nil)
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}
@@ -81,7 +78,6 @@ func TestAssetWildcard_AssetMissingOnOneSource(t *testing.T) {
 		"book|" + anyQuery:   {"USD/2": big.NewInt(100), "GBP/2": big.NewInt(70)},
 		"mirror|" + anyQuery: {"USD/2": big.NewInt(100)},
 	}}
-	eng, resolvers := newTestEngine(t, ledger)
 
 	spec := mustJSON(t, BalanceEquationSpec{
 		Sources: []V2NamedSource{
@@ -90,7 +86,7 @@ func TestAssetWildcard_AssetMissingOnOneSource(t *testing.T) {
 		},
 		Terms: []BalanceEquationTerm{{Source: "book", Coefficient: 1}, {Source: "mirror", Coefficient: -1}},
 	})
-	outcomes, err := NewBalanceEquation().Evaluate(context.Background(), spec, eng, resolvers, engine.EvalInput{})
+	outcomes, err := NewBalanceEquation().Evaluate(context.Background(), spec, ledger, nil)
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}
@@ -161,7 +157,7 @@ func TestAssetWildcard_MatchesRetiredMultiAssetParity(t *testing.T) {
 			"GBP/2": big.NewInt(90),
 		},
 	}
-	eng, resolvers := newTestEngine(t, &fakeLedger{balances: balances})
+	ledger := &fakeLedger{balances: balances}
 	spec := mustJSON(t, BalanceEquationSpec{
 		Sources: []V2NamedSource{
 			v2LedgerSource("sub", "sub", anyQuery, AssetWildcard),
@@ -169,7 +165,7 @@ func TestAssetWildcard_MatchesRetiredMultiAssetParity(t *testing.T) {
 		},
 		Terms: []BalanceEquationTerm{{Source: "sub", Coefficient: 1}, {Source: "control", Coefficient: -1}},
 	})
-	outcomes, err := NewBalanceEquation().Evaluate(context.Background(), spec, eng, resolvers, engine.EvalInput{})
+	outcomes, err := NewBalanceEquation().Evaluate(context.Background(), spec, ledger, nil)
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}

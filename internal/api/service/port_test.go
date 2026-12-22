@@ -20,7 +20,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
-	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledger"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
@@ -48,20 +47,14 @@ func newPortFixture(t *testing.T) *portFixture {
 			"sub": {"USD/2": big.NewInt(100)}, "control": {"USD/2": big.NewInt(50)},
 		}},
 	}
-	res := engine.Resolvers{Ledger: f.l}
-	eng, err := engine.New(res, engine.DefaultLimits)
-	require.NoError(t, err)
-	f.svc = NewPortService(f.cs, eng, templates.DefaultRegistry(), res, WithPortClock(f.now), WithTransactionChecker(f))
+	f.svc = NewPortService(f.cs, templates.DefaultRegistry(), f.l, WithPortClock(f.now), WithTransactionChecker(f))
 	return f
 }
 
 // serviceOn is a service of the fixture's ledger and clock on another store.
 func (f *portFixture) serviceOn(cs controlstate.Store, opts ...PortOption) *PortService {
 	f.t.Helper()
-	res := engine.Resolvers{Ledger: f.l}
-	eng, err := engine.New(res, engine.DefaultLimits)
-	require.NoError(f.t, err)
-	return NewPortService(cs, eng, templates.DefaultRegistry(), res, append([]PortOption{WithPortClock(f.now)}, opts...)...)
+	return NewPortService(cs, templates.DefaultRegistry(), f.l, append([]PortOption{WithPortClock(f.now)}, opts...)...)
 }
 
 func (f *portFixture) now() time.Time {

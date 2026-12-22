@@ -12,33 +12,24 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	schema "github.com/formancehq/reconciliation/internal/ledgerschema"
 )
 
-// Reader reads data-ledger account universes live for the engine's
-// LedgerResolver (ADR-003). A single aggregate is computed against one
+// Reader reads data-ledger account universes live: it is the templates'
+// engine.LedgerResolver (ADR-003). A single aggregate is computed against one
 // server-side snapshot, so it is internally consistent; the observed state is
-// recorded in an immutable control-ledger capture. Reads are engine-free (return
-// ledger.Account) so internal/ledger stays a leaf — the ledgerresolver adapter
-// maps to engine.Account.
+// recorded in an immutable control-ledger capture.
 type Reader struct {
 	client *Client
 }
 
+var _ engine.LedgerResolver = (*Reader)(nil)
+
 // NewReader builds a reader over the given ledger client.
 func NewReader(client *Client) *Reader {
 	return &Reader{client: client}
-}
-
-// Account is a data-ledger account: its address and typed metadata flattened
-// to strings. Kept engine-free so internal/ledger stays a leaf — the engine
-// adapter (internal/ledgerresolver) maps it to engine.Account. Balances come
-// from AggregateBalance and ListHoldings.
-type Account struct {
-	Address  string
-	Ledger   string
-	Metadata map[string]string
 }
 
 // AggregateBalance returns the per-asset aggregate balance of the accounts in
@@ -59,13 +50,13 @@ func (r *Reader) AggregateBalance(ctx context.Context, ledgerName string, query 
 // (account_metadata). It aborts with an error —
 // never silently truncates — once more than limit accounts have been seen,
 // enforcing the evaluation's accounts budget mid-stream (no fetch-all).
-func (r *Reader) ListAccounts(ctx context.Context, ledgerName string, query json.RawMessage, limit int) ([]Account, error) {
+func (r *Reader) ListAccounts(ctx context.Context, ledgerName string, query json.RawMessage, limit int) ([]engine.Account, error) {
 	filter, err := schema.TranslateQuery(query, dataLedgerLeaf)
 	if err != nil {
 		return nil, fmt.Errorf("translate query for %s: %w", ledgerName, err)
 	}
 
-	out := make([]Account, 0, 256)
+	out := make([]engine.Account, 0, 256)
 	if err := r.client.QueryAccountsFunc(ctx, ledgerName, filter, func(acct *commonpb.Account) error {
 		out = append(out, accountFromProto(ledgerName, acct))
 		if len(out) > limit {
@@ -168,10 +159,10 @@ func (r *Reader) validateFilter(ctx context.Context, ledgerName string, filter *
 	}
 }
 
-// accountFromProto projects a ledger account onto the engine-free Account view:
+// accountFromProto projects a ledger account onto the templates' view of it:
 // address and string-flattened metadata.
-func accountFromProto(ledgerName string, acct *commonpb.Account) Account {
-	return Account{
+func accountFromProto(ledgerName string, acct *commonpb.Account) engine.Account {
+	return engine.Account{
 		Address:  acct.GetAddress(),
 		Ledger:   ledgerName,
 		Metadata: commonpb.MetadataToMap(acct.GetMetadata()),
