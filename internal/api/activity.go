@@ -26,7 +26,7 @@ func listRuleActivitiesHandler(svc backend.Service) http.HandlerFunc {
 			badPathID(w, "ruleID", err)
 			return
 		}
-		q, err := readPage(r, ruleActivitiesFilters, func(f store.RuleActivitiesFilters) error {
+		q, err := readPage(r, "timeline:"+id.String(), ruleActivitiesFilters, func(f store.RuleActivitiesFilters) error {
 			return validateRuleActivitiesFilters(f, time.Now())
 		})
 		if err != nil {

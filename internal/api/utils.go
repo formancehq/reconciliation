@@ -38,19 +38,26 @@ func readExpression(r *http.Request) (store.Expression, error) {
 }
 
 // readPage reads the page a list request asks for: from its cursor, or, on the
-// first page, from its parameters. check runs on the filters a cursor carries,
-// which are client input like the parameters filters reads.
-func readPage[F any](r *http.Request, filters func(*http.Request) (F, error), check func(F) error) (page store.Page[F], err error) {
+// first page, from its parameters. list names the list read, with the rule or
+// the alert it belongs to: a cursor names its own, and another list refuses it
+// instead of resuming at a position that means nothing there. check runs on the
+// filters a cursor carries, which are client input like the parameters filters
+// reads.
+func readPage[F any](r *http.Request, list string, filters func(*http.Request) (F, error), check func(F) error) (page store.Page[F], err error) {
 	raw := r.URL.Query().Get(QueryKeyCursor)
 	if raw == "" {
 		if page.PageSize, err = getPageSize(r); err != nil {
 			return page, err
 		}
+		page.List = list
 		page.Filters, err = filters(r)
 		return page, err
 	}
 	if err := bunpaginate.UnmarshalCursor(raw, &page); err != nil {
 		return page, fmt.Errorf("invalid '%s' query param", QueryKeyCursor)
+	}
+	if page.List != list {
+		return page, fmt.Errorf("invalid '%s' query param: it belongs to another list", QueryKeyCursor)
 	}
 	err = validateCursorPageSize(page.PageSize)
 	if err == nil && check != nil {

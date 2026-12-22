@@ -710,7 +710,7 @@ components:
         Opaque cursor from `next`. Lists read on the ledger page forward only, so they return no
         `previous`. It carries the page size, the filters and the order, so the other query
         parameters are ignored when it is set. A tampered or
-        expired cursor answers 400 `VALIDATION`. The absence of `next` ends the traversal.
+        expired cursor answers 400 `VALIDATION`, and so does the cursor of another list. The absence of `next` ends the traversal.
       schema:
         type: string
         example: aHR0cHM6Ly9nLnBhZ2UvTmVrby1SYW1lbj9zaGFyZQ==

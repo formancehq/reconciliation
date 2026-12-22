@@ -197,10 +197,20 @@ func (s *PortService) ListRules(ctx context.Context, q store.Page[store.Expressi
 	for k, v := range conds {
 		switch k {
 		case "enabled":
+			if v != "true" && v != "false" {
+				return nil, fmt.Errorf("%w: enabled must be true or false, not %q", store.ErrInvalidQuery, v)
+			}
 			match[rulelife.FieldEnabled] = []string{v}
 		case "templateKind":
+			if _, err := s.templates.Get(models.TemplateKind(v)); err != nil {
+				return nil, fmt.Errorf("%w: unknown template %q", store.ErrInvalidQuery, v)
+			}
 			match[ruleTemplate] = []string{v}
-		case "id", "name", "lastVerdict":
+		case "lastVerdict":
+			if !models.Verdict(v).Valid() {
+				return nil, fmt.Errorf("%w: lastVerdict must be pass, fail or error, not %q", store.ErrInvalidQuery, v)
+			}
+		case "id", "name":
 		default:
 			return nil, fmt.Errorf("%w: unknown rule filter key %q", store.ErrInvalidQuery, k)
 		}

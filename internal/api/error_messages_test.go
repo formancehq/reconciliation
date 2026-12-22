@@ -75,7 +75,7 @@ func TestErrorMessagesSpeakTheAPI(t *testing.T) {
 		require.Contains(t, errorMessage(t, rec), "an alert that is ACKNOWLEDGED cannot be acknowledged")
 	})
 	t.Run("a cursor the control ledger cannot read", func(t *testing.T) {
-		forged := store.Page[store.CapturesFilters]{PageSize: 10}
+		forged := store.Page[store.CapturesFilters]{List: "captures:" + ruleID, PageSize: 10}
 		forged.Continue = "not a cursor"
 		rec := do(t, h, http.MethodGet, "/rules/"+ruleID+"/captures?cursor="+url.QueryEscape(bunpaginate.EncodeCursor(forged)), "")
 		require.Equal(t, http.StatusBadRequest, rec.Code)

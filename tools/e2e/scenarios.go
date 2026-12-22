@@ -455,10 +455,11 @@ func scenarioLists(r rules) {
 	errCode("captures with an inverted range", call("GET", "/rules/"+r.eq+"/captures?afterTransactionID=10&beforeTransactionID=11", nil), 400, "VALIDATION")
 	errCode("captures with a bad cursor", call("GET", "/rules/"+r.eq+"/captures?cursor=nope", nil), 400, "VALIDATION")
 	// A cursor that decodes, with a position the Ledger cannot read.
-	forged := base64.RawURLEncoding.EncodeToString([]byte(`{"pageSize":10,"filters":{},"continue":"nope"}`))
+	forged := base64.RawURLEncoding.EncodeToString([]byte(`{"list":"captures:` + r.eq + `","pageSize":10,"filters":{},"continue":"nope"}`))
 	badCursor := call("GET", "/rules/"+r.eq+"/captures?cursor="+q(forged), nil)
 	errCode("captures with a cursor the Ledger refuses", badCursor, 400, "VALIDATION")
 	check("the refusal names the cursor", strings.Contains(badCursor.s("errorMessage"), "invalid cursor"), "%s", trunc(badCursor.Raw))
+	errCode("alerts with a captures cursor", call("GET", "/alerts?cursor="+q(forged), nil), 400, "VALIDATION")
 
 	chg := call("GET", "/rules/"+r.eq+"/timeline?view=changes&pageSize=100", nil)
 	alltl := call("GET", "/rules/"+r.eq+"/timeline?pageSize=100", nil)
@@ -481,6 +482,7 @@ func scenarioLists(r rules) {
 	byKind := call("GET", "/rules?query="+q(`{"$match":{"templateKind":"source_consensus"}}`), nil)
 	check("rules filtered by templateKind", status("rules by kind", byKind, 200) && len(data(byKind)) == 1 && data(byKind)[0]["id"] == r.cons, "%s", trunc(byKind.Raw))
 	errCode("rules filter $or", call("GET", "/rules?query="+q(`{"$or":[{"$match":{"name":"a"}}]}`), nil), 400, "VALIDATION")
+	errCode("rules filter lastVerdict in capitals", call("GET", "/rules?query="+q(`{"$match":{"lastVerdict":"FAIL"}}`), nil), 400, "VALIDATION")
 	errCode("alerts filter ruleId (wrong case)", call("GET", "/alerts?query="+q(`{"$match":{"ruleId":"x"}}`), nil), 400, "VALIDATION")
 	errCode("alerts unknown parameter", call("GET", "/alerts?status=OPEN", nil), 400, "VALIDATION")
 	body := call("GET", "/alerts", `{"$match":{"ruleID":"`+r.rate+`"}}`)

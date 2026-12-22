@@ -227,7 +227,7 @@ func TestIdempotencyKeyStaleIfMatchIsRefusedAgain(t *testing.T) {
 func TestIdempotencyKeyRefusedByItsOwnTwinReplays(t *testing.T) {
 	t.Parallel()
 	miss := new(atomic.Int32)
-	h := routerWith(t, func(s *service.PortService) backend.Service {
+	h, _ := routerWith(t, func(s *service.PortService) backend.Service {
 		return failingClaims{PortService: s, miss: miss}
 	})
 	ack := "/alerts/" + openAlert(t, h).ID + "/ack"
@@ -235,6 +235,22 @@ func TestIdempotencyKeyRefusedByItsOwnTwinReplays(t *testing.T) {
 	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
 	miss.Store(1)
 	requireReplay(t, first, do(t, h, http.MethodPost, ack, `{}`, headerIdempotencyKey, "twin"))
+}
+
+// A checked resolve that its own twin closed first is refused by the alert's
+// status, not by a version: it answers the twin's response all the same.
+func TestIdempotencyKeyResolveRefusedByItsOwnTwinReplays(t *testing.T) {
+	t.Parallel()
+	miss := new(atomic.Int32)
+	h, l := routerWith(t, func(s *service.PortService) backend.Service {
+		return failingClaims{PortService: s, miss: miss}
+	})
+	resolve := "/alerts/" + openAlert(t, h).ID + "/resolve"
+	l.set("control", 100)
+	first := do(t, h, http.MethodPost, resolve, `{"note":"booked"}`, headerIdempotencyKey, "twin")
+	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+	miss.Store(1)
+	requireReplay(t, first, do(t, h, http.MethodPost, resolve, `{"note":"booked"}`, headerIdempotencyKey, "twin"))
 }
 
 func TestIdempotencyKeyConcurrentRequestsRunOnce(t *testing.T) {
@@ -382,7 +398,7 @@ func (f failingClaims) CommitClaim(ctx context.Context, in *controlstate.ClaimIn
 	return f.PortService.CommitClaim(ctx, in)
 }
 
-func routerWith(t *testing.T, wrap func(*service.PortService) backend.Service) http.Handler {
+func routerWith(t *testing.T, wrap func(*service.PortService) backend.Service) (http.Handler, *balances) {
 	t.Helper()
 	l := &balances{by: map[string]*big.Int{"sub": big.NewInt(100), "control": big.NewInt(50)}}
 	res := engine.Resolvers{Ledger: l}
@@ -390,14 +406,14 @@ func routerWith(t *testing.T, wrap func(*service.PortService) backend.Service) h
 	require.NoError(t, err)
 	svc := service.NewPortService(memstate.New(), eng, templates.DefaultRegistry(), res)
 	return newRouter(wrap(svc), sharedapi.ServiceInfo{}, ModuleInfo{},
-		auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
+		auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger), l
 }
 
 // A success with nothing to write that cannot be recorded still reaches the
 // client; the key stays free, so a retry runs again.
 func TestIdempotencyKeyUnrecordedNoOpRunsAgain(t *testing.T) {
 	t.Parallel()
-	h := routerWith(t, func(s *service.PortService) backend.Service {
+	h, _ := routerWith(t, func(s *service.PortService) backend.Service {
 		return failingClaims{PortService: s, commit: errors.New("down")}
 	})
 	created := do(t, h, http.MethodPost, "/rules", parityRule)
@@ -413,7 +429,7 @@ func TestIdempotencyKeyUnrecordedNoOpRunsAgain(t *testing.T) {
 
 func TestIdempotencyKeyLookupFailureRunsNothing(t *testing.T) {
 	t.Parallel()
-	h := routerWith(t, func(s *service.PortService) backend.Service {
+	h, _ := routerWith(t, func(s *service.PortService) backend.Service {
 		return failingClaims{PortService: s, lookup: errors.New("down")}
 	})
 	rec := do(t, h, http.MethodPost, "/rules", parityRule, headerIdempotencyKey, "k")

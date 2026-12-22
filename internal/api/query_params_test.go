@@ -168,7 +168,7 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 		},
 		{
 			name:   "rules page two",
-			target: "/rules?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.Expression]{PageSize: 10})),
+			target: "/rules?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.Expression]{List: "rules", PageSize: 10})),
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListRules(gomock.Any(), gomock.Any()).Return(&bunpaginate.Cursor[models.Rule]{}, nil)
 				svc.EXPECT().AlertCountsByRule(gomock.Any(), gomock.Any()).Return(nil, nil)
@@ -183,7 +183,7 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 		},
 		{
 			name:   "alerts page two",
-			target: "/alerts?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.Expression]{PageSize: 10})),
+			target: "/alerts?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.Expression]{List: "alerts", PageSize: 10})),
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListAlerts(gomock.Any(), gomock.Any()).Return(&bunpaginate.Cursor[models.Alert]{}, nil)
 			},
@@ -197,7 +197,7 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 		},
 		{
 			name:   "captures page two",
-			target: "/rules/" + id.String() + "/captures?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.CapturesFilters]{PageSize: 10})),
+			target: "/rules/" + id.String() + "/captures?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.CapturesFilters]{List: "captures:" + id.String(), PageSize: 10})),
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListCaptures(gomock.Any(), id, gomock.Any()).Return(&bunpaginate.Cursor[models.Capture]{}, nil)
 			},
@@ -211,7 +211,7 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 		},
 		{
 			name:   "rule timeline page two",
-			target: "/rules/" + id.String() + "/timeline?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.RuleActivitiesFilters]{PageSize: 10})),
+			target: "/rules/" + id.String() + "/timeline?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.RuleActivitiesFilters]{List: "timeline:" + id.String(), PageSize: 10})),
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListRuleActivities(gomock.Any(), id, gomock.Any()).Return(&bunpaginate.Cursor[models.RuleActivity]{}, nil)
 			},
@@ -225,7 +225,7 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 		},
 		{
 			name:   "alert events page two",
-			target: "/alerts/" + id.String() + "/events?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.AlertEventsFilters]{PageSize: 10})),
+			target: "/alerts/" + id.String() + "/events?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.AlertEventsFilters]{List: "events:" + id.String(), PageSize: 10})),
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListAlertEvents(gomock.Any(), id, gomock.Any()).Return(&bunpaginate.Cursor[models.AlertEvent]{}, nil)
 			},

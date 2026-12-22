@@ -325,7 +325,8 @@ timeline and alert events lists page on the control ledger instead: a request re
 page, never the whole history, and `next` carries the ledger's own cursor. These lists page
 forward only, so they never return `previous`; `next` is absent on the last page. The `next` cursor carries the filter, so later
 pages stay filtered. When you pass `cursor`, the server ignores `query`, `pageSize`, and the body;
-a cursor the ledger cannot read returns `400 VALIDATION`. `pageSize` is 15 by default and at most 100: a larger
+a cursor the ledger cannot read returns `400 VALIDATION`. A cursor belongs to the list that returned
+it, for one rule or alert: any other list refuses it with `400 VALIDATION`. `pageSize` is 15 by default and at most 100: a larger
 value reads as 100, and the page's `pageSize` says so, as in go-libs and the Ledger. `0`, or a
 value that is not a positive integer, returns `400 VALIDATION`.
 

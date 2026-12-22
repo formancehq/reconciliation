@@ -14,15 +14,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/formancehq/go-libs/v5/pkg/audit"
-	auth "github.com/formancehq/go-libs/v5/pkg/authn/jwt"
-	"github.com/formancehq/go-libs/v5/pkg/messaging/publish"
 	sharedapi "github.com/formancehq/go-libs/v5/pkg/transport/api"
 
+	"github.com/formancehq/reconciliation/internal/api/backend"
 	"github.com/formancehq/reconciliation/internal/api/service"
-	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/engine"
-	"github.com/formancehq/reconciliation/internal/templates"
 )
 
 // balances is a data-ledger resolver whose balances a test can move.
@@ -67,9 +63,12 @@ func (b *balances) AggregateBalance(_ context.Context, ledger string, _ json.Raw
 	return out, nil
 }
 
-func (b *balances) ListHoldings(context.Context, string, json.RawMessage, string, int) (engine.Holdings, error) {
+func (b *balances) ListHoldings(_ context.Context, _ string, _ json.RawMessage, _ string, limit int) (engine.Holdings, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if len(b.holdings.Accounts) > limit {
+		return engine.Holdings{}, errors.New("more accounts than the budget")
+	}
 	return b.holdings, nil
 }
 
@@ -82,13 +81,7 @@ func (b *balances) ListAccounts(context.Context, string, json.RawMessage, int) (
 // and the write, so If-Match, error mapping and rendering are proven together.
 func memstateRouter(t *testing.T) (http.Handler, *balances) {
 	t.Helper()
-	l := &balances{by: map[string]*big.Int{"sub": big.NewInt(100), "control": big.NewInt(50)}}
-	res := engine.Resolvers{Ledger: l}
-	eng, err := engine.New(res, engine.DefaultLimits)
-	require.NoError(t, err)
-	svc := service.NewPortService(memstate.New(), eng, templates.DefaultRegistry(), res)
-	return newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{},
-		auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger), l
+	return routerWith(t, func(s *service.PortService) backend.Service { return s })
 }
 
 func do(t *testing.T, h http.Handler, method, path, body string, header ...string) *httptest.ResponseRecorder {

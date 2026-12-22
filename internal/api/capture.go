@@ -81,7 +81,7 @@ func listRuleCapturesHandler(svc backend.Service) http.HandlerFunc {
 			return
 		}
 
-		q, err := readPage(r, capturesFilters, validateCapturesFilters)
+		q, err := readPage(r, "captures:"+id.String(), capturesFilters, validateCapturesFilters)
 		if err != nil {
 			api.BadRequest(w, ErrValidation, err)
 			return

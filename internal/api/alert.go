@@ -163,7 +163,7 @@ func listAlertsHandler(svc backend.Service) http.HandlerFunc {
 			return
 		}
 
-		q, err := readPage(r, readExpression, nil)
+		q, err := readPage(r, "alerts", readExpression, nil)
 		if err != nil {
 			api.BadRequest(w, ErrValidation, err)
 			return
@@ -196,7 +196,7 @@ func listAlertEventsHandler(svc backend.Service) http.HandlerFunc {
 			badPathID(w, "alertID", err)
 			return
 		}
-		q, err := readPage(r, alertEventsFilters, nil)
+		q, err := readPage(r, "events:"+id.String(), alertEventsFilters, nil)
 		if err != nil {
 			api.BadRequest(w, ErrValidation, err)
 			return

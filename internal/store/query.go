@@ -6,6 +6,8 @@ import "encoding/json"
 // resume. The cursor of the API is this value, encoded: a client only sends it
 // back.
 type Page[F any] struct {
+	// List names the list the page belongs to: a cursor reads no other list.
+	List string `json:"list,omitempty"`
 	// PageSize is the default size when zero.
 	PageSize uint64 `json:"pageSize"`
 	Filters  F      `json:"filters"`

@@ -65,7 +65,7 @@ func TestCapturesPageThroughTheAPI(t *testing.T) {
 	assert.Equal(t, ErrValidation, errorCode(t, bad))
 
 	// A cursor whose continuation the store cannot read is a bad request.
-	tampered := store.Page[store.CapturesFilters]{PageSize: 2, Continue: "not-a-position"}
+	tampered := store.Page[store.CapturesFilters]{List: "captures:" + rule.Data.ID, PageSize: 2, Continue: "not-a-position"}
 	rec := do(t, h, http.MethodGet, path+"?cursor="+url.QueryEscape(bunpaginate.EncodeCursor(tampered)), "")
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 }
@@ -120,7 +120,7 @@ func TestCapturesByTransactionRange(t *testing.T) {
 	}
 
 	// A cursor is the caller's: its range is checked like the query's.
-	tampered := store.Page[store.CapturesFilters]{PageSize: 2, Filters: store.CapturesFilters{AfterTransactionID: 9, BeforeTransactionID: 10}}
+	tampered := store.Page[store.CapturesFilters]{List: "captures:" + rule.Data.ID, PageSize: 2, Filters: store.CapturesFilters{AfterTransactionID: 9, BeforeTransactionID: 10}}
 	rec := do(t, h, http.MethodGet, path+"?cursor="+url.QueryEscape(bunpaginate.EncodeCursor(tampered)), "")
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	tampered.Filters = store.CapturesFilters{AfterTransactionID: math.MaxUint64, BeforeTransactionID: 5}
@@ -147,4 +147,56 @@ func TestAlertsListDefaultsToTheActiveView(t *testing.T) {
 	sharedapi.Decode(t, resolved.Body, &page)
 	require.Len(t, page.Cursor.Data, 1)
 	assert.Equal(t, alert.ID, page.Cursor.Data[0].ID)
+}
+
+// A cursor is a position in one list. Read by another, a rule's captures
+// cursor would skip the other rule's newest captures and answer 200, so every
+// list refuses a cursor that is not its own.
+func TestACursorReadsItsOwnListOnly(t *testing.T) {
+	t.Parallel()
+	h, l := memstateRouter(t)
+	l.set("control", 50)
+	var rules, alerts []string
+	for range 2 {
+		created := do(t, h, http.MethodPost, "/rules", parityRule)
+		require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+		var rule sharedapi.BaseResponse[ruleResponse]
+		sharedapi.Decode(t, created.Body, &rule)
+		rules = append(rules, rule.Data.ID)
+		// Two gaps on one alert: two captures, two activities and two events.
+		for _, balance := range []int64{50, 40} {
+			l.set("control", balance)
+			require.Equal(t, http.StatusOK, do(t, h, http.MethodPost, "/rules/"+rule.Data.ID+"/evaluate", "").Code)
+		}
+	}
+	page := func(path string) *bunpaginate.Cursor[map[string]any] {
+		t.Helper()
+		rec := do(t, h, http.MethodGet, path, "")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var body sharedapi.BaseResponse[map[string]any]
+		sharedapi.Decode(t, rec.Body, &body)
+		return body.Cursor
+	}
+	for _, a := range page("/alerts").Data {
+		alerts = append(alerts, a["id"].(string))
+	}
+	require.Len(t, alerts, 2)
+
+	lists := []string{"/rules", "/alerts"}
+	for i := range 2 {
+		lists = append(lists, "/rules/"+rules[i]+"/captures", "/rules/"+rules[i]+"/timeline", "/alerts/"+alerts[i]+"/events")
+	}
+	for _, from := range lists {
+		next := page(from + "?pageSize=1").Next
+		require.NotEmpty(t, next, "%s has a second page", from)
+		for _, to := range lists {
+			rec := do(t, h, http.MethodGet, to+"?cursor="+url.QueryEscape(next), "")
+			if to == from {
+				assert.Equal(t, http.StatusOK, rec.Code, "%s reads its own cursor: %s", to, rec.Body.String())
+				continue
+			}
+			assert.Equal(t, http.StatusBadRequest, rec.Code, "%s refuses the cursor of %s", to, from)
+			assert.Contains(t, errorMessage(t, rec), "it belongs to another list")
+		}
+	}
 }

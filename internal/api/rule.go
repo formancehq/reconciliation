@@ -221,7 +221,7 @@ func listRulesHandler(svc backend.Service) http.HandlerFunc {
 			return
 		}
 
-		q, err := readPage(r, readExpression, nil)
+		q, err := readPage(r, "rules", readExpression, nil)
 		if err != nil {
 			api.BadRequest(w, ErrValidation, err)
 			return

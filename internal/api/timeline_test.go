@@ -125,7 +125,7 @@ func TestRuleTimelineCursorIsChecked(t *testing.T) {
 	id := uuid.New()
 	end := time.Now().UTC().Truncate(time.Second)
 	cursor := func(f store.RuleActivitiesFilters) string {
-		return bunpaginate.EncodeCursor(store.Page[store.RuleActivitiesFilters]{PageSize: 10, Filters: f})
+		return bunpaginate.EncodeCursor(store.Page[store.RuleActivitiesFilters]{List: "timeline:" + id.String(), PageSize: 10, Filters: f})
 	}
 	for name, f := range map[string]store.RuleActivitiesFilters{
 		"a window over a month":     {StartTime: end.Add(-MaxTimelineWindow - time.Second), EndTime: end},
