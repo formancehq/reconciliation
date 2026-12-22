@@ -34,14 +34,14 @@ func renderRulePreview(p *service.RulePreview) *rulePreviewResponse {
 // previewRuleHandler serves POST /rules/preview: a dry run of a rule
 // configuration on the current balances, before it is saved. It writes
 // nothing, so it answers 200 with the verdict, not 201.
-func previewRuleHandler(b backend.Backend) http.HandlerFunc {
+func previewRuleHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req service.PreviewRuleRequest
 		if err := decodeStrict(r, &req); err != nil {
 			badBody(w, err)
 			return
 		}
-		preview, err := b.GetService().PreviewRule(r.Context(), &req)
+		preview, err := svc.PreviewRule(r.Context(), &req)
 		if err != nil {
 			handleServiceErrors(w, r, err)
 			return

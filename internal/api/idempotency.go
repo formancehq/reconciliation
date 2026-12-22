@@ -64,11 +64,11 @@ type claimService interface {
 // replayFunc answers the replay of a request that was carried out: it reads
 // what the request acted on, as it stands now, and answers with the
 // operation's success status. held is the request's marker.
-type replayFunc func(w http.ResponseWriter, r *http.Request, b backend.Backend, held controlstate.Claimed)
+type replayFunc func(w http.ResponseWriter, r *http.Request, svc backend.Service, held controlstate.Claimed)
 
 // idempotent wraps a write route. op names the operation: its method and
 // route pattern.
-func idempotent(b backend.Backend, op string, replay replayFunc, next http.HandlerFunc) http.HandlerFunc {
+func idempotent(svc backend.Service, op string, replay replayFunc, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		values := r.Header.Values(headerIdempotencyKey)
 		if len(values) == 0 {
@@ -80,7 +80,7 @@ func idempotent(b backend.Backend, op string, replay replayFunc, next http.Handl
 			api.BadRequest(w, ErrValidation, err)
 			return
 		}
-		cl, ok := b.GetService().(claimService)
+		cl, ok := svc.(claimService)
 		if !ok {
 			// A service without a control ledger keeps no markers.
 			next(w, r)
@@ -97,7 +97,7 @@ func idempotent(b backend.Backend, op string, replay replayFunc, next http.Handl
 		fp := fingerprint(r, op, body)
 		ctx := r.Context()
 		log := v5log.FromContext(ctx)
-		answer := func(held controlstate.Claimed) { serveClaim(w, r, b, replay, held, fp) }
+		answer := func(held controlstate.Claimed) { serveClaim(w, r, svc, replay, held, fp) }
 
 		held, found, err := cl.LookupClaim(ctx, ref)
 		if err != nil {
@@ -236,26 +236,26 @@ func claimUnavailable(w http.ResponseWriter, log v5log.Logger, what string, err 
 
 // serveClaim answers from a marker: the replay of the request it carried out,
 // or 409 when that was another request.
-func serveClaim(w http.ResponseWriter, r *http.Request, b backend.Backend, replay replayFunc, held controlstate.Claimed, fp string) {
+func serveClaim(w http.ResponseWriter, r *http.Request, svc backend.Service, replay replayFunc, held controlstate.Claimed, fp string) {
 	if held.Fields[claimFingerprint] != fp {
 		api.WriteErrorResponse(w, http.StatusConflict, ErrIdempotencyKeyReused,
 			errors.New("this Idempotency-Key was used for another request; use a new key"))
 		return
 	}
 	w.Header().Set(headerIdempotentReplay, "true")
-	replay(w, r, b, held)
+	replay(w, r, svc, held)
 }
 
 // The replays of the eight routes. A path parameter names the entity, else
 // the marker does. An entity gone since answers as a GET would (404).
 
-func replayCreatedRule(w http.ResponseWriter, r *http.Request, b backend.Backend, held controlstate.Claimed) {
+func replayCreatedRule(w http.ResponseWriter, r *http.Request, svc backend.Service, held controlstate.Claimed) {
 	id, err := uuid.Parse(held.Fields[service.ClaimRuleField])
 	if err != nil {
 		markerUnreadable(w, r, held, err)
 		return
 	}
-	rule, err := b.GetService().GetRule(r.Context(), id)
+	rule, err := svc.GetRule(r.Context(), id)
 	if err != nil {
 		handleServiceErrors(w, r, err)
 		return
@@ -264,13 +264,13 @@ func replayCreatedRule(w http.ResponseWriter, r *http.Request, b backend.Backend
 	api.Created(w, renderRule(rule))
 }
 
-func replayRule(w http.ResponseWriter, r *http.Request, b backend.Backend, _ controlstate.Claimed) {
+func replayRule(w http.ResponseWriter, r *http.Request, svc backend.Service, _ controlstate.Claimed) {
 	id, err := uuid.Parse(chi.URLParam(r, "ruleID"))
 	if err != nil {
 		badPathID(w, "ruleID", err)
 		return
 	}
-	rule, err := b.GetService().GetRule(r.Context(), id)
+	rule, err := svc.GetRule(r.Context(), id)
 	if err != nil {
 		handleServiceErrors(w, r, err)
 		return
@@ -284,7 +284,7 @@ type captureService interface {
 	GetCapture(ctx context.Context, ruleID, evaluationID uuid.UUID, marker uint64) (*models.Capture, error)
 }
 
-func replayEvaluation(w http.ResponseWriter, r *http.Request, b backend.Backend, held controlstate.Claimed) {
+func replayEvaluation(w http.ResponseWriter, r *http.Request, svc backend.Service, held controlstate.Claimed) {
 	ruleID, err := uuid.Parse(chi.URLParam(r, "ruleID"))
 	if err != nil {
 		badPathID(w, "ruleID", err)
@@ -295,7 +295,7 @@ func replayEvaluation(w http.ResponseWriter, r *http.Request, b backend.Backend,
 		markerUnreadable(w, r, held, err)
 		return
 	}
-	cs, ok := b.GetService().(captureService)
+	cs, ok := svc.(captureService)
 	if !ok {
 		markerUnreadable(w, r, held, errors.New("the service reads no capture by evaluation"))
 		return
@@ -308,13 +308,13 @@ func replayEvaluation(w http.ResponseWriter, r *http.Request, b backend.Backend,
 	api.Ok(w, renderCapture(c))
 }
 
-func replayAlert(w http.ResponseWriter, r *http.Request, b backend.Backend, _ controlstate.Claimed) {
+func replayAlert(w http.ResponseWriter, r *http.Request, svc backend.Service, _ controlstate.Claimed) {
 	id, err := uuid.Parse(chi.URLParam(r, "alertID"))
 	if err != nil {
 		badPathID(w, "alertID", err)
 		return
 	}
-	alert, err := b.GetService().GetAlert(r.Context(), id)
+	alert, err := svc.GetAlert(r.Context(), id)
 	if err != nil {
 		handleServiceErrors(w, r, err)
 		return

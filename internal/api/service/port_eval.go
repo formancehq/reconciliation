@@ -413,17 +413,17 @@ func (s *PortService) visibleRecords(ctx context.Context, ruleID uuid.UUID, q co
 // oldest first: the capture records on its sequence, filtered by period and
 // verdict (the layout projects both) and by a range of control-ledger
 // transactions (no index needed), all on the Ledger.
-func (s *PortService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q store.GetCapturesQuery) (*bunpaginate.Cursor[models.Capture], error) {
+func (s *PortService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q store.Page[store.CapturesFilters]) (*bunpaginate.Cursor[models.Capture], error) {
 	match := map[string]string{}
-	if p := q.Options.Options.Period; p != "" {
+	if p := q.Filters.Period; p != "" {
 		match["period"] = p
 	}
-	if v := q.Options.Options.Verdict; v != "" {
+	if v := q.Filters.Verdict; v != "" {
 		match["verdict"] = v
 	}
-	f := q.Options.Options
+	f := q.Filters
 	rq := controlstate.RecordQuery{Kind: "capture", Match: match, After: f.AfterTransactionID, Before: f.BeforeTransactionID, OldestFirst: f.OldestFirst}
-	recs, next, err := s.visibleRecords(ctx, ruleID, rq, q.Options.Continue, pageLimit(q.PageSize))
+	recs, next, err := s.visibleRecords(ctx, ruleID, rq, q.Continue, pageLimit(q.PageSize))
 	if err != nil {
 		return nil, err
 	}
@@ -435,7 +435,7 @@ func (s *PortService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q stor
 		}
 		captures = append(captures, c)
 	}
-	return ledgerPage(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.CapturesFilters]](q), captures, next, 0, next == ""), nil
+	return ledgerPage(q, captures, next, 0, next == ""), nil
 }
 
 // ListRuleActivities returns one page of the rule's timeline, newest first:
@@ -443,8 +443,8 @@ func (s *PortService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q stor
 // evaluation.completed, followed by the alert transitions it lists, under
 // the evaluation's correlation ID, so the page size counts records and a
 // page may hold more activities. Every filter runs on the Ledger.
-func (s *PortService) ListRuleActivities(ctx context.Context, ruleID uuid.UUID, q store.GetRuleActivitiesQuery) (*bunpaginate.Cursor[models.RuleActivity], error) {
-	recs, next, err := s.visibleRecords(ctx, ruleID, timelineQuery(q.Options.Options), q.Options.Continue, pageLimit(q.PageSize))
+func (s *PortService) ListRuleActivities(ctx context.Context, ruleID uuid.UUID, q store.Page[store.RuleActivitiesFilters]) (*bunpaginate.Cursor[models.RuleActivity], error) {
+	recs, next, err := s.visibleRecords(ctx, ruleID, timelineQuery(q.Filters), q.Continue, pageLimit(q.PageSize))
 	if err != nil {
 		return nil, err
 	}
@@ -456,7 +456,7 @@ func (s *PortService) ListRuleActivities(ctx context.Context, ruleID uuid.UUID, 
 		}
 		items = append(items, acts...)
 	}
-	return ledgerPage(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.RuleActivitiesFilters]](q), items, next, 0, next == ""), nil
+	return ledgerPage(q, items, next, 0, next == ""), nil
 }
 
 // timelineQuery reads the timeline filters as a records query: a rule change

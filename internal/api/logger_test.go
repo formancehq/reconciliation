@@ -27,8 +27,8 @@ func failListRules(t *testing.T, tracesOn bool) map[string]any {
 
 	var out bytes.Buffer
 	logger := v5log.NewDefaultLogger(&out, false, true, tracesOn)
-	b, mockSvc := newTestingBackend(t)
-	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, logger)
+	mockSvc := newMockService(t)
+	router := newRouter(mockSvc, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, logger)
 	mockSvc.EXPECT().ListRules(gomock.Any(), gomock.Any()).Return(nil, errors.New("boom"))
 
 	rec := httptest.NewRecorder()

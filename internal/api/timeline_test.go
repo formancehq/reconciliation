@@ -58,19 +58,19 @@ func TestRuleTimelineFilters(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			b, svc := newTestingBackend(t)
+			svc := newMockService(t)
 			sent := time.Now()
-			var got store.GetRuleActivitiesQuery
+			var got store.Page[store.RuleActivitiesFilters]
 			svc.EXPECT().ListRuleActivities(gomock.Any(), id, gomock.Any()).DoAndReturn(
-				func(_ any, _ uuid.UUID, q store.GetRuleActivitiesQuery) (*bunpaginate.Cursor[models.RuleActivity], error) {
+				func(_ any, _ uuid.UUID, q store.Page[store.RuleActivitiesFilters]) (*bunpaginate.Cursor[models.RuleActivity], error) {
 					got = q
 					return &bunpaginate.Cursor[models.RuleActivity]{}, nil
 				})
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
+			router := newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rules/"+id.String()+"/timeline?"+tc.query, nil))
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-			gotFilters := got.Options.Options
+			gotFilters := got.Filters
 			if !tc.want.StartTime.IsZero() && tc.want.EndTime.IsZero() {
 				// An open end is frozen at the first page, so every page
 				// reads the same window.
@@ -80,10 +80,10 @@ func TestRuleTimelineFilters(t *testing.T) {
 			assert.Equal(t, tc.want, gotFilters)
 
 			// The next page's cursor carries the filters.
-			var back store.GetRuleActivitiesQuery
+			var back store.Page[store.RuleActivitiesFilters]
 			require.NoError(t, bunpaginate.UnmarshalCursor(bunpaginate.EncodeCursor(got), &back))
-			assert.True(t, tc.want.StartTime.Equal(back.Options.Options.StartTime))
-			assert.Equal(t, tc.want.Changes, back.Options.Options.Changes)
+			assert.True(t, tc.want.StartTime.Equal(back.Filters.StartTime))
+			assert.Equal(t, tc.want.Changes, back.Filters.Changes)
 		})
 	}
 }
@@ -108,8 +108,8 @@ func TestRuleTimelineRejectsBadFilters(t *testing.T) {
 	} {
 		t.Run(query, func(t *testing.T) {
 			t.Parallel()
-			b, _ := newTestingBackend(t)
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
+			svc := newMockService(t)
+			router := newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rules/"+id.String()+"/timeline?"+query, nil))
 			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
@@ -125,7 +125,7 @@ func TestRuleTimelineCursorIsChecked(t *testing.T) {
 	id := uuid.New()
 	end := time.Now().UTC().Truncate(time.Second)
 	cursor := func(f store.RuleActivitiesFilters) string {
-		return bunpaginate.EncodeCursor(store.NewGetRuleActivitiesQuery(store.NewPaginatedQueryOptions(f).WithPageSize(10)))
+		return bunpaginate.EncodeCursor(store.Page[store.RuleActivitiesFilters]{PageSize: 10, Filters: f})
 	}
 	for name, f := range map[string]store.RuleActivitiesFilters{
 		"a window over a month":     {StartTime: end.Add(-MaxTimelineWindow - time.Second), EndTime: end},
@@ -138,8 +138,8 @@ func TestRuleTimelineCursorIsChecked(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			b, _ := newTestingBackend(t)
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
+			svc := newMockService(t)
+			router := newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rules/"+id.String()+"/timeline?cursor="+url.QueryEscape(cursor(f)), nil))
 			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
@@ -149,20 +149,20 @@ func TestRuleTimelineCursorIsChecked(t *testing.T) {
 
 	t.Run("a month to a frozen end", func(t *testing.T) {
 		t.Parallel()
-		b, svc := newTestingBackend(t)
+		svc := newMockService(t)
 		want := store.RuleActivitiesFilters{StartTime: end.Add(-MaxTimelineWindow), EndTime: end, Changes: true}
-		var got store.GetRuleActivitiesQuery
+		var got store.Page[store.RuleActivitiesFilters]
 		svc.EXPECT().ListRuleActivities(gomock.Any(), id, gomock.Any()).DoAndReturn(
-			func(_ any, _ uuid.UUID, q store.GetRuleActivitiesQuery) (*bunpaginate.Cursor[models.RuleActivity], error) {
+			func(_ any, _ uuid.UUID, q store.Page[store.RuleActivitiesFilters]) (*bunpaginate.Cursor[models.RuleActivity], error) {
 				got = q
 				return &bunpaginate.Cursor[models.RuleActivity]{}, nil
 			})
-		router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
+		router := newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rules/"+id.String()+"/timeline?cursor="+url.QueryEscape(cursor(want)), nil))
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		assert.True(t, want.StartTime.Equal(got.Options.Options.StartTime))
-		assert.True(t, want.EndTime.Equal(got.Options.Options.EndTime))
+		assert.True(t, want.StartTime.Equal(got.Filters.StartTime))
+		assert.True(t, want.EndTime.Equal(got.Filters.EndTime))
 	})
 }
 
@@ -178,25 +178,25 @@ func TestAlertEventsView(t *testing.T) {
 	} {
 		t.Run(query, func(t *testing.T) {
 			t.Parallel()
-			b, svc := newTestingBackend(t)
-			var got store.GetAlertEventsQuery
+			svc := newMockService(t)
+			var got store.Page[store.AlertEventsFilters]
 			svc.EXPECT().ListAlertEvents(gomock.Any(), id, gomock.Any()).DoAndReturn(
-				func(_ any, _ uuid.UUID, q store.GetAlertEventsQuery) (*bunpaginate.Cursor[models.AlertEvent], error) {
+				func(_ any, _ uuid.UUID, q store.Page[store.AlertEventsFilters]) (*bunpaginate.Cursor[models.AlertEvent], error) {
 					got = q
 					return &bunpaginate.Cursor[models.AlertEvent]{}, nil
 				})
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
+			router := newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/alerts/"+id.String()+"/events?"+query, nil))
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-			assert.Equal(t, want, got.Options.Options)
-			var back store.GetAlertEventsQuery
+			assert.Equal(t, want, got.Filters)
+			var back store.Page[store.AlertEventsFilters]
 			require.NoError(t, bunpaginate.UnmarshalCursor(bunpaginate.EncodeCursor(got), &back))
-			assert.Equal(t, want, back.Options.Options)
+			assert.Equal(t, want, back.Filters)
 		})
 	}
-	b, _ := newTestingBackend(t)
-	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
+	svc := newMockService(t)
+	router := newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/alerts/"+id.String()+"/events?view=occurrences", nil))
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())

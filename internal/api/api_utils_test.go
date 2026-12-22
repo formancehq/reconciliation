@@ -11,19 +11,9 @@ import (
 	"github.com/formancehq/reconciliation/internal/api/backend"
 )
 
-func newTestingBackend(t *testing.T) (*backend.MockBackend, *backend.MockService) {
-	ctrl := gomock.NewController(t)
-	mockService := backend.NewMockService(ctrl)
-	backend := backend.NewMockBackend(ctrl)
-	backend.
-		EXPECT().
-		GetService().
-		MinTimes(0).
-		Return(mockService)
-	t.Cleanup(func() {
-		ctrl.Finish()
-	})
-	return backend, mockService
+func newMockService(t *testing.T) *backend.MockService {
+	t.Helper()
+	return backend.NewMockService(gomock.NewController(t))
 }
 
 // discardLogger is the application logger of the router in tests that do not

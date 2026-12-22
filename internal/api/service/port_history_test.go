@@ -57,11 +57,11 @@ func TestHistoryPagesReadTheRuleAndTheRecordsAtOnce(t *testing.T) {
 
 	pages := map[string]func(*PortService, context.Context, uuid.UUID) error{
 		"captures": func(svc *PortService, ctx context.Context, id uuid.UUID) error {
-			_, err := svc.ListCaptures(ctx, id, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+			_, err := svc.ListCaptures(ctx, id, store.Page[store.CapturesFilters]{})
 			return err
 		},
 		"timeline": func(svc *PortService, ctx context.Context, id uuid.UUID) error {
-			_, err := svc.ListRuleActivities(ctx, id, store.NewGetRuleActivitiesQuery(store.NewPaginatedQueryOptions(store.RuleActivitiesFilters{})))
+			_, err := svc.ListRuleActivities(ctx, id, store.Page[store.RuleActivitiesFilters]{})
 			return err
 		},
 	}
@@ -178,7 +178,7 @@ func TestCaptureSaysWhetherTheRunIsNotable(t *testing.T) {
 	repeat := f.evaluate(r.ID)
 	require.False(t, repeat.Notable, "a repeat failure only records an occurrence")
 
-	page, err := f.svc.ListCaptures(t.Context(), r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	page, err := f.svc.ListCaptures(t.Context(), r.ID, store.Page[store.CapturesFilters]{})
 	require.NoError(t, err)
 	require.Len(t, page.Data, 2)
 	require.Equal(t, repeat.TransactionID, page.Data[0].TransactionID)

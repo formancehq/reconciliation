@@ -307,7 +307,7 @@ func TestIdempotencyKeyReplayOfADeletedRule(t *testing.T) {
 
 func TestReplayWithoutWhatItNeeds(t *testing.T) {
 	t.Parallel()
-	b := backend.NewDefaultBackend(service.NewPortService(memstate.New(), nil, templates.DefaultRegistry(), engine.Resolvers{}))
+	b := service.NewPortService(memstate.New(), nil, templates.DefaultRegistry(), engine.Resolvers{})
 	held := controlstate.Claimed{Seq: 7, Fields: map[string]string{claimFingerprint: "fp"}}
 	for name, replay := range map[string]replayFunc{"create": replayCreatedRule, "evaluate": replayEvaluation} {
 		t.Run(name, func(t *testing.T) {
@@ -389,7 +389,7 @@ func routerWith(t *testing.T, wrap func(*service.PortService) backend.Service) h
 	eng, err := engine.New(res, engine.DefaultLimits)
 	require.NoError(t, err)
 	svc := service.NewPortService(memstate.New(), eng, templates.DefaultRegistry(), res)
-	return newRouter(backend.NewDefaultBackend(wrap(svc)), sharedapi.ServiceInfo{}, ModuleInfo{},
+	return newRouter(wrap(svc), sharedapi.ServiceInfo{}, ModuleInfo{},
 		auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 }
 

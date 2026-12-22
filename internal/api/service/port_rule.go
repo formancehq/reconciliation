@@ -173,8 +173,8 @@ func (s *PortService) GetRule(ctx context.Context, id uuid.UUID) (*models.Rule, 
 // exact-match list, then loads their sequences for the last evaluation. The
 // filters the ledger cannot match (id, name, last verdict) are applied to that
 // set; the page is a window of it, newest first.
-func (s *PortService) ListRules(ctx context.Context, q store.GetRulesQuery) (*bunpaginate.Cursor[models.Rule], error) {
-	conds, none, err := matchConditions(q.Options.QueryBuilder)
+func (s *PortService) ListRules(ctx context.Context, q store.Page[store.Expression]) (*bunpaginate.Cursor[models.Rule], error) {
+	conds, none, err := matchConditions(q.Filters)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +191,7 @@ func (s *PortService) ListRules(ctx context.Context, q store.GetRulesQuery) (*bu
 		}
 	}
 	if none {
-		return pageOf(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.RulesFilters]](q), []models.Rule{}), nil
+		return offsetPage(q, []models.Rule{}), nil
 	}
 	entries, err := s.cs.List(ctx, rulelife.KindRule, match)
 	if err != nil {
@@ -231,7 +231,7 @@ func (s *PortService) ListRules(ctx context.Context, q store.GetRulesQuery) (*bu
 	slices.SortFunc(rules, func(a, b models.Rule) int {
 		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), cmp.Compare(a.ID.String(), b.ID.String()))
 	})
-	return pageOf(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.RulesFilters]](q), rules), nil
+	return offsetPage(q, rules), nil
 }
 
 // PatchRule edits a rule in one rule change (option B), with the request's
@@ -408,50 +408,13 @@ func (s *PortService) PreviewRule(ctx context.Context, req *PreviewRuleRequest) 
 	return s.base.PreviewRule(ctx, req)
 }
 
-// pageOf slices a sorted set the way bunpaginate's offset pages do, so the
-// cursors round-trip through the HTTP layer unchanged.
-func pageOf[O, T any](q bunpaginate.OffsetPaginatedQuery[O], items []T) *bunpaginate.Cursor[T] {
-	total := uint64(len(items))
-	var data []T
-	hasMore := false
-	if q.Offset < total {
-		end := total
-		if q.PageSize > 0 && q.Offset+q.PageSize < total {
-			end, hasMore = q.Offset+q.PageSize, true
-		}
-		data = items[q.Offset:end]
-	}
-	var previous, next *bunpaginate.OffsetPaginatedQuery[O]
-	if q.Offset > 0 {
-		cp := q
-		cp.Offset -= min(cp.Offset, cp.PageSize)
-		previous = &cp
-	}
-	if hasMore {
-		cp := q
-		cp.Offset += cp.PageSize
-		next = &cp
-	}
-	if data == nil {
-		data = []T{}
-	}
-	return &bunpaginate.Cursor[T]{PageSize: int(q.PageSize), HasMore: hasMore, Previous: previous.EncodeAsCursor(), Next: next.EncodeAsCursor(), Data: data}
-}
-
 // matchConditions reads a list query made of exact matches joined by $and,
 // the only shape the port's lists answer, into field = value pairs. none is
 // true when a key is matched against two different values: equality on both
 // cannot hold, so the list is empty once the keys are checked.
-func matchConditions(qb any) (out map[string]string, none bool, err error) {
+func matchConditions(raw store.Expression) (out map[string]string, none bool, err error) {
 	out = map[string]string{}
-	if qb == nil {
-		return out, false, nil
-	}
-	raw, err := json.Marshal(qb)
-	if err != nil {
-		return nil, false, fmt.Errorf("%w: %v", store.ErrInvalidQuery, err)
-	}
-	if string(raw) == "null" || string(raw) == "{}" {
+	if len(raw) == 0 || string(raw) == "null" {
 		return out, false, nil
 	}
 	var walk func(json.RawMessage) error

@@ -44,7 +44,6 @@ func getPageSize(r *http.Request) (uint64, error) {
 
 	pageSize, err := strconv.ParseUint(pageSizeParam, 10, 32)
 	if err != nil || pageSize == 0 {
-		// pageSize=0 would disable the SQL LIMIT entirely
 		return 0, ErrInvalidPageSize
 	}
 
@@ -55,9 +54,8 @@ func getPageSize(r *http.Request) (uint64, error) {
 	return pageSize, nil
 }
 
-// validateCursorPageSize guards against forged cursors: a page size of 0
-// disables the SQL LIMIT and values above MaxPageSize bypass the cap
-// enforced by getPageSize.
+// validateCursorPageSize guards against forged cursors: they get the bounds
+// getPageSize enforces.
 func validateCursorPageSize(pageSize uint64) error {
 	if pageSize == 0 || pageSize > MaxPageSize {
 		return ErrInvalidPageSize

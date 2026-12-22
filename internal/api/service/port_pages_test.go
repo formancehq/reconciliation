@@ -53,7 +53,7 @@ func TestPortCapturesPageOnTheStore(t *testing.T) {
 	c := &countingReads{Store: f.cs}
 	f.svc.cs = c
 
-	q := store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{}).WithPageSize(10))
+	q := store.Page[store.CapturesFilters]{PageSize: 10}
 	seen := map[uuid.UUID]bool{}
 	var sizes []int
 	var last uint64
@@ -75,7 +75,7 @@ func TestPortCapturesPageOnTheStore(t *testing.T) {
 			break
 		}
 		assert.True(t, page.HasMore)
-		q = follow[store.GetCapturesQuery](t, page.Next)
+		q = follow[store.Page[store.CapturesFilters]](t, page.Next)
 	}
 	assert.Equal(t, []int{10, 10, 5}, sizes)
 	assert.Len(t, seen, 25)
@@ -92,7 +92,7 @@ func TestPortCapturesFilterOnTheStore(t *testing.T) {
 
 	list := func(filters store.CapturesFilters) []models.Capture {
 		t.Helper()
-		page, err := f.svc.ListCaptures(t.Context(), rule.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(filters)))
+		page, err := f.svc.ListCaptures(t.Context(), rule.ID, store.Page[store.CapturesFilters]{Filters: filters})
 		require.NoError(t, err)
 		return page.Data
 	}
@@ -126,7 +126,7 @@ func TestPortAlertsPageThroughTheActiveView(t *testing.T) {
 
 	c := &countingReads{Store: f.cs}
 	f.svc.cs = c
-	q := store.NewGetAlertsQuery(store.NewPaginatedQueryOptions(store.AlertsFilters{}).WithPageSize(2))
+	q := store.Page[store.Expression]{PageSize: 2}
 	var statuses []models.AlertStatus
 	requests := 0
 	for {
@@ -143,15 +143,15 @@ func TestPortAlertsPageThroughTheActiveView(t *testing.T) {
 		if page.Next == "" {
 			break
 		}
-		q = follow[store.GetAlertsQuery](t, page.Next)
+		q = follow[store.Page[store.Expression]](t, page.Next)
 	}
 	assert.Equal(t, []models.AlertStatus{models.AlertOpen, models.AlertOpen, models.AlertOpen, models.AlertAcknowledged}, statuses,
 		"open first, then acknowledged; the accepted alert is not in the active view")
 	assert.Equal(t, 2, requests)
 	assert.LessOrEqual(t, int(c.pages.Load()), 2*requests, "at most one store page per status a request crosses")
 
-	bad := store.NewGetAlertsQuery(store.NewPaginatedQueryOptions(store.AlertsFilters{}))
-	bad.Options.Phase = 7
+	bad := store.Page[store.Expression]{}
+	bad.Phase = 7
 	_, err = f.svc.ListAlerts(t.Context(), bad)
 	require.ErrorIs(t, err, store.ErrInvalidQuery, "a cursor phase out of range")
 }
@@ -166,7 +166,7 @@ func TestPortTimelinesPageOnTheStore(t *testing.T) {
 	c := &countingReads{Store: f.cs}
 	f.svc.cs = c
 
-	events := store.NewGetAlertEventsQuery(store.NewPaginatedQueryOptions(store.AlertEventsFilters{}).WithPageSize(1))
+	events := store.Page[store.AlertEventsFilters]{PageSize: 1}
 	n := 0
 	for {
 		page, err := f.svc.ListAlertEvents(t.Context(), alert.ID, events)
@@ -175,16 +175,16 @@ func TestPortTimelinesPageOnTheStore(t *testing.T) {
 		if page.Next == "" {
 			break
 		}
-		events = follow[store.GetAlertEventsQuery](t, page.Next)
+		events = follow[store.Page[store.AlertEventsFilters]](t, page.Next)
 	}
 	assert.Equal(t, 3, n, "opened, then two occurrences")
 
-	acts := store.NewGetRuleActivitiesQuery(store.NewPaginatedQueryOptions(store.RuleActivitiesFilters{}).WithPageSize(2))
+	acts := store.Page[store.RuleActivitiesFilters]{PageSize: 2}
 	page, err := f.svc.ListRuleActivities(t.Context(), rule.ID, acts)
 	require.NoError(t, err)
 	require.NotEmpty(t, page.Next, "four records: the creation and three captures")
 	assert.GreaterOrEqual(t, len(page.Data), 2, "a capture brings its transitions along")
-	page, err = f.svc.ListRuleActivities(t.Context(), rule.ID, follow[store.GetRuleActivitiesQuery](t, page.Next))
+	page, err = f.svc.ListRuleActivities(t.Context(), rule.ID, follow[store.Page[store.RuleActivitiesFilters]](t, page.Next))
 	require.NoError(t, err)
 	assert.Empty(t, page.Next)
 }

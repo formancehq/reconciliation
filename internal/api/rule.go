@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -75,14 +74,14 @@ func renderRule(r *models.Rule) *ruleResponse {
 	return response
 }
 
-func createRuleHandler(b backend.Backend) http.HandlerFunc {
+func createRuleHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req service.CreateRuleRequest
 		if err := decodeStrict(r, &req); err != nil {
 			badBody(w, err)
 			return
 		}
-		rule, err := b.GetService().CreateRule(r.Context(), &req)
+		rule, err := svc.CreateRule(r.Context(), &req)
 		if err != nil {
 			handleServiceErrors(w, r, err)
 			return
@@ -103,9 +102,9 @@ func ruleETag(rule *models.Rule) string {
 
 // ruleWriteError answers a failed rule write; a lost If-Match answers 409
 // CONFLICT with the rule's current ETag.
-func ruleWriteError(w http.ResponseWriter, r *http.Request, b backend.Backend, id uuid.UUID, err error) {
+func ruleWriteError(w http.ResponseWriter, r *http.Request, svc backend.Service, id uuid.UUID, err error) {
 	if errors.Is(err, service.ErrConflict) {
-		if current, gerr := b.GetService().GetRule(r.Context(), id); gerr == nil {
+		if current, gerr := svc.GetRule(r.Context(), id); gerr == nil {
 			setRuleETag(w, current)
 		}
 	}
@@ -118,14 +117,14 @@ func setRuleETag(w http.ResponseWriter, rule *models.Rule) {
 	}
 }
 
-func getRuleHandler(b backend.Backend) http.HandlerFunc {
+func getRuleHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "ruleID"))
 		if err != nil {
 			badPathID(w, "ruleID", err)
 			return
 		}
-		rule, err := b.GetService().GetRule(r.Context(), id)
+		rule, err := svc.GetRule(r.Context(), id)
 		if err != nil {
 			handleServiceErrors(w, r, err)
 			return
@@ -135,15 +134,15 @@ func getRuleHandler(b backend.Backend) http.HandlerFunc {
 	}
 }
 
-func deleteRuleHandler(b backend.Backend) http.HandlerFunc {
+func deleteRuleHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "ruleID"))
 		if err != nil {
 			badPathID(w, "ruleID", err)
 			return
 		}
-		if err := b.GetService().DeleteRule(r.Context(), id); err != nil {
-			ruleWriteError(w, r, b, id, err)
+		if err := svc.DeleteRule(r.Context(), id); err != nil {
+			ruleWriteError(w, r, svc, id, err)
 			return
 		}
 		api.NoContent(w)
@@ -163,7 +162,7 @@ type patchRuleRequest struct {
 	Labels       *map[string]string   `json:"labels,omitempty"`
 }
 
-func patchRuleHandler(b backend.Backend) http.HandlerFunc {
+func patchRuleHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "ruleID"))
 		if err != nil {
@@ -188,9 +187,9 @@ func patchRuleHandler(b backend.Backend) http.HandlerFunc {
 		// v{n+1}); a lost race answers 409 with the rule's current ETag.
 		// The service returns the rule as written, at its new version: no read
 		// after the write.
-		rule, err := b.GetService().PatchRule(r.Context(), id, patch)
+		rule, err := svc.PatchRule(r.Context(), id, patch)
 		if err != nil {
-			ruleWriteError(w, r, b, id, err)
+			ruleWriteError(w, r, svc, id, err)
 			return
 		}
 		setRuleETag(w, rule)
@@ -198,32 +197,19 @@ func patchRuleHandler(b backend.Backend) http.HandlerFunc {
 	}
 }
 
-func listRulesHandler(b backend.Backend) http.HandlerFunc {
+func listRulesHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := validateQueryParams(r.URL.RawQuery, QueryKeyCursor, QueryKeyPageSize, QueryKeyQuery); err != nil {
 			api.BadRequest(w, ErrValidation, err)
 			return
 		}
 
-		q := store.GetRulesQuery{}
-		if r.URL.Query().Get(QueryKeyCursor) != "" {
-			if err := bunpaginate.UnmarshalCursor(r.URL.Query().Get(QueryKeyCursor), &q); err != nil {
-				api.BadRequest(w, ErrValidation, fmt.Errorf("invalid '%s' query param", QueryKeyCursor))
-				return
-			}
-			if err := validateCursorPageSize(q.PageSize); err != nil {
-				api.BadRequest(w, ErrValidation, fmt.Errorf("invalid '%s' query param: %w", QueryKeyCursor, err))
-				return
-			}
-		} else {
-			options, err := getPaginatedQueryOptionsRules(r)
-			if err != nil {
-				api.BadRequest(w, ErrValidation, err)
-				return
-			}
-			q = store.NewGetRulesQuery(*options)
+		q, err := readPage(r, readExpression, nil)
+		if err != nil {
+			api.BadRequest(w, ErrValidation, err)
+			return
 		}
-		cursor, err := b.GetService().ListRules(r.Context(), q)
+		cursor, err := svc.ListRules(r.Context(), q)
 		if err != nil {
 			handleServiceErrors(w, r, err)
 			return
@@ -236,7 +222,7 @@ func listRulesHandler(b backend.Backend) http.HandlerFunc {
 		for i := range cursor.Data {
 			ids = append(ids, cursor.Data[i].ID)
 		}
-		counts, err := b.GetService().AlertCountsByRule(r.Context(), ids)
+		counts, err := svc.AlertCountsByRule(r.Context(), ids)
 		if err != nil {
 			handleServiceErrors(w, r, err)
 			return
@@ -257,7 +243,7 @@ func listRulesHandler(b backend.Backend) http.HandlerFunc {
 // as the former `at`, is refused.
 type evaluateRuleRequest struct{}
 
-func evaluateRuleHandler(b backend.Backend) http.HandlerFunc {
+func evaluateRuleHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "ruleID"))
 		if err != nil {
@@ -269,7 +255,7 @@ func evaluateRuleHandler(b backend.Backend) http.HandlerFunc {
 			badBody(w, err)
 			return
 		}
-		ev, err := b.GetService().EvaluateRule(r.Context(), id, service.EvaluateRuleRequest{})
+		ev, err := svc.EvaluateRule(r.Context(), id, service.EvaluateRuleRequest{})
 		if err != nil {
 			handleServiceErrors(w, r, err)
 			return

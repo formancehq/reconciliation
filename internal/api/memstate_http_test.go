@@ -19,7 +19,6 @@ import (
 	"github.com/formancehq/go-libs/v5/pkg/messaging/publish"
 	sharedapi "github.com/formancehq/go-libs/v5/pkg/transport/api"
 
-	"github.com/formancehq/reconciliation/internal/api/backend"
 	"github.com/formancehq/reconciliation/internal/api/service"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/engine"
@@ -88,7 +87,7 @@ func memstateRouter(t *testing.T) (http.Handler, *balances) {
 	eng, err := engine.New(res, engine.DefaultLimits)
 	require.NoError(t, err)
 	svc := service.NewPortService(memstate.New(), eng, templates.DefaultRegistry(), res)
-	return newRouter(backend.NewDefaultBackend(svc), sharedapi.ServiceInfo{}, ModuleInfo{},
+	return newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{},
 		auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger), l
 }
 

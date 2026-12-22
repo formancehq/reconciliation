@@ -165,7 +165,7 @@ func (mr *MockServiceMockRecorder) GetRule(ctx, id any) *gomock.Call {
 }
 
 // ListAlertEvents mocks base method.
-func (m *MockService) ListAlertEvents(ctx context.Context, alertID uuid.UUID, q store.GetAlertEventsQuery) (*paginate.Cursor[models.AlertEvent], error) {
+func (m *MockService) ListAlertEvents(ctx context.Context, alertID uuid.UUID, q store.Page[store.AlertEventsFilters]) (*paginate.Cursor[models.AlertEvent], error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListAlertEvents", ctx, alertID, q)
 	ret0, _ := ret[0].(*paginate.Cursor[models.AlertEvent])
@@ -180,7 +180,7 @@ func (mr *MockServiceMockRecorder) ListAlertEvents(ctx, alertID, q any) *gomock.
 }
 
 // ListAlerts mocks base method.
-func (m *MockService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*paginate.Cursor[models.Alert], error) {
+func (m *MockService) ListAlerts(ctx context.Context, q store.Page[store.Expression]) (*paginate.Cursor[models.Alert], error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListAlerts", ctx, q)
 	ret0, _ := ret[0].(*paginate.Cursor[models.Alert])
@@ -195,7 +195,7 @@ func (mr *MockServiceMockRecorder) ListAlerts(ctx, q any) *gomock.Call {
 }
 
 // ListCaptures mocks base method.
-func (m *MockService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q store.GetCapturesQuery) (*paginate.Cursor[models.Capture], error) {
+func (m *MockService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q store.Page[store.CapturesFilters]) (*paginate.Cursor[models.Capture], error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListCaptures", ctx, ruleID, q)
 	ret0, _ := ret[0].(*paginate.Cursor[models.Capture])
@@ -210,7 +210,7 @@ func (mr *MockServiceMockRecorder) ListCaptures(ctx, ruleID, q any) *gomock.Call
 }
 
 // ListRuleActivities mocks base method.
-func (m *MockService) ListRuleActivities(ctx context.Context, ruleID uuid.UUID, q store.GetRuleActivitiesQuery) (*paginate.Cursor[models.RuleActivity], error) {
+func (m *MockService) ListRuleActivities(ctx context.Context, ruleID uuid.UUID, q store.Page[store.RuleActivitiesFilters]) (*paginate.Cursor[models.RuleActivity], error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListRuleActivities", ctx, ruleID, q)
 	ret0, _ := ret[0].(*paginate.Cursor[models.RuleActivity])
@@ -225,7 +225,7 @@ func (mr *MockServiceMockRecorder) ListRuleActivities(ctx, ruleID, q any) *gomoc
 }
 
 // ListRules mocks base method.
-func (m *MockService) ListRules(ctx context.Context, q store.GetRulesQuery) (*paginate.Cursor[models.Rule], error) {
+func (m *MockService) ListRules(ctx context.Context, q store.Page[store.Expression]) (*paginate.Cursor[models.Rule], error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListRules", ctx, q)
 	ret0, _ := ret[0].(*paginate.Cursor[models.Rule])
@@ -312,42 +312,4 @@ func (m *MockService) UnsnoozeAlert(ctx context.Context, id uuid.UUID, req *serv
 func (mr *MockServiceMockRecorder) UnsnoozeAlert(ctx, id, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UnsnoozeAlert", reflect.TypeOf((*MockService)(nil).UnsnoozeAlert), ctx, id, req)
-}
-
-// MockBackend is a mock of Backend interface.
-type MockBackend struct {
-	ctrl     *gomock.Controller
-	recorder *MockBackendMockRecorder
-	isgomock struct{}
-}
-
-// MockBackendMockRecorder is the mock recorder for MockBackend.
-type MockBackendMockRecorder struct {
-	mock *MockBackend
-}
-
-// NewMockBackend creates a new mock instance.
-func NewMockBackend(ctrl *gomock.Controller) *MockBackend {
-	mock := &MockBackend{ctrl: ctrl}
-	mock.recorder = &MockBackendMockRecorder{mock}
-	return mock
-}
-
-// EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockBackend) EXPECT() *MockBackendMockRecorder {
-	return m.recorder
-}
-
-// GetService mocks base method.
-func (m *MockBackend) GetService() Service {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetService")
-	ret0, _ := ret[0].(Service)
-	return ret0
-}
-
-// GetService indicates an expected call of GetService.
-func (mr *MockBackendMockRecorder) GetService() *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetService", reflect.TypeOf((*MockBackend)(nil).GetService))
 }

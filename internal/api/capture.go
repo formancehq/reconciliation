@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/api/backend"
 	"github.com/formancehq/reconciliation/internal/models"
-	"github.com/formancehq/reconciliation/internal/store"
 )
 
 type captureResponse struct {
@@ -68,7 +66,7 @@ func renderCapture(c *models.Capture) *captureResponse {
 // and cursor-paginated. `periodID` and `verdict` filter them, and
 // `afterTransactionID` / `beforeTransactionID` bound them by control-ledger
 // transaction, both exclusive.
-func listRuleCapturesHandler(b backend.Backend) http.HandlerFunc {
+func listRuleCapturesHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := validateQueryParams(r.URL.RawQuery, QueryKeyCursor, QueryKeyPageSize, QueryKeyPeriod, QueryKeyVerdict,
 			QueryKeyAfterTx, QueryKeyBeforeTx, QueryKeyOrder); err != nil {
@@ -82,31 +80,12 @@ func listRuleCapturesHandler(b backend.Backend) http.HandlerFunc {
 			return
 		}
 
-		q := store.GetCapturesQuery{}
-		if r.URL.Query().Get(QueryKeyCursor) != "" {
-			if err := bunpaginate.UnmarshalCursor(r.URL.Query().Get(QueryKeyCursor), &q); err != nil {
-				api.BadRequest(w, ErrValidation, fmt.Errorf("invalid '%s' query param", QueryKeyCursor))
-				return
-			}
-			if err := validateCursorPageSize(q.PageSize); err != nil {
-				api.BadRequest(w, ErrValidation, fmt.Errorf("invalid '%s' query param: %w", QueryKeyCursor, err))
-				return
-			}
-			if err := validateCapturesFilters(q.Options.Options); err != nil {
-				api.BadRequest(w, ErrValidation, fmt.Errorf("invalid '%s' query param: %w", QueryKeyCursor, err))
-				return
-			}
-		} else {
-			options, err := getPaginatedQueryOptionsCaptures(r)
-			if err != nil {
-				api.BadRequest(w, ErrValidation, err)
-				return
-			}
-
-			q = store.NewGetCapturesQuery(*options)
+		q, err := readPage(r, capturesFilters, validateCapturesFilters)
+		if err != nil {
+			api.BadRequest(w, ErrValidation, err)
+			return
 		}
-
-		cursor, err := b.GetService().ListCaptures(r.Context(), id, q)
+		cursor, err := svc.ListCaptures(r.Context(), id, q)
 		if err != nil {
 			handleServiceErrors(w, r, err)
 			return

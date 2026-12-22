@@ -99,8 +99,8 @@ func TestListEndpointsRejectUnknownQueryParameters(t *testing.T) {
 		t.Run(tc.path, func(t *testing.T) {
 			t.Parallel()
 
-			b, _ := newTestingBackend(t)
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
+			svc := newMockService(t)
+			router := newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path+"?bogus=1", nil))
@@ -130,8 +130,8 @@ func TestListAlerts_RejectsPlainAndMalformedParameters(t *testing.T) {
 		t.Run(tc.target, func(t *testing.T) {
 			t.Parallel()
 
-			b, _ := newTestingBackend(t)
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
+			svc := newMockService(t)
+			router := newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.target, nil))
@@ -168,7 +168,7 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 		},
 		{
 			name:   "rules page two",
-			target: "/rules?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.GetRulesQuery{PageSize: 10})),
+			target: "/rules?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.Expression]{PageSize: 10})),
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListRules(gomock.Any(), gomock.Any()).Return(&bunpaginate.Cursor[models.Rule]{}, nil)
 				svc.EXPECT().AlertCountsByRule(gomock.Any(), gomock.Any()).Return(nil, nil)
@@ -183,7 +183,7 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 		},
 		{
 			name:   "alerts page two",
-			target: "/alerts?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.GetAlertsQuery{PageSize: 10})),
+			target: "/alerts?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.Expression]{PageSize: 10})),
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListAlerts(gomock.Any(), gomock.Any()).Return(&bunpaginate.Cursor[models.Alert]{}, nil)
 			},
@@ -197,7 +197,7 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 		},
 		{
 			name:   "captures page two",
-			target: "/rules/" + id.String() + "/captures?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.GetCapturesQuery{PageSize: 10})),
+			target: "/rules/" + id.String() + "/captures?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.CapturesFilters]{PageSize: 10})),
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListCaptures(gomock.Any(), id, gomock.Any()).Return(&bunpaginate.Cursor[models.Capture]{}, nil)
 			},
@@ -211,7 +211,7 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 		},
 		{
 			name:   "rule timeline page two",
-			target: "/rules/" + id.String() + "/timeline?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.GetRuleActivitiesQuery{PageSize: 10})),
+			target: "/rules/" + id.String() + "/timeline?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.RuleActivitiesFilters]{PageSize: 10})),
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListRuleActivities(gomock.Any(), id, gomock.Any()).Return(&bunpaginate.Cursor[models.RuleActivity]{}, nil)
 			},
@@ -225,7 +225,7 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 		},
 		{
 			name:   "alert events page two",
-			target: "/alerts/" + id.String() + "/events?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.GetAlertEventsQuery{PageSize: 10})),
+			target: "/alerts/" + id.String() + "/events?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.AlertEventsFilters]{PageSize: 10})),
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListAlertEvents(gomock.Any(), id, gomock.Any()).Return(&bunpaginate.Cursor[models.AlertEvent]{}, nil)
 			},
@@ -234,9 +234,9 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			b, svc := newTestingBackend(t)
+			svc := newMockService(t)
 			tc.expect(svc)
-			router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
+			router := newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.target, nil))
@@ -252,8 +252,8 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 func TestAuditAndLedgerIntrospectionRoutesAreNotServed(t *testing.T) {
 	t.Parallel()
 
-	b, _ := newTestingBackend(t)
-	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
+	svc := newMockService(t)
+	router := newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 	for _, path := range []string{
 		"/audit/entries", "/audit/signing-keys", "/audit/entries/1",
 		"/ledgers", "/ledgers/main/meta-fields", "/ledgers/main/accounts",

@@ -120,7 +120,7 @@ func TestEventRelayPublishesEachAlertEventOnce(t *testing.T) {
 	require.NotNil(t, got[1].Payload.Event.PrevStatus)
 	assert.Equal(t, "OPEN", *got[1].Payload.Event.PrevStatus, "an occurrence keeps the status")
 
-	events, err := f.svc.ListAlertEvents(ctx, a.ID, store.NewGetAlertEventsQuery(store.NewPaginatedQueryOptions(store.AlertEventsFilters{})))
+	events, err := f.svc.ListAlertEvents(ctx, a.ID, store.Page[store.AlertEventsFilters]{})
 	require.NoError(t, err)
 	stored := map[string]bool{}
 	for _, e := range events.Data {

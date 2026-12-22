@@ -165,8 +165,8 @@ func (s *PortService) GetAlert(ctx context.Context, id uuid.UUID) (*models.Alert
 // status it reads the active view, open then acknowledged; RESOLVED reads the
 // resolved then the accepted alerts. Within a status, the order is the
 // Ledger's address order: rule, period, fingerprint.
-func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*bunpaginate.Cursor[models.Alert], error) {
-	conds, none, err := matchConditions(q.Options.QueryBuilder)
+func (s *PortService) ListAlerts(ctx context.Context, q store.Page[store.Expression]) (*bunpaginate.Cursor[models.Alert], error) {
+	conds, none, err := matchConditions(q.Filters)
 	if err != nil {
 		return nil, err
 	}
@@ -224,10 +224,10 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 		statuses = slices.DeleteFunc(statuses, func(s string) bool { return s == alertlife.StatusAccepted })
 	}
 	if none {
-		return ledgerPage(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.AlertsFilters]](q), []models.Alert(nil), "", 0, true), nil
+		return ledgerPage(q, []models.Alert(nil), "", 0, true), nil
 	}
 	limit := pageLimit(q.PageSize)
-	phase, cursor := q.Options.Phase, q.Options.Continue
+	phase, cursor := q.Phase, q.Continue
 	if phase < 0 || phase >= len(statuses) {
 		return nil, fmt.Errorf("%w: cursor phase %d", store.ErrInvalidQuery, phase)
 	}
@@ -255,23 +255,23 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.GetAlertsQuery) (*
 		}
 		phase, cursor = phase+1, ""
 	}
-	return ledgerPage(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.AlertsFilters]](q), alerts, cursor, phase, phase >= len(statuses)), nil
+	return ledgerPage(q, alerts, cursor, phase, phase >= len(statuses)), nil
 }
 
 // ListAlertEvents returns one page of the alert's activity records, newest
 // first. An occurrence records an alert.occurred activity on its write, so it
 // reads as a fail event. The changes view keeps the transitions, which carry
 // notable=true, and hides the occurrences on the ledger.
-func (s *PortService) ListAlertEvents(ctx context.Context, alertID uuid.UUID, q store.GetAlertEventsQuery) (*bunpaginate.Cursor[models.AlertEvent], error) {
+func (s *PortService) ListAlertEvents(ctx context.Context, alertID uuid.UUID, q store.Page[store.AlertEventsFilters]) (*bunpaginate.Cursor[models.AlertEvent], error) {
 	e, _, err := s.loadAlert(ctx, alertID)
 	if err != nil {
 		return nil, err
 	}
 	rq := controlstate.RecordQuery{Kind: "activity"}
-	if q.Options.Options.Changes {
+	if q.Filters.Changes {
 		rq.Match = map[string]string{rulelife.FieldNotable: "true"}
 	}
-	recs, next, err := s.cs.Records(ctx, e.Key, rq, q.Options.Continue, pageLimit(q.PageSize))
+	recs, next, err := s.cs.Records(ctx, e.Key, rq, q.Continue, pageLimit(q.PageSize))
 	if err != nil {
 		return nil, portErr(err)
 	}
@@ -283,7 +283,7 @@ func (s *PortService) ListAlertEvents(ctx context.Context, alertID uuid.UUID, q 
 		}
 		events = append(events, ev)
 	}
-	return ledgerPage(bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.AlertEventsFilters]](q), events, next, 0, next == ""), nil
+	return ledgerPage(q, events, next, 0, next == ""), nil
 }
 
 func apiStatus(s string) models.AlertStatus {

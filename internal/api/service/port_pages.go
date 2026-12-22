@@ -23,16 +23,31 @@ func pageLimit(size uint64) int {
 // ledgerPage answers one page of a list read on the Ledger. next is the
 // Ledger's cursor after the page, within phase; done is true when no phase
 // has anything left.
-func ledgerPage[O, T any](q bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[O]], items []T, next string, phase int, done bool) *bunpaginate.Cursor[T] {
+func ledgerPage[F, T any](q store.Page[F], items []T, next string, phase int, done bool) *bunpaginate.Cursor[T] {
 	if items == nil {
 		items = []T{}
 	}
 	out := &bunpaginate.Cursor[T]{PageSize: pageLimit(q.PageSize), Data: items, HasMore: !done}
 	if !done {
-		cp := q
-		cp.Offset = 0
-		cp.Options.Continue, cp.Options.Phase = next, phase
-		out.Next = cp.EncodeAsCursor()
+		q.Continue, q.Phase = next, phase
+		out.Next = bunpaginate.EncodeCursor(q)
+	}
+	return out
+}
+
+// offsetPage cuts one page out of a list read whole.
+func offsetPage[F, T any](q store.Page[F], items []T) *bunpaginate.Cursor[T] {
+	size := pageLimit(q.PageSize)
+	start := int(min(q.Offset, uint64(len(items))))
+	end := min(start+size, len(items))
+	out := &bunpaginate.Cursor[T]{PageSize: size, Data: items[start:end], HasMore: end < len(items)}
+	if start > 0 {
+		q.Offset = uint64(max(start-size, 0))
+		out.Previous = bunpaginate.EncodeCursor(q)
+	}
+	if out.HasMore {
+		q.Offset = uint64(end)
+		out.Next = bunpaginate.EncodeCursor(q)
 	}
 	return out
 }

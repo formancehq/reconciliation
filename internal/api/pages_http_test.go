@@ -65,10 +65,8 @@ func TestCapturesPageThroughTheAPI(t *testing.T) {
 	assert.Equal(t, ErrValidation, errorCode(t, bad))
 
 	// A cursor whose continuation the store cannot read is a bad request.
-	tampered := bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.CapturesFilters]]{
-		PageSize: 2, Options: store.PaginatedQueryOptions[store.CapturesFilters]{PageSize: 2, Continue: "not-a-position"},
-	}
-	rec := do(t, h, http.MethodGet, path+"?cursor="+url.QueryEscape(tampered.EncodeAsCursor()), "")
+	tampered := store.Page[store.CapturesFilters]{PageSize: 2, Continue: "not-a-position"}
+	rec := do(t, h, http.MethodGet, path+"?cursor="+url.QueryEscape(bunpaginate.EncodeCursor(tampered)), "")
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 }
 
@@ -122,14 +120,11 @@ func TestCapturesByTransactionRange(t *testing.T) {
 	}
 
 	// A cursor is the caller's: its range is checked like the query's.
-	tampered := bunpaginate.OffsetPaginatedQuery[store.PaginatedQueryOptions[store.CapturesFilters]]{
-		PageSize: 2, Options: store.PaginatedQueryOptions[store.CapturesFilters]{PageSize: 2,
-			Options: store.CapturesFilters{AfterTransactionID: 9, BeforeTransactionID: 10}},
-	}
-	rec := do(t, h, http.MethodGet, path+"?cursor="+url.QueryEscape(tampered.EncodeAsCursor()), "")
+	tampered := store.Page[store.CapturesFilters]{PageSize: 2, Filters: store.CapturesFilters{AfterTransactionID: 9, BeforeTransactionID: 10}}
+	rec := do(t, h, http.MethodGet, path+"?cursor="+url.QueryEscape(bunpaginate.EncodeCursor(tampered)), "")
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	tampered.Options.Options = store.CapturesFilters{AfterTransactionID: math.MaxUint64, BeforeTransactionID: 5}
-	rec = do(t, h, http.MethodGet, path+"?cursor="+url.QueryEscape(tampered.EncodeAsCursor()), "")
+	tampered.Filters = store.CapturesFilters{AfterTransactionID: math.MaxUint64, BeforeTransactionID: 5}
+	rec = do(t, h, http.MethodGet, path+"?cursor="+url.QueryEscape(bunpaginate.EncodeCursor(tampered)), "")
 	require.Equal(t, http.StatusBadRequest, rec.Code, "a cursor whose range overflows is refused too: %s", rec.Body.String())
 }
 

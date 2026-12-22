@@ -23,32 +23,32 @@ import (
 // mountRuleAndAlertRoutes mounts the rule and alert surface. Every POST and
 // PATCH that writes takes an Idempotency-Key (RFC 0022); preview writes
 // nothing and DELETE is idempotent by itself.
-func mountRuleAndAlertRoutes(r chi.Router, b backend.Backend) {
-	r.Post("/rules", idempotent(b, "POST /rules", replayCreatedRule, createRuleHandler(b)))
-	r.Post("/rules/preview", previewRuleHandler(b))
-	r.Get("/rules", listRulesHandler(b))
-	r.Get("/rules/{ruleID}", getRuleHandler(b))
-	r.Patch("/rules/{ruleID}", idempotent(b, "PATCH /rules/{ruleID}", replayRule, patchRuleHandler(b)))
-	r.Delete("/rules/{ruleID}", deleteRuleHandler(b))
-	r.Post("/rules/{ruleID}/evaluate", idempotent(b, "POST /rules/{ruleID}/evaluate", replayEvaluation, evaluateRuleHandler(b)))
-	r.Get("/rules/{ruleID}/captures", listRuleCapturesHandler(b))
-	r.Get("/rules/{ruleID}/timeline", listRuleActivitiesHandler(b))
+func mountRuleAndAlertRoutes(r chi.Router, svc backend.Service) {
+	r.Post("/rules", idempotent(svc, "POST /rules", replayCreatedRule, createRuleHandler(svc)))
+	r.Post("/rules/preview", previewRuleHandler(svc))
+	r.Get("/rules", listRulesHandler(svc))
+	r.Get("/rules/{ruleID}", getRuleHandler(svc))
+	r.Patch("/rules/{ruleID}", idempotent(svc, "PATCH /rules/{ruleID}", replayRule, patchRuleHandler(svc)))
+	r.Delete("/rules/{ruleID}", deleteRuleHandler(svc))
+	r.Post("/rules/{ruleID}/evaluate", idempotent(svc, "POST /rules/{ruleID}/evaluate", replayEvaluation, evaluateRuleHandler(svc)))
+	r.Get("/rules/{ruleID}/captures", listRuleCapturesHandler(svc))
+	r.Get("/rules/{ruleID}/timeline", listRuleActivitiesHandler(svc))
 
-	r.Get("/alerts", listAlertsHandler(b))
-	r.Get("/alerts/{alertID}", getAlertHandler(b))
+	r.Get("/alerts", listAlertsHandler(svc))
+	r.Get("/alerts/{alertID}", getAlertHandler(svc))
 	// The alert event log is the alert's activity records on the control ledger
 	// (PortService.ListAlertEvents); each event carries its transaction ID, so it
 	// cross-references to the signed audit chain.
-	r.Get("/alerts/{alertID}/events", listAlertEventsHandler(b))
-	r.Post("/alerts/{alertID}/ack", idempotent(b, "POST /alerts/{alertID}/ack", replayAlert, ackAlertHandler(b)))
-	r.Post("/alerts/{alertID}/resolve", idempotent(b, "POST /alerts/{alertID}/resolve", replayAlert, resolveAlertHandler(b)))
-	r.Post("/alerts/{alertID}/accept", idempotent(b, "POST /alerts/{alertID}/accept", replayAlert, acceptAlertHandler(b)))
-	r.Post("/alerts/{alertID}/snooze", idempotent(b, "POST /alerts/{alertID}/snooze", replayAlert, snoozeAlertHandler(b)))
-	r.Post("/alerts/{alertID}/unsnooze", idempotent(b, "POST /alerts/{alertID}/unsnooze", replayAlert, unsnoozeAlertHandler(b)))
+	r.Get("/alerts/{alertID}/events", listAlertEventsHandler(svc))
+	r.Post("/alerts/{alertID}/ack", idempotent(svc, "POST /alerts/{alertID}/ack", replayAlert, ackAlertHandler(svc)))
+	r.Post("/alerts/{alertID}/resolve", idempotent(svc, "POST /alerts/{alertID}/resolve", replayAlert, resolveAlertHandler(svc)))
+	r.Post("/alerts/{alertID}/accept", idempotent(svc, "POST /alerts/{alertID}/accept", replayAlert, acceptAlertHandler(svc)))
+	r.Post("/alerts/{alertID}/snooze", idempotent(svc, "POST /alerts/{alertID}/snooze", replayAlert, snoozeAlertHandler(svc)))
+	r.Post("/alerts/{alertID}/unsnooze", idempotent(svc, "POST /alerts/{alertID}/unsnooze", replayAlert, unsnoozeAlertHandler(svc)))
 }
 
 func newRouter(
-	b backend.Backend,
+	svc backend.Service,
 	serviceInfo api.ServiceInfo,
 	moduleInfo ModuleInfo,
 	authenticator auth.Authenticator,
@@ -101,7 +101,7 @@ func newRouter(
 
 		// The rule/alert surface, unversioned: one contract, no prefix (RFC 0022
 		// M2, decided 2026-12-03).
-		mountRuleAndAlertRoutes(r, b)
+		mountRuleAndAlertRoutes(r, svc)
 	})
 
 	// chi answers these two in plain text and with an empty body; every

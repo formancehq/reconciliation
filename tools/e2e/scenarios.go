@@ -455,7 +455,7 @@ func scenarioLists(r rules) {
 	errCode("captures with an inverted range", call("GET", "/rules/"+r.eq+"/captures?afterTransactionID=10&beforeTransactionID=11", nil), 400, "VALIDATION")
 	errCode("captures with a bad cursor", call("GET", "/rules/"+r.eq+"/captures?cursor=nope", nil), 400, "VALIDATION")
 	// A cursor that decodes, with a position the Ledger cannot read.
-	forged := base64.RawURLEncoding.EncodeToString([]byte(`{"pageSize":10,"filters":{"pageSize":10,"options":{},"continue":"nope"}}`))
+	forged := base64.RawURLEncoding.EncodeToString([]byte(`{"pageSize":10,"filters":{},"continue":"nope"}`))
 	badCursor := call("GET", "/rules/"+r.eq+"/captures?cursor="+q(forged), nil)
 	errCode("captures with a cursor the Ledger refuses", badCursor, 400, "VALIDATION")
 	check("the refusal names the cursor", strings.Contains(badCursor.s("errorMessage"), "invalid cursor"), "%s", trunc(badCursor.Raw))
@@ -712,7 +712,13 @@ func scenarioScheduler(s *seed, sk *sink) {
 		return
 	}
 	pit, _ := time.Parse(time.RFC3339Nano, tick["pit"].(string))
-	check("a scheduled capture is read just after its firing", pit.Second() == 0 || pit.Second() < 5, "pit %s", tick["pit"])
+	// The service just restarted: a firing it missed is caught up at its first
+	// poll, so the delay counts from the start when that comes last.
+	due := pit.Truncate(time.Minute)
+	if start.After(due) {
+		due = start
+	}
+	check("a scheduled capture is read just after its firing", pit.Sub(due) < 5*time.Second, "pit %s, due %s", tick["pit"], due)
 	a := alertOf(id)
 	if a == nil {
 		return

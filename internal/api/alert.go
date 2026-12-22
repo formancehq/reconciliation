@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -17,7 +16,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/api/backend"
 	"github.com/formancehq/reconciliation/internal/api/service"
 	"github.com/formancehq/reconciliation/internal/models"
-	"github.com/formancehq/reconciliation/internal/store"
 )
 
 type alertResponse struct {
@@ -64,9 +62,9 @@ func setAlertETag(w http.ResponseWriter, a *models.Alert) {
 // alertActionError answers a failed alert action. A lost If-Match, which the
 // service checks inside the write, answers 409 CONFLICT with the alert's
 // current ETag, so the caller can reload and retry.
-func alertActionError(w http.ResponseWriter, r *http.Request, b backend.Backend, id uuid.UUID, err error) {
+func alertActionError(w http.ResponseWriter, r *http.Request, svc backend.Service, id uuid.UUID, err error) {
 	if errors.Is(err, service.ErrConflict) {
-		if current, gerr := b.GetService().GetAlert(r.Context(), id); gerr == nil {
+		if current, gerr := svc.GetAlert(r.Context(), id); gerr == nil {
 			setAlertETag(w, current)
 		}
 	}
@@ -141,14 +139,14 @@ func renderAlertEvent(e *models.AlertEvent) *alertEventResponse {
 	}
 }
 
-func getAlertHandler(b backend.Backend) http.HandlerFunc {
+func getAlertHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "alertID"))
 		if err != nil {
 			badPathID(w, "alertID", err)
 			return
 		}
-		alert, err := b.GetService().GetAlert(r.Context(), id)
+		alert, err := svc.GetAlert(r.Context(), id)
 		if err != nil {
 			handleServiceErrors(w, r, err)
 			return
@@ -158,32 +156,19 @@ func getAlertHandler(b backend.Backend) http.HandlerFunc {
 	}
 }
 
-func listAlertsHandler(b backend.Backend) http.HandlerFunc {
+func listAlertsHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := validateQueryParams(r.URL.RawQuery, QueryKeyCursor, QueryKeyPageSize, QueryKeyQuery); err != nil {
 			api.BadRequest(w, ErrValidation, err)
 			return
 		}
 
-		q := store.GetAlertsQuery{}
-		if r.URL.Query().Get(QueryKeyCursor) != "" {
-			if err := bunpaginate.UnmarshalCursor(r.URL.Query().Get(QueryKeyCursor), &q); err != nil {
-				api.BadRequest(w, ErrValidation, fmt.Errorf("invalid '%s' query param", QueryKeyCursor))
-				return
-			}
-			if err := validateCursorPageSize(q.PageSize); err != nil {
-				api.BadRequest(w, ErrValidation, fmt.Errorf("invalid '%s' query param: %w", QueryKeyCursor, err))
-				return
-			}
-		} else {
-			options, err := getPaginatedQueryOptionsAlerts(r)
-			if err != nil {
-				api.BadRequest(w, ErrValidation, err)
-				return
-			}
-			q = store.NewGetAlertsQuery(*options)
+		q, err := readPage(r, readExpression, nil)
+		if err != nil {
+			api.BadRequest(w, ErrValidation, err)
+			return
 		}
-		cursor, err := b.GetService().ListAlerts(r.Context(), q)
+		cursor, err := svc.ListAlerts(r.Context(), q)
 		if err != nil {
 			handleServiceErrors(w, r, err)
 			return
@@ -199,7 +184,7 @@ func listAlertsHandler(b backend.Backend) http.HandlerFunc {
 // alert (rule with periodType continuous, evaluation.failed meta-alert) accumulates
 // one occurrence per failing evaluation indefinitely, so an unbounded response
 // could be enormous.
-func listAlertEventsHandler(b backend.Backend) http.HandlerFunc {
+func listAlertEventsHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := validateQueryParams(r.URL.RawQuery, QueryKeyCursor, QueryKeyPageSize, QueryKeyView); err != nil {
 			api.BadRequest(w, ErrValidation, err)
@@ -211,25 +196,12 @@ func listAlertEventsHandler(b backend.Backend) http.HandlerFunc {
 			badPathID(w, "alertID", err)
 			return
 		}
-		q := store.GetAlertEventsQuery{}
-		if r.URL.Query().Get(QueryKeyCursor) != "" {
-			if err := bunpaginate.UnmarshalCursor(r.URL.Query().Get(QueryKeyCursor), &q); err != nil {
-				api.BadRequest(w, ErrValidation, fmt.Errorf("invalid '%s' query param", QueryKeyCursor))
-				return
-			}
-			if err := validateCursorPageSize(q.PageSize); err != nil {
-				api.BadRequest(w, ErrValidation, fmt.Errorf("invalid '%s' query param: %w", QueryKeyCursor, err))
-				return
-			}
-		} else {
-			options, err := getPaginatedQueryOptionsAlertEvents(r)
-			if err != nil {
-				api.BadRequest(w, ErrValidation, err)
-				return
-			}
-			q = store.NewGetAlertEventsQuery(*options)
+		q, err := readPage(r, alertEventsFilters, nil)
+		if err != nil {
+			api.BadRequest(w, ErrValidation, err)
+			return
 		}
-		cursor, err := b.GetService().ListAlertEvents(r.Context(), id, q)
+		cursor, err := svc.ListAlertEvents(r.Context(), id, q)
 		if err != nil {
 			handleServiceErrors(w, r, err)
 			return
@@ -240,7 +212,7 @@ func listAlertEventsHandler(b backend.Backend) http.HandlerFunc {
 	}
 }
 
-func ackAlertHandler(b backend.Backend) http.HandlerFunc {
+func ackAlertHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "alertID"))
 		if err != nil {
@@ -252,9 +224,9 @@ func ackAlertHandler(b backend.Backend) http.HandlerFunc {
 			badBody(w, err)
 			return
 		}
-		alert, err := b.GetService().AckAlert(r.Context(), id, &req)
+		alert, err := svc.AckAlert(r.Context(), id, &req)
 		if err != nil {
-			alertActionError(w, r, b, id, err)
+			alertActionError(w, r, svc, id, err)
 			return
 		}
 		setAlertETag(w, alert)
@@ -262,7 +234,7 @@ func ackAlertHandler(b backend.Backend) http.HandlerFunc {
 	}
 }
 
-func resolveAlertHandler(b backend.Backend) http.HandlerFunc {
+func resolveAlertHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "alertID"))
 		if err != nil {
@@ -274,9 +246,9 @@ func resolveAlertHandler(b backend.Backend) http.HandlerFunc {
 			badBody(w, err)
 			return
 		}
-		alert, err := b.GetService().ResolveAlert(r.Context(), id, &req)
+		alert, err := svc.ResolveAlert(r.Context(), id, &req)
 		if err != nil {
-			alertActionError(w, r, b, id, err)
+			alertActionError(w, r, svc, id, err)
 			return
 		}
 		setAlertETag(w, alert)
@@ -284,7 +256,7 @@ func resolveAlertHandler(b backend.Backend) http.HandlerFunc {
 	}
 }
 
-func acceptAlertHandler(b backend.Backend) http.HandlerFunc {
+func acceptAlertHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "alertID"))
 		if err != nil {
@@ -296,9 +268,9 @@ func acceptAlertHandler(b backend.Backend) http.HandlerFunc {
 			badBody(w, err)
 			return
 		}
-		alert, err := b.GetService().AcceptAlert(r.Context(), id, &req)
+		alert, err := svc.AcceptAlert(r.Context(), id, &req)
 		if err != nil {
-			alertActionError(w, r, b, id, err)
+			alertActionError(w, r, svc, id, err)
 			return
 		}
 		setAlertETag(w, alert)
@@ -306,7 +278,7 @@ func acceptAlertHandler(b backend.Backend) http.HandlerFunc {
 	}
 }
 
-func snoozeAlertHandler(b backend.Backend) http.HandlerFunc {
+func snoozeAlertHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "alertID"))
 		if err != nil {
@@ -318,9 +290,9 @@ func snoozeAlertHandler(b backend.Backend) http.HandlerFunc {
 			badBody(w, err)
 			return
 		}
-		alert, err := b.GetService().SnoozeAlert(r.Context(), id, &req)
+		alert, err := svc.SnoozeAlert(r.Context(), id, &req)
 		if err != nil {
-			alertActionError(w, r, b, id, err)
+			alertActionError(w, r, svc, id, err)
 			return
 		}
 		setAlertETag(w, alert)
@@ -328,7 +300,7 @@ func snoozeAlertHandler(b backend.Backend) http.HandlerFunc {
 	}
 }
 
-func unsnoozeAlertHandler(b backend.Backend) http.HandlerFunc {
+func unsnoozeAlertHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(chi.URLParam(r, "alertID"))
 		if err != nil {
@@ -340,9 +312,9 @@ func unsnoozeAlertHandler(b backend.Backend) http.HandlerFunc {
 			badBody(w, err)
 			return
 		}
-		alert, err := b.GetService().UnsnoozeAlert(r.Context(), id, &req)
+		alert, err := svc.UnsnoozeAlert(r.Context(), id, &req)
 		if err != nil {
-			alertActionError(w, r, b, id, err)
+			alertActionError(w, r, svc, id, err)
 			return
 		}
 		setAlertETag(w, alert)

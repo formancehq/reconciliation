@@ -61,11 +61,11 @@ func TestAlertEventsRouteIsMounted(t *testing.T) {
 	t.Parallel()
 
 	// The alert event log is a projection of the control-ledger activity stream.
-	b, svc := newTestingBackend(t)
+	svc := newMockService(t)
 	svc.EXPECT().ListAlertEvents(gomock.Any(), gomock.Any(), gomock.Any()).
 		Return(&bunpaginate.Cursor[models.AlertEvent]{Data: []models.AlertEvent{}}, nil)
 
-	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
+	router := newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 	req := httptest.NewRequest(http.MethodGet, "/alerts/"+uuid.NewString()+"/events", nil)
 	res := httptest.NewRecorder()
 	router.ServeHTTP(res, req)
@@ -75,7 +75,7 @@ func TestAlertEventsRouteIsMounted(t *testing.T) {
 func TestCreateRouteRendersTheRule(t *testing.T) {
 	t.Parallel()
 
-	b, svc := newTestingBackend(t)
+	svc := newMockService(t)
 	svc.EXPECT().CreateRule(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, req *service.CreateRuleRequest) (*models.Rule, error) {
 		return &models.Rule{
 			ID:           uuid.New(),
@@ -85,7 +85,7 @@ func TestCreateRouteRendersTheRule(t *testing.T) {
 		}, nil
 	})
 
-	router := newRouter(b, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
+	router := newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 	req := httptest.NewRequest(http.MethodPost, "/rules", strings.NewReader(`{"name":"eq","templateKind":"balance_equation","templateSpec":{}}`))
 	res := httptest.NewRecorder()
 	router.ServeHTTP(res, req)

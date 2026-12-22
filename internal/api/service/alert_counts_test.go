@@ -8,8 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/formancehq/go-libs/v5/pkg/query"
-
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 )
@@ -98,11 +96,7 @@ func TestPortListAlertsFilters(t *testing.T) {
 
 	list := func(q string) []uuid.UUID {
 		t.Helper()
-		opts := store.NewPaginatedQueryOptions(store.AlertsFilters{})
-		if q != "" {
-			opts = withQuery(t, q)
-		}
-		page, err := f.svc.ListAlerts(ctx, store.NewGetAlertsQuery(opts))
+		page, err := f.svc.ListAlerts(ctx, where(q))
 		require.NoError(t, err)
 		var rules []uuid.UUID
 		for _, al := range page.Data {
@@ -128,15 +122,12 @@ func TestPortListAlertsFilters(t *testing.T) {
 	assert.Empty(t, list(`{"$match":{"severity":"low"}}`))
 	assert.Empty(t, list(`{"$match":{"fingerprint":"asset:EUR/2"}}`))
 
-	_, err = f.svc.ListAlerts(ctx, store.NewGetAlertsQuery(withQuery(t, `{"$match":{"status":"SNOOZED"}}`)))
+	_, err = f.svc.ListAlerts(ctx, where(`{"$match":{"status":"SNOOZED"}}`))
 	require.ErrorIs(t, err, store.ErrInvalidQuery)
-	_, err = f.svc.ListAlerts(ctx, store.NewGetAlertsQuery(withQuery(t, `{"$match":{"accepted":"yes"}}`)))
+	_, err = f.svc.ListAlerts(ctx, where(`{"$match":{"accepted":"yes"}}`))
 	require.ErrorIs(t, err, store.ErrInvalidQuery)
 }
 
-func withQuery(t *testing.T, q string) store.PaginatedQueryOptions[store.AlertsFilters] {
-	t.Helper()
-	qb, err := query.ParseJSON(q)
-	require.NoError(t, err)
-	return store.NewPaginatedQueryOptions(store.AlertsFilters{}).WithQueryBuilder(qb)
+func where(q string) store.Page[store.Expression] {
+	return store.Page[store.Expression]{Filters: store.Expression(q)}
 }

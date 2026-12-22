@@ -43,7 +43,7 @@ internal/
 └── api/
     ├── service/      PortService: rules, evaluations, alerts, captures, timeline, transaction
     │                 references, startup recovery and the alert event relay
-    ├── backend/      Backend interface and its generated mock
+    ├── backend/      Service, what the handlers and the scheduler call, and its generated mock
     ├── rule.go / evaluation.go / alert.go / capture.go / activity.go   HTTP handlers
     ├── idempotency.go  Idempotency-Key replay
     └── router.go

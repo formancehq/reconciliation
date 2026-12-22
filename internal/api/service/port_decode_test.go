@@ -10,8 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/formancehq/go-libs/v5/pkg/query"
-
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
@@ -77,21 +75,20 @@ func TestContradictoryFiltersMatchNothing(t *testing.T) {
 	f.evaluate(r.ID)
 	ctx := t.Context()
 
-	alerts, err := f.svc.ListAlerts(ctx, store.NewGetAlertsQuery(withQuery(t, `{"$and":[{"$match":{"status":"RESOLVED"}},{"$match":{"status":"OPEN"}}]}`)))
+	alerts, err := f.svc.ListAlerts(ctx, where(`{"$and":[{"$match":{"status":"RESOLVED"}},{"$match":{"status":"OPEN"}}]}`))
 	require.NoError(t, err)
 	assert.Empty(t, alerts.Data)
 	assert.Empty(t, alerts.Next)
 
-	alerts, err = f.svc.ListAlerts(ctx, store.NewGetAlertsQuery(withQuery(t, `{"$and":[{"$match":{"status":"OPEN"}},{"$match":{"status":"OPEN"}}]}`)))
+	alerts, err = f.svc.ListAlerts(ctx, where(`{"$and":[{"$match":{"status":"OPEN"}},{"$match":{"status":"OPEN"}}]}`))
 	require.NoError(t, err)
 	assert.Len(t, alerts.Data, 1, "the same value twice is one filter")
 
-	rules, err := f.svc.ListRules(ctx, store.NewGetRulesQuery(store.NewPaginatedQueryOptions(store.RulesFilters{}).
-		WithQueryBuilder(query.And(query.Match("enabled", false), query.Match("enabled", true)))))
+	rules, err := f.svc.ListRules(ctx, where(`{"$and":[{"$match":{"enabled":false}},{"$match":{"enabled":true}}]}`))
 	require.NoError(t, err)
 	assert.Empty(t, rules.Data)
 
-	_, err = f.svc.ListAlerts(ctx, store.NewGetAlertsQuery(withQuery(t, `{"$and":[{"$match":{"owner":"a"}},{"$match":{"owner":"b"}}]}`)))
+	_, err = f.svc.ListAlerts(ctx, where(`{"$and":[{"$match":{"owner":"a"}},{"$match":{"owner":"b"}}]}`))
 	require.ErrorIs(t, err, store.ErrInvalidQuery, "an unknown key is refused even when the filter matches nothing")
 }
 
@@ -107,7 +104,7 @@ func TestAnExpiredAcceptanceKeepsTheError(t *testing.T) {
 	r := f.rule(true)
 	c := f.evaluate(r.ID)
 	require.Contains(t, string(c.Evidence), `"fingerprint"`, "the capture returned keeps what was found")
-	caps, err := f.svc.ListCaptures(ctx, r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	caps, err := f.svc.ListCaptures(ctx, r.ID, store.Page[store.CapturesFilters]{})
 	require.NoError(t, err)
 	require.Contains(t, string(caps.Data[0].Evidence), `"evidenceDigest"`, "the one recorded keeps a digest: 202 outcomes are past its budget")
 	a := f.onlyAlert(r.ID)

@@ -17,7 +17,6 @@ import (
 	"github.com/formancehq/go-libs/v5/pkg/transport/api"
 	"github.com/formancehq/go-libs/v5/pkg/transport/httpserver"
 
-	"github.com/formancehq/reconciliation/internal/api/backend"
 	"github.com/formancehq/reconciliation/internal/api/service"
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/engine"
@@ -84,9 +83,8 @@ func HTTPModule(serviceInfo api.ServiceInfo, moduleInfo ModuleInfo, bind string)
 		fx.Provide(provideEngine),
 		fx.Provide(templates.DefaultRegistry),
 
-		// backend.Service comes from the storage wiring (cmd): the service on
-		// the controlstate port.
-		fx.Provide(backend.NewDefaultBackend),
+		// The router's backend.Service comes from the storage wiring (cmd): the
+		// service on the controlstate port.
 		fx.Provide(newRouter),
 	)
 }

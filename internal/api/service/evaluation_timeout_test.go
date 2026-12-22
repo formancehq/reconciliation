@@ -45,7 +45,7 @@ func TestPortAnEvaluationThatHangsIsRecordedAsAFailedRead(t *testing.T) {
 		assert.Equal(t, alertlife.TickCommitted, out)
 		assert.Equal(t, EvaluationTimeout, time.Since(began))
 
-		caps, err := svc.ListCaptures(ctx, r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+		caps, err := svc.ListCaptures(ctx, r.ID, store.Page[store.CapturesFilters]{})
 		require.NoError(t, err)
 		require.Len(t, caps.Data, 1)
 		assert.Equal(t, models.VerdictError, caps.Data[0].Verdict)

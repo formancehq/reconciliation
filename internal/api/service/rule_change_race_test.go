@@ -71,7 +71,7 @@ func TestPortAnEvaluationUsesTheRuleItCommitsAfter(t *testing.T) {
 				answer, err := run(svc, r.ID, f.now())
 				require.NoError(t, err)
 
-				captures, err := f.svc.ListCaptures(t.Context(), r.ID, store.GetCapturesQuery{PageSize: 10})
+				captures, err := f.svc.ListCaptures(t.Context(), r.ID, store.Page[store.CapturesFilters]{PageSize: 10})
 				require.NoError(t, err)
 				require.Len(t, captures.Data, 1)
 				assert.Equal(t, changed.Revision, captures.Data[0].RuleRevision)

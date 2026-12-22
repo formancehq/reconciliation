@@ -58,7 +58,7 @@ func TestTickOnTheService(t *testing.T) {
 	s.tick(ctx, now.Add(-time.Minute), now) // the same tick again: one capture
 	s.inFlight.Wait()
 
-	caps, err := svc.ListCaptures(ctx, rule.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	caps, err := svc.ListCaptures(ctx, rule.ID, store.Page[store.CapturesFilters]{})
 	require.NoError(t, err)
 	require.Len(t, caps.Data, 1, "the schedule persisted and the tick committed once")
 	require.Equal(t, service.TriggerScheduled, caps.Data[0].Trigger)

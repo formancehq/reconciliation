@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/formancehq/go-libs/v5/pkg/query"
-	"github.com/formancehq/go-libs/v5/pkg/types/pointer"
+	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
 
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
@@ -19,102 +19,93 @@ import (
 // arbitrarily large body in memory (main: #78).
 const maxQueryBuilderBodySize = 1 << 20 // 1MiB
 
-func getQueryBuilder(r *http.Request) (query.Builder, error) {
+// readExpression reads the `query` filter of the rules and alerts lists, from
+// the body or the query parameter. An empty object filters nothing.
+func readExpression(r *http.Request) (store.Expression, error) {
 	data, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxQueryBuilderBodySize))
 	if err != nil {
 		return nil, err
 	}
 
-	if len(data) > 0 {
-		return query.ParseJSON(string(data))
+	if len(data) == 0 {
+		data = []byte(r.URL.Query().Get(QueryKeyQuery))
 	}
-
-	// If we don't have a body, we use the query param
-	return query.ParseJSON(r.URL.Query().Get(QueryKeyQuery))
+	expr, err := query.ParseJSON(string(data))
+	if err != nil || expr == nil {
+		return nil, err
+	}
+	return data, nil
 }
 
-func getPaginatedQueryOptionsRules(r *http.Request) (*store.PaginatedQueryOptions[store.RulesFilters], error) {
-	qb, err := getQueryBuilder(r)
-	if err != nil {
-		return nil, err
+// readPage reads the page a list request asks for: from its cursor, or, on the
+// first page, from its parameters. check runs on the filters a cursor carries,
+// which are client input like the parameters filters reads.
+func readPage[F any](r *http.Request, filters func(*http.Request) (F, error), check func(F) error) (page store.Page[F], err error) {
+	raw := r.URL.Query().Get(QueryKeyCursor)
+	if raw == "" {
+		if page.PageSize, err = getPageSize(r); err != nil {
+			return page, err
+		}
+		page.Filters, err = filters(r)
+		return page, err
 	}
-	pageSize, err := getPageSize(r)
-	if err != nil {
-		return nil, err
+	if err := bunpaginate.UnmarshalCursor(raw, &page); err != nil {
+		return page, fmt.Errorf("invalid '%s' query param", QueryKeyCursor)
 	}
-	return pointer.For(store.NewPaginatedQueryOptions(store.RulesFilters{}).
-		WithQueryBuilder(qb).
-		WithPageSize(pageSize)), nil
+	err = validateCursorPageSize(page.PageSize)
+	if err == nil && check != nil {
+		err = check(page.Filters)
+	}
+	if err != nil {
+		return page, fmt.Errorf("invalid '%s' query param: %w", QueryKeyCursor, err)
+	}
+	return page, nil
 }
 
-func getPaginatedQueryOptionsAlerts(r *http.Request) (*store.PaginatedQueryOptions[store.AlertsFilters], error) {
-	qb, err := getQueryBuilder(r)
-	if err != nil {
-		return nil, err
-	}
-	pageSize, err := getPageSize(r)
-	if err != nil {
-		return nil, err
-	}
-	return pointer.For(store.NewPaginatedQueryOptions(store.AlertsFilters{}).
-		WithQueryBuilder(qb).
-		WithPageSize(pageSize)), nil
-}
-
-func getPaginatedQueryOptionsAlertEvents(r *http.Request) (*store.PaginatedQueryOptions[store.AlertEventsFilters], error) {
-	pageSize, err := getPageSize(r)
-	if err != nil {
-		return nil, err
-	}
-	// The alert id comes from the path. `view=changes` keeps the transitions
-	// and hides the occurrences.
-	var f store.AlertEventsFilters
+// alertEventsFilters reads an alert's timeline filter: view=changes keeps the
+// transitions and hides the occurrences.
+func alertEventsFilters(r *http.Request) (f store.AlertEventsFilters, err error) {
 	switch r.URL.Query().Get(QueryKeyView) {
 	case "", "all":
 	case "changes":
 		f.Changes = true
 	default:
-		return nil, fmt.Errorf("invalid '%s' query param: all or changes", QueryKeyView)
+		return f, fmt.Errorf("invalid '%s' query param: all or changes", QueryKeyView)
 	}
-	return pointer.For(store.NewPaginatedQueryOptions(f).
-		WithPageSize(pageSize)), nil
+	return f, nil
 }
 
-func getPaginatedQueryOptionsCaptures(r *http.Request) (*store.PaginatedQueryOptions[store.CapturesFilters], error) {
-	pageSize, err := getPageSize(r)
-	if err != nil {
-		return nil, err
-	}
-	// The rule id comes from the path; `periodID`, `verdict` and the
-	// transaction range are the optional filters, all applied by the Ledger.
+// capturesFilters reads the captures filters: periodID, verdict, the
+// transaction range and the order, all applied by the Ledger.
+func capturesFilters(r *http.Request) (f store.CapturesFilters, err error) {
 	qs := r.URL.Query()
-	f := store.CapturesFilters{Period: qs.Get(QueryKeyPeriod), Verdict: qs.Get(QueryKeyVerdict)}
+	f = store.CapturesFilters{Period: qs.Get(QueryKeyPeriod), Verdict: qs.Get(QueryKeyVerdict)}
 	for _, b := range []struct {
 		key string
 		dst *uint64
 	}{{QueryKeyAfterTx, &f.AfterTransactionID}, {QueryKeyBeforeTx, &f.BeforeTransactionID}} {
 		if raw := qs.Get(b.key); raw != "" {
 			if *b.dst, err = strconv.ParseUint(raw, 10, 64); err != nil {
-				return nil, fmt.Errorf("invalid '%s' query param: a transaction ID", b.key)
+				return f, fmt.Errorf("invalid '%s' query param: a transaction ID", b.key)
 			}
 		}
 	}
 	// Zero is an open bound in the filters: a range that ends before
 	// transaction 0 or 1 holds nothing, so it is refused, not read as open.
 	if qs.Get(QueryKeyBeforeTx) != "" && f.BeforeTransactionID == 0 {
-		return nil, fmt.Errorf("invalid '%s' query param: above '%s' plus one", QueryKeyBeforeTx, QueryKeyAfterTx)
+		return f, fmt.Errorf("invalid '%s' query param: above '%s' plus one", QueryKeyBeforeTx, QueryKeyAfterTx)
 	}
 	switch qs.Get(QueryKeyOrder) {
 	case "", "desc":
 	case "asc":
 		f.OldestFirst = true
 	default:
-		return nil, fmt.Errorf("invalid '%s' query param: asc or desc", QueryKeyOrder)
+		return f, fmt.Errorf("invalid '%s' query param: asc or desc", QueryKeyOrder)
 	}
 	if err := validateCapturesFilters(f); err != nil {
-		return nil, err
+		return f, err
 	}
-	return pointer.For(store.NewPaginatedQueryOptions(f).WithPageSize(pageSize)), nil
+	return f, nil
 }
 
 // validateCapturesFilters checks the captures filters, from the query or
@@ -130,22 +121,17 @@ func validateCapturesFilters(f store.CapturesFilters) error {
 	return nil
 }
 
-// getPaginatedQueryOptionsRuleActivities reads a rule's timeline filters:
+// ruleActivitiesFilters reads a rule's timeline filters:
 // view (all or changes), category (rule or evaluation), the evaluations'
 // period and verdict, and the [startTime, endTime) window, RFC 3339.
-func getPaginatedQueryOptionsRuleActivities(r *http.Request) (*store.PaginatedQueryOptions[store.RuleActivitiesFilters], error) {
-	pageSize, err := getPageSize(r)
-	if err != nil {
-		return nil, err
-	}
+func ruleActivitiesFilters(r *http.Request) (f store.RuleActivitiesFilters, err error) {
 	qs := r.URL.Query()
-	var f store.RuleActivitiesFilters
 	switch qs.Get(QueryKeyView) {
 	case "", "all":
 	case "changes":
 		f.Changes = true
 	default:
-		return nil, fmt.Errorf("invalid '%s' query param: all or changes", QueryKeyView)
+		return f, fmt.Errorf("invalid '%s' query param: all or changes", QueryKeyView)
 	}
 	f.Category = qs.Get(QueryKeyCategory)
 	f.Verdict, f.Period = qs.Get(QueryKeyVerdict), qs.Get(QueryKeyPeriod)
@@ -155,20 +141,20 @@ func getPaginatedQueryOptionsRuleActivities(r *http.Request) (*store.PaginatedQu
 	}{{QueryKeyStartTime, &f.StartTime}, {QueryKeyEndTime, &f.EndTime}} {
 		if raw := qs.Get(b.key); raw != "" {
 			if *b.dst, err = time.Parse(time.RFC3339Nano, raw); err != nil {
-				return nil, fmt.Errorf("invalid '%s' query param: an RFC 3339 time", b.key)
+				return f, fmt.Errorf("invalid '%s' query param: an RFC 3339 time", b.key)
 			}
 		}
 	}
 	now := time.Now()
 	if err := validateRuleActivitiesFilters(f, now); err != nil {
-		return nil, err
+		return f, err
 	}
 	// Freeze an open end at the first page: the cursor then carries one
 	// window, and its later pages pass the same check.
 	if !f.StartTime.IsZero() && f.EndTime.IsZero() {
 		f.EndTime = now
 	}
-	return pointer.For(store.NewPaginatedQueryOptions(f).WithPageSize(pageSize)), nil
+	return f, nil
 }
 
 // validateRuleActivitiesFilters checks a timeline's filters, on the first

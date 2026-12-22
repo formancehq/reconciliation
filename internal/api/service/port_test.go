@@ -118,7 +118,7 @@ func (f *portFixture) everyAlert() []models.Alert {
 	f.t.Helper()
 	var out []models.Alert
 	for _, st := range []string{"OPEN", "ACKNOWLEDGED", "RESOLVED"} {
-		q := store.NewGetAlertsQuery(withQuery(f.t, `{"$match":{"status":"`+st+`"}}`))
+		q := where(`{"$match":{"status":"` + st + `"}}`)
 		for {
 			page, err := f.svc.ListAlerts(f.t.Context(), q)
 			require.NoError(f.t, err)
@@ -126,7 +126,7 @@ func (f *portFixture) everyAlert() []models.Alert {
 			if page.Next == "" {
 				break
 			}
-			q = store.GetAlertsQuery{}
+			q = store.Page[store.Expression]{}
 			require.NoError(f.t, bunpaginate.UnmarshalCursor(page.Next, &q))
 		}
 	}
@@ -177,21 +177,21 @@ func TestPortRuleLifecycle(t *testing.T) {
 	_, err = f.svc.EvaluateRule(ctx, r.ID, EvaluateRuleRequest{})
 	require.ErrorIs(t, err, ErrRuleDisabled)
 
-	acts, err := f.svc.ListRuleActivities(ctx, r.ID, store.NewGetRuleActivitiesQuery(store.NewPaginatedQueryOptions(store.RuleActivitiesFilters{})))
+	acts, err := f.svc.ListRuleActivities(ctx, r.ID, store.Page[store.RuleActivitiesFilters]{})
 	require.NoError(t, err)
 	require.Len(t, acts.Data, 3)
 	assert.Equal(t, "rule.updated", acts.Data[0].Kind)
 	assert.Equal(t, "rule.created", acts.Data[2].Kind)
 	assert.Contains(t, string(acts.Data[2].Payload), `"snapshot"`)
 
-	list, err := f.svc.ListRules(ctx, store.NewGetRulesQuery(store.NewPaginatedQueryOptions(store.RulesFilters{})))
+	list, err := f.svc.ListRules(ctx, store.Page[store.Expression]{})
 	require.NoError(t, err)
 	require.Len(t, list.Data, 1)
 
 	require.NoError(t, f.svc.DeleteRule(ctx, r.ID))
 	_, err = f.svc.GetRule(ctx, r.ID)
 	require.ErrorIs(t, err, store.ErrNotFound)
-	list, err = f.svc.ListRules(ctx, store.NewGetRulesQuery(store.NewPaginatedQueryOptions(store.RulesFilters{})))
+	list, err = f.svc.ListRules(ctx, store.Page[store.Expression]{})
 	require.NoError(t, err)
 	assert.Empty(t, list.Data, "a deleted rule leaves the list")
 }
@@ -228,7 +228,7 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 
 	// The rules list names the last run, so a client links it to its alerts
 	// without reading a capture per rule.
-	rules, err := f.svc.ListRules(ctx, store.NewGetRulesQuery(store.NewPaginatedQueryOptions(store.RulesFilters{})))
+	rules, err := f.svc.ListRules(ctx, store.Page[store.Expression]{})
 	require.NoError(t, err)
 	require.Len(t, rules.Data, 1)
 	assert.Equal(t, "fail", string(rules.Data[0].LastVerdict))
@@ -254,7 +254,7 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	require.NotNil(t, resolved.Resolution)
 	assert.Equal(t, models.ResolutionFixedByBooking, resolved.Resolution.Kind)
 
-	caps, err := f.svc.ListCaptures(ctx, r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	caps, err := f.svc.ListCaptures(ctx, r.ID, store.Page[store.CapturesFilters]{})
 	require.NoError(t, err)
 	require.Len(t, caps.Data, 4, "the checked resolution lands with its capture")
 	assert.Equal(t, "resolve", caps.Data[0].Trigger)
@@ -264,7 +264,7 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	assert.Equal(t, ev.TransactionID, caps.Data[3].TransactionID, "the evaluation names its capture without a read")
 	assert.Equal(t, r.Revision, caps.Data[3].RuleRevision)
 
-	events, err := f.svc.ListAlertEvents(ctx, a.ID, store.NewGetAlertEventsQuery(store.NewPaginatedQueryOptions(store.AlertEventsFilters{})))
+	events, err := f.svc.ListAlertEvents(ctx, a.ID, store.Page[store.AlertEventsFilters]{})
 	require.NoError(t, err)
 	require.Len(t, events.Data, 4, "resolve, ack, the occurrence, the open")
 	assert.Equal(t, models.AlertEventResolve, events.Data[0].Type)
@@ -275,7 +275,7 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	assert.Equal(t, models.AlertEventFail, events.Data[3].Type)
 	assert.Nil(t, events.Data[3].PrevStatus)
 
-	changes, err := f.svc.ListAlertEvents(ctx, a.ID, store.NewGetAlertEventsQuery(store.NewPaginatedQueryOptions(store.AlertEventsFilters{Changes: true})))
+	changes, err := f.svc.ListAlertEvents(ctx, a.ID, store.Page[store.AlertEventsFilters]{Filters: store.AlertEventsFilters{Changes: true}})
 	require.NoError(t, err)
 	require.Len(t, changes.Data, 3, "the changes view hides the occurrence")
 	assert.Equal(t, models.AlertEventResolve, changes.Data[0].Type)
@@ -283,7 +283,7 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	assert.Equal(t, models.AlertEventFail, changes.Data[2].Type)
 	assert.Nil(t, changes.Data[2].PrevStatus, "the opening")
 
-	acts, err := f.svc.ListRuleActivities(ctx, r.ID, store.NewGetRuleActivitiesQuery(store.NewPaginatedQueryOptions(store.RuleActivitiesFilters{})))
+	acts, err := f.svc.ListRuleActivities(ctx, r.ID, store.Page[store.RuleActivitiesFilters]{})
 	require.NoError(t, err)
 	var opened bool
 	for _, act := range acts.Data {
@@ -345,7 +345,7 @@ func TestPortScheduledTickCommitsOnce(t *testing.T) {
 	out, err = f.svc.EvaluateScheduled(ctx, r.ID, at)
 	require.NoError(t, err)
 	assert.Equal(t, alertlife.TickAlreadyDone, out, "a second replica of the same tick writes nothing")
-	caps, err := f.svc.ListCaptures(ctx, r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	caps, err := f.svc.ListCaptures(ctx, r.ID, store.Page[store.CapturesFilters]{})
 	require.NoError(t, err)
 	require.Len(t, caps.Data, 1)
 	assert.Equal(t, TriggerScheduled, caps.Data[0].Trigger)
@@ -372,7 +372,7 @@ func TestPortDeleteClosesAlerts(t *testing.T) {
 	assert.Equal(t, models.AlertResolved, got.Status)
 	assert.Equal(t, models.ResolutionKind("rule_deleted"), got.Resolution.Kind)
 
-	caps, err := f.svc.ListCaptures(ctx, r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	caps, err := f.svc.ListCaptures(ctx, r.ID, store.Page[store.CapturesFilters]{})
 	require.NoError(t, err, "a deleted rule keeps its captures, so its alerts keep their evidence")
 	assert.Len(t, caps.Data, 1)
 	_, err = f.svc.GetRule(ctx, r.ID)
@@ -547,7 +547,7 @@ func TestPortRuleTimelineFilters(t *testing.T) {
 
 	list := func(filters store.RuleActivitiesFilters) []models.RuleActivity {
 		t.Helper()
-		acts, err := f.svc.ListRuleActivities(ctx, r.ID, store.NewGetRuleActivitiesQuery(store.NewPaginatedQueryOptions(filters)))
+		acts, err := f.svc.ListRuleActivities(ctx, r.ID, store.Page[store.RuleActivitiesFilters]{Filters: filters})
 		require.NoError(t, err)
 		return acts.Data
 	}

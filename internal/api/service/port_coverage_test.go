@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/formancehq/go-libs/v5/pkg/query"
 	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
 
 	"github.com/formancehq/reconciliation/internal/engine"
@@ -103,7 +102,7 @@ func TestPortSnoozeAndUnsnooze(t *testing.T) {
 	require.NoError(t, err, "unsnoozing an alert that is not snoozed is a no-op")
 	assert.Equal(t, unsnoozed.StateVersion, again.StateVersion, "and writes nothing")
 
-	events, err := f.svc.ListAlertEvents(ctx, a.ID, store.NewGetAlertEventsQuery(store.NewPaginatedQueryOptions(store.AlertEventsFilters{})))
+	events, err := f.svc.ListAlertEvents(ctx, a.ID, store.Page[store.AlertEventsFilters]{})
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, len(events.Data), 2)
 	assert.Equal(t, models.AlertEventUnsnooze, events.Data[0].Type)
@@ -147,7 +146,7 @@ func TestPortEvaluationErrors(t *testing.T) {
 
 func requireOneCaptureAndAMetaAlert(t *testing.T, f *portFixture, ruleID uuid.UUID, ev *models.Capture) {
 	t.Helper()
-	caps, err := f.svc.ListCaptures(t.Context(), ruleID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	caps, err := f.svc.ListCaptures(t.Context(), ruleID, store.Page[store.CapturesFilters]{})
 	require.NoError(t, err)
 	require.Len(t, caps.Data, 1)
 	assert.Equal(t, ev.EvaluationID, caps.Data[0].EvaluationID)
@@ -196,7 +195,7 @@ func TestPortCapturesKeepTheirRunsEvidence(t *testing.T) {
 	f.l.balances["control"]["USD/2"] = big.NewInt(70)
 	f.evaluate(r.ID)
 
-	caps, err := f.svc.ListCaptures(t.Context(), r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	caps, err := f.svc.ListCaptures(t.Context(), r.ID, store.Page[store.CapturesFilters]{})
 	require.NoError(t, err)
 	require.Len(t, caps.Data, 3)
 	for i, want := range []struct {
@@ -229,7 +228,7 @@ func TestPortPeriodicRuleOpensACasePerPeriod(t *testing.T) {
 	f.evaluate(r.ID)
 	f.advance(31 * 24 * time.Hour)
 	f.evaluate(r.ID)
-	page, err := f.svc.ListAlerts(ctx, store.NewGetAlertsQuery(store.NewPaginatedQueryOptions(store.AlertsFilters{})))
+	page, err := f.svc.ListAlerts(ctx, store.Page[store.Expression]{})
 	require.NoError(t, err)
 	require.Len(t, page.Data, 2)
 	periods := map[string]models.Alert{}
@@ -275,35 +274,41 @@ func TestPortListFiltersAndPages(t *testing.T) {
 	require.NoError(t, patchErr(f.svc.PatchRule(ctx, ids[0], store.RulePatch{Enabled: &off})))
 	f.evaluate(ids[1])
 
-	rulesWhere := func(qb query.Builder, size uint64) store.GetRulesQuery {
-		opts := store.NewPaginatedQueryOptions(store.RulesFilters{}).WithQueryBuilder(qb)
-		if size > 0 {
-			opts = opts.WithPageSize(size)
-		}
-		return store.NewGetRulesQuery(opts)
-	}
-	list, err := f.svc.ListRules(ctx, rulesWhere(query.Match("enabled", false), 0))
+	list, err := f.svc.ListRules(ctx, where(`{"$match":{"enabled":false}}`))
 	require.NoError(t, err)
 	require.Len(t, list.Data, 1)
 	assert.Equal(t, ids[0], list.Data[0].ID)
 
-	list, err = f.svc.ListRules(ctx, rulesWhere(query.And(query.Match("enabled", true), query.Match("lastVerdict", "fail")), 0))
+	list, err = f.svc.ListRules(ctx, where(`{"$and":[{"$match":{"enabled":true}},{"$match":{"lastVerdict":"fail"}}]}`))
 	require.NoError(t, err)
 	require.Len(t, list.Data, 1)
 	assert.Equal(t, ids[1], list.Data[0].ID)
 
-	_, err = f.svc.ListRules(ctx, rulesWhere(query.Match("owner", "x"), 0))
+	_, err = f.svc.ListRules(ctx, where(`{"$match":{"owner":"x"}}`))
 	require.ErrorIs(t, err, store.ErrInvalidQuery, "an unknown key")
-	_, err = f.svc.ListRules(ctx, rulesWhere(query.Or(query.Match("enabled", true)), 0))
+	_, err = f.svc.ListRules(ctx, where(`{"$or":[{"$match":{"enabled":true}}]}`))
 	require.ErrorIs(t, err, store.ErrInvalidQuery, "only $match and $and")
 
-	first, err := f.svc.ListRules(ctx, rulesWhere(nil, 2))
+	// The cursor carries the filter: the second page of the two enabled rules
+	// is the last one.
+	enabled := where(`{"$match":{"enabled":true}}`)
+	enabled.PageSize = 1
+	page, err := f.svc.ListRules(ctx, enabled)
+	require.NoError(t, err)
+	require.True(t, page.HasMore)
+	page, err = f.svc.ListRules(ctx, follow[store.Page[store.Expression]](t, page.Next))
+	require.NoError(t, err)
+	require.Len(t, page.Data, 1)
+	assert.NotEqual(t, ids[0], page.Data[0].ID)
+	assert.False(t, page.HasMore)
+
+	first, err := f.svc.ListRules(ctx, store.Page[store.Expression]{PageSize: 2})
 	require.NoError(t, err)
 	require.Len(t, first.Data, 2)
 	assert.True(t, first.HasMore)
 	assert.Empty(t, first.Previous)
 	require.NotEmpty(t, first.Next)
-	var q store.GetRulesQuery
+	var q store.Page[store.Expression]
 	require.NoError(t, bunpaginate.UnmarshalCursor(first.Next, &q))
 	second, err := f.svc.ListRules(ctx, q)
 	require.NoError(t, err)
@@ -418,7 +423,7 @@ func TestPortTimelineNamesWhoResolved(t *testing.T) {
 	f.l.balances["control"]["USD/2"] = big.NewInt(100)
 	f.evaluate(a.RuleID) // the gap is gone: the evaluation resolves it
 
-	acts, err := f.svc.ListRuleActivities(ctx, a.RuleID, store.NewGetRuleActivitiesQuery(store.NewPaginatedQueryOptions(store.RuleActivitiesFilters{})))
+	acts, err := f.svc.ListRuleActivities(ctx, a.RuleID, store.Page[store.RuleActivitiesFilters]{})
 	require.NoError(t, err)
 	var kinds []string
 	for _, act := range acts.Data {
@@ -436,7 +441,7 @@ func TestPortCaptureRecordsItsReadTimes(t *testing.T) {
 	r := f.rule(true)
 	ev := f.evaluate(r.ID)
 	require.True(t, ev.CapturedAt.After(ev.StartedAt), "the read took time on the fixture's clock")
-	caps, err := f.svc.ListCaptures(t.Context(), r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	caps, err := f.svc.ListCaptures(t.Context(), r.ID, store.Page[store.CapturesFilters]{})
 	require.NoError(t, err)
 	require.Len(t, caps.Data, 1)
 	assert.Equal(t, ev.StartedAt, caps.Data[0].StartedAt)
@@ -508,7 +513,7 @@ func TestPortAccountDifferencesPerAccount(t *testing.T) {
 	require.Contains(t, byAccount, "batch:more")
 	assert.Equal(t, "ledger:books|asset:EUR/2|account:batch:more", byAccount["batch:more"].Fingerprint)
 
-	caps, err := f.svc.ListCaptures(ctx, rule.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
+	caps, err := f.svc.ListCaptures(ctx, rule.ID, store.Page[store.CapturesFilters]{})
 	require.NoError(t, err)
 	var stored []map[string]any
 	require.NoError(t, json.Unmarshal(caps.Data[0].Evidence, &stored))
