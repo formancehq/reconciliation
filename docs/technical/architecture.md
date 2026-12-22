@@ -220,7 +220,7 @@ The sink remains the right tool to export a ledger's raw history.
   reset, may have landed: it is `ErrUnavailable`, retried with the same idempotency key (a landed
   batch replays), never a rejection. A failed gauge read is classified like the other reads.
 - **Replicas** share the control ledger and hold no local state. Several schedulers are safe:
-  `tick.Commit` lands one capture per scheduled tick (see [scheduler.md](./scheduler.md)).
+  `alertlife.EvaluateTick` lands one capture per scheduled tick (see [scheduler.md](./scheduler.md)).
 - **Recovery.** After startup `PortService.Recover` finishes, in the background, the rule deletions a
   crash cut short: it closes the alerts of the deleted rules that still have active ones. A failing
   rule does not stop the others. Expired acceptances are reopened by the scheduler only.

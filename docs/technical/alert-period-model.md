@@ -65,7 +65,7 @@ timezone or fiscal calendar: a late-March instant in a western zone belongs to A
 `PortService.run` ([port_eval.go](../../internal/api/service/port_eval.go)) computes
 `rule.PeriodType.PeriodID(at)` once and puts it in the `alertlife.Run` of the
 evaluation, on demand (`alertlife.Evaluate`) and on a scheduled tick
-(`alertlife.TickPlan`). `at` is the service's clock when the evaluation runs,
+(`alertlife.EvaluateTick`). `at` is the service's clock when the evaluation runs,
 which is its **read time**: the ledger reads are **live** (see
 [ADR-003](../prd/adr-003-checkpoint-anchor-and-crosscheck.md)), so `at` buckets
 the period and stamps the capture. A caller cannot choose it:

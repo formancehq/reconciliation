@@ -13,8 +13,8 @@ are read **live** (no query checkpoints), and each evaluation writes an immutabl
 The service is `PortService` ([internal/api/service](../../internal/api/service/port.go)). The
 lifecycle itself is in three packages under `internal/controlstate`:
 [`rulelife`](../../internal/controlstate/rulelife/rulelife.go) (rule changes),
-[`alertlife`](../../internal/controlstate/alertlife/plan.go) (the evaluation planner and the alert
-actions) and [`tick`](../../internal/controlstate/tick/tick.go) (one capture per scheduled tick).
+[`alertlife`](../../internal/controlstate/alertlife/plan.go) (the evaluation planner, one
+capture per scheduled tick, and the alert actions).
 
 > **Reference tests.** The planner's cases are in
 > [`alertlife_test.go`](../../internal/controlstate/alertlife/alertlife_test.go) and
@@ -75,7 +75,7 @@ sequenceDiagram
     participant L    as Control ledger
 
     Trig->>Svc: evaluate(rule) at the service's clock (a tick also names its cron instant)
-    Svc->>AL: Evaluate (on demand) · tick.Commit + TickPlan (scheduled)
+    Svc->>AL: Evaluate (on demand) · EvaluateTick (scheduled)
     AL->>L: Load sequence + 2 meta-alerts, list the period's alerts
     Note over AL: rule deleted → 404 / RuleDeleted<br/>rule off → 409 / RuleDisabled
     AL->>Reg: Evaluate(spec, resolvers)
@@ -123,7 +123,8 @@ sequenceDiagram
   (`transitionCount` gives the total). An outcome's evidence above 4 KiB is kept as a summary
   (`evidenceTruncated`, `evidenceDigest`, `evidenceBytes`). A capture stays under 12 KiB: its
   evidence is summarized first, then it lists fewer transitions (`transitionsListed`).
-- **Scheduled runs.** `tick.Commit` commits the capture of a cron instant at most once, whatever
+- **Scheduled runs.** `alertlife.EvaluateTick` runs the same steps as an evaluation on
+  demand and commits the capture of a cron instant at most once, whatever
   the number of schedulers: the sequence keeps `lastTick`, and a tick already captured writes
   nothing. The cron instant only names the tick: the capture is dated by its read time. The
   scheduler wakes at the cron instant, so the read follows it by the time of the reads, not by up

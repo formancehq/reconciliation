@@ -17,7 +17,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
-	"github.com/formancehq/reconciliation/internal/controlstate/tick"
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
@@ -238,13 +237,13 @@ func TickStamp(t time.Time) string {
 }
 
 // EvaluateScheduled commits the capture of the rule's scheduled tick at most
-// once, whatever the number of schedulers (tick.Commit, RFC 0022 Unresolved
+// once, whatever the number of schedulers (alertlife.EvaluateTick, RFC 0022 Unresolved
 // Question 8). A deleted rule, a rule turned off and a tick already captured
 // write nothing.
-func (s *PortService) EvaluateScheduled(ctx context.Context, id uuid.UUID, at time.Time) (tick.Outcome, error) {
+func (s *PortService) EvaluateScheduled(ctx context.Context, id uuid.UUID, at time.Time) (alertlife.TickOutcome, error) {
 	rule, _, err := s.loadRule(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
-		return tick.RuleDeleted, nil
+		return alertlife.TickRuleDeleted, nil
 	}
 	if err != nil {
 		return 0, err
@@ -254,12 +253,8 @@ func (s *PortService) EvaluateScheduled(ctx context.Context, id uuid.UUID, at ti
 	// sources are read: a capture records its read time ("read at T") and
 	// belongs to that time's period, even when a late tick runs after a
 	// cut-off.
-	stampTick := TickStamp(at)
-	run := s.run(rule, s.now(), TriggerScheduled, stampTick)
-	_, seqKey := rulelife.Keys(rule.ID.String())
-	out, err := tick.Commit(ctx, s.cs, seqKey, stampTick, s.instance,
-		alertlife.TickPlan(s.cs, run, s.evaluator(run, nil)), s.attempts,
-		alertlife.TickFallback(s.cs, run))
+	run := s.run(rule, s.now(), TriggerScheduled, TickStamp(at))
+	out, err := alertlife.EvaluateTick(ctx, s.cs, run, s.evaluator(run, nil), s.attempts)
 	if err == nil {
 		s.committed()
 	}
@@ -340,7 +335,7 @@ func (s *PortService) ActiveRules(ctx context.Context) ([]ScheduledRule, error) 
 		// A start that does not read back is reported, not taken as year 1.
 		d := &decoder{f: e.Fields}
 		r.Since = d.stamp(ruleCreatedAt, e.Fields[ruleCreatedAt])
-		if last := d.stamp(tick.Field, seqs.Get(seqKey).Fields[tick.Field]); !last.IsZero() {
+		if last := d.stamp(alertlife.FieldTick, seqs.Get(seqKey).Fields[alertlife.FieldTick]); !last.IsZero() {
 			r.Since = last
 		}
 		if d.err != nil && r.ScheduleErr == nil {

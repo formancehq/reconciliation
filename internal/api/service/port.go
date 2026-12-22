@@ -14,7 +14,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
-	"github.com/formancehq/reconciliation/internal/controlstate/tick"
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
@@ -39,7 +38,6 @@ type PortService struct {
 	resolvers engine.Resolvers
 
 	attempts int
-	instance string
 	now      func() time.Time
 	refs     TransactionChecker
 	// onCommit, when set, is told that alert events may wait in the feed:
@@ -57,9 +55,6 @@ func (s *PortService) committed() {
 // PortOption customises a PortService.
 type PortOption func(*PortService)
 
-// WithPortInstance names this replica in the scheduler's idempotency keys.
-func WithPortInstance(name string) PortOption { return func(s *PortService) { s.instance = name } }
-
 // WithTransactionChecker checks the transaction references of a resolution.
 func WithTransactionChecker(c TransactionChecker) PortOption {
 	return func(s *PortService) { s.refs = c }
@@ -74,7 +69,6 @@ func NewPortService(cs controlstate.Store, eng *engine.Engine, reg *templates.Re
 		templates: reg,
 		resolvers: res,
 		attempts:  5,
-		instance:  "recon",
 		now:       func() time.Time { return time.Now().UTC() },
 	}
 	for _, opt := range opts {
@@ -145,7 +139,7 @@ func portErr(err error) error {
 		// A key another writer took, or state that kept moving through every
 		// attempt: the caller lost a race and may retry, like a conflict.
 		errors.Is(err, controlstate.ErrKeyReused),
-		errors.Is(err, alertlife.ErrExhausted), errors.Is(err, rulelife.ErrExhausted), errors.Is(err, tick.ErrExhausted):
+		errors.Is(err, alertlife.ErrExhausted), errors.Is(err, rulelife.ErrExhausted):
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	case errors.Is(err, rulelife.ErrNotFound), errors.Is(err, alertlife.ErrNotFound):
 		return fmt.Errorf("%w: %w", store.ErrNotFound, err)

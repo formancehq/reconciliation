@@ -22,7 +22,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/controlstatetest"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
-	"github.com/formancehq/reconciliation/internal/controlstate/tick"
 )
 
 const period = "2026-11"
@@ -461,9 +460,9 @@ func TestARuleThatIsOffOrDeletedIsNotEvaluated(t *testing.T) {
 	require.ErrorIs(t, err, rulelife.ErrNotFound)
 }
 
-// A scheduled run goes through tick.Commit: one capture for the tick, the
+// A scheduled run: one capture for the tick, the
 // tick recorded on the sequence, and the rule's state and flag kept.
-func TestTickPlanCommitsTheScheduledCapture(t *testing.T) {
+func TestEvaluateTickCommitsTheScheduledCapture(t *testing.T) {
 	f := newFixture(t)
 	_, seq := rulelife.Keys(f.rule)
 	run := f.run()
@@ -472,17 +471,17 @@ func TestTickPlanCommitsTheScheduledCapture(t *testing.T) {
 		return []alertlife.Outcome{fail("a", "-1")}, nil
 	}
 
-	got, err := tick.Commit(t.Context(), f.s, seq, run.Tick, "replica-a", alertlife.TickPlan(f.s, run, eval), 3)
+	got, err := alertlife.EvaluateTick(t.Context(), f.s, run, eval, 3)
 	require.NoError(t, err)
-	assert.Equal(t, tick.Committed, got)
-	got, err = tick.Commit(t.Context(), f.s, seq, run.Tick, "replica-b", alertlife.TickPlan(f.s, run, eval), 3)
+	assert.Equal(t, alertlife.TickCommitted, got)
+	got, err = alertlife.EvaluateTick(t.Context(), f.s, run, eval, 3)
 	require.NoError(t, err)
-	assert.Equal(t, tick.AlreadyDone, got)
+	assert.Equal(t, alertlife.TickAlreadyDone, got)
 
 	snap, err := f.s.Load(t.Context(), seq)
 	require.NoError(t, err)
 	e := snap.Get(seq)
-	assert.Equal(t, run.Tick, e.Fields[tick.Field])
+	assert.Equal(t, run.Tick, e.Fields[alertlife.FieldTick])
 	assert.Equal(t, rulelife.StateActive, e.Fields[rulelife.FieldState], "the capture keeps the rule's state")
 	assert.Equal(t, "true", e.Fields[rulelife.FieldEnabled])
 	assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus])
@@ -738,17 +737,16 @@ func TestAckDuringAScheduledTick(t *testing.T) {
 	run := f.run()
 	run.Tick = "2026-11-30T10:15:00Z"
 	first := true
-	_, seq := rulelife.Keys(f.rule)
-	out, err := tick.Commit(t.Context(), f.s, seq, run.Tick, "replica-a", alertlife.TickPlan(f.s, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
+	out, err := alertlife.EvaluateTick(t.Context(), f.s, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		if first {
 			first = false
 			_, ackErr := alertlife.Ack(t.Context(), f.s, f.action("a"))
 			require.NoError(t, ackErr)
 		}
 		return []alertlife.Outcome{fail("a", "-1")}, nil
-	}), 3)
+	}, 3)
 	require.NoError(t, err)
-	assert.Equal(t, tick.Committed, out)
+	assert.Equal(t, alertlife.TickCommitted, out)
 	assert.Equal(t, map[string]int64{"ACK": 1}, f.alert("a").Balances)
 	assert.Equal(t, int64(2), occurrences(f.alert("a")))
 }
@@ -932,4 +930,36 @@ func TestAlertTransitionsAreNotable(t *testing.T) {
 func occurrences(e controlstate.Entry) int64 {
 	n, _ := strconv.ParseInt(e.Fields[alertlife.FieldOccurrences], 10, 64)
 	return n
+}
+
+func TestTickOutcomeNames(t *testing.T) {
+	for o, want := range map[alertlife.TickOutcome]string{
+		alertlife.TickCommitted: "committed", alertlife.TickAlreadyDone: "already done",
+		alertlife.TickRuleDeleted: "rule deleted", alertlife.TickRuleDisabled: "rule disabled", alertlife.TickOutcome(42): "TickOutcome(42)",
+	} {
+		assert.Equal(t, want, o.String())
+	}
+}
+
+// A scheduled evaluation without its tick could be captured twice.
+func TestEvaluateTickRefusesARunWithoutATick(t *testing.T) {
+	f := newFixture(t)
+	_, err := alertlife.EvaluateTick(t.Context(), f.s, f.run(), nil, 3)
+	require.ErrorIs(t, err, controlstate.ErrInvalid)
+}
+
+// A sequence that moves during every read of the sources exhausts the tick,
+// and leaves no capture of it.
+func TestEvaluateTickGivesUpOnASequenceThatKeepsMoving(t *testing.T) {
+	f := newFixture(t)
+	run := f.run()
+	run.Tick = "2026-11-30T10:15:00Z"
+	_, err := alertlife.EvaluateTick(t.Context(), f.s, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
+		f.eval()
+		return nil, nil
+	}, 3)
+	require.ErrorIs(t, err, alertlife.ErrExhausted)
+	for _, c := range capturesOf(t, f.s, f.rule) {
+		assert.Empty(t, c.Fields["tick"])
+	}
 }

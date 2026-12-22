@@ -18,7 +18,7 @@ import (
 	libservice "github.com/formancehq/go-libs/v5/pkg/service"
 
 	"github.com/formancehq/reconciliation/internal/api/service"
-	"github.com/formancehq/reconciliation/internal/controlstate/tick"
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/models"
 )
 
@@ -105,11 +105,11 @@ func (f *fakeTickSvc) ActiveRules(context.Context) ([]service.ScheduledRule, err
 	return f.rules, f.listErr
 }
 
-func (f *fakeTickSvc) EvaluateScheduled(_ context.Context, id uuid.UUID, at time.Time) (tick.Outcome, error) {
+func (f *fakeTickSvc) EvaluateScheduled(_ context.Context, id uuid.UUID, at time.Time) (alertlife.TickOutcome, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.evaluated = append(f.evaluated, scheduled{id, at})
-	return tick.Committed, nil
+	return alertlife.TickCommitted, nil
 }
 
 func (f *fakeTickSvc) ExpireAcceptances(_ context.Context, id uuid.UUID) (int, error) {
@@ -164,7 +164,7 @@ func TestTick_EvaluatesDueRulesAndSweepsEveryRule(t *testing.T) {
 }
 
 // The evaluation names the cron instant, not the wall clock: two replicas
-// whose ticks land at different seconds name the same tick, so tick.Commit
+// whose ticks land at different seconds name the same tick, so alertlife.EvaluateTick
 // lands one capture.
 func TestTick_EvaluatesTheCronInstantNotTheWallClock(t *testing.T) {
 	t.Parallel()
@@ -299,7 +299,7 @@ type slowRuleSvc struct {
 	release chan struct{}
 }
 
-func (f *slowRuleSvc) EvaluateScheduled(ctx context.Context, id uuid.UUID, at time.Time) (tick.Outcome, error) {
+func (f *slowRuleSvc) EvaluateScheduled(ctx context.Context, id uuid.UUID, at time.Time) (alertlife.TickOutcome, error) {
 	if id == f.slow {
 		<-f.release
 	}
@@ -366,7 +366,7 @@ func (f *hangingOnceSvc) ExpireAcceptances(ctx context.Context, id uuid.UUID) (i
 	return f.fakeTickSvc.ExpireAcceptances(ctx, id)
 }
 
-func (f *hangingOnceSvc) EvaluateScheduled(ctx context.Context, id uuid.UUID, at time.Time) (tick.Outcome, error) {
+func (f *hangingOnceSvc) EvaluateScheduled(ctx context.Context, id uuid.UUID, at time.Time) (alertlife.TickOutcome, error) {
 	if err := f.call(ctx, "evaluate"); err != nil {
 		return 0, err
 	}
@@ -485,7 +485,7 @@ func newBlockingTickSvc(rules ...service.ScheduledRule) *blockingTickSvc {
 	}
 }
 
-func (f *blockingTickSvc) EvaluateScheduled(ctx context.Context, _ uuid.UUID, _ time.Time) (tick.Outcome, error) {
+func (f *blockingTickSvc) EvaluateScheduled(ctx context.Context, _ uuid.UUID, _ time.Time) (alertlife.TickOutcome, error) {
 	f.once.Do(func() { close(f.started) })
 	<-f.release
 
@@ -493,7 +493,7 @@ func (f *blockingTickSvc) EvaluateScheduled(ctx context.Context, _ uuid.UUID, _ 
 	f.ctxErrs = append(f.ctxErrs, ctx.Err())
 	f.errMu.Unlock()
 
-	return tick.Committed, nil
+	return alertlife.TickCommitted, nil
 }
 
 func (f *blockingTickSvc) contextErrors() []error {

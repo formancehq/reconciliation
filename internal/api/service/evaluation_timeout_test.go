@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
-	"github.com/formancehq/reconciliation/internal/controlstate/tick"
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
@@ -43,7 +42,7 @@ func TestPortAnEvaluationThatHangsIsRecordedAsAFailedRead(t *testing.T) {
 		at, began := f.now(), time.Now()
 		out, err := svc.EvaluateScheduled(ctx, r.ID, at)
 		require.NoError(t, err)
-		assert.Equal(t, tick.Committed, out)
+		assert.Equal(t, alertlife.TickCommitted, out)
 		assert.Equal(t, EvaluationTimeout, time.Since(began))
 
 		caps, err := svc.ListCaptures(ctx, r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
@@ -56,6 +55,6 @@ func TestPortAnEvaluationThatHangsIsRecordedAsAFailedRead(t *testing.T) {
 
 		out, err = svc.EvaluateScheduled(ctx, r.ID, at)
 		require.NoError(t, err)
-		assert.Equal(t, tick.AlreadyDone, out, "the next wake does not read again for the same tick")
+		assert.Equal(t, alertlife.TickAlreadyDone, out, "the next wake does not read again for the same tick")
 	})
 }

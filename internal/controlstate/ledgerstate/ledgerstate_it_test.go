@@ -56,7 +56,7 @@ func newStore(t testing.TB, layout ledgerstate.Layout, enforcement commonpb.Char
 func TestIntegration_ControlStateContract(t *testing.T) {
 	store, _, _ := newStore(t, Generic{NS: "cs", Project: map[string][]string{
 		"rule":  {"state", "enabled"},
-		"alert": {"status", "rule"},
+		"alert": {"status", "rule", "period"},
 	}, ProjectRecords: map[string][]string{"capture": {"period"}, "": {"notable"}}}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT)
 	controlstatetest.Run(t, func(*testing.T) controlstatetest.Store { return store })
 }

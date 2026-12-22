@@ -20,7 +20,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
-	"github.com/formancehq/reconciliation/internal/controlstate/tick"
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/ledger"
 	"github.com/formancehq/reconciliation/internal/models"
@@ -342,10 +341,10 @@ func TestPortScheduledTickCommitsOnce(t *testing.T) {
 
 	out, err := f.svc.EvaluateScheduled(ctx, r.ID, at)
 	require.NoError(t, err)
-	assert.Equal(t, tick.Committed, out)
+	assert.Equal(t, alertlife.TickCommitted, out)
 	out, err = f.svc.EvaluateScheduled(ctx, r.ID, at)
 	require.NoError(t, err)
-	assert.Equal(t, tick.AlreadyDone, out, "a second replica of the same tick writes nothing")
+	assert.Equal(t, alertlife.TickAlreadyDone, out, "a second replica of the same tick writes nothing")
 	caps, err := f.svc.ListCaptures(ctx, r.ID, store.NewGetCapturesQuery(store.NewPaginatedQueryOptions(store.CapturesFilters{})))
 	require.NoError(t, err)
 	require.Len(t, caps.Data, 1)
@@ -354,7 +353,7 @@ func TestPortScheduledTickCommitsOnce(t *testing.T) {
 	require.NoError(t, f.svc.DeleteRule(ctx, r.ID))
 	out, err = f.svc.EvaluateScheduled(ctx, r.ID, at.Add(15*time.Minute))
 	require.NoError(t, err)
-	assert.Equal(t, tick.RuleDeleted, out)
+	assert.Equal(t, alertlife.TickRuleDeleted, out)
 
 	rules, err := f.svc.ActiveRules(ctx)
 	require.NoError(t, err)
@@ -465,7 +464,7 @@ func TestPortRecoverFinishesCutDeletions(t *testing.T) {
 func TestPortErrMapsLostRacesToConflict(t *testing.T) {
 	for _, err := range []error{
 		controlstate.ErrConflict, controlstate.ErrKeyReused,
-		alertlife.ErrExhausted, rulelife.ErrExhausted, tick.ErrExhausted,
+		alertlife.ErrExhausted, rulelife.ErrExhausted,
 	} {
 		assert.ErrorIs(t, portErr(fmt.Errorf("wrapped: %w", err)), ErrConflict, "%v", err)
 	}

@@ -9,7 +9,7 @@
 // poll interval later. It is the automated counterpart to the on-demand
 // POST /rules/{id}/evaluate.
 //
-// Several replicas are safe: tick.Commit lands one capture per rule and tick,
+// Several replicas are safe: alertlife.EvaluateTick lands one capture per rule and tick,
 // whatever the number of schedulers. The event relay runs on the scheduler's
 // replica, so run it on one replica to avoid duplicate messages; see
 // docs/technical/scheduler.md.
@@ -28,7 +28,7 @@ import (
 	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/reconciliation/internal/api/service"
-	"github.com/formancehq/reconciliation/internal/controlstate/tick"
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/models"
 )
 
@@ -191,11 +191,11 @@ func (s *Scheduler) drain() {
 
 // TickService is the scheduling surface of the service on the controlstate
 // port (service.PortService): it commits each scheduled capture at most once
-// per tick (tick.Commit), whatever the number of replicas, and sweeps expired
+// per tick (alertlife.EvaluateTick), whatever the number of replicas, and sweeps expired
 // acceptances.
 type TickService interface {
 	ActiveRules(ctx context.Context) ([]service.ScheduledRule, error)
-	EvaluateScheduled(ctx context.Context, id uuid.UUID, at time.Time) (tick.Outcome, error)
+	EvaluateScheduled(ctx context.Context, id uuid.UUID, at time.Time) (alertlife.TickOutcome, error)
 	ExpireAcceptances(ctx context.Context, id uuid.UUID) (int, error)
 }
 
@@ -241,7 +241,7 @@ func (s *Scheduler) tick(ctx context.Context, last, now time.Time) ([]service.Sc
 			}
 			// The window starts at the rule's last captured tick when it is
 			// known, so a scheduler that was down runs the latest firing it
-			// missed, once; tick.Commit drops it if another replica did.
+			// missed, once; alertlife.EvaluateTick drops it if another replica did.
 			from := last
 			if !r.Since.IsZero() && r.Since.Before(from) {
 				from = r.Since

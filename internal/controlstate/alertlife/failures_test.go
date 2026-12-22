@@ -13,7 +13,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
-	"github.com/formancehq/reconciliation/internal/controlstate/tick"
 )
 
 // refusingStore refuses for good every unit of work that writes a data alert
@@ -126,22 +125,17 @@ func TestARefusedTickIsRecordedOnce(t *testing.T) {
 		return []alertlife.Outcome{fail("a", "-1")}, nil
 	}
 
-	got, err := tick.Commit(t.Context(), rs, seq, run.Tick, "replica-a", alertlife.TickPlan(rs, run, eval), 3, alertlife.TickFallback(rs, run))
+	got, err := alertlife.EvaluateTick(t.Context(), rs, run, eval, 3)
 	require.NoError(t, err)
-	assert.Equal(t, tick.Committed, got)
+	assert.Equal(t, alertlife.TickCommitted, got)
 	snap, err := f.s.Load(t.Context(), seq)
 	require.NoError(t, err)
-	assert.Equal(t, run.Tick, snap.Get(seq).Fields[tick.Field], "the tick is captured")
+	assert.Equal(t, run.Tick, snap.Get(seq).Fields[alertlife.FieldTick], "the tick is captured")
 	assert.Equal(t, alertlife.StageCommit, f.metaAlert(alertlife.MetaEvaluationFailed).Fields[alertlife.FieldFailedStage])
 
-	got, err = tick.Commit(t.Context(), rs, seq, run.Tick, "replica-a", alertlife.TickPlan(rs, run, eval), 3, alertlife.TickFallback(rs, run))
+	got, err = alertlife.EvaluateTick(t.Context(), rs, run, eval, 3)
 	require.NoError(t, err)
-	assert.Equal(t, tick.AlreadyDone, got, "the next interval does not run it again")
-
-	// Without a fallback the refusal is returned, as before.
-	run.Tick = "2026-11-30T10:10:00Z"
-	_, err = tick.Commit(t.Context(), rs, seq, run.Tick, "replica-a", alertlife.TickPlan(rs, run, eval), 3)
-	require.ErrorIs(t, err, controlstate.ErrInvalid)
+	assert.Equal(t, alertlife.TickAlreadyDone, got, "the next interval does not run it again")
 }
 
 func (f *fixture) metaAlert(fp string) controlstate.Entry {

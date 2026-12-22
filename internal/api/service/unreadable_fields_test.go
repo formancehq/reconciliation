@@ -12,7 +12,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
-	"github.com/formancehq/reconciliation/internal/controlstate/tick"
 )
 
 // A stored value that does not read back is an error, never a zero
@@ -136,7 +135,7 @@ func TestARuleWithAnUnreadableStartIsReportedNotScheduled(t *testing.T) {
 	for name, corrupt := range map[string]func(f *portFixture, ruleKey, seqKey controlstate.Key){
 		"creation date": func(f *portFixture, ruleKey, _ controlstate.Key) { f.corrupt(ruleKey, ruleCreatedAt, "yesterday") },
 		"last tick": func(f *portFixture, _, seqKey controlstate.Key) {
-			f.corrupt(seqKey, tick.Field, "yesterday")
+			f.corrupt(seqKey, alertlife.FieldTick, "yesterday")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

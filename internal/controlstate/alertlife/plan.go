@@ -4,8 +4,9 @@
 // The planner turns what an evaluation found into one unit of work: the
 // capture, which claims the next version of the rule's sequence, and every
 // alert transition. Plan is pure: it reads nothing and writes nothing, so
-// each transition is tested without a ledger. Evaluate and TickPlan load the
-// state, run the template, plan and commit, and re-plan on a conflict.
+// each transition is tested without a ledger. Evaluate loads the
+// state, runs the template, plans and commits, and re-plans on a conflict;
+// EvaluateTick is Evaluate for a scheduled instant.
 //
 // For each fingerprint of the evaluated period:
 //
@@ -52,7 +53,6 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
-	"github.com/formancehq/reconciliation/internal/controlstate/tick"
 )
 
 // Alert statuses, as the projected field status holds them.
@@ -174,7 +174,7 @@ type Run struct {
 	At      time.Time
 	Trigger string // "scheduled" or "manual"
 	// Tick is the scheduled instant, empty on demand. It is written to the
-	// sequence as tick.Field.
+	// sequence as FieldTick.
 	Tick string
 	// MaxTransitions bounds the alert writes (open, reopen, resolve); 0
 	// means the default. A plan past it moves no data alert: alert.cap.
@@ -303,8 +303,7 @@ func MetaKeys(ruleID string) []controlstate.Key {
 
 // Plan builds the unit of work of one evaluation from the state loaded
 // before it and what it found: outcomes, or evalErr when the sources could
-// not be read or evaluated. The idempotency key is set; tick.Commit replaces
-// it with its own.
+// not be read or evaluated. The idempotency key is set.
 func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.UnitOfWork, Summary, error) {
 	if run.RuleID == "" || run.Period == "" || run.At.IsZero() {
 		return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: rule, period and time are required", controlstate.ErrInvalid)
@@ -435,7 +434,7 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 		seqFields["lastEvaluationID"] = run.EvaluationID
 	}
 	if run.Tick != "" {
-		seqFields[tick.Field] = run.Tick
+		seqFields[FieldTick] = run.Tick
 	}
 	capture := maps.Clone(run.Capture)
 	if capture == nil {
@@ -1007,11 +1006,13 @@ func LoadFailing(ctx context.Context, s rulelife.Store, run Run, st State, outco
 }
 
 // Load reads the state of one evaluation: the rule, its sequence and the meta-alerts
-// in one Load, the period's active alerts in one List per status. A resolved
-// alert is read only when the evaluation finds it failing (LoadFailing).
-func Load(ctx context.Context, s rulelife.Store, ruleID, period string) (State, error) {
-	ruleKey, seqKey := rulelife.Keys(ruleID)
-	metaKeys := MetaKeys(ruleID)
+// in one Load, the period's active alerts in one List per status. It stops
+// before the lists when the rule may not be evaluated, or its tick is already
+// captured. A resolved alert is read only when the evaluation finds it failing
+// (LoadFailing).
+func Load(ctx context.Context, s rulelife.Store, run Run) (State, error) {
+	ruleKey, seqKey := rulelife.Keys(run.RuleID)
+	metaKeys := MetaKeys(run.RuleID)
 	snap, err := s.Load(ctx, append([]controlstate.Key{ruleKey, seqKey}, metaKeys...)...)
 	if err != nil {
 		return State{}, err
@@ -1019,8 +1020,14 @@ func Load(ctx context.Context, s rulelife.Store, ruleID, period string) (State, 
 	st := State{Rule: snap.Get(ruleKey), Seq: snap.Get(seqKey), Meta: map[string]controlstate.Entry{
 		MetaEvaluationFailed: snap.Get(metaKeys[0]), MetaCap: snap.Get(metaKeys[1]),
 	}}
+	if err := rulelife.Evaluable(st.Seq); err != nil {
+		return State{}, err
+	}
+	if err := checkTick(st.Seq, run.Tick); err != nil {
+		return State{}, err
+	}
 	for _, status := range activeStatuses {
-		found, err := s.List(ctx, rulelife.KindAlert, map[string]string{FieldRule: ruleID, FieldPeriod: period, FieldStatus: status})
+		found, err := s.List(ctx, rulelife.KindAlert, map[string]string{FieldRule: run.RuleID, FieldPeriod: run.Period, FieldStatus: status})
 		if err != nil {
 			return State{}, err
 		}
@@ -1032,17 +1039,15 @@ func Load(ctx context.Context, s rulelife.Store, ruleID, period string) (State, 
 // ErrExhausted means the state kept moving for every attempt.
 var ErrExhausted = errors.New("alertlife: state kept changing")
 
-// Evaluate runs an evaluation on demand: load, check the rule may be
-// evaluated, read the sources, plan and commit, up to maxAttempts times.
+// Evaluate runs an evaluation: load, check the rule may be evaluated and the
+// tick, if any, is not captured yet, read the sources, plan and commit, up to
+// maxAttempts times.
 // A conflict means the rule, its sequence or an alert moved: the next
 // attempt loads again and reads the sources again.
 func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, maxAttempts int) (Summary, error) {
 	for range maxAttempts {
-		st, err := Load(ctx, s, run.RuleID, run.Period)
+		st, err := Load(ctx, s, run)
 		if err != nil {
-			return Summary{}, err
-		}
-		if err := rulelife.Evaluable(st.Seq); err != nil {
 			return Summary{}, err
 		}
 		outcomes, evalErr := eval(ctx, st.Rule, st.Active())
@@ -1058,7 +1063,8 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 		receipt, err := s.Commit(ctx, uow)
 		if refused(err) && sum.Failure == nil && run.Resolve == nil {
 			// The store refused the plan for good: record the refusal
-			// instead, so the evaluation leaves a capture and an alert.
+			// instead, so the evaluation leaves a capture and an alert, and
+			// the scheduler does not run the same tick on every interval.
 			uow, sum, err = Plan(run, st, nil, &StageError{Stage: StageCommit, Err: err})
 			if err != nil {
 				return Summary{}, err
@@ -1075,42 +1081,6 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 		return sum, err
 	}
 	return Summary{}, ErrExhausted
-}
-
-// TickPlan adapts the planner to tick.Commit for a scheduled run: tick.Commit
-// loads the sequence and stops on a deleted or disabled rule, or a tick
-// already captured; TickPlan loads the alerts, reads the sources and plans.
-func TickPlan(s rulelife.Store, run Run, eval Evaluator) tick.Plan {
-	return func(ctx context.Context, seq controlstate.Entry) (controlstate.UnitOfWork, error) {
-		st, err := Load(ctx, s, run.RuleID, run.Period)
-		if err != nil {
-			return controlstate.UnitOfWork{}, err
-		}
-		st.Seq = seq
-		outcomes, evalErr := eval(ctx, st.Rule, st.Active())
-		if evalErr == nil {
-			if st, err = LoadFailing(ctx, s, run, st, outcomes); err != nil {
-				return controlstate.UnitOfWork{}, err
-			}
-		}
-		uow, _, err := Plan(run, st, outcomes, evalErr)
-		return uow, err
-	}
-}
-
-// TickFallback is the tick.Fallback of a scheduled run: when the store
-// refuses the tick's plan for good, it plans the capture of that refusal,
-// with evaluation.failed, without reading the sources again.
-func TickFallback(s rulelife.Store, run Run) tick.Fallback {
-	return func(ctx context.Context, seq controlstate.Entry, failure error) (controlstate.UnitOfWork, error) {
-		st, err := Load(ctx, s, run.RuleID, run.Period)
-		if err != nil {
-			return controlstate.UnitOfWork{}, err
-		}
-		st.Seq = seq
-		uow, _, err := Plan(run, st, nil, &StageError{Stage: StageCommit, Err: failure})
-		return uow, err
-	}
 }
 
 // refused reports a commit the store refused for a reason another attempt

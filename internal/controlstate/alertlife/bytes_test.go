@@ -31,7 +31,7 @@ func (f *fixture) plan(maxBytes int, outcomes ...alertlife.Outcome) (controlstat
 	f.t.Helper()
 	run := f.run()
 	run.MaxBytes = maxBytes
-	st, err := alertlife.Load(f.t.Context(), f.s, f.rule, period)
+	st, err := alertlife.Load(f.t.Context(), f.s, alertlife.Run{RuleID: f.rule, Period: period})
 	require.NoError(f.t, err)
 	uow, sum, err := alertlife.Plan(run, st, outcomes, nil)
 	require.NoError(f.t, err)

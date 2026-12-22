@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,14 +33,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
-	"github.com/formancehq/reconciliation/internal/controlstate/tick"
 )
 
 // Store is the adapter under test.
 //
 // List must at least match the fields rulelife filters on: a rule's state and
-// enabled, an alert's rule and status.
+// enabled, an alert's rule, period and status.
 type Store = controlstate.Store
 
 // Run runs the contract. newStore is called once per subtest. It may return
@@ -631,18 +632,18 @@ func testRuleChangeRetriesPastEvaluation(t *testing.T, s Store) {
 	assert.Equal(t, controlstate.Version(3), load(t, s, seq).Version)
 }
 
-// tickPlan builds a scheduled capture of tk, and counts how many times the
-// sources were read (one plan = one read of the sources).
-func tickPlan(tk string, reads *int, mu *sync.Mutex) tick.Plan {
-	return func(_ context.Context, seq controlstate.Entry) (controlstate.UnitOfWork, error) {
-		mu.Lock()
-		*reads++
-		mu.Unlock()
-		return controlstate.UnitOfWork{
-			Expect:  []controlstate.Precondition{controlstate.Expect(seq)},
-			Put:     []controlstate.Write{{Key: seq.Key, Fields: map[string]string{"last": "capture", tick.Field: tk}}},
-			Records: []controlstate.Record{{Kind: "capture", Subject: seq.Key, Fields: map[string]string{"tick": tk}}},
-		}, nil
+// tickRun is one scheduler's run of the tick tk.
+func tickRun(ruleID, tk string) alertlife.Run {
+	return alertlife.Run{RuleID: ruleID, Period: "continuous", At: time.Date(2026, 11, 30, 10, 20, 0, 0, time.UTC),
+		Trigger: "scheduled", Tick: tk, EvaluationID: uuid.NewString()}
+}
+
+// countReads is an evaluator that finds nothing and counts how many times the
+// sources were read.
+func countReads(reads *atomic.Int32) alertlife.Evaluator {
+	return func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
+		reads.Add(1)
+		return nil, nil
 	}
 }
 
@@ -652,47 +653,45 @@ func tickPlan(tk string, reads *int, mu *sync.Mutex) tick.Plan {
 // a conflict, re-reads the sequence, finds its tick and stops. One capture,
 // one version step, and no error on either side.
 func testTwoSchedulersCommitATickOnce(t *testing.T, s Store) {
-	seq := controlstate.Key{Kind: "eval", ID: uuid.NewString()}
-	create(t, s, seq, map[string]string{"last": "created"})
+	id := newRule(t, s)
+	_, seq := rulelife.Keys(id)
 	const tk = "2026-11-27T15:15:00Z"
 
 	var (
-		mu    sync.Mutex
-		reads int
+		reads atomic.Int32
 		// Both replicas load before either commits, so both plan on v1.
 		loaded sync.WaitGroup
 		wg     sync.WaitGroup
 	)
 	loaded.Add(2)
-	outcomes := make([]tick.Outcome, 2)
+	outcomes := make([]alertlife.TickOutcome, 2)
 	errs := make([]error, 2)
 	for i := range 2 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			base := tickPlan(tk, &reads, &mu)
 			first := true
-			plan := func(ctx context.Context, e controlstate.Entry) (controlstate.UnitOfWork, error) {
+			eval := func(ctx context.Context, rule controlstate.Entry, active []string) ([]alertlife.Outcome, error) {
 				if first {
 					first = false
 					loaded.Done()
 					loaded.Wait()
 				}
-				return base(ctx, e)
+				return countReads(&reads)(ctx, rule, active)
 			}
-			outcomes[i], errs[i] = tick.Commit(t.Context(), s, seq, tk, "replica-"+strconv.Itoa(i), plan, 3)
+			outcomes[i], errs[i] = alertlife.EvaluateTick(t.Context(), s, tickRun(id, tk), eval, 3)
 		}()
 	}
 	wg.Wait()
 
 	require.NoError(t, errs[0])
 	require.NoError(t, errs[1])
-	assert.ElementsMatch(t, []tick.Outcome{tick.Committed, tick.AlreadyDone}, outcomes, "one replica commits, the other stops")
-	assert.Equal(t, 2, reads, "the loser read the sources once and did not plan again")
+	assert.ElementsMatch(t, []alertlife.TickOutcome{alertlife.TickCommitted, alertlife.TickAlreadyDone}, outcomes, "one replica commits, the other stops")
+	assert.Equal(t, int32(2), reads.Load(), "the loser read the sources once and did not plan again")
 
 	e := load(t, s, seq)
 	assert.Equal(t, controlstate.Version(2), e.Version, "one step of the sequence for the tick")
-	assert.Equal(t, tk, e.Fields[tick.Field])
+	assert.Equal(t, tk, e.Fields[alertlife.FieldTick])
 	captures := 0
 	for _, r := range records(t, s, seq) {
 		if r.Kind == "capture" {
@@ -706,20 +705,17 @@ func testTwoSchedulersCommitATickOnce(t *testing.T, s Store) {
 // A replica that wakes up late, after a newer tick was captured, does not
 // capture the older one: the sequence already moved past it.
 func testOlderTickStopsAfterANewerOne(t *testing.T, s Store) {
-	seq := controlstate.Key{Kind: "eval", ID: uuid.NewString()}
-	create(t, s, seq, map[string]string{"last": "created"})
-	var (
-		mu    sync.Mutex
-		reads int
-	)
-	got, err := tick.Commit(t.Context(), s, seq, "2026-11-27T15:30:00Z", "replica-a", tickPlan("2026-11-27T15:30:00Z", &reads, &mu), 3)
+	id := newRule(t, s)
+	_, seq := rulelife.Keys(id)
+	var reads atomic.Int32
+	got, err := alertlife.EvaluateTick(t.Context(), s, tickRun(id, "2026-11-27T15:30:00Z"), countReads(&reads), 3)
 	require.NoError(t, err)
-	require.Equal(t, tick.Committed, got)
+	require.Equal(t, alertlife.TickCommitted, got)
 
-	got, err = tick.Commit(t.Context(), s, seq, "2026-11-27T15:15:00Z", "replica-b", tickPlan("2026-11-27T15:15:00Z", &reads, &mu), 3)
+	got, err = alertlife.EvaluateTick(t.Context(), s, tickRun(id, "2026-11-27T15:15:00Z"), countReads(&reads), 3)
 	require.NoError(t, err)
-	assert.Equal(t, tick.AlreadyDone, got)
-	assert.Equal(t, 1, reads, "the late replica did not read the sources")
+	assert.Equal(t, alertlife.TickAlreadyDone, got)
+	assert.Equal(t, int32(1), reads.Load(), "the late replica did not read the sources")
 	assert.Equal(t, controlstate.Version(2), load(t, s, seq).Version)
 }
 
@@ -804,14 +800,11 @@ func testDeleteStopsEvaluations(t *testing.T, s Store) {
 	require.NoError(t, err)
 	require.ErrorIs(t, commitErr(t.Context(), s, evaluation(planned, "fail")), controlstate.ErrConflict, "a capture planned on the live rule cannot commit")
 
-	var (
-		mu    sync.Mutex
-		reads int
-	)
-	got, err := tick.Commit(t.Context(), s, seq, "2026-11-30T10:15:00Z", "replica-a", tickPlan("2026-11-30T10:15:00Z", &reads, &mu), 3)
+	var reads atomic.Int32
+	got, err := alertlife.EvaluateTick(t.Context(), s, tickRun(id, "2026-11-30T10:15:00Z"), countReads(&reads), 3)
 	require.NoError(t, err)
-	assert.Equal(t, tick.RuleDeleted, got)
-	assert.Zero(t, reads, "a deleted rule's sources are not read")
+	assert.Equal(t, alertlife.TickRuleDeleted, got)
+	assert.Zero(t, reads.Load(), "a deleted rule's sources are not read")
 
 	var actions []string
 	for _, r := range records(t, s, seq) {
@@ -920,31 +913,25 @@ func testDisableStopsAScheduledTickInFlight(t *testing.T, s Store) {
 	id := newRule(t, s)
 	_, seq := rulelife.Keys(id)
 	const tk = "2026-11-30T10:15:00Z"
-	var (
-		mu    sync.Mutex
-		reads int
-	)
-	base := tickPlan(tk, &reads, &mu)
-	plan := func(ctx context.Context, e controlstate.Entry) (controlstate.UnitOfWork, error) {
-		uow, err := base(ctx, e)
-		if reads == 1 { // the rule is turned off while the sources are read
+	var reads atomic.Int32
+	got, err := alertlife.EvaluateTick(t.Context(), s, tickRun(id, tk), func(ctx context.Context, rule controlstate.Entry, active []string) ([]alertlife.Outcome, error) {
+		if reads.Load() == 0 { // the rule is turned off while the sources are read
 			_, offErr := SetEnabled(ctx, s, id, false, controlstate.Absent, deletedAt)
 			require.NoError(t, offErr)
 		}
-		return uow, err
-	}
-	got, err := tick.Commit(t.Context(), s, seq, tk, "replica-a", plan, 3)
+		return countReads(&reads)(ctx, rule, active)
+	}, 3)
 	require.NoError(t, err)
-	assert.Equal(t, tick.RuleDisabled, got)
-	assert.Equal(t, 1, reads, "the scheduler stops after the conflict, without reading again")
+	assert.Equal(t, alertlife.TickRuleDisabled, got)
+	assert.Equal(t, int32(1), reads.Load(), "the scheduler stops after the conflict, without reading again")
 	for _, r := range records(t, s, seq) {
 		assert.NotEqual(t, "capture", r.Kind, "no capture for a rule turned off")
 	}
 
-	got, err = tick.Commit(t.Context(), s, seq, "2026-11-30T10:20:00Z", "replica-a", base, 3)
+	got, err = alertlife.EvaluateTick(t.Context(), s, tickRun(id, "2026-11-30T10:20:00Z"), countReads(&reads), 3)
 	require.NoError(t, err)
-	assert.Equal(t, tick.RuleDisabled, got, "later ticks stop before reading")
-	assert.Equal(t, 1, reads)
+	assert.Equal(t, alertlife.TickRuleDisabled, got, "later ticks stop before reading")
+	assert.Equal(t, int32(1), reads.Load())
 }
 
 // Turning a rule on or off carries the version read, like any rule change.

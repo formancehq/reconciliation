@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -133,7 +132,6 @@ func controlStoreModule(cmd *cobra.Command) fx.Option {
 			}),
 			fx.Provide(func(st *ledgerstate.Store, client *ledger.Client, eng *engine.Engine, reg *templates.Registry, res engine.Resolvers) backend.Service {
 				return service.NewPortService(st, eng, reg, res,
-					service.WithPortInstance(instanceName()),
 					service.WithTransactionChecker(service.LedgerTransactions{Client: client}))
 			}),
 			fx.Invoke(func(lc fx.Lifecycle, st *ledgerstate.Store, client *ledger.Client, svc backend.Service, logger v5log.Logger) {
@@ -263,12 +261,6 @@ func brokerEnabled(cmd *cobra.Command) bool {
 		}
 	}
 	return false
-}
-
-// instanceName names this replica in the scheduler's idempotency keys.
-func instanceName() string {
-	host, _ := os.Hostname()
-	return fmt.Sprintf("%s-%d", cmp.Or(host, "recon"), os.Getpid())
 }
 
 // auditSigningSeed returns the configured seed: the flag or its environment

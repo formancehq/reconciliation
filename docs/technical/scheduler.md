@@ -60,7 +60,7 @@ rule that is not still running from an earlier one:
    searching back from now, in a few dozen cron lookups whatever the gap: a
    rule turned back on after a year, or a scheduler back after a long outage,
    does not step through every firing it missed. If one came due, it runs
-   `EvaluateScheduled`, which runs `tick.Commit` with `alertlife.TickPlan`.
+   `EvaluateScheduled`, which runs `alertlife.EvaluateTick`.
 
 **One run at a time per rule.** A wake skips a rule whose sweep or evaluation
 has not finished, so a read slower than the poll interval is not started again
@@ -98,7 +98,7 @@ loop. A failure that another attempt would not change is recorded under the
 tick: a read or engine failure on the data ledgers, outcomes the planner cannot
 use (a fingerprint reported twice, an amount that is not an integer), or a
 result the control ledger refuses for good, such as one past its metadata
-limits (`failedStage=commit`, through `tick.Commit`'s fallback). Each of them
+limits (`failedStage=commit`). Each of them
 commits an `ERROR` capture for the tick and raises the `evaluation.failed`
 meta-alert, so the next wake does not run the same tick again. Only a
 transient failure (the control ledger unavailable, the sequence kept moving)
@@ -128,8 +128,8 @@ relay runs on the same replica (see [Event delivery](./architecture.md#event-del
 
 ## Several replicas
 
-The scheduler can run on several replicas. `tick.Commit` keys each scheduled
-evaluation on the rule's sequence and the cron instant (`lastTick`):
+The scheduler can run on several replicas. `alertlife.EvaluateTick` keys each
+scheduled evaluation on the rule's sequence and the cron instant (`lastTick`):
 
 - two replicas that run the same tick both read the sources, one capture
   commits, and the other gets a conflict, re-reads the sequence, finds its tick
@@ -141,7 +141,7 @@ So one capture lands per tick, whatever the number of schedulers. A scheduler
 Lease (RFC 0022, Unresolved Question 8) would only save the duplicate reads;
 correctness comes from the sequence. Tests: the contract scenarios
 `TwoSchedulersCommitATickOnce` and `OlderTickStopsAfterANewerOne`,
-`internal/controlstate/tick`, and in `internal/scheduler`
+the `EvaluateTick` tests of `alertlife`, and in `internal/scheduler`
 `TestTick_RunsTheLatestMissedFiringOnce`,
 `TestTick_SweepsOnlyRulesThatHoldAnAcceptance`,
 `TestTick_SkipsARuleWhoseScheduleDoesNotDecode` and `TestTickOnTheService`.
