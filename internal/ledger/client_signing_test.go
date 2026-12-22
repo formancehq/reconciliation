@@ -28,10 +28,15 @@ type signingServer struct {
 	registered []*commonpb.SigningKey
 	// applyErr, when set, is returned from Apply instead of a success.
 	applyErr error
+	// onApply, when set, runs on each Apply before it answers.
+	onApply func()
 }
 
 func (s *signingServer) Apply(_ context.Context, req *servicepb.ApplyRequest) (*servicepb.ApplyResponse, error) {
 	s.applies = append(s.applies, req)
+	if s.onApply != nil {
+		s.onApply()
+	}
 	if s.applyErr != nil {
 		return nil, s.applyErr
 	}
@@ -185,6 +190,23 @@ func TestRegisterConfiguredSigningKeyIsNoOpWithoutASigner(t *testing.T) {
 
 	require.NoError(t, client.RegisterConfiguredSigningKey(context.Background()))
 	require.Empty(t, srv.applies)
+}
+
+// Two replicas start together on a new ledger with the same seed: both find
+// the key absent, and the ledger refuses the second registration, unsigned,
+// for its missing signature.
+func TestRegisterConfiguredSigningKeyAcceptsAnotherReplicasRegistration(t *testing.T) {
+	refused := status.Error(codes.PermissionDenied, "missing signature")
+	srv := &signingServer{applyErr: refused}
+	client, key := signedClient(t, srv)
+
+	require.Error(t, client.RegisterConfiguredSigningKey(context.Background()), "the key is still absent")
+
+	srv.onApply = func() {
+		srv.registered = []*commonpb.SigningKey{{KeyId: key.ID, PublicKey: key.Public}}
+	}
+	require.NoError(t, client.RegisterConfiguredSigningKey(context.Background()))
+	require.Len(t, srv.applies, 2)
 }
 
 // A concurrent bootstrap can register the key between our check and our write,

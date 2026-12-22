@@ -259,7 +259,8 @@ func (c *Client) RegisterSigningKey(ctx context.Context, key *SigningKey) error 
 // accepts an UNSIGNED RegisterSigningKey only while its keystore is still empty
 // (the bootstrap window). Once our key is known, blindly re-registering it
 // unsigned would be rejected as a missing signature — not swallowed as
-// AlreadyExists — so we register only when the key is genuinely absent.
+// AlreadyExists — so we register only when the key is genuinely absent, and
+// check again when the ledger refuses: another replica may have come first.
 func (c *Client) RegisterConfiguredSigningKey(ctx context.Context) error {
 	if c.signer == nil {
 		return nil
@@ -273,7 +274,14 @@ func (c *Client) RegisterConfiguredSigningKey(ctx context.Context) error {
 		return nil
 	}
 
-	return c.RegisterSigningKey(ctx, c.signer)
+	err = c.RegisterSigningKey(ctx, c.signer)
+	if err == nil {
+		return nil
+	}
+	if registered, rerr := c.signingKeyRegistered(ctx, c.signer.ID); rerr == nil && registered {
+		return nil
+	}
+	return err
 }
 
 // SigningKeyInfo is a registered signing key as served to callers: the key id,

@@ -8,10 +8,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"os"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,7 +68,18 @@ func TestIntegration_SignedServeOnAClusterThatRequiresSignatures(t *testing.T) {
 
 	// A run cut short may have left the policy on; only a signed request
 	// turns it off once the cluster knows a key.
-	require.NoError(t, signed.RegisterConfiguredSigningKey(ctx))
+	// Two replicas register the same key at once: both must start.
+	replica, err := ledger.NewClient(addr, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = replica.Close() })
+	replica.UseSigningKey(&key)
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, c := range []*ledger.Client{signed, replica} {
+		wg.Go(func() { errs[i] = c.RegisterConfiguredSigningKey(ctx) })
+	}
+	wg.Wait()
+	require.NoError(t, errors.Join(errs...))
 	require.NoError(t, ledgertest.SetSigningConfig(ctx, signed, false))
 
 	control := "recon-it-signing-" + uuid.NewString()[:8]
