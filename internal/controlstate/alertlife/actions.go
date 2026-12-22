@@ -143,8 +143,8 @@ func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (contr
 // evaluation run right now (RFC 0022, decision of 2026-10-12). If the
 // evaluation still finds the alert failing, nothing is written and the
 // result is ErrStillFailing, which the API answers with 409. Otherwise the
-// evaluation's capture and the manual resolution land in one batch, so the
-// resolution carries the evidence that the gap is gone. A rule that is turned
+// manual resolution lands with the evaluation's capture, or in the first batch of
+// one that needs several, so the resolution holds whatever follows. A rule that is turned
 // off or deleted cannot be evaluated: its alerts, like the meta-alerts, are
 // resolved without the check, and so they are when the rule stops while the
 // check runs (its commit conflicts, and the retry finds it not evaluable).
@@ -169,6 +169,9 @@ func ResolveCheckedRun(ctx context.Context, s Store, a Action, eval Evaluator, m
 	run := base
 	run.RuleID, run.Period, run.At, run.Trigger, run.Resolve, run.Tick = ruleID, period, a.At, "resolve", &a, ""
 	sum, err := Evaluate(ctx, s, run, eval, maxAttempts)
+	if notEvaluable(err) && sum.Resolved > 0 {
+		return sum, nil // stopped after the batch that resolved the alert
+	}
 	if notEvaluable(err) {
 		_, err := Resolve(ctx, s, a)
 		return Summary{Resolved: 1}, err

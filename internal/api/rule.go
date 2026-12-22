@@ -42,10 +42,21 @@ type ruleResponse struct {
 	// LastEvaluationID names the last evaluation: its capture, and the alerts
 	// it opened, reopened or recorded an occurrence on, carry the same ID.
 	LastEvaluationID string `json:"lastEvaluationID,omitempty"`
+	// RunningEvaluation is set while an evaluation writes more alerts than one
+	// batch holds, and after one that was cut short.
+	RunningEvaluation *runningEvaluation `json:"runningEvaluation,omitempty"`
 	// Alerts is the rule's live tally, served on the list endpoint. Absent on the
 	// single-rule reads, where it would cost a second round trip for a number the
 	// caller can get from /alerts; absent is "not asked for", never "zero".
 	Alerts *models.AlertCounts `json:"alerts,omitempty"`
+}
+
+type runningEvaluation struct {
+	EvaluationID string    `json:"evaluationID"`
+	Since        time.Time `json:"since"`
+	AlertCount   int       `json:"alertCount"`
+	// Interrupted is true past models.RunningTimeout: nothing writes any more.
+	Interrupted bool `json:"interrupted"`
 }
 
 func renderRule(r *models.Rule) *ruleResponse {
@@ -66,6 +77,12 @@ func renderRule(r *models.Rule) *ruleResponse {
 	}
 	if r.LastEvaluationID != uuid.Nil {
 		response.LastEvaluationID = r.LastEvaluationID.String()
+	}
+	if e := r.Running; e != nil {
+		response.RunningEvaluation = &runningEvaluation{
+			EvaluationID: e.EvaluationID.String(), Since: e.Since, AlertCount: e.AlertCount,
+			Interrupted: time.Since(e.Since) > models.RunningTimeout,
+		}
 	}
 	response.Revision = r.Revision
 	if r.StateVersion > 0 {

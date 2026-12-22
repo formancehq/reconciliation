@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/reconciliation/internal/engine"
+	"github.com/formancehq/reconciliation/internal/models"
 )
 
 // bookLedger is a data ledger for one alert per account. selected is what the
@@ -253,4 +254,22 @@ func TestAccountDifferences_AlertPerValidation(t *testing.T) {
 	require.NoError(t, NewAccountDifferences().Validate(mustJSON(t, spec)))
 	require.True(t, AccountAlert(accountFP+"batch:a"))
 	require.False(t, AccountAlert("accounts:batches|asset:EUR/2"))
+}
+
+func TestAccountDifferences_MaxAlerts(t *testing.T) {
+	t.Parallel()
+	spec := perAccount(AccountLimit{Max: "0"})
+	limitOf := func() int { return MaxAlerts(models.TemplateAccountDifferences, mustJSON(t, spec)) }
+	require.Zero(t, limitOf(), "not set")
+	for n, ok := range map[int]bool{0: false, 1: true, MaxAlertsPerEvaluation: true, MaxAlertsPerEvaluation + 1: false} {
+		spec.MaxAlerts = &n
+		err := NewAccountDifferences().Validate(mustJSON(t, spec))
+		if ok {
+			require.NoError(t, err)
+			require.Equal(t, n, limitOf())
+		} else {
+			require.ErrorContains(t, err, "(field: maxAlerts)")
+		}
+	}
+	require.Zero(t, MaxAlerts(models.TemplateBalanceBounds, mustJSON(t, spec)))
 }

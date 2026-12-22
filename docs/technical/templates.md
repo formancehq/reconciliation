@@ -77,9 +77,9 @@ A `metadata[<key>]` filter needs the target ledger to have declared that key's t
 
 ## Too many alerts
 
-An evaluation that finds more than 200 alerts to open or reopen, or more metadata for them than its byte
-budget, fails: no data alert moves, and `evaluation.failed` says how many there were. A rule that fans out
-over many assets, or with one alert per account, can reach it. The limits and the reasons are in
+An evaluation that finds more than 200 alerts to open or reopen fails: no data alert moves, and
+`evaluation.failed` says how many there were. A rule that fans out over many assets, or with one alert per
+account, can reach it. A rule with one alert per account can set another limit, `maxAlerts`. The reasons are in
 [workflows.md §6b](./workflows.md#6b-what-one-evaluation-writes).
 
 ## Evidence size
@@ -638,6 +638,7 @@ With basis points, a small amount has a small limit: 10 basis points of 10 euros
   them, with `alertPer: account`.
 - `maxAccountsScanned` is from 1 to 50,000. It lowers the engine's accounts budget for this rule.
 - `alertPer` is `rule`, the default, or `account` ([one alert per account](#one-alert-per-account)).
+- `maxAlerts` is from 1 to 5,000, 200 by default, and needs `alertPer: account`.
 
 **The read** is one account list, live: the rule's query `and has asset <asset>`
 (`Reader.ListHoldings`). `has asset` keeps the accounts that hold a volume of the asset now, a negative
@@ -750,8 +751,12 @@ limit or a context value ([workflows.md](./workflows.md#3-alert-lifecycle)).
 
 The account's address and its context values are in the alert, its events and the control ledger, which
 keeps them for life. The address is also in the transitions a capture lists, so in the rule's timeline. Changing `alertPer` closes the alerts of the former mode as `not_reported` at the next
-run. Above 200 accounts that cross their limit at once, no alert opens and the evaluation fails; resolutions
-spread over several runs ([workflows.md](./workflows.md#6b-what-one-evaluation-writes)).
+run.
+
+**`maxAlerts`** is how many alerts one evaluation may open or reopen, 200 by default. Above it, no alert opens
+and the evaluation fails: one alert, `evaluation.failed`, says how many accounts crossed their limit. Raise it
+when a normal day can have more, and keep in mind that each alert sends an event. Resolutions have no limit
+([workflows.md](./workflows.md#6b-what-one-evaluation-writes)).
 
 ---
 

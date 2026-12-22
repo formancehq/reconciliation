@@ -138,6 +138,9 @@ func (s *PortService) run(ruleID uuid.UUID, at time.Time, trigger, tickStamp str
 	return alertlife.Run{
 		RuleID: ruleID.String(), At: at, Trigger: trigger, Tick: tickStamp,
 		EvaluationID: evaluation,
+		MaxAlerts: func(rule controlstate.Entry) int {
+			return templates.MaxAlerts(models.TemplateKind(rule.Fields[ruleTemplate]), json.RawMessage(rule.Fields[ruleSpec]))
+		},
 		Capture: map[string]string{
 			"pit": stamp(at),
 		},
@@ -157,9 +160,8 @@ func describeRule(run alertlife.Run, rule *models.Rule) {
 	}
 }
 
-// EvaluateRule runs the rule now: one unit of work holds the capture, which
-// claims the next version of the rule's sequence, and every alert transition.
-// A conflict re-reads the state and the sources (alertlife.Evaluate).
+// EvaluateRule runs the rule now and returns its capture, which lands with
+// the last alerts the evaluation writes (alertlife.Evaluate).
 func (s *PortService) EvaluateRule(ctx context.Context, id uuid.UUID, req EvaluateRuleRequest) (*models.Capture, error) {
 	_, actor, err := resolveActor(ctx)
 	if err != nil {
@@ -184,7 +186,7 @@ func (s *PortService) EvaluateRule(ctx context.Context, id uuid.UUID, req Evalua
 // reading its sources. A capture written before they existed has only "at".
 const (
 	captureReadStartedAt = "readStartedAt"
-	captureReadEndedAt   = "readEndedAt"
+	captureReadEndedAt   = alertlife.FieldReadEndedAt
 )
 
 // recordActor holds who made a rule change or asked for an evaluation, on the
@@ -234,7 +236,7 @@ func captureOfRun(ruleID uuid.UUID, run alertlife.Run, sum alertlife.Summary, la
 		PeriodID: sum.Period, TemplateKind: run.Capture[captureTemplateKind], Verdict: models.Verdict(sum.Verdict), Trigger: run.Trigger,
 		CapturedAt: last.ended, RuleRevision: run.Capture[captureRuleRevision], PIT: run.At, StartedAt: last.started,
 		TransitionCount: sum.Transitions, Notable: sum.Notable,
-		OccurrencesUnchanged: sum.Unchanged, ChangesDeferred: sum.Deferred, Actor: actor,
+		OccurrencesUnchanged: sum.Unchanged, Actor: actor,
 	}
 	c.EvaluationID, _ = uuid.Parse(run.EvaluationID)
 	// The planner's failure wins over the read's: it is what the capture
@@ -384,7 +386,6 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) (models.Capture, error
 	}
 	c.TransitionCount = int(d.int("transitionCount"))
 	c.OccurrencesUnchanged = int(d.int("occurrencesUnchanged"))
-	c.ChangesDeferred = int(d.int("changesDeferred"))
 	c.Notable = f[rulelife.FieldNotable] == "true"
 	c.Actor = d.actor(recordActor)
 	c.EvaluationID = d.uuid("evaluation", f["evaluation"])

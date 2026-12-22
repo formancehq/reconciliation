@@ -368,10 +368,7 @@ group becomes a fingerprint.
 
 - The groups are discovered from data. Merchants number in thousands. An outcome per merchant
   makes the alert count follow the data, which is the per-item problem one level up.
-- The planner caps one run at 200 alert writes (`alertlife.DefaultMaxWrites`) and at the
-  batch's metadata budget, about 712 KiB of `controlstate.MaxUnitBytes` (768 KiB) after its reserve.
-  With 2 KiB of evidence per alert, the byte budget binds first, at 138 to 171 opens
-  ([measured](./account-differences.md#where-the-list-of-accounts-lives-d12)). Past it, the
+- One run opens at most 200 alerts (`alertlife.DefaultMaxAlerts`). Past it, the
   run moves no data alert and fails. A day when a feed breaks across 300 merchants would
   fail the rule exactly when it matters.
 - The breakdown keeps the useful part: `groups` lists the largest groups with their counts and

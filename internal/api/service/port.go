@@ -82,6 +82,10 @@ func NewPortService(cs controlstate.Store, eng *engine.Engine, reg *templates.Re
 // no longer holds. The API answers 409 CONFLICT.
 var ErrConflict = errors.New("the entity changed since it was read")
 
+// ErrSuperseded means another evaluation of the rule replaced the one asked
+// for, before it was complete. It comes with ErrConflict.
+var ErrSuperseded = errors.New("another evaluation of this rule started and replaces this one")
+
 // ErrUnavailable means the control ledger could not be reached or refused
 // for a transient cause; the request can be retried. The API answers 503.
 var ErrUnavailable = errors.New("the control ledger is unavailable")
@@ -135,6 +139,8 @@ func portErr(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, alertlife.ErrSuperseded):
+		return fmt.Errorf("%w: %w", ErrConflict, ErrSuperseded)
 	case errors.Is(err, controlstate.ErrConflict),
 		// State that kept moving through every attempt: the caller lost a race
 		// and may retry, like a conflict.

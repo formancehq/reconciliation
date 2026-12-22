@@ -332,3 +332,28 @@ func TestHTTPAccountDifferences(t *testing.T) {
 	require.Contains(t, closed.Body.String(), `"status":"RESOLVED"`, "the alert closes on its own")
 	require.Contains(t, closed.Body.String(), `"kind":"auto"`)
 }
+
+// Resolving an alert that is resolved already is refused as such, on a
+// continuous rule too: the alert exists.
+func TestResolvingAResolvedAlertIsAnInvalidTransition(t *testing.T) {
+	t.Parallel()
+	h, l := memstateRouter(t)
+	var rule sharedapi.BaseResponse[ruleResponse]
+	sharedapi.Decode(t, do(t, h, http.MethodPost, "/rules", parityRule).Body, &rule)
+	require.Equal(t, http.StatusOK, do(t, h, http.MethodPost, "/rules/"+rule.Data.ID+"/evaluate", "").Code)
+	var alerts struct {
+		Cursor struct {
+			Data []alertResponse `json:"data"`
+		} `json:"cursor"`
+	}
+	require.NoError(t, json.Unmarshal(do(t, h, http.MethodGet, "/alerts", "").Body.Bytes(), &alerts))
+	require.Len(t, alerts.Cursor.Data, 1)
+	l.set("control", 100)
+	resolve := func() *httptest.ResponseRecorder {
+		return do(t, h, http.MethodPost, "/alerts/"+alerts.Cursor.Data[0].ID+"/resolve", `{"note":"booked"}`)
+	}
+	require.Equal(t, http.StatusOK, resolve().Code)
+	again := resolve()
+	require.Equal(t, http.StatusConflict, again.Code, again.Body.String())
+	require.Contains(t, again.Body.String(), "INVALID_TRANSITION")
+}

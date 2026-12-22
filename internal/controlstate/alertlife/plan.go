@@ -1,12 +1,16 @@
 // Package alertlife is the alert lifecycle of RFC 0022 on the controlstate
 // port: the evaluation planner, and the actions people take on alerts.
 //
-// The planner turns what an evaluation found into one unit of work: the
-// capture, which claims the next version of the rule's sequence, and every
-// alert transition. Plan is pure: it reads nothing and writes nothing, so
-// each transition is tested without a ledger. Evaluate loads the
-// state, runs the template, plans and commits, and re-plans on a conflict;
-// EvaluateTick is Evaluate for a scheduled instant.
+// The planner turns what an evaluation found into units of work: every alert
+// transition, then the capture. Most evaluations fit one. A larger one is cut
+// into batches that the store accepts, each of which claims the next version of
+// the rule's sequence. The capture comes with the last one, so an evaluation
+// that has a capture is complete, and the batches before it mark the sequence
+// as running (rulelife.FieldRunningSince).
+//
+// Plan is pure: it reads nothing and writes nothing, so each transition is
+// tested without a ledger. Evaluate loads the state, runs the template, plans
+// and commits; EvaluateTick is Evaluate for a scheduled instant.
 //
 // For each fingerprint of the evaluated period:
 //
@@ -30,9 +34,7 @@
 // A failed read or evaluation moves no data alert: the capture records the
 // error and the meta-alert evaluation.failed opens, or takes an occurrence.
 // The next successful run resolves it. An evaluation with more alerts to open
-// or reopen than one run writes is a failed evaluation too. Resolutions, then
-// occurrences, take what the opens and reopens leave, and the next runs write
-// the rest (changesDeferred).
+// or reopen than the rule allows is a failed evaluation too.
 package alertlife
 
 import (
@@ -128,19 +130,26 @@ const (
 // evaluation.failed.
 const FieldError = "error"
 
-// actionOccurred is the action of an occurrence: a repeat failure whose
-// evidence or amount changed.
-const actionOccurred = "alert.occurred"
+// The actions of the transitions an evaluation makes. An occurrence is a
+// repeat failure whose evidence or amount changed.
+const (
+	actionOpened   = "alert.opened"
+	actionReopened = "alert.reopened"
+	actionResolved = "alert.resolved"
+	actionOccurred = "alert.occurred"
+)
 
-// DefaultMaxWrites bounds the alerts one evaluation writes. Opens and reopens
-// come first, all or nothing (ErrTooManyAlerts). Resolutions, then
-// occurrences, take what is left, and the others wait for the next runs.
-const DefaultMaxWrites = 200
+// DefaultMaxAlerts bounds the alerts one evaluation opens and reopens, unless
+// the rule sets another limit: all or nothing (ErrTooManyAlerts).
+const DefaultMaxAlerts = 200
 
-// reserveBytes is the part of Run.MaxBytes kept for what a plan adds besides
-// its data alerts: the capture, the sequence, and the meta-alert with its
-// activity record.
-const reserveBytes = 2*CaptureFieldBytes + 32<<10
+// The part of a batch kept for what a plan adds to its data alerts: the
+// sequence, the capture, the meta-alert with its activity record, and an
+// idempotency marker.
+const (
+	reserveBytes   = 2*CaptureFieldBytes + 32<<10
+	reserveEntries = 72
+)
 
 // Outcome is what an evaluation found for one fingerprint. Amount is the
 // signed integer the acceptance window compares, in the gap's unit: minor
@@ -166,12 +175,14 @@ type Run struct {
 	// Tick is the scheduled instant, empty on demand. It is written to the
 	// sequence as FieldTick.
 	Tick string
-	// MaxWrites bounds the alerts the evaluation writes; 0 means
-	// DefaultMaxWrites.
-	MaxWrites int
-	// MaxBytes bounds the metadata of the plan, as UnitOfWork.Bytes measures
-	// it; 0 means controlstate.MaxUnitBytes.
-	MaxBytes int
+	// MaxAlerts returns how many alerts the rule lets one evaluation open and
+	// reopen; nil, or 0, means DefaultMaxAlerts. The planner calls it on the
+	// rule each attempt loaded.
+	MaxAlerts func(rule controlstate.Entry) int
+	// BatchBytes and BatchEntries bound the alerts of one batch, as
+	// controlstate.WriteBytes and WriteEntries measure them; 0 means what the
+	// store takes, less the reserve.
+	BatchBytes, BatchEntries int
 	// NewEventID returns the ID of an alert event; nil means UUIDv7.
 	NewEventID func() string
 	// Resolve, when set, is a person's resolution checked by this
@@ -192,6 +203,10 @@ type Run struct {
 
 // FieldFailedStage is the stage an evaluation failed at: read, evaluate or commit.
 const FieldFailedStage = "failedStage"
+
+// FieldReadEndedAt is the Run.Capture field that says when the evaluation
+// finished reading its sources; Run.At stands for it when it is absent.
+const FieldReadEndedAt = "readEndedAt"
 
 // FieldEvidence is the Outcome.Extra field the capture collects: the
 // evidence of each outcome, as JSON.
@@ -225,6 +240,15 @@ type State struct {
 	Period string               // the run's, else the rule's at the run's time
 	Alerts []controlstate.Entry // the rule's alerts in the evaluated period
 	Meta   controlstate.Entry   // evaluation.failed
+	landed landed               // what this evaluation wrote already
+}
+
+// landed is what the batches of an evaluation wrote so far.
+type landed struct {
+	transitions []CapturedTransition
+	// keys holds the alerts written from the current reading: a plan made
+	// again from the same reading leaves them as they are.
+	keys map[controlstate.Key]bool
 }
 
 // The verdicts an evaluation records, as models.Verdict reads them back.
@@ -238,14 +262,10 @@ const (
 type Summary struct {
 	Verdict string // VerdictPass, VerdictFail or VerdictError
 	// Kept counts the failures on an accepted alert that stays accepted.
-	// Occurred and Kept also count the occurrences left to the next runs.
 	Opened, Occurred, Reopened, Resolved, Kept int
 	// Unchanged counts the failures that reported what the alert's last
 	// occurrence did: no occurrence is recorded for them.
 	Unchanged int
-	// Deferred counts the resolutions and occurrences past MaxWrites or
-	// MaxBytes, left to the next runs; Resolved does not count them.
-	Deferred int
 	// Transitions counts the alert transitions of the evaluation, as the
 	// capture's transitionCount records them.
 	Transitions int
@@ -262,7 +282,7 @@ type Summary struct {
 	Replayed bool
 	// Failure is why the evaluation failed when Verdict is "error": the read
 	// or evaluation error, an outcome the planner refused, more alerts than
-	// one run opens (ErrTooManyAlerts), or the store's refusal of the plan.
+	// the rule allows (ErrTooManyAlerts), or the store's refusal of the plan.
 	Failure error
 }
 
@@ -287,18 +307,29 @@ func MetaKey(ruleID string) controlstate.Key {
 	return AlertKey(ruleID, MetaPeriod, MetaEvaluationFailed)
 }
 
-// Plan builds the unit of work of one evaluation from the state loaded
+// Planned is an evaluation ready to commit.
+type Planned struct {
+	// Batches are the units of work to commit in order. Each one claims the
+	// next version of the sequence, its first write; the last one carries the
+	// capture.
+	Batches []controlstate.UnitOfWork
+	// Transitions are those of the batches, in order: one for each write other
+	// than the sequence's.
+	Transitions []CapturedTransition
+}
+
+// Plan builds the units of work of one evaluation from the state loaded
 // before it and what it found: outcomes, or evalErr when the sources could
 // not be read or evaluated.
-func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.UnitOfWork, Summary, error) {
+func Plan(run Run, st State, outcomes []Outcome, evalErr error) (Planned, Summary, error) {
 	if run.RuleID == "" || run.Period == "" || run.At.IsZero() {
-		return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: rule, period and time are required", controlstate.ErrInvalid)
+		return Planned{}, Summary{}, fmt.Errorf("%w: rule, period and time are required", controlstate.ErrInvalid)
 	}
 	if run.Period == MetaPeriod {
-		return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: period %q is reserved", controlstate.ErrInvalid, MetaPeriod)
+		return Planned{}, Summary{}, fmt.Errorf("%w: period %q is reserved", controlstate.ErrInvalid, MetaPeriod)
 	}
 	if err := rulelife.Evaluable(st.Seq); err != nil {
-		return controlstate.UnitOfWork{}, Summary{}, err
+		return Planned{}, Summary{}, err
 	}
 	// Outcomes the planner cannot use are an evaluation failure, recorded
 	// like a failed read: a capture with the error and evaluation.failed.
@@ -311,63 +342,51 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	}
 	if r := run.Resolve; r != nil {
 		if err := checkResolvable(run, st, r); err != nil {
-			return controlstate.UnitOfWork{}, Summary{}, err
+			return Planned{}, Summary{}, err
 		}
 		if evalErr != nil {
-			return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: the evaluation that checks it failed: %w", ErrNotChecked, evalErr)
+			return Planned{}, Summary{}, fmt.Errorf("%w: the evaluation that checks it failed: %w", ErrNotChecked, evalErr)
 		}
 	}
 	outcomes = boundOutcomes(outcomes)
-	p := &planner{run: run, at: run.At.UTC().Format(time.RFC3339Nano)}
+	p := &planner{run: run, at: run.At.UTC().Format(time.RFC3339Nano), landed: st.landed.keys}
 	if p.run.NewEventID == nil {
 		p.run.NewEventID = func() string { return uuid.Must(uuid.NewV7()).String() }
-	}
-	if p.run.MaxWrites <= 0 {
-		p.run.MaxWrites = DefaultMaxWrites
-	}
-	if p.run.MaxBytes <= 0 {
-		p.run.MaxBytes = controlstate.MaxUnitBytes
 	}
 	meta := st.Meta
 	meta.Key = MetaKey(run.RuleID)
 
 	sum, failing := Summary{Verdict: VerdictPass}, 0
 	if evalErr == nil {
-		failing = p.planAlerts(st.Alerts, outcomes, &sum)
+		failing = p.planAlerts(st.Alerts, outcomes)
 		if p.stillFailing {
-			return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: the evaluation still finds %s failing", ErrStillFailing, run.Resolve.Key.ID)
+			return Planned{}, Summary{}, fmt.Errorf("%w: the evaluation still finds %s failing", ErrStillFailing, run.Resolve.Key.ID)
 		}
-		if evalErr = p.writeWaiting(&sum); evalErr != nil && run.Resolve != nil {
-			return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("%w: %w", ErrNotChecked, evalErr)
+		if evalErr = p.checkOpened(st.Rule); evalErr != nil && run.Resolve != nil {
+			return Planned{}, Summary{}, fmt.Errorf("%w: %w", ErrNotChecked, evalErr)
 		}
 	}
 	if evalErr != nil {
-		// No data alert moves, and the summary counts data alerts only: a
-		// meta-alert is not a finding.
+		// No data alert moves, other than those a former batch wrote.
+		p.writes, p.transitions, p.unchanged, p.kept = nil, nil, 0, 0
 		sum = Summary{Verdict: VerdictError, Failure: evalErr}
+	} else if failing > 0 {
+		sum.Verdict = VerdictFail
+	}
+	// The summary counts data alerts only: a meta-alert is not a finding.
+	sum.Unchanged, sum.Kept = p.unchanged, p.kept
+	sum.count(st.landed.transitions)
+	sum.count(p.transitions)
+	data := p.writes
+	p.writes = nil
+	if evalErr != nil {
 		msg, stage := errorFacts(evalErr)
-		p.uow, p.transitions, p.waiting = controlstate.UnitOfWork{}, nil, nil
-		p.fail(meta, MetaPeriod, Outcome{Fingerprint: MetaEvaluationFailed, Extra: metaExtra(run, map[string]string{FieldError: msg, FieldFailedStage: stage})}, &Summary{})
+		p.fail(meta, MetaPeriod, Outcome{Fingerprint: MetaEvaluationFailed, Extra: metaExtra(run, map[string]string{FieldError: msg, FieldFailedStage: stage})})
 	} else {
-		if failing > 0 {
-			sum.Verdict = VerdictFail
-		}
-		p.pass(meta, ResolutionAuto, &Summary{})
+		p.pass(meta, ResolutionAuto)
 	}
+	transitions := slices.Concat(st.landed.transitions, p.transitions)
 
-	// The capture claims the next version of the sequence.
-	seqFields := maps.Clone(st.Seq.Fields)
-	if seqFields == nil {
-		seqFields = map[string]string{}
-	}
-	seqFields["lastVerdict"] = sum.Verdict
-	seqFields["lastCaptureAt"] = p.at
-	if run.EvaluationID != "" {
-		seqFields["lastEvaluationID"] = run.EvaluationID
-	}
-	if run.Tick != "" {
-		seqFields[FieldTick] = run.Tick
-	}
 	capture := maps.Clone(run.Capture)
 	if capture == nil {
 		capture = map[string]string{}
@@ -385,9 +404,6 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 	if sum.Unchanged > 0 {
 		capture["occurrencesUnchanged"] = fmt.Sprint(sum.Unchanged)
 	}
-	if sum.Deferred > 0 {
-		capture["changesDeferred"] = fmt.Sprint(sum.Deferred)
-	}
 	if run.EvaluationID != "" {
 		capture["evaluation"] = run.EvaluationID
 	}
@@ -396,36 +412,98 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (controlstate.Un
 			capture[FieldEvidence] = ev
 		}
 	}
-	if p.notable(st.Seq.Fields["lastVerdict"], sum.Verdict) {
+	if notable(transitions, st.Seq.Fields["lastVerdict"], sum.Verdict) {
 		capture[rulelife.FieldNotable] = "true"
 		sum.Notable = true
 	}
-	if len(p.transitions) > 0 {
-		listed := p.transitions[:min(len(p.transitions), MaxCapturedTransitions)]
-		b, err := json.Marshal(listed)
+	if len(transitions) > 0 {
+		b, err := json.Marshal(transitions[:min(len(transitions), MaxCapturedTransitions)])
 		if err != nil {
-			return controlstate.UnitOfWork{}, Summary{}, fmt.Errorf("capture transitions: %w", err)
+			return Planned{}, Summary{}, fmt.Errorf("capture transitions: %w", err)
 		}
 		capture["transitions"] = string(b)
-		capture["transitionCount"] = fmt.Sprint(len(p.transitions))
+		capture["transitionCount"] = fmt.Sprint(len(transitions))
 	}
-	sum.Transitions = len(p.transitions)
+	sum.Transitions = len(transitions)
 	boundCapture(capture)
-	claim := st.Seq.Write(seqFields)
+
+	// Every batch claims the next version of the sequence. The last one writes
+	// the capture on it, the ones before it say that the evaluation is running.
+	plan := Planned{Transitions: p.transitions}
+	seq, batches := st.Seq, p.cut(data)
+	last := len(batches) - 1
+	fields := maps.Clone(seq.Fields)
+	rulelife.SetRunning(fields, run.EvaluationID, cmp.Or(run.Capture[FieldReadEndedAt], p.at), len(st.landed.transitions)+len(data))
+	for _, writes := range batches[:last] {
+		plan.Batches = append(plan.Batches, controlstate.UnitOfWork{
+			Put: append([]controlstate.Write{seq.Write(fields)}, writes...),
+			// The marker of a request lands with what its replay reads: the
+			// alert that a person resolves, else the capture.
+			Partial: run.Resolve == nil,
+		})
+		seq = controlstate.Entry{Key: seq.Key, Version: seq.Version + 1, Fields: fields}
+	}
+	fields = maps.Clone(fields)
+	rulelife.ClearRunning(fields)
+	fields["lastVerdict"], fields["lastCaptureAt"] = sum.Verdict, p.at
+	if run.EvaluationID != "" {
+		fields["lastEvaluationID"] = run.EvaluationID
+	}
+	if run.Tick != "" {
+		fields[FieldTick] = run.Tick
+	}
+	claim := seq.Write(fields)
 	claim.Record = &controlstate.Record{Kind: "capture", Fields: capture}
-	p.uow.Put = append([]controlstate.Write{claim}, p.uow.Put...)
-	return p.uow, sum, nil
+	plan.Batches = append(plan.Batches, controlstate.UnitOfWork{Put: slices.Concat([]controlstate.Write{claim}, batches[last], p.writes)})
+	return plan, sum, nil
+}
+
+// cut splits the writes, in order, into batches that the store takes with the
+// reserve on top. It returns at least one batch, empty when there is no write.
+func (p *planner) cut(writes []controlstate.Write) [][]controlstate.Write {
+	maxBytes := cmp.Or(p.run.BatchBytes, controlstate.MaxUnitBytes-reserveBytes)
+	maxEntries := cmp.Or(p.run.BatchEntries, controlstate.MaxUnitEntries-reserveEntries)
+	var out [][]controlstate.Write
+	from, size, entries := 0, 0, 0
+	for i, w := range writes {
+		b, n := controlstate.WriteBytes(w), controlstate.WriteEntries(w)
+		if i > from && (size+b > maxBytes || entries+n > maxEntries) {
+			out = append(out, writes[from:i])
+			from, size, entries = i, 0, 0
+		}
+		size, entries = size+b, entries+n
+	}
+	return append(out, writes[from:])
+}
+
+// count adds what the transitions of the data alerts did.
+func (s *Summary) count(transitions []CapturedTransition) {
+	for _, t := range transitions {
+		switch {
+		case t.Period == MetaPeriod:
+		case t.Action == actionOpened:
+			s.Opened++
+		case t.Action == actionReopened:
+			s.Reopened++
+		case t.Action == actionResolved:
+			s.Resolved++
+		case t.From == StatusAccepted:
+			s.Kept++
+		default:
+			s.Occurred++
+		}
+	}
 }
 
 // notable tells whether a capture changes something worth reading in the
 // rule's timeline: its verdict differs from the previous capture's (the
 // first capture always does), or it moved an alert other than by a new
 // occurrence of an open one.
-func (p *planner) notable(previous, verdict string) bool {
+func notable(transitions []CapturedTransition, previous, verdict string) bool {
 	if verdict != previous {
 		return true
 	}
-	return slices.ContainsFunc(p.transitions, func(t CapturedTransition) bool { return t.Action != actionOccurred })
+	return slices.ContainsFunc(transitions, func(t CapturedTransition) bool { return t.Action != actionOccurred })
 }
 
 // checkOutcomes refuses what the planner cannot plan: a fingerprint
@@ -449,116 +527,89 @@ func checkOutcomes(outcomes []Outcome) error {
 type planner struct {
 	run Run
 	at  string
-	uow controlstate.UnitOfWork
-	// transitions lists the alert transitions, for the capture.
+	// landed holds the alerts an earlier batch wrote from this reading.
+	landed map[controlstate.Key]bool
+	// writes holds the alerts to write, and transitions what each write does.
+	writes      []controlstate.Write
 	transitions []CapturedTransition
+	// unchanged and kept count the failures that wrote nothing.
+	unchanged, kept int
 	// stillFailing is set when the alert of run.Resolve failed again.
 	stillFailing bool
-	// deferring keeps the resolutions and the occurrences in waiting, until
-	// writeWaiting writes the ones this evaluation has room for. A person's
-	// resolution never waits.
-	deferring bool
-	waiting   []waitingChange
-}
-
-// waitingChange is a resolution, or an occurrence when outcome is set.
-type waitingChange struct {
-	e          controlstate.Entry
-	resolution string
-	outcome    *Outcome
 }
 
 // planAlerts plans what each outcome does to its alert, and returns how many
-// failed. The resolutions and the occurrences only wait (writeWaiting).
-func (p *planner) planAlerts(alerts []controlstate.Entry, outcomes []Outcome, sum *Summary) (failing int) {
-	p.deferring = true
-	defer func() { p.deferring = false }()
+// failed.
+func (p *planner) planAlerts(alerts []controlstate.Entry, outcomes []Outcome) (failing int) {
 	byKey := map[controlstate.Key]controlstate.Entry{}
 	for _, a := range alerts {
 		byKey[a.Key] = a
 	}
 	for _, o := range slices.SortedFunc(slices.Values(outcomes), func(a, b Outcome) int { return cmp.Compare(a.Fingerprint, b.Fingerprint) }) {
-		e := byKey[AlertKey(p.run.RuleID, p.run.Period, o.Fingerprint)]
-		e.Key = AlertKey(p.run.RuleID, p.run.Period, o.Fingerprint)
-		delete(byKey, e.Key)
-		if o.Passed {
-			p.pass(e, ResolutionAuto, sum)
-		} else {
+		if !o.Passed {
 			failing++
-			p.fail(e, p.run.Period, o, sum)
+		}
+		k := AlertKey(p.run.RuleID, p.run.Period, o.Fingerprint)
+		e := byKey[k]
+		e.Key = k
+		delete(byKey, k)
+		switch {
+		case p.landed[k]:
+		case o.Passed:
+			p.pass(e, ResolutionAuto)
+		default:
+			p.fail(e, p.run.Period, o)
 		}
 	}
 	// Alerts of the period the evaluation no longer reports count as a pass.
-	for _, k := range slices.SortedFunc(maps.Keys(byKey), func(a, b controlstate.Key) int { return cmp.Compare(a.ID, b.ID) }) {
-		p.pass(byKey[k], ResolutionNotReported, sum)
+	for _, k := range slices.SortedFunc(maps.Keys(byKey), controlstate.Key.Compare) {
+		if !p.landed[k] {
+			p.pass(byKey[k], ResolutionNotReported)
+		}
 	}
+	p.resolveFirst()
 	return failing
 }
 
-// ErrTooManyAlerts means an evaluation finds more alerts to open or reopen
-// than one run writes. None of them opens: a part of them would look like the
-// whole, and a rule with a schedule per period may never open the rest.
-var ErrTooManyAlerts = errors.New("too many alerts to open")
-
-// writeWaiting checks that the opens and reopens fit MaxWrites and MaxBytes,
-// then writes the changes that wait in the room they leave: the resolutions,
-// then the occurrences, the alerts seen longest ago first. It counts in
-// sum.Deferred the ones it leaves. Their alerts do not move, and the next run
-// plans them again. They never fail the evaluation: a backlog larger than one
-// run would then fail it on every run.
-func (p *planner) writeWaiting(sum *Summary) error {
-	opened, used, budget := len(p.uow.Put), p.uow.Bytes(), p.run.MaxBytes-reserveBytes
-	if opened > p.run.MaxWrites {
-		return &StageError{Stage: StageCommit, Err: fmt.Errorf("%w: %d, the maximum is %d per evaluation", ErrTooManyAlerts, opened, p.run.MaxWrites)}
+// resolveFirst moves a person's resolution to the first batch: from there on,
+// it holds whatever happens to the rest of the evaluation.
+func (p *planner) resolveFirst() {
+	if p.run.Resolve == nil {
+		return
 	}
-	if used > budget {
-		return &StageError{Stage: StageCommit, Err: fmt.Errorf("%w: %d of them take %d KiB, the maximum is %d KiB per evaluation", ErrTooManyAlerts, opened, used>>10, budget>>10)}
+	i := slices.IndexFunc(p.writes, func(w controlstate.Write) bool { return w.Key == p.run.Resolve.Key })
+	if i <= 0 {
+		return
 	}
-	slices.SortStableFunc(p.waiting, func(a, b waitingChange) int {
-		switch {
-		case a.outcome == nil && b.outcome == nil:
-			return 0 // in the order they were planned
-		case a.outcome == nil:
-			return -1
-		case b.outcome == nil:
-			return 1
-		}
-		return lastSeen(a.e).Compare(lastSeen(b.e))
-	})
-	for i, w := range p.waiting {
-		if len(p.uow.Put) == p.run.MaxWrites {
-			sum.Deferred = len(p.waiting) - i
-			return nil
-		}
-		if w.outcome != nil {
-			p.occur(w.e, *w.outcome)
-		} else {
-			p.pass(w.e, w.resolution, sum)
-		}
-		used += controlstate.WriteBytes(p.uow.Put[len(p.uow.Put)-1])
-		if used > budget {
-			// Past the budget: this change waits with the rest.
-			p.uow.Put = p.uow.Put[:len(p.uow.Put)-1]
-			p.transitions = p.transitions[:len(p.transitions)-1]
-			if w.outcome == nil {
-				sum.Resolved--
-			}
-			sum.Deferred = len(p.waiting) - i
-			return nil
-		}
-	}
-	return nil
+	w, t := p.writes[i], p.transitions[i]
+	p.writes = slices.Insert(slices.Delete(p.writes, i, i+1), 0, w)
+	p.transitions = slices.Insert(slices.Delete(p.transitions, i, i+1), 0, t)
 }
 
-// lastSeen is when the alert was last seen failing: its last occurrence, or
-// its opening; the zero time when neither parses.
-func lastSeen(e controlstate.Entry) time.Time {
-	for _, v := range []string{e.Fields[FieldLastSeenAt], e.Fields[FieldOpenedAt]} {
-		if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
-			return t
+// ErrTooManyAlerts means an evaluation finds more alerts to open or reopen
+// than the rule allows. None of them opens: a part of them would look like
+// the whole.
+var ErrTooManyAlerts = errors.New("too many alerts to open")
+
+// checkOpened checks the alerts to open and reopen against the rule's limit.
+func (p *planner) checkOpened(rule controlstate.Entry) error {
+	limit := 0
+	if p.run.MaxAlerts != nil {
+		limit = p.run.MaxAlerts(rule)
+	}
+	if limit <= 0 {
+		limit = DefaultMaxAlerts
+	}
+	opened := 0
+	for _, t := range p.transitions {
+		if t.Action == actionOpened || t.Action == actionReopened {
+			opened++
 		}
 	}
-	return time.Time{}
+	if opened > limit {
+		return &StageError{Stage: StageCommit, Err: fmt.Errorf("%w: %d, the maximum is %d per evaluation", ErrTooManyAlerts, opened, limit)}
+	}
+	return nil
 }
 
 // capturedEvidence encodes the evidence of every outcome that carries one,
@@ -621,12 +672,12 @@ func (p *planner) write(e controlstate.Entry, fields map[string]string, move map
 			activity["actor"], activity["note"] = fields["resolvedBy"], fields["note"]
 		}
 	}
-	if r := fields[FieldReopenReason]; r != "" && transition == "alert.reopened" {
+	if r := fields[FieldReopenReason]; r != "" && transition == actionReopened {
 		activity["reason"] = r
 	}
 	w := e.Write(fields)
 	w.Move, w.Record = move, &controlstate.Record{Kind: "activity", Fields: activity}
-	p.uow.Put = append(p.uow.Put, w)
+	p.writes = append(p.writes, w)
 	ct := CapturedTransition{
 		Action: transition, AlertID: fields[FieldID], Fingerprint: fields[FieldFingerprint], Period: fields[FieldPeriod],
 		From: status(e), To: fields[FieldStatus], Event: event,
@@ -643,10 +694,6 @@ func (p *planner) write(e controlstate.Entry, fields map[string]string, move map
 // reads the sources makes it re-plan. The alert keeps its status and what
 // people wrote on it.
 func (p *planner) occur(e controlstate.Entry, o Outcome) {
-	if p.deferring {
-		p.waiting = append(p.waiting, waitingChange{e: e, outcome: &o})
-		return
-	}
 	f := maps.Clone(e.Fields)
 	for k, v := range o.Extra {
 		if k != FieldSeverity && k != FieldLabels {
@@ -715,7 +762,7 @@ func metaExtra(run Run, facts map[string]string) map[string]string {
 	return out
 }
 
-func (p *planner) fail(e controlstate.Entry, period string, o Outcome, sum *Summary) {
+func (p *planner) fail(e controlstate.Entry, period string, o Outcome) {
 	if r := p.run.Resolve; r != nil && r.Key == e.Key {
 		p.stillFailing = true
 	}
@@ -733,30 +780,26 @@ func (p *planner) fail(e controlstate.Entry, period string, o Outcome, sum *Summ
 			f[FieldAmount] = o.Amount
 		}
 		countOccurrence(f)
-		p.write(e, f, map[string]int64{AssetOpen: 1}, "alert.opened")
-		sum.Opened++
+		p.write(e, f, map[string]int64{AssetOpen: 1}, actionOpened)
 	case StatusOpen, StatusAck:
 		if Unchanged(e, o) {
-			sum.Unchanged++
+			p.unchanged++
 			return
 		}
 		p.occur(e, o)
-		sum.Occurred++
 	case StatusAccepted:
 		if reason := p.acceptanceEnds(e, o); reason != "" {
-			p.write(e, p.reopened(e, o, reason), map[string]int64{AssetAccepted: -1, AssetOpen: 1}, "alert.reopened")
-			sum.Reopened++
+			p.write(e, p.reopened(e, o, reason), map[string]int64{AssetAccepted: -1, AssetOpen: 1}, actionReopened)
 			return
 		}
-		sum.Kept++
 		if Unchanged(e, o) {
-			sum.Unchanged++
+			p.kept++
+			p.unchanged++
 			return
 		}
 		p.occur(e, o)
 	default: // resolved
-		p.write(e, p.reopened(e, o, ReasonFailedAgain), map[string]int64{AssetOpen: 1}, "alert.reopened")
-		sum.Reopened++
+		p.write(e, p.reopened(e, o, ReasonFailedAgain), map[string]int64{AssetOpen: 1}, actionReopened)
 	}
 }
 
@@ -819,7 +862,7 @@ func AcceptanceEnds(a Acceptance, at time.Time, amount string) string {
 	return ReasonAmountChanged
 }
 
-func (p *planner) pass(e controlstate.Entry, resolution string, sum *Summary) {
+func (p *planner) pass(e controlstate.Entry, resolution string) {
 	unit := ""
 	switch status(e) {
 	case StatusOpen:
@@ -829,10 +872,6 @@ func (p *planner) pass(e controlstate.Entry, resolution string, sum *Summary) {
 	case StatusAccepted:
 		unit = AssetAccepted
 	default:
-		return
-	}
-	if p.deferring && (p.run.Resolve == nil || p.run.Resolve.Key != e.Key) {
-		p.waiting = append(p.waiting, waitingChange{e: e, resolution: resolution})
 		return
 	}
 	f := maps.Clone(e.Fields)
@@ -847,8 +886,7 @@ func (p *planner) pass(e controlstate.Entry, resolution string, sum *Summary) {
 		f[FieldResolution] = ResolutionManual
 		f["resolvedBy"], f["note"] = r.Actor, r.Note
 	}
-	p.write(e, f, map[string]int64{unit: -1}, "alert.resolved")
-	sum.Resolved++
+	p.write(e, f, map[string]int64{unit: -1}, actionResolved)
 }
 
 // Evaluator reads the sources and evaluates the template of rule, the rule as
@@ -909,7 +947,8 @@ func LoadFailing(ctx context.Context, s rulelife.Store, run Run, st State, outco
 // alerts in one List, when the rule counts any. It stops after the first read
 // when the rule may not be evaluated, or its tick is already captured. A
 // resolved alert is read only when the evaluation finds it failing
-// (LoadFailing).
+// (LoadFailing), or when it is the one a person resolves (Run.Resolve): the
+// answer is then that it is resolved, not that it does not exist.
 //
 // Only an evaluation, which claims the sequence, makes an alert active on a
 // rule that counts none, so an alert opened after the first read makes the
@@ -917,7 +956,13 @@ func LoadFailing(ctx context.Context, s rulelife.Store, run Run, st State, outco
 func Load(ctx context.Context, s rulelife.Store, run Run) (State, error) {
 	ruleKey, seqKey := rulelife.Keys(run.RuleID)
 	countsKey, metaKey := controlstate.CountsOf(ruleKey), MetaKey(run.RuleID)
-	snap, err := s.Load(ctx, ruleKey, seqKey, countsKey, metaKey)
+	keys := []controlstate.Key{ruleKey, seqKey, countsKey, metaKey}
+	var resolveKey controlstate.Key
+	if run.Resolve != nil {
+		resolveKey = run.Resolve.Key
+		keys = append(keys, resolveKey)
+	}
+	snap, err := s.Load(ctx, keys...)
 	if err != nil {
 		return State{}, err
 	}
@@ -931,51 +976,100 @@ func Load(ctx context.Context, s rulelife.Store, run Run) (State, error) {
 	if st.Period == "" {
 		st.Period = models.PeriodType(st.Rule.Fields[rulelife.FieldPeriodType]).PeriodID(run.At)
 	}
-	if c := snap.Get(countsKey).Balances; c[AssetOpen]+c[AssetAck]+c[AssetAccepted] == 0 {
-		return st, nil
+	if c := snap.Get(countsKey).Balances; c[AssetOpen]+c[AssetAck]+c[AssetAccepted] != 0 {
+		st.Alerts, err = s.List(ctx, rulelife.KindAlert, controlstate.Match{FieldRule: {run.RuleID}, FieldPeriod: {st.Period}, FieldStatus: activeStatuses})
 	}
-	st.Alerts, err = s.List(ctx, rulelife.KindAlert, controlstate.Match{FieldRule: {run.RuleID}, FieldPeriod: {st.Period}, FieldStatus: activeStatuses})
+	if e := snap.Get(resolveKey); e.Exists() && !slices.ContainsFunc(st.Alerts, func(a controlstate.Entry) bool { return a.Key == e.Key }) {
+		st.Alerts = append(st.Alerts, e)
+	}
 	return st, err
 }
 
 // ErrExhausted means the state kept moving for every attempt.
 var ErrExhausted = errors.New("alertlife: state kept changing")
 
+// ErrSuperseded means that another evaluation of the rule started to write
+// while this one was writing, and replaces it. It judges every alert on a later
+// reading, those this one wrote included, so nothing is lost.
+var ErrSuperseded = fmt.Errorf("%w: another evaluation of this rule started and replaces this one", controlstate.ErrConflict)
+
+// reading is what one evaluation of the sources found, with the state its
+// batches build on.
+type reading struct {
+	outcomes []Outcome
+	err      error
+	rule     controlstate.Version
+	seq      map[string]string // the sequence's fields, as loaded or as the last batch wrote them
+}
+
+// holds reports whether the reading still stands for st: neither the rule nor
+// its last evaluation moved. Only a rule change and an evaluation write the
+// fields of the sequence.
+func (r *reading) holds(st State) bool {
+	return st.Rule.Version == r.rule && maps.Equal(st.Seq.Fields, r.seq)
+}
+
 // Evaluate runs an evaluation: load, check the rule may be evaluated and the
 // tick, if any, is not captured yet, read the sources, plan and commit, up to
 // maxAttempts times.
-// A conflict means the rule, its sequence or an alert moved: the next
-// attempt loads again and reads the sources again.
+//
+// A conflict loads the state again. When only an alert moved, because someone
+// acted on it, the evaluation plans again what remains from the same reading:
+// its alerts and its capture always tell one instant. When the rule changed, or
+// another evaluation came in between, it reads the sources again, unless that
+// evaluation is still writing: ErrSuperseded.
 func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, maxAttempts int) (Summary, error) {
 	asked := run
+	var (
+		r    *reading
+		done landed
+	)
 	for range maxAttempts {
 		st, err := Load(ctx, s, asked)
 		if err != nil {
-			return Summary{}, err
+			sum := Summary{}
+			sum.count(done.transitions)
+			return sum, err
+		}
+		if r != nil && !r.holds(st) {
+			if len(done.transitions) > 0 && rulelife.Running(st.Seq) {
+				return Summary{}, ErrSuperseded
+			}
+			r, done.keys = nil, nil
 		}
 		run.Period = st.Period
-		outcomes, evalErr := eval(ctx, st.Rule, st.Active())
-		if evalErr == nil {
-			if st, err = LoadFailing(ctx, s, run, st, outcomes); err != nil {
+		if r == nil {
+			outcomes, evalErr := eval(ctx, st.Rule, st.Active())
+			r = &reading{outcomes: outcomes, err: evalErr, rule: st.Rule.Version}
+		}
+		r.seq, st.landed = st.Seq.Fields, done
+		if r.err == nil {
+			if st, err = LoadFailing(ctx, s, run, st, r.outcomes); err != nil {
 				return Summary{}, err
 			}
 		}
-		uow, sum, err := Plan(run, st, outcomes, evalErr)
+		plan, sum, err := Plan(run, st, r.outcomes, r.err)
 		if err != nil {
 			return Summary{}, err
 		}
-		receipt, err := s.Commit(ctx, uow)
+		receipt, err := commit(ctx, s, plan, &st)
+		if run.Resolve != nil && st.landed.keys[run.Resolve.Key] {
+			// The person's resolution is written: what remains is an evaluation
+			// like any other.
+			run.Resolve, asked.Resolve = nil, nil
+		}
 		if refused(err) && sum.Failure == nil && run.Resolve == nil {
-			// The store refused the plan for good: record the refusal
-			// instead, so the evaluation leaves a capture and an alert, and
-			// the scheduler does not run the same tick on every interval.
-			uow, sum, err = Plan(run, st, nil, &StageError{Stage: StageCommit, Err: err})
+			// The store refused a batch for good: record the refusal instead, so
+			// the evaluation leaves a capture and an alert, and the scheduler
+			// does not run the same tick on every interval.
+			plan, sum, err = Plan(run, st, nil, &StageError{Stage: StageCommit, Err: err})
 			if err != nil {
 				return Summary{}, err
 			}
-			receipt, err = s.Commit(ctx, uow)
+			receipt, err = commit(ctx, s, plan, &st)
 		}
 		if errors.Is(err, controlstate.ErrConflict) {
+			r.seq, done = st.Seq.Fields, st.landed
 			continue
 		}
 		sum.Period, sum.CaptureSeq = run.Period, receipt.Records[st.Seq.Key]
@@ -983,6 +1077,28 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 		return sum, err
 	}
 	return Summary{}, ErrExhausted
+}
+
+// commit commits the batches in order and returns the last receipt. st follows
+// each one that lands: the sequence it leaves, and what it wrote.
+func commit(ctx context.Context, s controlstate.ControlState, plan Planned, st *State) (receipt controlstate.Receipt, err error) {
+	next := 0
+	for _, uow := range plan.Batches {
+		if receipt, err = s.Commit(ctx, uow); err != nil {
+			return receipt, err
+		}
+		seq, alerts := uow.Put[0], uow.Put[1:]
+		st.Seq = controlstate.Entry{Key: seq.Key, Version: seq.Version + 1, Fields: seq.Fields}
+		if st.landed.keys == nil {
+			st.landed.keys = map[controlstate.Key]bool{}
+		}
+		for _, w := range alerts {
+			st.landed.keys[w.Key] = true
+		}
+		st.landed.transitions = append(st.landed.transitions, plan.Transitions[next:next+len(alerts)]...)
+		next += len(alerts)
+	}
+	return receipt, nil
 }
 
 // refused reports a commit the store refused for a reason another attempt

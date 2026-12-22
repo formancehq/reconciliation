@@ -10,6 +10,14 @@ package controlstate
 // period, keeps under it; the quarter left is headroom.
 const MaxUnitBytes = 768 << 10
 
+// MaxUnitEntries bounds the entries of one unit of work, as WriteEntries counts
+// them. Ledger v3 lists what a batch may touch before it proposes it, one entry
+// per account field, balance and reference, and refuses a list of more than
+// 4,096 (--max-execution-plan-size; ledger main 33b01bc66,
+// internal/infra/plan/builder.go). Discovery does not tell the limit. The
+// quarter left is headroom.
+const MaxUnitEntries = 3072
+
 // Bytes returns an upper bound of the metadata an adapter writes for the
 // unit of work: the fields each write changes, its record and the claim, plus
 // what an adapter adds to name them. The Ledger adapter's tests hold it to
@@ -33,6 +41,10 @@ func WriteBytes(w Write) int {
 	}
 	return n
 }
+
+// WriteEntries is what a write adds to the entries of a unit of work: one per
+// field it changes, then its balances and its reference. Its record adds none.
+func WriteEntries(w Write) int { return len(w.Changes()) + 4 }
 
 // nameBytes covers what an adapter adds to a name: a prefix, or the field
 // that holds a record's kind.

@@ -41,6 +41,10 @@ const (
 	bpsScale = 10_000
 )
 
+// MaxAlertsPerEvaluation bounds AccountDifferencesSpec.MaxAlerts: each alert
+// sends an event.
+const MaxAlertsPerEvaluation = 5000
+
 // Values of AccountLimit.OfVolume.
 const (
 	volumeInput  = "input"
@@ -91,6 +95,19 @@ type AccountDifferencesSpec struct {
 	// AlertPer is "rule", one alert for the set (the default), or "account",
 	// one alert per account above its limit.
 	AlertPer string `json:"alertPer,omitempty"`
+	// MaxAlerts is how many alerts one evaluation opens at most, with one alert
+	// per account.
+	MaxAlerts *int `json:"maxAlerts,omitempty"`
+}
+
+// MaxAlerts returns how many alerts the rule lets one evaluation open, and 0
+// when its spec does not say.
+func MaxAlerts(kind models.TemplateKind, raw json.RawMessage) int {
+	var spec AccountDifferencesSpec
+	if kind != models.TemplateAccountDifferences || json.Unmarshal(raw, &spec) != nil || spec.MaxAlerts == nil {
+		return 0
+	}
+	return *spec.MaxAlerts
 }
 
 // perAccount reports whether the rule has one alert per account.
@@ -286,6 +303,12 @@ func (t *AccountDifferences) Validate(raw json.RawMessage) error {
 	}
 	if spec.AlertPer != "" && spec.AlertPer != AlertPerRule && spec.AlertPer != AlertPerAccount {
 		return fmt.Errorf("%w: alertPer must be %q or %q (got %q) (field: alertPer)", ErrInvalidSpec, AlertPerRule, AlertPerAccount, spec.AlertPer)
+	}
+	if spec.MaxAlerts != nil && !spec.perAccount() {
+		return fmt.Errorf("%w: maxAlerts needs alertPer %q: with one alert per rule there is nothing to limit (field: maxAlerts)", ErrInvalidSpec, AlertPerAccount)
+	}
+	if spec.MaxAlerts != nil && (*spec.MaxAlerts < 1 || *spec.MaxAlerts > MaxAlertsPerEvaluation) {
+		return fmt.Errorf("%w: maxAlerts must be between 1 and %d (got %d) (field: maxAlerts)", ErrInvalidSpec, MaxAlertsPerEvaluation, *spec.MaxAlerts)
 	}
 	if most := engine.DefaultLimits.MaxAccountsScanned; spec.MaxAccountsScanned != nil && (*spec.MaxAccountsScanned < 1 || *spec.MaxAccountsScanned > most) {
 		return fmt.Errorf("%w: maxAccountsScanned must be between 1 and %d (got %d) (field: maxAccountsScanned)", ErrInvalidSpec, most, *spec.MaxAccountsScanned)

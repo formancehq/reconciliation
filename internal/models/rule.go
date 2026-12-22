@@ -157,4 +157,19 @@ type Rule struct {
 	// it recorded a failure on do (lastEvaluationID on an alert). uuid.Nil for a rule last
 	// evaluated before it was recorded.
 	LastEvaluationID uuid.UUID `json:"lastEvaluationID,omitzero"`
+	// Running is the evaluation that is writing its alerts in several batches,
+	// or that was cut short while it did. Nil otherwise.
+	Running *RunningEvaluation `json:"-"`
 }
+
+// RunningEvaluation describes an evaluation whose capture is not written yet.
+type RunningEvaluation struct {
+	EvaluationID uuid.UUID
+	Since        time.Time // when it finished reading its sources
+	AlertCount   int       // how many alerts it writes
+}
+
+// RunningTimeout is how long after its read an evaluation counts as running.
+// Writing the most alerts a rule may open takes seconds, so a later one was
+// interrupted.
+const RunningTimeout = 2 * time.Minute

@@ -188,6 +188,9 @@ type UnitOfWork struct {
 	// another commit holds refuses the whole unit with a *ClaimedError. A
 	// unit of work may hold a claim and nothing else.
 	Claim *Claim
+	// Partial says that the request writes more after this unit of work: the
+	// claim of the request waits for the one that completes it (Claiming).
+	Partial bool `json:"-"` // no part of the content
 }
 
 // Validate checks the rules every adapter enforces before it accepts a unit

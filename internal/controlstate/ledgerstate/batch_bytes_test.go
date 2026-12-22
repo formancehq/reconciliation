@@ -77,7 +77,7 @@ func evidenceOf(n int) string {
 
 // busyPlans plans evaluations of a period with many failing fingerprints,
 // each with evidence and labels: opens, occurrences or both.
-func busyPlans(t *testing.T) map[string]controlstate.UnitOfWork {
+func busyPlans(t *testing.T) map[string][]controlstate.UnitOfWork {
 	t.Helper()
 	rule := "0193c5a2-7f2b-7c3e-9f00-2a6b4c8d1e7f"
 	_, seqKey := rulelife.Keys(rule)
@@ -89,7 +89,7 @@ func busyPlans(t *testing.T) map[string]controlstate.UnitOfWork {
 	}
 	lb, _ := json.Marshal(labels)
 
-	plans := map[string]controlstate.UnitOfWork{}
+	plans := map[string][]controlstate.UnitOfWork{}
 	for _, c := range []struct {
 		opens, occurs, evidence int
 	}{
@@ -117,22 +117,29 @@ func busyPlans(t *testing.T) map[string]controlstate.UnitOfWork {
 			st.Alerts = append(st.Alerts, controlstate.Entry{Key: k, Version: 1, Fields: f, Balances: map[string]int64{"OPEN": 1}})
 		}
 		run := alertlife.Run{RuleID: rule, Period: "continuous", At: at, Trigger: "scheduled", EvaluationID: "0193c5a2-0000-7000-8000-000000000001",
-			MaxWrites: 1000}
-		uow, _, err := alertlife.Plan(run, st, outs, nil)
+			MaxAlerts: func(controlstate.Entry) int { return 1000 }}
+		plan, _, err := alertlife.Plan(run, st, outs, nil)
 		require.NoError(t, err)
-		plans[fmt.Sprintf("%d opens, %d occurrences, %d B evidence", c.opens, c.occurs, c.evidence)] = uow
+		plans[fmt.Sprintf("%d opens, %d occurrences, %d B evidence", c.opens, c.occurs, c.evidence)] = plan.Batches
 	}
 	return plans
 }
 
-// An evaluation of a busy period fits one Ledger command: the planner keeps
-// its batch under the budget, and the batch passes checkLimits.
-func TestAnEvaluationFitsOneLedgerCommand(t *testing.T) {
+// Each batch of an evaluation of a busy period fits one Ledger command: the
+// planner keeps it under the budgets, and it passes checkLimits.
+func TestEachBatchFitsOneLedgerCommand(t *testing.T) {
 	s := &Store{ledger: "recon-control", layout: Recon{}, limits: DefaultLimits}
-	for name, uow := range busyPlans(t) {
-		requests := batchOf(t, s, uow)
-		assert.LessOrEqual(t, commandBytes(requests), int(DefaultLimits.CommandBytes), name)
-		assert.NoError(t, checkLimits(s.limits, requests), name)
+	for name, batches := range busyPlans(t) {
+		for _, uow := range batches {
+			requests := batchOf(t, s, uow)
+			assert.LessOrEqual(t, commandBytes(requests), int(DefaultLimits.CommandBytes), name)
+			assert.NoError(t, checkLimits(s.limits, requests), name)
+			entries := 0
+			for _, w := range uow.Put {
+				entries += controlstate.WriteEntries(w)
+			}
+			assert.LessOrEqual(t, entries, controlstate.MaxUnitEntries, name)
+		}
 	}
 }
 
@@ -142,13 +149,15 @@ func TestUnitBytesBoundTheLedgerBatch(t *testing.T) {
 	s := &Store{ledger: "recon-control", layout: Recon{}, limits: DefaultLimits}
 	units := busyPlans(t)
 	rule := controlstate.Key{Kind: KindRule, ID: "0193c5a2-7f2b-7c3e-9f00-2a6b4c8d1e7f"}
-	units["a rule write with a claim"] = controlstate.UnitOfWork{
+	units["a rule write with a claim"] = []controlstate.UnitOfWork{{
 		Put:   []controlstate.Write{{Key: rule, Fields: map[string]string{"template": "balance_bounds", "enabled": "true", "state": "active", "spec": `{"a":"<b>"}`}, Record: &controlstate.Record{Kind: "rule.created", Fields: map[string]string{"by": "x", "notable": "true"}}}},
 		Claim: &controlstate.Claim{Ref: "idem:" + strings.Repeat("a", 64), Subject: rule, Fields: map[string]string{"fingerprint": strings.Repeat("f", 64)}},
-	}
-	for name, uow := range units {
-		got := commandBytes(batchOf(t, s, uow))
-		assert.LessOrEqual(t, got, uow.Bytes(), name)
-		t.Logf("%s: %d B on the ledger, %d B estimated", name, got, uow.Bytes())
+	}}
+	for name, batches := range units {
+		for _, uow := range batches {
+			got := commandBytes(batchOf(t, s, uow))
+			assert.LessOrEqual(t, got, uow.Bytes(), name)
+			t.Logf("%s: %d B on the ledger, %d B estimated", name, got, uow.Bytes())
+		}
 	}
 }

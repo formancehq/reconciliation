@@ -84,6 +84,17 @@ func ruleOf(id uuid.UUID, e, seq controlstate.Entry) (*models.Rule, error) {
 			r.LastEvaluationID = evaluation
 		}
 	}
+	if rulelife.Running(seq) {
+		d := &decoder{f: seq.Fields}
+		r.Running = &models.RunningEvaluation{
+			EvaluationID: d.uuid(rulelife.FieldRunningEvaluation, seq.Fields[rulelife.FieldRunningEvaluation]),
+			Since:        d.stamp(rulelife.FieldRunningSince, seq.Fields[rulelife.FieldRunningSince]),
+			AlertCount:   int(d.int(rulelife.FieldRunningAlerts)),
+		}
+		if d.err != nil {
+			return nil, fmt.Errorf("rule %s: %w", id, d.err)
+		}
+	}
 	if d.err != nil {
 		return nil, fmt.Errorf("rule %s: %w", id, d.err)
 	}
@@ -320,8 +331,11 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 	}
 	// The rule as written, at its new version. Its last evaluation is the one
 	// read before the write: an evaluation that committed in between shows on
-	// the next read, the version (the ETag) is exact.
-	return ruleOf(id, controlstate.Entry{Key: ruleKey, Version: versions[ruleKey], Fields: fields}, snap.Get(seqKey))
+	// the next read, the version (the ETag) is exact. The write removed the mark
+	// of an evaluation in progress.
+	seq := snap.Get(seqKey)
+	rulelife.ClearRunning(seq.Fields)
+	return ruleOf(id, controlstate.Entry{Key: ruleKey, Version: versions[ruleKey], Fields: fields}, seq)
 }
 
 // DeleteRule deletes the rule (a rule change), then resolves its open and

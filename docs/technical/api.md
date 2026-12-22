@@ -415,7 +415,12 @@ most recent evaluation, read from the rule's sequence:
 | `lastVerdict` | `pass` · `fail` · `error` — `error` means the sources could not be read or evaluated (resolver timeout, budget exceeded), not a data break. |
 | `lastEvaluationID` | That evaluation's ID. Its capture (`evaluationID`) and the alerts it opened, reopened or recorded an occurrence on (`lastEvaluationID`) carry the same one. An alert it resolved or found unchanged keeps the ID of its last recorded failure. |
 
-**All three are absent until the rule has run at least once.** A rule with no `lastEvaluatedAt` has never
+A rule also carries `runningEvaluation` while an evaluation writes more alerts than one batch holds:
+`evaluationID`, `since` (when it finished reading its sources), `alertCount`, and `interrupted`, true two
+minutes later. Its alerts appear as they are written, and its capture comes last. See
+[workflows.md](./workflows.md#6b-what-one-evaluation-writes).
+
+**The three liveness fields are absent until the rule has run at least once.** A rule with no `lastEvaluatedAt` has never
 been evaluated, which is *not* the same as a rule that evaluated and passed — a consumer that renders
 the absence as green reports a dead scheduler as a clean book.
 
@@ -460,7 +465,7 @@ new `labels` reach the rule's alerts when they next open, not the alerts already
 
 The edit is a rule change (`rulelife.Update`, option B): it writes the rule and claims the next
 version of its sequence, with a `rule.updated` record that carries the new revision, the previous
-one and a snapshot. An edit that changes nothing writes nothing. A stale `If-Match` returns
+one, a snapshot and who made the change. An edit that changes nothing writes nothing. A stale `If-Match` returns
 `409 CONFLICT`. Returns `200` and the rule as written, with the `ETag` of its new version: the
 service reads the rule once, writes from that read, and reads again only when an evaluation moved
 the rule's sequence in between (then the write is retried). The response's last evaluation is the
@@ -497,8 +502,9 @@ belongs to that time's period. A body that names a field, `at` included, returns
 `400 VALIDATION` with `details` `body`. Each source is one internally consistent aggregate, and the
 template's per-asset `tolerances` absorb the skew between ledgers.
 
-The evaluation commits its capture and every alert transition in one unit of work
-(`alertlife.Evaluate`). It returns `200` and the capture it committed, in the shape of
+The evaluation commits every alert transition, then its capture (`alertlife.Evaluate`): in one unit of
+work, or in several when it moves hundreds of alerts
+([workflows.md](./workflows.md#6b-what-one-evaluation-writes)). It returns `200` and the capture it committed, in the shape of
 [`GET /rules/{id}/captures`](#get-rulesidcaptures--evaluation-history-captures):
 
 ```json
@@ -534,14 +540,15 @@ sources is not an HTTP error: the verdict is `error`, the capture records `error
 five minutes fails the same way (`failedStage` is `read`). `verdict` is the outcome; the
 capture has no separate `result`. `transitionCount` is how many alert transitions the evaluation
 made, `0` when it moved none. `occurrencesUnchanged` counts the failing alerts whose evidence did not
-change, which record no occurrence and send no event; `changesDeferred` the resolutions and occurrences left to the next runs, past what one evaluation writes
-([workflows.md](./workflows.md#6b-what-one-evaluation-writes)). Each is absent when zero. `actor` is who asked for the
+change, which record no occurrence and send no event; it is absent when zero. `actor` is who asked for the
 evaluation, absent on a scheduled one.
 `notable` is true when the evaluation changed the verdict, or opened,
 reopened or resolved an alert: the evaluations the timeline keeps on `view=changes`. A client knows
 from the response whether that view shows the run, with no read of the timeline.
 
-A rule that is turned off returns `409 INVALID_TRANSITION`. A deleted rule returns `404`.
+A rule that is turned off returns `409 INVALID_TRANSITION`. A deleted rule returns `404`. When another
+evaluation of the rule starts before this one is complete, it replaces it: the answer is `409 CONFLICT`,
+and the rule's last evaluation has the result.
 
 #### `GET /rules/{id}/captures` — evaluation history (captures)
 
@@ -556,7 +563,7 @@ range of transaction IDs needs no index and has no window cap, unlike the timeli
 
 - an alert's captures lie in its lives, each from an opening (or a reopening) to the resolution that
   follows. A transition and the capture of the evaluation that made it share a batch, in no promised
-  order, so each bound reads the nearest capture and compares its `evaluationID`: the opening run is
+  order, or the capture lands in a later batch, so each bound reads the nearest capture and compares its `evaluationID`: the opening run is
   the last capture before the opening transition when it is the same evaluation, else it comes
   after; the resolving run is the first capture after the resolution when it is the same evaluation,
   else the range ends one above the resolution (a person's resolution, a deleted rule). An accepted
@@ -710,9 +717,7 @@ view, open and acknowledged.
   `null`. A meta-alert has no `evidence`: read the capture its `lastEvaluationID` names.
 - `occurrenceCount` counts the failures recorded on this alert **within its period** (for a `continuous`
   rule, its whole life): its opening, its reopenings on a failure and its occurrences. A run that finds
-  the same evidence and amount changes neither it, nor `lastSeenAt`, nor `lastEvaluationID`. One evaluation
-  records at most 200 occurrences, fewer when its byte budget is full, the alerts seen longest ago first;
-  a skipped alert is counted by a later run.
+  the same evidence and amount changes neither it, nor `lastSeenAt`, nor `lastEvaluationID`.
 - `evidence` is the latest recorded failure's, or its summary above 4 KiB.
 - `severity` and `labels` are the rule's when the alert opened, or last reopened. A `PATCH` of the
   rule's severity or labels reaches an alert when it next opens: an alert that stays open keeps
@@ -786,7 +791,7 @@ The result is `RESOLVED` with `resolution.kind = "fixed_by_booking"`.
 
 **The check.** On a `continuous` rule that is on, the service first runs an evaluation. If the gap
 is still there, nothing is written and the answer is `409 INVALID_TRANSITION`. Otherwise the capture
-of that evaluation (trigger `resolve`) and the resolution land in one unit of work. If that
+of that evaluation (trigger `resolve`) and the resolution land together. If that
 evaluation cannot read the sources, the answer is `503` and nothing is written. A periodic rule, a
 rule that is turned off, a deleted rule and the meta-alerts are resolved without the check.
 
@@ -1041,6 +1046,6 @@ Every list endpoint rejects a query parameter that it does not read. The server 
 `unknown query parameter "status": this endpoint reads only cursor, pageSize, and query`. A
 malformed query string, such as `status=%ZZ` or a `;` separator, also returns `400 VALIDATION`.
 
-An evaluation that finds more than 200 alerts to open or reopen fails the same way: it answers `200` with
+An evaluation that finds more alerts to open or reopen than the rule allows (`maxAlerts`, 200 by default) fails the same way: it answers `200` with
 `verdict: "error"` and moves no data alert
 ([workflows.md §6b](./workflows.md#6b-what-one-evaluation-writes)).

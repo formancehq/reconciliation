@@ -406,14 +406,11 @@ func TestIntegration_ReconOversizedEvidenceCommits(t *testing.T) {
 	assert.Contains(t, snap.Get(alertlife.AlertKey(rid, "2026-11", "usd")).Fields[alertlife.FieldEvidence], `"evidenceTruncated":true`)
 }
 
-// TestIntegration_ABusyPeriodFitsOneCommand: an evaluation commits as one
-// batch, and the Ledger counts its metadata limit per command over the whole
-// batch. A busy period, 200 alerts that fail again with 4 KB of evidence each,
-// used to plan more than 1 MiB under both caps: the Ledger refused it on
-// every run, so nothing moved in the period. The planner now records the
-// occurrences that fit and lets the others wait, and alert writes past the
-// budget are recorded as a failed evaluation instead of being refused.
-func TestIntegration_ABusyPeriodFitsOneCommand(t *testing.T) {
+// TestIntegration_ALargeEvaluationIsWrittenInBatches: the Ledger bounds a batch
+// by its metadata (1 MiB) and by the entries of its execution plan (4,096). An
+// evaluation past either is written in several batches, whatever its alerts do:
+// a reopened acceptance changes the most fields.
+func TestIntegration_ALargeEvaluationIsWrittenInBatches(t *testing.T) {
 	store, _, _ := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
 	ctx := t.Context()
 	rid := uuid.NewString()
@@ -440,28 +437,42 @@ func TestIntegration_ABusyPeriodFitsOneCommand(t *testing.T) {
 	evaluate := func(outs []alertlife.Outcome) alertlife.Summary {
 		t.Helper()
 		at = at.Add(time.Minute)
-		sum, err := alertlife.Evaluate(ctx, store, alertlife.Run{RuleID: rid, Period: "continuous", At: at, Trigger: "manual"},
+		run := alertlife.Run{RuleID: rid, Period: "continuous", At: at, Trigger: "manual", MaxAlerts: func(controlstate.Entry) int { return 600 }}
+		sum, err := alertlife.Evaluate(ctx, store, run,
 			func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) { return outs, nil }, 3)
 		require.NoError(t, err)
+		require.NoError(t, sum.Failure, "the Ledger refused no batch")
 		return sum
 	}
+	counts := func() map[string]int64 {
+		t.Helper()
+		ruleKey, seqKey := rulelife.Keys(rid)
+		snap, err := store.Load(ctx, controlstate.CountsOf(ruleKey), seqKey)
+		require.NoError(t, err)
+		require.False(t, rulelife.Running(snap.Get(seqKey)))
+		return snap.Get(controlstate.CountsOf(ruleKey)).Balances
+	}
 
-	// 200 new failures with 4 KB of evidence: past the budget, too many.
-	sum := evaluate(outcomes(200, 4000))
-	require.ErrorIs(t, sum.Failure, alertlife.ErrTooManyAlerts)
-	assert.Equal(t, alertlife.VerdictError, sum.Verdict)
+	assert.Equal(t, 600, evaluate(outcomes(600, 4000)).Opened, "past the bytes of one batch, three times")
+	assert.Equal(t, int64(600), counts()[alertlife.AssetOpen])
+	assert.Equal(t, 600, evaluate(outcomes(600, 100)).Occurred)
+	assert.Equal(t, 400, evaluate(outcomes(200, 100)).Resolved)
 
-	// The same 200 alerts open with a small evidence, then fail again with
-	// 4 KB each: the occurrences that fit are recorded, the others wait.
-	sum = evaluate(outcomes(200, 100))
-	require.NoError(t, sum.Failure)
-	require.Equal(t, 200, sum.Opened)
-	sum = evaluate(outcomes(200, 4000))
-	require.NoError(t, sum.Failure, "the batch is not refused")
-	assert.Equal(t, alertlife.VerdictFail, sum.Verdict)
-	assert.Equal(t, 200, sum.Occurred)
-	assert.Positive(t, sum.Deferred)
-	assert.Less(t, sum.Deferred, 200)
+	expires := at.Add(24 * time.Hour)
+	for i := range 200 {
+		a := alertlife.Action{Key: alertlife.AlertKey(rid, "continuous", fmt.Sprintf("asset:CUR%03d/2", i)), Actor: "ops", Note: "known", At: at}
+		_, err := alertlife.Ack(ctx, store, a)
+		require.NoError(t, err)
+		_, err = alertlife.Accept(ctx, store, a, alertlife.AcceptOptions{Continuous: true, ExpiresAt: &expires})
+		require.NoError(t, err)
+	}
+	moved := outcomes(200, 100)
+	for i := range moved {
+		moved[i].Amount = "-60"
+	}
+	assert.Equal(t, 200, evaluate(moved).Reopened, "past the entries of one batch")
+	assert.Equal(t, int64(200), counts()[alertlife.AssetOpen])
+	assert.Zero(t, counts()[alertlife.AssetAccepted])
 }
 
 // occurrences reads the count of an alert.

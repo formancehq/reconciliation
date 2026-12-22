@@ -27,6 +27,10 @@ const (
 	TickRuleDeleted
 	// TickRuleDisabled means the rule is turned off: no capture is due.
 	TickRuleDisabled
+	// TickSuperseded means another evaluation of the rule replaced this one
+	// while it was writing (ErrSuperseded). The tick is not captured, unless
+	// that evaluation runs the same one: the next wake tells.
+	TickSuperseded
 )
 
 func (o TickOutcome) String() string {
@@ -39,6 +43,8 @@ func (o TickOutcome) String() string {
 		return "rule deleted"
 	case TickRuleDisabled:
 		return "rule disabled"
+	case TickSuperseded:
+		return "replaced by another evaluation"
 	}
 	return fmt.Sprintf("TickOutcome(%d)", int(o))
 }
@@ -78,6 +84,8 @@ func EvaluateTick(ctx context.Context, s rulelife.Store, run Run, eval Evaluator
 		return TickRuleDeleted, nil
 	case errors.Is(err, rulelife.ErrDisabled):
 		return TickRuleDisabled, nil
+	case errors.Is(err, ErrSuperseded):
+		return TickSuperseded, nil
 	}
 	return 0, err
 }

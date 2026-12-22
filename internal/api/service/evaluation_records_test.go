@@ -8,12 +8,14 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/models"
@@ -144,4 +146,68 @@ func TestAListFilterHasABoundedDepth(t *testing.T) {
 	_, _, err = matchConditions(nested(5000))
 	require.ErrorIs(t, err, store.ErrInvalidQuery)
 	assert.Less(t, time.Since(began), time.Second)
+}
+
+// A rule shows the evaluation that is writing its alerts, or was cut short,
+// until its capture or a change of the rule.
+func TestARuleShowsTheEvaluationThatWrites(t *testing.T) {
+	f := newPortFixture(t)
+	rule := f.rule(true)
+	mark := func() (uuid.UUID, time.Time) {
+		t.Helper()
+		_, seqKey := rulelife.Keys(rule.ID.String())
+		snap, err := f.cs.Load(t.Context(), seqKey)
+		require.NoError(t, err)
+		seq, id, since := snap.Get(seqKey), uuid.New(), f.now()
+		fields := map[string]string{}
+		for k, v := range seq.Fields {
+			fields[k] = v
+		}
+		rulelife.SetRunning(fields, id.String(), stamp(since), 750)
+		_, err = f.cs.Commit(t.Context(), controlstate.UnitOfWork{Put: []controlstate.Write{seq.Write(fields)}})
+		require.NoError(t, err)
+		return id, since
+	}
+	running := func() *models.RunningEvaluation {
+		t.Helper()
+		r, err := f.svc.GetRule(t.Context(), rule.ID)
+		require.NoError(t, err)
+		return r.Running
+	}
+
+	require.Nil(t, running())
+	id, since := mark()
+	assert.Equal(t, &models.RunningEvaluation{EvaluationID: id, Since: since, AlertCount: 750}, running())
+	f.evaluate(rule.ID)
+	assert.Nil(t, running(), "a capture ends it")
+
+	mark()
+	name := "renamed"
+	patched, err := f.svc.PatchRule(t.Context(), rule.ID, store.RulePatch{Name: &name})
+	require.NoError(t, err)
+	assert.Nil(t, patched.Running, "a rule change ends it")
+	assert.Nil(t, running())
+}
+
+// maxAlerts of the rule decides how many alerts one evaluation opens.
+func TestTheRuleSetsHowManyAlertsOpen(t *testing.T) {
+	f := newPortFixture(t)
+	spec := func(more string) json.RawMessage {
+		return json.RawMessage(`{"accounts":{"id":"batches","ledger":"books","query":{"$match":{"address":"batch:*"}},"asset":"EUR/2"},"limit":{"max":"0"},"alertPer":"account"` + more + `}`)
+	}
+	rule, err := f.svc.CreateRule(t.Context(), &CreateRuleRequest{
+		Name: "batches", TemplateKind: models.TemplateAccountDifferences, TemplateSpec: spec(""),
+	})
+	require.NoError(t, err)
+	f.l.holdings = holdingsAbove(alertlife.DefaultMaxAlerts + 50)
+
+	capture := f.evaluate(rule.ID)
+	assert.Equal(t, models.VerdictError, capture.Verdict)
+	assert.Contains(t, capture.Error, "too many alerts to open: 250, the maximum is 200 per evaluation")
+
+	_, err = f.svc.PatchRule(t.Context(), rule.ID, store.RulePatch{TemplateSpec: spec(`,"maxAlerts":250`)})
+	require.NoError(t, err)
+	capture = f.evaluate(rule.ID)
+	assert.Equal(t, models.VerdictFail, capture.Verdict)
+	assert.Equal(t, 251, capture.TransitionCount, "250 alerts, and evaluation.failed resolves")
 }

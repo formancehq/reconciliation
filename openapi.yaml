@@ -172,7 +172,7 @@ paths:
                 properties:
                   data: { $ref: '#/components/schemas/Capture' }
         '409':
-          description: The rule is turned off (`INVALID_TRANSITION`). Turn it on to evaluate it. `CONFLICT` when the evaluation lost every race to concurrent writes; try again, the answer carries no `ETag`. Also `IDEMPOTENCY_KEY_REUSED` when the `Idempotency-Key` was used for another request.
+          description: The rule is turned off (`INVALID_TRANSITION`). Turn it on to evaluate it. `CONFLICT` when another evaluation of the rule replaced this one before it was complete, or when it lost every race to concurrent writes; the answer carries no `ETag`. Also `IDEMPOTENCY_KEY_REUSED` when the `Idempotency-Key` was used for another request.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -1107,6 +1107,16 @@ components:
             `rule`: one alert for the whole set, which names no account. `account`: one alert per account
             above its limit, with the account named in its evidence, worked and accepted alone. A later
             value may group the accounts by a metadata key.
+        maxAlerts:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 5000
+          default: 200
+          description: >-
+            How many alerts one evaluation may open or reopen, with `alertPer: account` only. Above it,
+            the evaluation fails and opens none of them: `evaluation.failed` says how many there were.
+            Each alert sends an event.
 
     RuleRequestCommon:
       type: object
@@ -1255,6 +1265,22 @@ components:
             The last evaluation's ID. Its capture and the alerts it opened, reopened or recorded an
             occurrence on carry the same one. An alert it resolved or found unchanged keeps the ID of its
             last recorded failure.
+        runningEvaluation:
+          type: object
+          readOnly: true
+          required: [evaluationID, since, alertCount, interrupted]
+          description: >-
+            The evaluation that is writing its alerts, when it writes more than one batch holds. Its alerts
+            appear batch after batch, and its capture comes last. Absent otherwise.
+          properties:
+            evaluationID: { type: string, format: uuid }
+            since: { type: string, format: date-time, description: When the evaluation finished reading its sources. }
+            alertCount: { type: integer, description: How many alerts it changes. }
+            interrupted:
+              type: boolean
+              description: >-
+                True two minutes after `since`: the evaluation was cut short, and a part of its alerts is
+                written. The next evaluation of the rule replaces it. A scheduled one starts again by itself.
         alerts:
           $ref: '#/components/schemas/AlertCounts'
     AlertCounts:
@@ -1678,7 +1704,7 @@ components:
     Actor:
       type: object
       required: [source]
-      description: Who performed an alert action, and how far that identity can be trusted.
+      description: Who changed a rule, asked for an evaluation or acted on an alert, and how far that identity can be trusted.
       properties:
         subject: { type: string, description: "The subject of the caller's token, when `source` is `token`." }
         source:
@@ -1801,7 +1827,7 @@ components:
         failedStage:
           type: string
           enum: [read, evaluate, commit]
-          description: Where a failed evaluation stopped. `read` and `evaluate` are the sources and the template; `commit` is a result with more alerts to open than one evaluation writes, or one the control ledger refused for good (such as one past its metadata limits), recorded instead of the result.
+          description: Where a failed evaluation stopped. `read` and `evaluate` are the sources and the template; `commit` is a result with more alerts to open than the rule allows (`maxAlerts`), or one the control ledger refused for good (such as one past its metadata limits), recorded instead of the result.
         transitionCount:
           type: integer
           description: How many alert transitions the evaluation made. The rule's timeline lists the first 50 at most; the rule's alerts hold them all.
@@ -1814,11 +1840,6 @@ components:
         actor:
           allOf: [{ $ref: '#/components/schemas/Actor' }]
           description: Who asked for the evaluation. Absent on a scheduled one.
-        changesDeferred:
-          type: integer
-          description: >-
-            The resolutions and occurrences past what one evaluation writes (200 alerts). The alerts stay
-            as they are, and the next evaluations write what still applies. Absent when there are none.
         notable:
           type: boolean
           description: True when the evaluation changed the rule's verdict, or opened, reopened or resolved an alert, the evaluations the timeline's `view=changes` keeps.

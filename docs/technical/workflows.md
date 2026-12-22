@@ -76,7 +76,7 @@ sequenceDiagram
 
     Trig->>Svc: evaluate(rule) at the service's clock (a tick also names its cron instant)
     Svc->>AL: Evaluate (on demand) · EvaluateTick (scheduled)
-    AL->>L: Load rule, sequence, 2 meta-alerts and alert counts; list the period's active alerts if it counts any
+    AL->>L: Load rule, sequence, meta-alert and alert counts; list the period's active alerts if it counts any
     Note over AL: rule deleted → 404 / RuleDeleted<br/>rule off → 409 / RuleDisabled
     AL->>Reg: Evaluate(spec, resolvers)
     loop Each named source
@@ -84,9 +84,11 @@ sequenceDiagram
         Data-->>Reg: balance per asset
     end
     Reg-->>AL: []Outcome (one per fingerprint) or an error
-    Note over AL: Plan (pure): capture + every alert transition
-    AL->>L: Commit one unit of work
-    alt a version moved (conflict)
+    Note over AL: Plan (pure): every alert transition, then the capture
+    AL->>L: Commit one unit of work, or several for hundreds of alerts (§6b)
+    alt an alert moved
+        L-->>AL: ErrConflict → load and plan again, on the same reading
+    else the rule changed or another evaluation ran
         L-->>AL: ErrConflict → load, read the sources and plan again
     end
     L-->>AL: receipt (capture transaction ID)
@@ -102,7 +104,7 @@ sequenceDiagram
   evaluation instant (`PeriodType.PeriodID(at)`). That instant is the service's clock, which
   is the read time; a caller cannot set it (no `at` parameter, RFC 0022). Only that period's alerts move. See
   [alert-period-model.md](./alert-period-model.md).
-- **What an evaluation loads.** One read brings the rule, its sequence, its two meta-alerts and its
+- **What an evaluation loads.** One read brings the rule, its sequence, its meta-alert and its
   alert counts (`alertlife.Load`). When it counts no active alert, which is the usual case, that is the only read.
   Otherwise one list brings the period's alerts that are open,
   acknowledged or accepted, never the resolved history. The template gets the
@@ -110,13 +112,14 @@ sequenceDiagram
   fingerprints that are not loaded yet, a resolved one to reopen, are loaded by their
   key (`alertlife.LoadFailing`). A rule with one alert per account keeps a short load however many
   accounts it ever flagged.
-- **One unit of work.** `alertlife.Plan` is a pure function. From the state loaded before the
-  sources were read and what the evaluation found, it builds the capture, which claims the next
-  version of the sequence, and every alert transition. They commit together, so there is no state
-  where the capture exists and the alerts did not move, or the reverse.
-- **Conflicts re-plan.** Every transition, an occurrence included, expects the alert's version. If the
-  rule, its sequence or an alert moved meanwhile, the commit conflicts, and the evaluation loads,
-  reads the sources and plans again (5 attempts). Every attempt reads the rule with its sequence or
+- **One reading, one capture.** `alertlife.Plan` is a pure function. From the state loaded before the
+  sources were read and what the evaluation found, it builds every alert transition and the capture,
+  which claims the next version of the sequence. Almost every evaluation is one unit of work. One that
+  moves hundreds of alerts is several, and its capture comes with the last (§6b).
+- **Conflicts re-plan.** Every transition, an occurrence included, expects the alert's version. When a
+  person acted on an alert, or its acceptance expired, the evaluation loads the state and plans again
+  from the same reading: the sources did not change their answer. When the rule changed or another
+  evaluation committed, it reads the sources again (5 attempts). Every attempt reads the rule with its sequence or
   after it, so a rule changed meanwhile is judged on its new definition, never on the old one. The idempotency key hashes the
   whole commit: the versions read, so a re-plan never reuses a rejected key, and the evaluation ID, time
   and trigger, so two evaluations never share one.
@@ -136,8 +139,8 @@ sequenceDiagram
   to one interval late. Missed firings collapse into the latest. See [scheduler.md](./scheduler.md).
 - **Errors.** A read or evaluation failure moves no data alert. The capture records the error and
   its `failedStage` (`read`, `evaluate` or `commit`), and the `evaluation.failed` meta-alert opens (§6).
-- **Too many alerts.** More alerts to open or reopen than one evaluation writes is a failed evaluation
-  too. Resolutions and occurrences past the limit wait for the next runs (§6b).
+- **Too many alerts.** More alerts to open or reopen than the rule allows is a failed evaluation
+  too (§6b).
 - **Who asked.** A rule change and an evaluation on demand record the subject of the caller's token
   (`actor`). A scheduled evaluation records none.
 
@@ -236,7 +239,8 @@ flowchart LR
 - **A manual resolution on a continuous rule** is checked: `alertlife.ResolveCheckedRun` runs an
   evaluation first. If the gap is still there, nothing is written (`409`). If that evaluation fails,
   nothing is written either (`503`). Otherwise the capture of
-  that evaluation and the resolution land in one unit of work. A periodic rule, a rule that is off,
+  that evaluation and the resolution land together; when the evaluation takes several batches, the
+  resolution is in the first. A periodic rule, a rule that is off,
   a deleted rule and the meta-alert are resolved without the check (`alertlife.Resolve`), and so is
   a rule turned off or deleted while the check runs: its commit conflicts, and the retry finds it
   not evaluable.
@@ -258,7 +262,7 @@ flowchart LR
   the next version of the rule's sequence, like an evaluation and a deletion, so an expiry and a deletion
   of the rule never cross: the one that lands second reads again. An expiry behind a deletion stops, and the
   alert stays accepted. A deletion behind an expiry closes the alert (`rule_deleted`). An evaluation in
-  progress starts over.
+  progress plans again from its reading.
 - **A rule deletion** is a rule change, then a sweep (`rulelife.CloseAlerts`) that resolves the
   rule's open and acknowledged alerts in batches of 100. The sweep lists the rule's `open` and
   `ack` alerts through the `status` and `rule` indexes, so it never reads a resolved or
@@ -339,37 +343,49 @@ only. It is resolved by hand without the check.
 
 ```mermaid
 flowchart TB
-    Plan[alertlife.Plan] --> Count{"opens and reopens<br/>> MaxWrites<br/>or > byte budget?"}
+    Read["One reading of the sources"] --> Plan[alertlife.Plan]
+    Plan --> Count{"alerts to open or reopen<br/>> the rule's maxAlerts?"}
     Count -- yes --> Fail["Failed evaluation<br/>evaluation.failed opens<br/>no data alert moves"]
-    Count -- no --> Drive["Write the opens and reopens,<br/>then the resolutions,<br/>then the occurrences, while they fit"]
-    Drive --> Wait["The rest waits for the next runs<br/>changesDeferred"]
+    Count -- no --> Cut["Cut the transitions into batches<br/>that the Ledger accepts"]
+    Cut --> First["Every batch but the last:<br/>alerts + runningEvaluation on the sequence"]
+    First --> Last["Last batch: the rest of the alerts<br/>+ the capture"]
 ```
 
-One evaluation writes at most 200 alerts (`Run.MaxWrites`, `alertlife.DefaultMaxWrites`) and 712 KiB of
-metadata for them, because a unit of work commits as one Ledger batch. The Ledger refuses a batch above
-1 MiB of metadata by default, counted over the whole batch (Ledger `main` `f919af17d`,
-`internal/domain/processing/processor.go:285-288`): 200 opens with 4 KiB of evidence and 20 labels each
-carry 1.18 MB. The planner measures a plan with `UnitOfWork.Bytes`, an upper bound of what the Ledger
-adapter writes, against `controlstate.MaxUnitBytes` (768 KiB), of which it keeps 56 KiB for the capture,
-the sequence and the meta-alert.
+**The rule limits the alerts it opens.** `maxAlerts` counts the alerts that one evaluation opens or reopens:
+200 by default (`alertlife.DefaultMaxAlerts`), and from 1 to 5,000 on an `account_differences` rule with one
+alert per account ([templates.md](./templates.md#6-account_differences)). Past it the evaluation fails
+(`ErrTooManyAlerts`, `failedStage=commit`): no data alert moves, the verdict is `error`, and
+`evaluation.failed` says how many alerts there were, for example `too many alerts to open: 230, the maximum
+is 200 per evaluation`. Hundreds of new breaks at once are usually one systemic failure, and each alert sends
+an event. Opening the first 200 would look like the whole. Resolutions and occurrences have no limit.
 
-- **Opens and reopens are all or nothing.** Past the limit the evaluation fails (`ErrTooManyAlerts`,
-  `failedStage=commit`): no data alert moves, the verdict is `error`, and `evaluation.failed` says how many
-  alerts there were, for example `too many alerts to open: 230, the maximum is 200 per evaluation`. Only a
-  rule that fans out can reach it: sources that declare asset `*`, or `account_differences` with one
-  alert per account. Hundreds of new breaks at once are one systemic failure. Opening the first 200 would
-  look like the whole, and a daily rule checks another day on its next run, so the rest might never open.
-  The capture keeps the evidence, as a summary above its budget. The failure repeats until the cause is
-  fixed or the rule selects less.
-- **The rest waits, and never fails an evaluation.** Resolutions, then occurrences (the alerts seen longest
-  ago first) take the room the opens leave. The others wait, their alerts do not move, and the capture
-  records how many as `changesDeferred`. If they counted against the limit, a period with more active
-  alerts than one run writes would fail on every run, and nothing would open or resolve in it again. A
-  backlog of 1,000 alerts that pass at once closes in five runs
-  (`TestALargeBacklogDrainsOverSeveralRuns`, `TestIntegration_ABusyPeriodFitsOneCommand`).
+**The Ledger limits a batch, and the evaluation hides it.** The Ledger refuses a batch above 1 MiB of metadata,
+or above 4,096 entries in its execution plan (Ledger `main` `33b01bc66`, `--metadata-max-command-bytes` and
+`--max-execution-plan-size`, checked before the write enters Raft). An alert that opens takes 16 entries, and an
+accepted alert that reopens 26, one per metadata field. `alertlife.Plan` cuts the transitions into batches under
+`controlstate.MaxUnitBytes` (768 KiB) and `controlstate.MaxUnitEntries` (3,072), as `UnitOfWork.Bytes` and
+`WriteEntries` measure them. About 190 alerts open in one batch.
 
-A manual resolution never waits. When the evaluation that checks it has too many alerts to open, it is
-refused (`503`) and nothing is written.
+- **One reading.** Every batch writes what one reading of the sources found. The sources are never read between
+  two batches: the alerts would then come from two different instants.
+- **The capture comes last**, with `transitionCount` for the whole evaluation. An evaluation that has a capture is
+  complete. An evaluation that was cut short has none.
+- **Each batch claims the next version of the rule's sequence.** When a person acts on an alert between two
+  batches, or an acceptance expires, the rest is planned again from the same reading; the alerts already written
+  stay as they are. A rule change makes the evaluation read the sources again. When another evaluation of the
+  rule starts to write, this one stops (`ErrSuperseded`, `409 CONFLICT` on demand): the newer reading judges
+  every alert, those already written included.
+- **The rule says so.** The batches before the last set `runningEvaluation` on the sequence: the evaluation, the
+  time of its reading and the number of alerts it writes. It informs and locks nothing. The capture removes it, and
+  so does a rule change. Two minutes after the reading (`models.RunningTimeout`) the API answers
+  `interrupted: true`. The scheduler runs an interrupted tick again, since no capture holds it. An evaluation on
+  demand is not restarted.
+- **A batch that the Ledger refuses for good** ends the evaluation with a failed capture, which removes
+  `runningEvaluation`. The alerts already written stay.
+- **Events** go out for each batch as it lands, before the capture.
+
+A manual resolution checked by an evaluation lands in the first batch. When that evaluation has too many alerts
+to open, the resolution is refused (`503`) and nothing is written.
 
 The accounts budget (`MaxAccountsScanned`, 50 000) is another bound: it counts the accounts listed for
 `account_metadata` sources and by `account_differences`, whose `maxAccountsScanned` can lower it. An aggregate

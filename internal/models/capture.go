@@ -60,9 +60,6 @@ type Capture struct {
 	OccurrencesUnchanged int `json:"occurrencesUnchanged,omitempty"`
 	// Actor is who asked for the evaluation; nil on a scheduled one.
 	Actor *Actor `json:"actor,omitempty"`
-	// ChangesDeferred counts the resolutions and occurrences past what one
-	// evaluation writes, left to the next evaluations.
-	ChangesDeferred int `json:"changesDeferred,omitempty"`
 	// Notable is true when the evaluation changed the verdict, or opened,
 	// reopened or resolved an alert: the capture a rule's changes view keeps.
 	Notable bool `json:"notable"`

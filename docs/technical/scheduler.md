@@ -14,7 +14,7 @@ calendar descriptors `@yearly` (or `@annually`), `@monthly`, `@weekly`, `@daily`
 validation and the scheduler read the expression with one parser,
 `service.ParseCron`, so a stored `@every` is never scheduled either. When the scheduler is enabled, it evaluates each such
 rule at its scheduled times. A scheduled evaluation reads its data ledgers live
-and commits its capture and every alert transition in one unit of work, like a
+and commits every alert transition and its capture like a
 manual one (ADR-003), so detection, the period model, the alert lifecycle and
 event delivery behave the same.
 
@@ -155,9 +155,10 @@ replica would publish the same events again
 
 ## Shutdown: evaluations drain, they are not canceled
 
-An evaluation is one unit of work on the control ledger, so a canceled
-evaluation leaves no partial state: either its capture and transitions commit
-together, or nothing does. Canceling one still costs its reads, and
+Most evaluations are one unit of work on the control ledger, so a canceled
+one leaves no partial state. One that moves hundreds of alerts is several
+([workflows.md](./workflows.md#6b-what-one-evaluation-writes)): cut short, it leaves some of its
+alerts written and no capture, and the scheduler runs the tick again. Canceling one still costs its reads, and
 delays its tick to the next start: the control runs late, on a later read. If a newer firing has come due by
 then, only that one runs. It would happen on every rolling deploy.
 

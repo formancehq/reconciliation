@@ -165,7 +165,7 @@ func TestExpiryOfSeveralBatches(t *testing.T) {
 		outcomes = append(outcomes, fail(fmt.Sprintf("fp-%03d", i), "-1"))
 	}
 	run := f.run()
-	run.MaxWrites = count
+	run.MaxAlerts = func(controlstate.Entry) int { return count }
 	_, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) { return outcomes, nil }, 3)
 	require.NoError(t, err)
 	soon := f.clock.Add(48 * time.Hour)

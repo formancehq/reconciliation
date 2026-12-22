@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"strconv"
 	"testing"
@@ -163,3 +164,12 @@ func TestCreateRuleRequest_Validate_CronSchedule(t *testing.T) {
 
 // patchErr keeps the error of PatchRule, for a test that checks only that.
 func patchErr(_ *models.Rule, err error) error { return err }
+
+// holdingsAbove returns n accounts that each hold 10.00.
+func holdingsAbove(n int) []engine.Holding {
+	out := make([]engine.Holding, n)
+	for i := range out {
+		out[i] = engine.Holding{Address: fmt.Sprintf("batch:%04d", i), Input: big.NewInt(1000), Output: new(big.Int)}
+	}
+	return out
+}

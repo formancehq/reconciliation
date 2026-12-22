@@ -46,7 +46,7 @@ key `{kind, id}` maps to an address:
 |---|---|---|---|
 | `gauge` | `pool:rule:{rule}` | none | The overdraft source of every posting of the rule |
 | `rule` | `rule:{rule}` | `{rule, <ruleId>}` | The rule: version and configuration |
-| `eval` | `eval:rule:{rule}` | `{eval, <ruleId>}` | The rule's sequence: last evaluation (`lastVerdict`, `lastCaptureAt`, `lastEvaluationID`), `lastTick`, and `state` and `enabled`, copied from the rule and checked by every evaluation; captures and rule activity are recorded on it. An expiry of acceptances claims it too, without a record |
+| `eval` | `eval:rule:{rule}` | `{eval, <ruleId>}` | The rule's sequence: last evaluation (`lastVerdict`, `lastCaptureAt`, `lastEvaluationID`), `lastTick`, the evaluation that is writing in several batches (`runningEvaluation`, `runningSince`, `runningAlerts`), and `state` and `enabled`, copied from the rule and checked by every evaluation; captures and rule activity are recorded on it. An expiry of acceptances claims it too, without a record |
 | `alert` | `alert:rule:{rule}:per:{period}:fp:{fp}` | `{alert, <ruleId>:<period>:<fpHash>}` | One alert: version, status unit, occurrences, fields |
 | `relay` | `relay:{name}` | `{relay, <name>}` | A cursor of the event relay (`relay:events`) |
 | `relay-gauge` | `pool:relay` | none | The overdraft source of the relay cursors |
@@ -231,7 +231,9 @@ A limit that the policy leaves at 0 keeps the default. An idempotency retention 
 Ledger never expires a key (Ledger `main` `33b01bc66`, `misc/proto/common.proto:546`), and the
 startup log then says that keys are kept forever. The adapter
 checks every batch against the metadata limits before it sends it, so a unit of work that breaks one fails with
-`ErrInvalid` and keeps its idempotency key free. The planners keep an evaluation's unit of work
+`ErrInvalid` and keeps its idempotency key free. The Ledger also bounds the entries of a batch's execution
+plan, 4,096 by default (`--max-execution-plan-size`, Ledger `main` `33b01bc66`), and Discovery does not
+return that limit. The planners keep every unit of work under `controlstate.MaxUnitEntries` (3,072), and
 under `controlstate.MaxUnitBytes` (768 KiB) as `UnitOfWork.Bytes` measures it, an upper bound of
 what this adapter writes (`TestUnitBytesBoundTheLedgerBatch`).
 

@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 
 	"github.com/google/uuid"
 
@@ -53,6 +54,15 @@ const (
 	FieldRule       = "rule" // the alert's rule, indexed
 	FieldStatus     = "status"
 
+	// The sequence carries these while an evaluation writes its alerts in
+	// several batches: which one, when it finished reading the sources, and how
+	// many alerts it writes. Its capture removes them, and so does a rule
+	// change. They inform and lock nothing: after a crash they stay until the
+	// next evaluation, and the version of the sequence is what protects a write.
+	FieldRunningEvaluation = "runningEvaluation"
+	FieldRunningSince      = "runningSince"
+	FieldRunningAlerts     = "runningAlerts"
+
 	StateActive  = "active"
 	StateDeleted = "deleted"
 
@@ -75,6 +85,25 @@ func ClearSnooze(fields map[string]string) {
 	for _, k := range SnoozeFields {
 		delete(fields, k)
 	}
+}
+
+// Running reports whether the sequence says that an evaluation is writing.
+func Running(seq controlstate.Entry) bool { return seq.Fields[FieldRunningSince] != "" }
+
+// SetRunning marks the sequence's fields with the evaluation that writes.
+func SetRunning(fields map[string]string, evaluationID, since string, alerts int) {
+	ClearRunning(fields)
+	if evaluationID != "" {
+		fields[FieldRunningEvaluation] = evaluationID
+	}
+	fields[FieldRunningSince], fields[FieldRunningAlerts] = since, strconv.Itoa(alerts)
+}
+
+// ClearRunning removes the mark of SetRunning.
+func ClearRunning(fields map[string]string) {
+	delete(fields, FieldRunningEvaluation)
+	delete(fields, FieldRunningSince)
+	delete(fields, FieldRunningAlerts)
 }
 
 // Status units an alert can hold, as the evaluation planner moves them.
@@ -231,6 +260,9 @@ func changeWith(ctx context.Context, cs controlstate.ControlState, read controls
 		if !mutate(ruleFields, seqFields) {
 			return nil, nil
 		}
+		// An evaluation that is writing judged the former definition: its next
+		// batch conflicts, and it reads the sources again.
+		ClearRunning(seqFields)
 		claim := seq.Write(seqFields)
 		claim.Record = &controlstate.Record{Kind: "activity", Fields: activityFields(activity, map[string]string{
 			"action": action, "at": at, "ruleVersion": fmt.Sprint(rule.Version),

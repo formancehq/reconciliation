@@ -208,6 +208,9 @@ func ClaimIntentFrom(ctx context.Context) *ClaimIntent {
 // the first commit, the marker lands before anything else the request
 // writes: a request that finds its Ref held has written nothing.
 //
+// A unit of work marked Partial is left out: a request cut short after it has
+// no marker, so sending it again runs it again. It must be safe to repeat.
+//
 // The claim is part of the unit's content, so two requests with different Refs
 // are never taken for one another. Loads and lists note the first
 // entity the request reads, for a claim-only marker (CommitClaim).
@@ -245,7 +248,7 @@ func (c claiming) Commit(ctx context.Context, uow UnitOfWork) (Receipt, error) {
 // of work the request commits and has a write to hang the marker on.
 func (c claiming) pending(ctx context.Context, uow UnitOfWork) (*ClaimIntent, bool) {
 	in := ClaimIntentFrom(ctx)
-	if in == nil || uow.Claim != nil || len(uow.Put) == 0 {
+	if in == nil || uow.Partial || uow.Claim != nil || len(uow.Put) == 0 {
 		return nil, false
 	}
 	in.mu.Lock()

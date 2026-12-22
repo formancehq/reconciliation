@@ -270,10 +270,10 @@ paths:
       tags: [reconciliation.v3]
       summary: Evaluate a rule now
       description: |
-        Evaluates the rule for the period of the current time and commits the capture and every
-        alert transition in one atomic write. Evaluating a past period is not supported. A
-        concurrent evaluation of the same rule is re-planned by the server; 409 means it kept
-        losing to other evaluations. A failing read or write is recorded as a capture with
+        Evaluates the rule for the period of the current time, from one reading of the sources, and
+        commits every alert transition, then the capture. Most evaluations are one atomic write; one
+        with hundreds of alerts is several, and its capture lands with the last. Evaluating a past
+        period is not supported. 409 means another evaluation of the rule replaced this one. A failing read or write is recorded as a capture with
         `verdict: error` and raises the rule's `evaluation.failed` meta-alert.
 
         Requires `reconciliation:write`.
@@ -1672,11 +1672,6 @@ components:
           allOf:
           - $ref: '#/components/schemas/Actor'
           description: Who asked for the evaluation. Absent on a scheduled one.
-        changesDeferred:
-          type: integer
-          description: |
-            Resolutions and occurrences past what one evaluation writes (200 alerts), left to the
-            next evaluations. Absent when zero.
         notable:
           type: boolean
           description: |
@@ -2485,6 +2480,30 @@ components:
           description: The last evaluation's ID. Its capture (`evaluationID`) and the alerts it opened or
             moved (`lastEvaluationID`) carry the same one, so a client links the rule's last run to its
             alerts without reading a capture. Absent until the rule has run.
+        runningEvaluation:
+          type: object
+          readOnly: true
+          required:
+          - evaluationID
+          - since
+          - alertCount
+          - interrupted
+          description: The evaluation that is writing its alerts, when it writes more than one batch
+            holds. Its capture comes last. Absent otherwise.
+          properties:
+            evaluationID:
+              type: string
+              format: uuid
+            since:
+              type: string
+              format: date-time
+              description: When the evaluation finished reading its sources.
+            alertCount:
+              type: integer
+              description: How many alerts it changes.
+            interrupted:
+              type: boolean
+              description: True two minutes after `since`. The next evaluation of the rule replaces it.
         alerts:
           $ref: '#/components/schemas/AlertCounts'
     RulePatchRequest:

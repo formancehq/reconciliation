@@ -72,7 +72,7 @@ flowchart TB
 |---|---|---|
 | **HTTP** | Typed surface, auth scopes, cursor pagination, `If-Match` | handlers in [`internal/api/`](../../internal/api/), routes in [`router.go`](../../internal/api/router.go) |
 | **Service** | Validation, evaluation orchestration, transaction-reference checks, recovery, events | `PortService` ([`port*.go`](../../internal/api/service/)) |
-| **Lifecycle** | Plans every write as one unit of work: the capture and every alert transition of an evaluation, or one action | `rulelife`, `alertlife` |
+| **Lifecycle** | Plans every write as units of work: every alert transition of an evaluation, then its capture; or one action | `rulelife`, `alertlife` |
 | **Port** | Versioned entities, status moves, counters, records; conflicts as `ErrConflict` | `controlstate.Store`, `ledgerstate.Store` |
 | **Templates** | Typed specs; per-fingerprint outcomes; exact integer and rational arithmetic | `Evaluator`, `Outcome`, `Registry` |
 | **Engine** | Resolvers and evaluation limits shared by every template | `Engine`, `EvalInput`, `Resolvers`, `Limits` |
@@ -148,8 +148,10 @@ external and read-only to it. The layout is one account per entity (RFC 0022):
 - **Records.** A capture, a rule change and each alert transition are records, found by the
   account their transaction posts to. A record belongs to the write it describes
   and shares its transaction, so state and history commit together.
-- **Units of work.** An evaluation commits its capture and every alert transition in one batch.
-  Its idempotency key hashes its content, versions read and evaluation ID included, so a
+- **Units of work.** An evaluation commits every alert transition and its capture in one batch, or
+  in several when hundreds of alerts move, the capture in the last
+  ([workflows.md](./workflows.md#6b-what-one-evaluation-writes)).
+  A batch's idempotency key hashes its content, versions read and evaluation ID included, so a
   retransmit is deduplicated and a concurrent writer loses on the version reference instead.
 
 The programs (`cs_write`, `cs_record`) are stored Numscript,

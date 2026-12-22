@@ -282,8 +282,8 @@ func TestAcceptValidatesExpiresAt(t *testing.T) {
 }
 
 // Race: an acknowledgement lands while an evaluation reads the sources. The
-// occurrence holds the alert's OPEN unit, which the ack moved to ACK, so the
-// evaluation re-plans once: both land and the alert stays acknowledged.
+// occurrence expects the alert's version, which the ack took, so the evaluation
+// plans again, on what it read: both land and the alert stays acknowledged.
 func TestAckDuringAnEvaluationKeepsBoth(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
@@ -299,7 +299,7 @@ func TestAckDuringAnEvaluationKeepsBoth(t *testing.T) {
 		return []alertlife.Outcome{fail("a", "-1")}, nil
 	}, 3)
 	require.NoError(t, err)
-	assert.Equal(t, 2, f.reads, "one re-plan")
+	assert.Equal(t, 1, f.reads, "the action on the alert does not make it read again")
 	a := f.alert("a")
 	assert.Equal(t, alertlife.StatusAck, a.Fields[alertlife.FieldStatus])
 	assert.Equal(t, map[string]int64{"ACK": 1}, a.Balances)
@@ -370,7 +370,7 @@ func TestOccurrenceRecordsItsEvent(t *testing.T) {
 
 // Race: a person accepts an alert while an evaluation that passes reads the
 // sources. The auto-resolution planned on the open alert conflicts; the
-// evaluation loads again, reads again and resolves the accepted alert.
+// evaluation loads again and resolves the accepted alert, on what it read.
 func TestAcceptDuringAPassingEvaluationReplans(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
@@ -387,7 +387,7 @@ func TestAcceptDuringAPassingEvaluationReplans(t *testing.T) {
 		return []alertlife.Outcome{pass("a")}, nil
 	}, 3)
 	require.NoError(t, err)
-	assert.Equal(t, 2, f.reads, "the conflict made the evaluation read again")
+	assert.Equal(t, 1, f.reads, "the action on the alert does not make it read again")
 	assert.Equal(t, 1, sum.Resolved)
 	a := f.alert("a")
 	assert.Equal(t, alertlife.StatusResolved, a.Fields[alertlife.FieldStatus])
@@ -424,12 +424,12 @@ func TestEvaluationFailedMetaAlert(t *testing.T) {
 	assert.Equal(t, alertlife.StatusResolved, snap.Get(meta).Fields[alertlife.FieldStatus], "the next successful run resolves it")
 }
 
-// More alerts to open than one run writes: the evaluation fails and says so,
+// More alerts to open than the rule allows: the evaluation fails and says so,
 // opens none, and keeps what it found. The next one that fits clears it.
 func TestTooManyAlertsFailTheEvaluation(t *testing.T) {
 	f := newFixture(t)
 	run := f.run()
-	run.MaxWrites = 2
+	run.MaxAlerts = func(controlstate.Entry) int { return 2 }
 	three := []alertlife.Outcome{fail("a", "-1"), fail("b", "-1"), fail("c", "-1")}
 	for i := range three {
 		three[i].Extra = map[string]string{alertlife.FieldEvidence: `{"residual":"-1"}`}
@@ -506,8 +506,11 @@ func TestPlanIsPure(t *testing.T) {
 	n := 0
 	run := alertlife.Run{RuleID: rule, Period: period, At: t0, NewEventID: func() string { n++; return fmt.Sprint("ev-", n) }}
 
-	uow, sum, err := alertlife.Plan(run, alertlife.State{Seq: seq}, []alertlife.Outcome{fail("a", "-1")}, nil)
+	plan, sum, err := alertlife.Plan(run, alertlife.State{Seq: seq}, []alertlife.Outcome{fail("a", "-1")}, nil)
 	require.NoError(t, err)
+	require.Len(t, plan.Batches, 1)
+	uow := plan.Batches[0]
+	assert.False(t, uow.Partial)
 	assert.Equal(t, 1, sum.Opened)
 	assert.NoError(t, uow.Validate())
 	assert.Equal(t, seqKey, uow.Put[0].Key, "the capture claims the sequence")

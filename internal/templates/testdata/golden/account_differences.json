@@ -1672,6 +1672,49 @@
         "alertPer": "merchant"
       },
       "invalid": true
+    },
+    {
+      "name": "max_alerts_needs_alert_per_account",
+      "description": "maxAlerts limits the alerts of a rule with one alert per account; a rule with one alert has none to limit.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$match": {
+              "address": "batch:*"
+            }
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "max": "0"
+        },
+        "maxAlerts": 1000
+      },
+      "invalid": true
+    },
+    {
+      "name": "max_alerts_is_bounded",
+      "description": "maxAlerts is from 1 to 5,000.",
+      "spec": {
+        "accounts": {
+          "id": "batches",
+          "ledger": "settlement",
+          "query": {
+            "$match": {
+              "address": "batch:*"
+            }
+          },
+          "asset": "EUR/2"
+        },
+        "limit": {
+          "max": "0"
+        },
+        "alertPer": "account",
+        "maxAlerts": 5001
+      },
+      "invalid": true
     }
   ]
 }

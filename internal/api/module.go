@@ -138,7 +138,7 @@ func handleServiceErrors(w http.ResponseWriter, r *http.Request, err error) {
 		// on the Ledger, its refusal: it goes to the logs. The ETag header,
 		// where the handler sets one, gives the current version.
 		v5log.FromContext(r.Context()).Infof("conflict: %v", err)
-		api.WriteErrorResponse(w, http.StatusConflict, ErrConflict, conflictMessage(r))
+		api.WriteErrorResponse(w, http.StatusConflict, ErrConflict, conflictMessage(r, err))
 	case errors.Is(err, controlstate.ErrClaimed):
 		// The idempotency middleware answers instead, as a replay; this only
 		// shows if a request without it hits a held marker.
@@ -166,7 +166,10 @@ func handleServiceErrors(w http.ResponseWriter, r *http.Request, err error) {
 
 // conflictMessage is what a 409 CONFLICT tells the caller: which entity moved,
 // named by the path, and what to do.
-func conflictMessage(r *http.Request) error {
+func conflictMessage(r *http.Request, err error) error {
+	if errors.Is(err, service.ErrSuperseded) {
+		return errors.New("another evaluation of this rule started before this one was complete, and replaces it: read the rule's last evaluation")
+	}
 	entity := "entity"
 	switch first, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/"); first {
 	case "rules":

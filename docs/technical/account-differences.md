@@ -101,6 +101,7 @@ configured keeps working as in step 1 after step 2 ships.
 | `contextKeys` | 0 to 8 metadata keys, copied to the file and to the answer of an evaluation, never to the alert. A value is cut at 128 bytes and marked as cut. A missing key is shown as missing and never changes the verdict. The values leave the data ledger, so they must not hold secrets or personal data. |
 | `alertPer` | `rule`, one alert for the set (the default), or `account`, one alert per account above its limit (D12, D30). |
 | `listWithin` | Step 2, not built: whether the file also lists the accounts within the limit that are not at zero (D19). Off by default: with `min: "0"` alone, every positive wallet is within. The service refuses it until the file exists. |
+| `maxAlerts` | 1 to 5,000, 200 by default, with `alertPer: account` only (2026-12-22): how many alerts one evaluation may open or reopen. |
 | `maxAccountsScanned` | Lowers the engine's budget of 50,000. It cannot raise it. |
 
 **Zero is always accepted.** An EPHEMERAL account at zero is not in the read, so a rule that asks for at least
@@ -284,7 +285,7 @@ hundreds of batches a day, a single alert would also stay open for good. The rul
 | Alerts | One per period, for the whole set | One per account above its limit |
 | Accounts named in the alert and its event | None (D26) | The account, its balance, the reported amount, the limit applied and the `contextKeys` |
 | Acceptance | Needs [the file of the run](#what-an-acceptance-covers) | Needs no file: it compares the difference of that account |
-| More than 200 accounts change in one run | Nothing special | More than 200 opens or reopens: none happens and the evaluation fails (`evaluation.failed`). Resolutions fill what is left and the next runs resolve the rest (D14) |
+| More than 200 accounts change in one run | Nothing special | More than `maxAlerts` opens or reopens: none happens and the evaluation fails (`evaluation.failed`). Resolutions have no limit (D14) |
 | Capture | The figures | The figures, no account named |
 
 A change of `alertPer` on an existing rule closes the alerts of the old mode as `not_reported` at the next run,
@@ -307,8 +308,8 @@ and opens those of the new one.
 6. The same account above its limit again reopens the same alert (`failed_again`).
 7. Acknowledge, resolve, accept and snooze work per alert. An acceptance compares that account's own
    difference.
-8. Opens and reopens stay all or nothing above 200: the evaluation fails. Resolutions fill what is left, the next runs
-   resolve the rest, and the capture records `changesDeferred` (D14).
+8. Opens and reopens stay all or nothing above `maxAlerts`, 200 by default: the evaluation fails. Resolutions
+   have no limit. An evaluation past one Ledger batch is written in several, from one reading, its capture last (D14).
 
 Two choices were made while building it:
 
@@ -723,7 +724,7 @@ Measured or estimated on 2026-12-16. The scratch tests are not committed. Sizes 
 
 | Option | For | Why not |
 |---|---|---|
-| One alert per account | An action on each account. This is what PROD-261 asks for. | 6.5 KB per account, kept for life: about 12 GB per year at 5,000 accounts per day. A run moves at most 200 alerts, or 712 KiB of metadata (138 to 171 opens with 2 KiB of evidence each). Past that, nothing moves and the evaluation fails, so more than 200 resolutions would block the rule for good. |
+| One alert per account | An action on each account. This is what PROD-261 asks for. | 6.5 KB per account, kept for life: about 12 GB per year at 5,000 accounts per day. Each alert that opens sends an event. |
 | One EPHEMERAL account per item in the control ledger | The Ledger pages the list. 45,000 items listed in 0.47 s. 0.17 KB per item. | The history stays for life. Entries and exits take several batches (4,000 items at most on rc.6, 2,000 on main). Exposed to EN-3712. |
 | The list in transaction metadata | No item account. The replay of 90 days takes 0.39 s. 0.13 KB per item. Up to about 11,000 items in one unit of work. | The history stays for life: 4.9 GB per year at 100,000 accounts per day, 49 GB at 1,000,000. |
 | A Ledger query checkpoint per run | The whole state of that moment | It covers every ledger of the cluster, at most 10 exist by default, a restore loses them, and the list has to be computed again. |
@@ -738,10 +739,9 @@ Measured or estimated on 2026-12-16. The scratch tests are not committed. Sizes 
   instead of 30 ms. The cause is the two range deletions per purged account: a build without them stays fast
   after 200,000 purges. Only a manual compaction fixes it. rc.6 is not affected. **A data ledger with many
   EPHEMERAL batch accounts meets it, whatever the design here.**
-- **4,096 attributes per batch** (`--max-execution-plan-size`, `EXECUTION_PLAN_TOO_LARGE`). The planner's caps do
-  not know this limit. With 200 alerts open, an evaluation that opens 200 more is refused. The run records an
-  error and `evaluation.failed` opens, so nothing is silent. Today's templates have too few fingerprints to
-  reach it.
+- **4,096 attributes per batch** (`--max-execution-plan-size`, `EXECUTION_PLAN_TOO_LARGE`). Since 2026-12-22 an
+  evaluation counts them and is cut into batches that stay under it
+  ([workflows.md](./workflows.md#6b-what-one-evaluation-writes)).
 
 ## Ledger facts
 
@@ -795,7 +795,7 @@ part.
 | D11 | A separate template, or a `scope` on `balance_bounds` | A separate template, generic, with no customer convention in its spec |
 | D12 | One alert per account, or one that lists the accounts | Both, at the choice of the rule (revised 2026-12-17). The first decision was one alert per rule only; a customer then needed an audit trail for each account |
 | D13 | How the alert of a drained account resolves, in `account` mode | Its exact address is read: zero or not found resolves it as `auto`, funds still there as `not_reported`, a failed read moves nothing (2026-12-18) |
-| D14 | What happens past 200 alerts, in `account` mode | Opens and reopens all or nothing; resolutions fill what is left and the next runs resolve the rest (2026-12-18) |
+| D14 | What happens past 200 alerts, in `account` mode | Opens and reopens all or nothing, past a limit the rule sets (`maxAlerts`); resolutions have no limit, and a large evaluation is written in several batches (2026-12-18, revised 2026-12-22) |
 | D15 | How fixed bounds and basis points combine | They do not: a rule has one or the other |
 | D16 | Periodic rules | Allowed, at the customer's choice |
 | D17 | Events when nothing changed | None, for every template and both modes: an unchanged failure records no occurrence and sends no event (2026-12-18) |
