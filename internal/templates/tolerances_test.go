@@ -47,6 +47,12 @@ func TestUnmarshalSpec_RejectsUnknownFields(t *testing.T) {
 			require.ErrorIs(t, err, ErrInvalidSpec)
 			require.ErrorContains(t, err, `unknown field "ledgr"`)
 
+			// So is a key written twice, of which decoding keeps the last one.
+			twice := strings.Replace(string(m[key]), `"ledger":`, `"ledger":"other","ledger":`, 1)
+			err = ev.Validate(withField(t, tc.spec, key, twice))
+			require.ErrorIs(t, err, ErrInvalidSpec)
+			require.ErrorContains(t, err, `"ledger" is written twice`)
+
 			// One JSON value, nothing after it.
 			err = ev.Validate(append(append(json.RawMessage{}, tc.spec...), []byte(` {}`)...))
 			require.ErrorIs(t, err, ErrInvalidSpec)

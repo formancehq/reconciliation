@@ -20,7 +20,7 @@ function draftFor(kind: "balance_equation" | "source_consensus"): RuleFormDraft 
     name: "rule",
     sources: draft.sources.map((source, index) => ({
       ...source,
-      query: { $match: { address: `s${index}:` } },
+      query: { $match: { address: `s${index}:*` } },
     })),
   }
 }
@@ -94,6 +94,15 @@ test("under every asset each row is its own asset, in its own precision", () => 
   }
   assert.deepEqual(validateRuleForm(draft), [])
   assert.deepEqual(specOf(draft).tolerances, { "USD/2": "5", JPY: "10" })
+})
+
+test("an address that ends with a colon is refused: no account has one", () => {
+  const draft = draftFor("balance_equation")
+  draft.sources[0].query = { $match: { address: "treasury:" } }
+  assert.deepEqual(
+    validateRuleForm(draft).map((issue) => [issue.path, issue.message]),
+    [["sources[0].query", 'No account ends with ":". Write "treasury:*" for the accounts under it.']]
+  )
 })
 
 test("under every asset, a wildcard, invalid or duplicate key is refused", () => {

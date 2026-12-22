@@ -67,9 +67,16 @@ carries a `scope` field.
 > would need an explicit alignment key and a rule for missing rows; the decision is in the
 > [ADR-004 amendment](../prd/adr-004-multi-source-comparisons.md).
 
-**Query selector.** A source's `query` is translated to a ledger account filter by `dataLedgerLeaf` ([resolver.go](../../internal/ledger/resolver.go)). A query with no predicate is never read as no filter: the reader refuses it (`ledgerschema.ErrEmptyQuery`), so a rule stored with one fails its evaluation instead of passing. Leaf keys `address` and `metadata[<key>]` combine with `$and`/`$or`/`$not`:
-- `address` — `$match` only: trailing-`*` prefix, else exact.
+**Query selector.** A source's `query` is translated to a ledger account filter by `dataLedgerLeaf` ([resolver.go](../../internal/ledger/resolver.go)). Leaf keys `address` and `metadata[<key>]` combine with `$and`/`$or`/`$not`:
+- `address` — `$match` only: trailing-`*` prefix, else exact. The accounts under `treasury` are `treasury:*`.
 - `metadata[<key>]` — `$match` (string / bool / integer equality), `$gt`/`$gte`/`$lt`/`$lte` (numeric or datetime-micros comparison), `$exists` (bool). `$like`/`$in` are not supported. A number is an integer in the `int64` range, written in digits: it reaches the Ledger exactly, never through a float, so `9007199254740993` filters on itself and not on `2^53`. A fraction (`1.5`, `2.0`), an exponent (`1e3`) or a value past `int64` is refused.
+
+A query that would check nothing is refused, because a rule on it passes whatever happens:
+- no predicate, or a `$and` or a `$or` with no condition (`ledgerschema.ErrEmptyQuery`);
+- an address no account can have, such as `treasury:` or `a b`, or conditions that exclude each other, such as a `$and` of `bank:*` and `psp:*` (`ErrMatchesNone`);
+- every account, such as the address `*` (`ErrMatchesAll`): the balances of a whole ledger sum to zero. `account_differences` accepts it, because it checks each account alone.
+
+A key written twice in one object of the spec, queries included, is refused too: JSON decoding would keep the last one and drop the other. Create, preview and a `PATCH` answer `400 VALIDATION`. A rule stored with such a query fails its evaluation instead of passing. A well-formed address that no account has yet is accepted: the account may come later, and reads as zero until then.
 
 A `metadata[<key>]` filter needs the target ledger to have declared that key's type **and** built its accounts index; the ledger enforces this at query time. So create, preview and a `PATCH` that carries the template validate every query against its ledger up front (`Reader.ValidateQuery`, dry-run probe) — a query on an unindexed / type-incompatible key (Ledger reason `INDEX_NOT_FOUND`), or a condition the target refuses (`FILTER_COMPILATION_ERROR`), is rejected as `400 VALIDATION` naming the key, rather than left to ERROR at evaluation. A ledger that does not exist or was deleted (`LEDGER_NOT_FOUND`, `LEDGER_DELETED`, or a bare `NotFound`, which is what the Ledger answers an account read on a missing ledger) is a `400` too. A ledger that cannot be reached answers `503`. The refusal is classified by its `ErrorInfo` reason: any other refusal, one without a reason included (a Ledger behind the protocol gate), is not the rule's fault and answers `500`. `address`-only queries need no index, except in `account_differences`, whose read also needs the ledger's account-asset index (`Reader.ValidateHoldingsQuery` probes it).
 

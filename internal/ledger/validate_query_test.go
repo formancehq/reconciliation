@@ -73,26 +73,45 @@ func (s *countingReads) AggregateVolumes(context.Context, *servicepb.AggregateVo
 	return &commonpb.AggregateResult{}, nil
 }
 
-// A query with no predicate would read the whole ledger, whose balances sum
-// to zero in double entry, so a rule on it passes without checking anything.
-// Every read refuses it before it reaches the Ledger: a rule that holds one
-// fails its evaluation instead of passing.
-func TestAnEmptyQueryNeverReachesTheLedger(t *testing.T) {
+// A query that sums the whole ledger, whose balances sum to zero in double
+// entry, or matches no account at all gives a rule that passes without checking
+// anything. Every read refuses it before it reaches the Ledger: a rule that
+// holds one fails its evaluation instead of passing. A read account by account
+// takes the whole ledger, since it checks each account alone.
+func TestAQueryThatChecksNothingNeverReachesTheLedger(t *testing.T) {
 	t.Parallel()
 
 	srv := &countingReads{}
 	reader := NewReader(dialBufconn(t, srv))
-	empty := json.RawMessage(`{}`)
-
-	require.ErrorIs(t, reader.ValidateQuery(t.Context(), "books", empty), ErrQueryUnsupported)
-	_, err := reader.AggregateBalance(t.Context(), "books", empty)
-	require.ErrorIs(t, err, schema.ErrEmptyQuery)
-	_, err = reader.ListAccounts(t.Context(), "books", empty, 10)
-	require.ErrorIs(t, err, schema.ErrEmptyQuery)
-	require.ErrorIs(t, reader.ValidateHoldingsQuery(t.Context(), "books", empty, "EUR/2"), ErrQueryUnsupported)
-	_, err = reader.ListHoldings(t.Context(), "books", empty, "EUR/2", 10)
-	require.ErrorIs(t, err, schema.ErrEmptyQuery)
+	for _, q := range []string{
+		`{}`,
+		`{"$and":[]}`,
+		`{"$not":{"$or":[]}}`,
+		`{"$match":{"address":""}}`,
+		`{"$match":{"address":"treasury:"}}`,
+		`{"$and":[{"$match":{"address":"bank:*"}},{"$match":{"address":"psp:*"}}]}`,
+		`{"$match":{"address":"treasury:*"},"$match":{"address":"bank:*"}}`,
+	} {
+		query := json.RawMessage(q)
+		require.ErrorIs(t, reader.ValidateQuery(t.Context(), "books", query), ErrQueryUnsupported, q)
+		_, err := reader.AggregateBalance(t.Context(), "books", query)
+		require.Error(t, err, q)
+		_, err = reader.ListAccounts(t.Context(), "books", query, 10)
+		require.Error(t, err, q)
+		require.ErrorIs(t, reader.ValidateHoldingsQuery(t.Context(), "books", query, "EUR/2"), ErrQueryUnsupported, q)
+		_, err = reader.ListHoldings(t.Context(), "books", query, "EUR/2", 10)
+		require.Error(t, err, q)
+	}
+	all := json.RawMessage(`{"$match":{"address":"*"}}`)
+	require.ErrorIs(t, reader.ValidateQuery(t.Context(), "books", all), ErrQueryUnsupported)
+	_, err := reader.AggregateBalance(t.Context(), "books", all)
+	require.ErrorIs(t, err, schema.ErrMatchesAll)
 	require.Zero(t, srv.reads.Load())
+
+	require.NoError(t, reader.ValidateHoldingsQuery(t.Context(), "books", all, "EUR/2"))
+	_, err = reader.ListHoldings(t.Context(), "books", all, "EUR/2", 10)
+	require.NoError(t, err)
+	require.Equal(t, int32(2), srv.reads.Load())
 }
 
 // ValidateQuery blames the query only for the reasons the Ledger gives a

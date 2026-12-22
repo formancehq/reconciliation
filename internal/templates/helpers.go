@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+
+	"github.com/formancehq/reconciliation/internal/ledgerschema"
 )
 
 // zeroIfNil normalises a missing per-asset balance to 0. Shared by every
@@ -67,7 +69,8 @@ func unionAssets[V any](maps ...map[string]V) []string {
 // wrapped errors so every template's Validate produces a uniform error class.
 // An unknown field is refused and named: a misspelled or retired field would
 // otherwise be dropped silently and the rule would check something else than
-// what its author wrote.
+// what its author wrote. So would a key written twice, of which only the last
+// one counts.
 func unmarshalSpec(raw json.RawMessage, into any) error {
 	if len(raw) == 0 {
 		return fmt.Errorf("%w: spec is empty", ErrInvalidSpec)
@@ -85,6 +88,9 @@ func unmarshalSpec(raw json.RawMessage, into any) error {
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return fmt.Errorf("%w: spec must be a single JSON value", ErrInvalidSpec)
+	}
+	if key := ledgerschema.DuplicateKey(raw); key != "" {
+		return fmt.Errorf("%w: %q is written twice in the same object", ErrInvalidSpec, key)
 	}
 	return nil
 }

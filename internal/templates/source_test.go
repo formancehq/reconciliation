@@ -11,7 +11,7 @@ import (
 // answers 400 VALIDATION and names the field path the client sent.
 func TestNamedSourceRejectsAnIncompleteSource(t *testing.T) {
 	t.Parallel()
-	valid := V2NamedSource{ID: "bank", Ledger: "bank", Query: json.RawMessage(`{"$match":{"address":"stmt:"}}`), Asset: "USD/2"}
+	valid := V2NamedSource{ID: "bank", Ledger: "bank", Query: json.RawMessage(`{"$match":{"address":"stmt:*"}}`), Asset: "USD/2"}
 	for _, tc := range []struct {
 		name   string
 		edit   func(*V2NamedSource)

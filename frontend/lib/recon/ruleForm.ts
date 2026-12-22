@@ -583,6 +583,8 @@ export function validateRuleForm(draft: RuleFormDraft): RuleFormIssue[] {
         add(`${prefix}.query`, "Choose the accounts this source reads, for example bank:main or customers:*.")
       else if (address === "*")
         add(`${prefix}.query`, '"*" matches every account of the ledger. Narrow it to the accounts this source reconciles.')
+      else if (typeof address === "string" && address.trim().endsWith(":"))
+        add(`${prefix}.query`, `No account ends with ":". Write "${address.trim()}*" for the accounts under it.`)
     }
     if (source.kind === "account_metadata" && !source.metadataKey.trim())
       add(`${prefix}.metadataKey`, "Metadata key is required.")

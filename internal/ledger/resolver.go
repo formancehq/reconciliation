@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -37,7 +38,7 @@ func NewReader(client *Client) *Reader {
 // consistent (one server-side snapshot); cross-ledger reads are per-source and
 // their skew is absorbed by the template's tolerance (ADR-003).
 func (r *Reader) AggregateBalance(ctx context.Context, ledgerName string, query json.RawMessage) (map[string]*big.Int, error) {
-	filter, err := schema.TranslateQuery(query, dataLedgerLeaf)
+	filter, err := schema.TranslateSumQuery(query, dataLedgerLeaf)
 	if err != nil {
 		return nil, fmt.Errorf("translate query for %s: %w", ledgerName, err)
 	}
@@ -51,7 +52,7 @@ func (r *Reader) AggregateBalance(ctx context.Context, ledgerName string, query 
 // never silently truncates — once more than limit accounts have been seen,
 // enforcing the evaluation's accounts budget mid-stream (no fetch-all).
 func (r *Reader) ListAccounts(ctx context.Context, ledgerName string, query json.RawMessage, limit int) ([]engine.Account, error) {
-	filter, err := schema.TranslateQuery(query, dataLedgerLeaf)
+	filter, err := schema.TranslateSumQuery(query, dataLedgerLeaf)
 	if err != nil {
 		return nil, fmt.Errorf("translate query for %s: %w", ledgerName, err)
 	}
@@ -100,7 +101,8 @@ var errProbeStop = errors.New("probe: stop")
 // ValidateQuery reports whether query is translatable and the target ledger can
 // actually plan it — the create-time guard against a rule that would only ERROR
 // at evaluation (POST /rules). It translates the query (→ ErrQueryUnsupported on a
-// bad operator/key/value, or an empty query) then issues a bounded probe read.
+// bad operator/key/value, or a query that would check nothing) then issues a
+// bounded probe read.
 // The probe's refusal is classified by its ErrorInfo reason, never by its gRPC
 // code alone (AGENTS.md, invariant 3; Ledger main f75d690cf,
 // internal/domain/errors.go):
@@ -120,7 +122,7 @@ var errProbeStop = errors.New("probe: stop")
 // none), is returned as it is: it is not the caller's mistake. Zero matches is
 // success. An address-only query needs no index and always passes.
 func (r *Reader) ValidateQuery(ctx context.Context, ledgerName string, query json.RawMessage) error {
-	filter, err := schema.TranslateQuery(query, dataLedgerLeaf)
+	filter, err := schema.TranslateSumQuery(query, dataLedgerLeaf)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrQueryUnsupported, err)
 	}
@@ -175,7 +177,8 @@ func accountFromProto(ledgerName string, acct *commonpb.Account) engine.Account 
 // (a rule referencing an unindexed/incompatible key is rejected at create time by
 // ValidateQuery, not left to ERROR at evaluation):
 //
-//   - address:     `$match` only — trailing-`*` prefix, else exact.
+//   - address:     `$match` only — trailing-`*` prefix, else exact. An
+//     address no account can have is refused.
 //   - metadata[k]: `$match` (string / bool / integer equality), `$gt`/`$gte`/
 //     `$lt`/`$lte` (integer or datetime-micros comparison), `$exists` (bool).
 //
@@ -192,8 +195,21 @@ func dataLedgerLeaf(op, key string, value any) (*commonpb.QueryFilter, error) {
 	}
 }
 
+// The Ledger's account grammar: segments of letters, digits, _ and -, joined
+// by colons, 256 bytes at most (Ledger main 33b01bc66,
+// internal/domain/validation.go:511, invariants v0.11.0 account.go:29).
+var (
+	addressPattern       = regexp.MustCompile(`^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$`)
+	addressPrefixPattern = regexp.MustCompile(`^([a-zA-Z0-9_-]+:)*[a-zA-Z0-9_-]*$`)
+)
+
+const maxAddressBytes = 256
+
 // addressLeaf handles the address selector: `$match` only, with a trailing-`*`
-// meaning a prefix match and a plain string an exact address.
+// meaning a prefix match and a plain string an exact address. An address no
+// account can have is refused: it matches nothing, so a rule on it would pass
+// without checking anything. Ledger v2 read "treasury:" as a prefix; here it is
+// such an address.
 func addressLeaf(op string, value any) (*commonpb.QueryFilter, error) {
 	if op != "$match" {
 		return nil, fmt.Errorf("data-ledger query: address supports only $match, got %s", op)
@@ -204,8 +220,19 @@ func addressLeaf(op string, value any) (*commonpb.QueryFilter, error) {
 		return nil, fmt.Errorf("data-ledger query: address expects a string value, got %T", value)
 	}
 
-	if trimmed, isPrefix := strings.CutSuffix(s, "*"); isPrefix {
-		return schema.FilterAddressPrefix(trimmed), nil
+	const grammar = `an address is made of letters, digits, "_" and "-", in segments joined by ":", with "*" at the end only`
+	if prefix, isPrefix := strings.CutSuffix(s, "*"); isPrefix {
+		if !addressPrefixPattern.MatchString(prefix) || len(prefix) > maxAddressBytes {
+			return nil, fmt.Errorf("data-ledger query: %q cannot start an account: %s", s, grammar)
+		}
+		return schema.FilterAddressPrefix(prefix), nil
+	}
+
+	if !addressPattern.MatchString(s) || len(s) > maxAddressBytes {
+		if trimmed, isParent := strings.CutSuffix(s, ":"); isParent && addressPattern.MatchString(trimmed) {
+			return nil, fmt.Errorf("data-ledger query: %q cannot be an account: write %q for the accounts under it", s, s+"*")
+		}
+		return nil, fmt.Errorf("data-ledger query: %q cannot be an account: %s", s, grammar)
 	}
 
 	return schema.FilterAddressExact(s), nil

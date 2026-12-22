@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -300,10 +301,39 @@ func writeBalance(ctx context.Context, t *testing.T, c *Client, ledgerName, acco
 	writeColoredBalance(ctx, t, c, ledgerName, account, asset, "", amount)
 }
 
+// A query refuses an address that no account can have, by a copy of the
+// Ledger's grammar. The two must agree: with a narrower copy, a rule on an
+// account that exists would be refused; with a wider one, a rule on an account
+// that cannot exist would pass without checking anything.
+func TestIntegration_TheAddressGrammarIsTheLedgers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client, err := NewClient(itAddr(), nil)
+	require.NoError(t, err)
+	defer func() { _ = client.Close() }()
+	name := "recon-it-grammar-" + uuid.NewString()
+	defer func() { _ = ledgertest.DeleteLedger(ctx, client, name) }()
+	require.NoError(t, ledgertest.CreateLedger(ctx, client, name, nil, nil, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT))
+
+	for address, valid := range map[string]bool{
+		"bank": true, "bank:main": true, "Bank_1:sub-2:003": true, "-": true, strings.Repeat("a", 256): true,
+		strings.Repeat("a", 257): false, "": false, "bank:": false, ":bank": false, "bank::main": false,
+		"bank main": false, "bank.main": false, "bank/main": false, "bank\n": false, "bänk": false,
+	} {
+		_, queried := addressLeaf("$match", address)
+		written := mint(ctx, client, name, address, "USD/2", "", 1)
+		assert.Equal(t, valid, queried == nil, "query on %q: %v", address, queried)
+		assert.Equal(t, valid, written == nil, "account %q: %v", address, written)
+	}
+}
+
 // writeColoredBalance mints amount into one Ledger color bucket.
 func writeColoredBalance(ctx context.Context, t *testing.T, c *Client, ledgerName, account, asset, color string, amount uint64) {
 	t.Helper()
+	require.NoError(t, mint(ctx, c, ledgerName, account, asset, color, amount), "write %d %s (color %q) to %s@%s", amount, asset, color, account, ledgerName)
+}
 
+func mint(ctx context.Context, c *Client, ledgerName, account, asset, color string, amount uint64) error {
 	_, err := c.Apply(ctx, &servicepb.Request{
 		Type: &servicepb.Request_Apply{
 			Apply: &servicepb.LedgerApplyRequest{
@@ -324,7 +354,7 @@ func writeColoredBalance(ctx context.Context, t *testing.T, c *Client, ledgerNam
 			},
 		},
 	})
-	require.NoError(t, err, "write %d %s (color %q) to %s@%s", amount, asset, color, account, ledgerName)
+	return err
 }
 
 // requireEventualBalance retries the live aggregate read until it equals want

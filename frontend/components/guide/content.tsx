@@ -128,7 +128,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 				</P>
 				<ul className="list-disc space-y-1 pl-5 text-sm">
 					<li><strong>Tolerances are per asset, in the asset&apos;s major units</strong> (<em>10.00</em> for <Code>USD/2</Code>), and are stored exactly as integers in minor units. An asset without a tolerance is checked exactly; there is no default. <strong>Balance-bounds limits</strong>{' '}are entered as integers in minor units (cents: <Code>1000</Code> for <Code>USD/2</Code> is 10.00 USD). Everywhere else the UI shows amounts in major units, such as <em>12,000.00 USD</em>; hover a balance to see the exact integer.</li>
-					<li><strong>Accounts are chosen by an address selector.</strong>{' '}A trailing <Code>*</Code> matches by prefix (<Code>assets:cash:*</Code>); without it the address matches exactly. The selector cannot be empty or a bare <Code>*</Code>, which would read every account of the ledger.</li>
+					<li><strong>Accounts are chosen by an address selector.</strong>{' '}A trailing <Code>*</Code> matches by prefix (<Code>assets:cash:*</Code>); without it the address matches exactly, so the accounts under <Code>treasury</Code> are <Code>treasury:*</Code>, not <Code>treasury:</Code>. The selector cannot be empty or a bare <Code>*</Code>, which would read every account of the ledger.</li>
 					<li><strong>Metadata conditions</strong>{' '}narrow a source further: pick an indexed account-metadata key and an operator suited to its type. Use <em>equals</em> / <em>exists</em> for text and booleans, plus <em>&lt;</em> <em>≤</em> <em>&gt;</em> <em>≥</em> <em>between</em> for numbers and datetimes. Indexed keys are offered live, read through the reconciliation service&apos;s ledger connection.</li>
 				</ul>
 

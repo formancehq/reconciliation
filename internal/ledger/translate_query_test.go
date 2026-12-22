@@ -38,6 +38,29 @@ func TestDataLedgerQueryDialect(t *testing.T) {
 				`{"$and":[{"$exists":{"metadata[hold_expires_at]":false}},{"$lte":{"metadata[hold_created_at]":1757150100000000}}]}]}]}`,
 		},
 		{
+			name:    "a segment prefix without its star, as Ledger v2 wrote it",
+			query:   `{"$match":{"address":"treasury:"}}`,
+			wantErr: `write "treasury:*"`,
+		},
+		{name: "an empty address", query: `{"$match":{"address":""}}`, wantErr: "cannot be an account"},
+		{name: "a star before the end", query: `{"$match":{"address":"users:*:main"}}`, wantErr: "cannot be an account"},
+		{name: "a space", query: `{"$match":{"address":"treasury main"}}`, wantErr: "cannot be an account"},
+		{name: "an empty segment", query: `{"$match":{"address":"treasury::main"}}`, wantErr: "cannot be an account"},
+		{name: "an empty segment in a prefix", query: `{"$match":{"address":"treasury::*"}}`, wantErr: "cannot start an account"},
+		{name: "a leading colon in a prefix", query: `{"$match":{"address":":*"}}`, wantErr: "cannot start an account"},
+		{name: "two stars", query: `{"$match":{"address":"a:**"}}`, wantErr: "cannot start an account"},
+		{name: "a prefix within a segment", query: `{"$match":{"address":"treas*"}}`},
+		{name: "every character of an address", query: `{"$match":{"address":"Az09_-:b"}}`},
+		{
+			name:    "every account",
+			query:   `{"$match":{"address":"*"}}`,
+			wantErr: "every account",
+		},
+		{
+			name:  "a metadata filter on every account",
+			query: `{"$and":[{"$match":{"address":"*"}},{"$match":{"metadata[desk]":"ops1"}}]}`,
+		},
+		{
 			name:    "malformed JSON names the input",
 			query:   `{{{`,
 			wantErr: "invalid character",
@@ -56,7 +79,7 @@ func TestDataLedgerQueryDialect(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			filter, err := schema.TranslateQuery(json.RawMessage(tc.query), dataLedgerLeaf)
+			filter, err := schema.TranslateSumQuery(json.RawMessage(tc.query), dataLedgerLeaf)
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				require.Contains(t, err.Error(), tc.wantErr)

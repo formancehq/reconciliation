@@ -189,7 +189,7 @@ func TestAnAccountMetadataSourceThroughTheService(t *testing.T) {
 	spec, err := json.Marshal(templates.BalanceEquationSpec{
 		Sources: []templates.V2NamedSource{
 			{ID: "books", Ledger: "sub", Query: json.RawMessage(`{"$match":{"address":"a"}}`), Asset: "USD/2"},
-			{ID: "psp", Kind: templates.SourceAccountMetadata, Ledger: "psp", Query: json.RawMessage(`{"$match":{"address":"psp:"}}`), MetadataKey: "pspBalance", Asset: "USD/2"},
+			{ID: "psp", Kind: templates.SourceAccountMetadata, Ledger: "psp", Query: json.RawMessage(`{"$match":{"address":"psp:*"}}`), MetadataKey: "pspBalance", Asset: "USD/2"},
 		},
 		Terms: []templates.BalanceEquationTerm{{Source: "books", Coefficient: 1}, {Source: "psp", Coefficient: -1}},
 	})
