@@ -139,26 +139,6 @@ func TestUnsignedClientSendsUnsignedBatch(t *testing.T) {
 	require.NotNil(t, last.GetUnsigned())
 }
 
-// RegisterSigningKey must bypass the signer even when one is configured: the
-// ledger accepts an unsigned RegisterSigningKey only while its keystore is
-// empty, and it cannot verify a batch signed by a key it does not yet know. A
-// regression here signs the bootstrap registration and bricks first startup
-// against a fresh cluster — which no unsigned-client test would catch.
-func TestRegisterSigningKeyIsSentUnsignedEvenWhenSignerConfigured(t *testing.T) {
-	srv := &signingServer{}
-	client, key := signedClient(t, srv)
-
-	require.NoError(t, client.RegisterSigningKey(context.Background(), &key))
-
-	unsigned := srv.lastApply(t).GetUnsigned()
-	require.NotNil(t, unsigned, "the bootstrap registration must not be signed")
-
-	req := unsigned.GetRequests()[0].GetRegisterSigningKey()
-	require.NotNil(t, req)
-	require.Equal(t, key.ID, req.GetKeyId())
-	require.Equal(t, []byte(key.Public), req.GetPublicKey())
-}
-
 // Re-registering on every boot has to be a no-op, and it has to be a no-op by
 // checking first rather than by swallowing an error: once the keystore holds
 // our key, an unsigned re-registration is rejected for a missing signature, not
@@ -172,7 +152,12 @@ func TestRegisterConfiguredSigningKeySkipsAnAlreadyRegisteredKey(t *testing.T) {
 	require.Empty(t, srv.applies, "an already-registered key must not be re-registered")
 }
 
-func TestRegisterConfiguredSigningKeyRegistersAnAbsentKey(t *testing.T) {
+// The registration must bypass the signer: the ledger accepts an unsigned one
+// only while its keystore is empty, and it cannot verify a batch signed by a
+// key it does not know yet. A regression here signs the bootstrap registration
+// and breaks the first startup against a fresh cluster, which no
+// unsigned-client test would catch.
+func TestRegisterConfiguredSigningKeySendsAnAbsentKeyUnsigned(t *testing.T) {
 	srv := &signingServer{}
 	client, key := signedClient(t, srv)
 	srv.registered = []*commonpb.SigningKey{{KeyId: "someone-else", PublicKey: key.Public}}
@@ -180,8 +165,10 @@ func TestRegisterConfiguredSigningKeyRegistersAnAbsentKey(t *testing.T) {
 	require.NoError(t, client.RegisterConfiguredSigningKey(context.Background()))
 
 	unsigned := srv.lastApply(t).GetUnsigned()
-	require.NotNil(t, unsigned)
-	require.Equal(t, key.ID, unsigned.GetRequests()[0].GetRegisterSigningKey().GetKeyId())
+	require.NotNil(t, unsigned, "the bootstrap registration must not be signed")
+	req := unsigned.GetRequests()[0].GetRegisterSigningKey()
+	require.Equal(t, key.ID, req.GetKeyId())
+	require.Equal(t, []byte(key.Public), req.GetPublicKey())
 }
 
 func TestRegisterConfiguredSigningKeyIsNoOpWithoutASigner(t *testing.T) {
@@ -209,26 +196,11 @@ func TestRegisterConfiguredSigningKeyAcceptsAnotherReplicasRegistration(t *testi
 	require.Len(t, srv.applies, 2)
 }
 
-// A concurrent bootstrap can register the key between our check and our write,
-// so AlreadyExists is the benign race, not a failure.
-func TestRegisterSigningKeySwallowsAlreadyExists(t *testing.T) {
-	srv := &signingServer{applyErr: status.Error(codes.AlreadyExists, "key already registered")}
-	client, key := signedClient(t, srv)
-
-	require.NoError(t, client.RegisterSigningKey(context.Background(), &key))
-}
-
-func TestListSigningKeysReturnsTheKeystore(t *testing.T) {
-	srv := &signingServer{registered: []*commonpb.SigningKey{
-		{KeyId: "root", PublicKey: []byte("pub-root")},
-		{KeyId: "rotated", PublicKey: []byte("pub-rotated"), ParentKeyId: "root"},
-	}}
+func TestListSigningKeyIDsReturnsTheKeystore(t *testing.T) {
+	srv := &signingServer{registered: []*commonpb.SigningKey{{KeyId: "root"}, {KeyId: "rotated", ParentKeyId: "root"}}}
 	client := dialBufconn(t, srv)
 
-	keys, err := client.ListSigningKeys(context.Background())
+	ids, err := client.ListSigningKeyIDs(context.Background())
 	require.NoError(t, err)
-	require.Len(t, keys, 2)
-	require.Equal(t, "root", keys[0].KeyID)
-	require.Equal(t, "rotated", keys[1].KeyID)
-	require.Equal(t, "root", keys[1].ParentKeyID, "rotation ancestry must survive the read")
+	require.Equal(t, []string{"root", "rotated"}, ids)
 }

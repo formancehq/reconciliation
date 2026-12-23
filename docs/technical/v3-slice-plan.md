@@ -23,7 +23,7 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 ### S1, EN-2751: Ledger v3 transport and client core
 
 - **Take:** `internal/ledger/client.go` (Apply, `ApplyIdempotentReplay` with the `ledger-apply-replayed` trailer, signing hooks), `signing.go`, `pages.go` (paged accounts and transactions, oldest first), `transaction.go` (lookup by ID or reference); `internal/ledgerauth` (granular scopes, `RuntimeScopes`, `ProvisioningScopes`, no `god` claim); `internal/controlstate/ledgerstate/discovery.go` (protocol and limits at startup).
-- **Tests:** `client_retry_test.go`, `client_protocol_test.go`, `bufconn_test.go`, `signing_test.go`, `ledgerauth/token_test.go`, `transaction_it_test.go`, `TestIntegration_LeastPrivilegeScopes` (needs a Ledger with auth and TLS), `TestIntegration_Discover`.
+- **Tests:** `client_retry_test.go`, `client_protocol_test.go`, `bufconn_test.go`, `signing_test.go`, `ledgerauth/token_test.go`, `transaction_it_test.go`, `TestIntegration_LeastPrivilegeScopes` (needs a Ledger with auth and TLS), `TestIntegration_CheckProtocol`.
 - **Ticket predates the spike:** the scope list. The runtime needs `ReadLedger`, `ReadAccount`, `ReadTransaction`, `WriteTransaction` and `ReadOps`, and no `ReadQuery` or `ReadAudit` (`ReadAudit` left with the audit API on 2026-12-04) (checked on Ledger `main` `d1f02f137`, RFC 0022 `e2fe0f8`). No `Barrier` before reads: they are linearizable.
 - **Not in the spike:** the runtime holding only the runtime scopes by default (today it also claims the provisioning ones); dropping the `--ledger-auth-superuser` opt-in.
 

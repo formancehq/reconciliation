@@ -29,7 +29,7 @@ func evaluationUOW() controlstate.UnitOfWork {
 // Every transaction names a stored program at the pinned version and carries no
 // script text.
 func TestRequestsNameStoredPrograms(t *testing.T) {
-	s := &Store{ledger: "c", layout: Recon{}, limits: DefaultLimits}
+	s := &Store{ledger: "c", layout: Recon{}}
 	u := evaluationUOW()
 	u.Claim = &controlstate.Claim{Ref: "r", Subject: u.Put[0].Key}
 	reqs := batchOf(t, s, u)

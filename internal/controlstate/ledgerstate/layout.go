@@ -25,15 +25,12 @@ type Layout interface {
 	Gauge(k controlstate.Key) (string, error)
 	// Reference is the transaction reference that takes version v of k.
 	Reference(k controlstate.Key, v controlstate.Version) string
-	// Indexed lists the fields of a kind that a list can filter on.
-	Indexed(kind string) []string
-	// RecordIndexed lists the fields of a record kind that Records can filter
-	// on. RecordIndexed("") lists those of every kind, the only ones a filter
-	// without a kind reaches.
-	RecordIndexed(kind string) []string
+	// Indexed gives, by kind, the fields that a list can filter on.
+	Indexed() map[string][]string
+	// RecordIndexed gives, by record kind, the fields that Records can filter
+	// on; those under "" are on every record.
+	RecordIndexed() map[string][]string
 	AccountTypes() map[string]*commonpb.AccountType
-	AccountIndexes() []string
-	TxIndexes() []string
 }
 
 // Recon is the reconciliation chart of RFC 0022 (9959818):
@@ -57,57 +54,32 @@ const (
 	KindRelay = "relay"
 )
 
-func (Recon) rule(k controlstate.Key) (string, error) {
-	switch k.Kind {
-	case KindRule, KindEval:
-		return k.ID, nil
-	case KindAlert:
-		r, _, ok := strings.Cut(k.ID, ":")
-		if !ok {
-			return "", fmt.Errorf("%w: alert id %q is not rule:period:fp", controlstate.ErrInvalid, k.ID)
-		}
-		return r, nil
-	default:
-		return "", fmt.Errorf("%w: kind %q is not in the reconciliation chart", controlstate.ErrInvalid, k.Kind)
-	}
-}
+const (
+	periodPattern    = `^[0-9A-Za-z-]+$`
+	relayNamePattern = `^[a-z]+$`
+)
 
 var (
 	reconUUID   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	reconPeriod = regexp.MustCompile(`^[0-9A-Za-z-]+$`)
+	reconPeriod = regexp.MustCompile(periodPattern)
 	reconFP     = regexp.MustCompile(`^([0-9a-f]{2})+$`)
-	reconName   = regexp.MustCompile(`^[a-z]+$`)
+	reconName   = regexp.MustCompile(relayNamePattern)
 )
 
 // Address validates each segment against the chart before the ledger sees it,
 // so a malformed key fails with ErrInvalid and costs no batch.
-func (r Recon) Address(k controlstate.Key) (string, error) {
-	invalid := func() (string, error) {
-		return "", fmt.Errorf("%w: %s is outside the reconciliation chart", controlstate.ErrInvalid, k)
-	}
-	switch k.Kind {
-	case KindRule, KindEval:
-		if !reconUUID.MatchString(k.ID) {
-			return invalid()
-		}
-		if k.Kind == KindRule {
-			return "rule:" + k.ID, nil
-		}
+func (Recon) Address(k controlstate.Key) (string, error) {
+	switch p := strings.Split(k.ID, ":"); {
+	case k.Kind == KindRule && reconUUID.MatchString(k.ID):
+		return "rule:" + k.ID, nil
+	case k.Kind == KindEval && reconUUID.MatchString(k.ID):
 		return "eval:rule:" + k.ID, nil
-	case KindAlert:
-		p := strings.Split(k.ID, ":")
-		if len(p) != 3 || !reconUUID.MatchString(p[0]) || !reconPeriod.MatchString(p[1]) || !reconFP.MatchString(p[2]) {
-			return invalid()
-		}
-		return fmt.Sprintf("alert:rule:%s:per:%s:fp:%s", p[0], p[1], p[2]), nil
-	case KindRelay:
-		if !reconName.MatchString(k.ID) {
-			return invalid()
-		}
+	case k.Kind == KindRelay && reconName.MatchString(k.ID):
 		return "relay:" + k.ID, nil
+	case k.Kind == KindAlert && len(p) == 3 && reconUUID.MatchString(p[0]) && reconPeriod.MatchString(p[1]) && reconFP.MatchString(p[2]):
+		return "alert:rule:" + p[0] + ":per:" + p[1] + ":fp:" + p[2], nil
 	}
-	_, err := r.rule(k)
-	return "", err
+	return "", fmt.Errorf("%w: %s is outside the reconciliation chart", controlstate.ErrInvalid, k)
 }
 
 // KeyOf implements Layout.
@@ -152,7 +124,7 @@ func (r Recon) Gauge(k controlstate.Key) (string, error) {
 	if k.Kind == KindRelay {
 		return "pool:relay", nil
 	}
-	rule, _ := r.rule(k)
+	rule, _, _ := strings.Cut(k.ID, ":") // an alert's ID starts with its rule
 	return "pool:rule:" + rule, nil
 }
 
@@ -160,23 +132,17 @@ func (Recon) Reference(k controlstate.Key, v controlstate.Version) string {
 	return fmt.Sprintf("%s:%s:v%d", k.Kind, k.ID, v)
 }
 
-func (Recon) Indexed(kind string) []string {
-	switch kind {
-	case KindRule:
-		return []string{"template", "enabled", "state"}
-	case KindAlert:
-		return []string{"id", "status", "rule", "period", "fingerprint", "severity"}
+func (Recon) Indexed() map[string][]string {
+	return map[string][]string{
+		KindRule:  {"template", "enabled", "state"},
+		KindAlert: {"id", "status", "rule", "period", "fingerprint", "severity"},
 	}
-	return nil
 }
 
 // RecordIndexed gives a capture's period and verdict, the filters of a rule's
 // capture list, and notable on every record, the filter of a rule's timeline.
-func (Recon) RecordIndexed(kind string) []string {
-	if kind == "capture" {
-		return []string{recordNotable, "period", "verdict"}
-	}
-	return []string{recordNotable}
+func (Recon) RecordIndexed() map[string][]string {
+	return map[string][]string{"": {recordNotable}, "capture": {"period", "verdict"}}
 }
 
 // recordNotable is rulelife.FieldNotable, the field that keeps a record in a
@@ -190,7 +156,7 @@ func (Recon) AccountTypes() map[string]*commonpb.AccountType {
 	}
 	alertSegs := map[string]*commonpb.SegmentType{
 		"rule":   uuid["rule"],
-		"period": {Constraint: &commonpb.SegmentType_Regex{Regex: `^[0-9A-Za-z-]+$`}},
+		"period": {Constraint: &commonpb.SegmentType_Regex{Regex: periodPattern}},
 		"fp":     {Constraint: &commonpb.SegmentType_Bytes{Bytes: &commonpb.BytesConstraint{}}},
 	}
 	return map[string]*commonpb.AccountType{
@@ -198,14 +164,7 @@ func (Recon) AccountTypes() map[string]*commonpb.AccountType {
 		"rule":        normal("rule", "rule:{rule}", uuid),
 		"eval":        normal("eval", "eval:rule:{rule}", uuid),
 		"alert":       normal("alert", "alert:rule:{rule}:per:{period}:fp:{fp}", alertSegs),
-		"relay":       normal("relay", "relay:{name}", map[string]*commonpb.SegmentType{"name": {Constraint: &commonpb.SegmentType_Regex{Regex: `^[a-z]+$`}}}),
+		"relay":       normal("relay", "relay:{name}", map[string]*commonpb.SegmentType{"name": {Constraint: &commonpb.SegmentType_Regex{Regex: relayNamePattern}}}),
 		"relay-gauge": normal("relay-gauge", "pool:relay", nil),
 	}
-}
-
-func (Recon) AccountIndexes() []string {
-	return []string{"template", "enabled", "state", "id", "status", "rule", "period", "fingerprint", "severity"}
-}
-func (Recon) TxIndexes() []string {
-	return []string{"period", "verdict", recordNotable}
 }

@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -107,10 +106,9 @@ func TestIntegration_SignedServeOnAClusterThatRequiresSignatures(t *testing.T) {
 	// the key is registered and the control ledger provisioned with signed
 	// writes.
 	runServe(t, serveArgs(seed), func(string) {})
-	keys, err := signed.ListSigningKeys(ctx)
+	keys, err := signed.ListSigningKeyIDs(ctx)
 	require.NoError(t, err)
-	require.True(t, slices.ContainsFunc(keys, func(k ledger.SigningKeyInfo) bool { return k.KeyID == key.ID }),
-		"startup registers the configured key")
+	require.Contains(t, keys, key.ID, "startup registers the configured key")
 
 	// A key the cluster does not know cannot register itself once the cluster
 	// has one: the Ledger refuses the unsigned registration (reason

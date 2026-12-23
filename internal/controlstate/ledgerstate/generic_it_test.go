@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
@@ -71,38 +70,9 @@ func (g Generic) Reference(k controlstate.Key, v controlstate.Version) string {
 	addr, _ := g.Address(k)
 	return fmt.Sprintf("%s:v%d", addr, v)
 }
-func (g Generic) Indexed(kind string) []string                   { return g.Index[kind] }
+func (g Generic) Indexed() map[string][]string                   { return g.Index }
+func (g Generic) RecordIndexed() map[string][]string             { return g.IndexRecords }
 func (g Generic) AccountTypes() map[string]*commonpb.AccountType { return nil }
-func (g Generic) AccountIndexes() []string {
-	var out []string
-	for _, fields := range g.Index {
-		for _, f := range fields {
-			if !slices.Contains(out, f) {
-				out = append(out, f)
-			}
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-func (g Generic) RecordIndexed(kind string) []string {
-	if kind == "" {
-		return g.IndexRecords[""]
-	}
-	return slices.Concat(g.IndexRecords[""], g.IndexRecords[kind])
-}
-func (g Generic) TxIndexes() []string {
-	var out []string
-	for _, fields := range g.IndexRecords {
-		for _, f := range fields {
-			if !slices.Contains(out, f) {
-				out = append(out, f)
-			}
-		}
-	}
-	slices.Sort(out)
-	return out
-}
 
 // alertID builds the key ID of an alert: rule, period, fingerprint hash.
 func alertID(ruleID, period, fpHash string) string { return ruleID + ":" + period + ":" + fpHash }

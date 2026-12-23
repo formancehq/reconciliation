@@ -63,7 +63,7 @@ func TestClientDeclaresProtocolVersionOnUnaryRPC(t *testing.T) {
 func TestClientDeclaresProtocolVersionOnStreamingRPC(t *testing.T) {
 	service, client := dialCapturingServer(t)
 
-	_, err := client.ListSigningKeys(context.Background())
+	_, err := client.ListSigningKeyIDs(context.Background())
 
 	require.NoError(t, err)
 	require.Equal(t, []string{grpcprotocol.Version}, service.stream.Get(grpcprotocol.MetadataKey))

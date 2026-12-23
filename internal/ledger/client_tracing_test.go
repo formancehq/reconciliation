@@ -69,7 +69,7 @@ func TestClientCarriesTheTraceContextOnStreamingRPC(t *testing.T) {
 	service, client := dialCapturingServer(t)
 	ctx, traceID := tracedContext(t)
 
-	_, err := client.ListSigningKeys(ctx)
+	_, err := client.ListSigningKeyIDs(ctx)
 
 	require.NoError(t, err)
 	require.Equal(t, traceID, traceIDOnTheWire(t, service.stream.Get("traceparent")))

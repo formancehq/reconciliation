@@ -56,8 +56,12 @@ func TestMapErrorClassifiesEveryKind(t *testing.T) {
 		// list does not know yet is retried, not refused for good.
 		{codes.Unavailable, "A_REASON_ADDED_LATER", "", controlstate.ErrUnavailable},
 		{codes.Unavailable, "", "connection reset", controlstate.ErrUnavailable},
+		{codes.ResourceExhausted, "WRITES_BLOCKED_DISK_FULL", "", controlstate.ErrUnavailable},
+		{codes.FailedPrecondition, "STALE_CLUSTER_POLICY", "", controlstate.ErrUnavailable},
+		{codes.Internal, "IDEMPOTENCY_CHECK_FAILED", "", controlstate.ErrUnavailable},
+		{codes.Internal, "STORAGE_OPERATION_FAILED", "", controlstate.ErrUnavailable},
 		{codes.DeadlineExceeded, "", "", controlstate.ErrUnavailable},
-		{codes.InvalidArgument, "METADATA_LIMIT_EXCEEDED", "", controlstate.ErrRejected},
+		{codes.InvalidArgument, "METADATA_LIMIT_EXCEEDED", "", controlstate.ErrInvalid},
 		{codes.FailedPrecondition, "ACCOUNT_NOT_MATCHING_TYPE", "", controlstate.ErrRejected},
 		{codes.FailedPrecondition, "NUMSCRIPT_EXECUTION_ERROR", "division by zero", controlstate.ErrRejected},
 		{codes.NotFound, "LEDGER_NOT_FOUND", "", controlstate.ErrRejected},

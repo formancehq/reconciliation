@@ -29,11 +29,11 @@ func (r *Reader) ListHoldings(ctx context.Context, ledgerName string, query json
 	out := make([]engine.Holding, 0, 256)
 	if err := r.client.QueryAccountsFunc(ctx, ledgerName, filter, func(acct *commonpb.Account) error {
 		if len(out) >= limit {
-			return fmt.Errorf("listHoldings: matched more than %d accounts holding %s on %q (accounts budget)", limit, asset, ledgerName)
+			return fmt.Errorf("matched more than %d accounts holding %s (accounts budget)", limit, asset)
 		}
 		holding, err := holdingOf(acct, asset)
 		if err != nil {
-			return fmt.Errorf("listHoldings on %q: account %d of the list: %w", ledgerName, len(out)+1, err)
+			return fmt.Errorf("account %d of the list: %w", len(out)+1, err)
 		}
 		out = append(out, holding)
 

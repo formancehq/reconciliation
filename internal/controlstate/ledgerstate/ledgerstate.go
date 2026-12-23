@@ -58,7 +58,6 @@ type Store struct {
 	client *ledger.Client
 	ledger string
 	layout Layout
-	limits Limits // DefaultLimits until Discover reads the cluster's
 }
 
 var _ controlstate.Store = (*Store)(nil)
@@ -69,7 +68,7 @@ const DefaultPageSize = 100
 
 // New returns a store that keeps its state in ledgerName, on the given layout.
 func New(client *ledger.Client, ledgerName string, layout Layout) *Store {
-	return &Store{client: client, ledger: ledgerName, layout: layout, limits: DefaultLimits}
+	return &Store{client: client, ledger: ledgerName, layout: layout}
 }
 
 // Provision declares the account types the layout needs that the ledger does
@@ -104,7 +103,7 @@ func (s *Store) Provision(ctx context.Context) error {
 	if err := declare(commonpb.TargetType_TARGET_TYPE_TRANSACTION, info.GetMetadataSchema().GetTransactionFields(), s.txIndexes()); err != nil {
 		return err
 	}
-	if err := declare(commonpb.TargetType_TARGET_TYPE_ACCOUNT, info.GetMetadataSchema().GetAccountFields(), s.layout.AccountIndexes()); err != nil {
+	if err := declare(commonpb.TargetType_TARGET_TYPE_ACCOUNT, info.GetMetadataSchema().GetAccountFields(), indexed(s.layout.Indexed())); err != nil {
 		return err
 	}
 	existing, err := s.client.ListIndexIDs(ctx, s.ledger)
@@ -124,7 +123,7 @@ func (s *Store) Provision(ctx context.Context) error {
 	for _, k := range s.txIndexes() {
 		want = append(want, commonpb.TxMetadataIndexID(k))
 	}
-	for _, k := range s.layout.AccountIndexes() {
+	for _, k := range indexed(s.layout.Indexed()) {
 		want = append(want, commonpb.AccountMetadataIndexID(k))
 	}
 	for _, idx := range want {
@@ -141,7 +140,14 @@ func (s *Store) Provision(ctx context.Context) error {
 // txIndexes are the indexed transaction metadata: the record kind, which
 // Records and Feed read through, and the layout's own.
 func (s *Store) txIndexes() []string {
-	return append([]string{metaRecordKind}, s.layout.TxIndexes()...)
+	return append([]string{metaRecordKind}, indexed(s.layout.RecordIndexed())...)
+}
+
+// indexed lists the fields of every kind once.
+func indexed(byKind map[string][]string) []string {
+	all := slices.Concat(slices.Collect(maps.Values(byKind))...)
+	slices.Sort(all)
+	return slices.Compact(all)
 }
 
 // loadBatch bounds the addresses of one ListAccounts call of Load to a page.
@@ -262,9 +268,8 @@ func (s *Store) listFilter(ctx context.Context, kind string, match controlstate.
 		return nil, err
 	}
 	filters := []*commonpb.QueryFilter{ledgerschema.FilterAddressPrefix(prefix)}
-	indexed := s.layout.Indexed(kind)
 	for _, f := range slices.Sorted(maps.Keys(match)) {
-		if !slices.Contains(indexed, f) {
+		if !slices.Contains(s.layout.Indexed()[kind], f) {
 			return nil, fmt.Errorf("%w: %s.%s is not indexed, a list cannot filter on it", controlstate.ErrInvalid, kind, f)
 		}
 		values := make([]*commonpb.QueryFilter, 0, len(match[f]))
@@ -344,9 +349,6 @@ func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (contro
 		}
 		requests = append([]*servicepb.Request{marker}, requests...)
 	}
-	if err := checkLimits(s.limits, requests); err != nil {
-		return controlstate.Receipt{}, err
-	}
 	resp, replayed, err := s.client.ApplyIdempotentReplay(ctx, idempotencyPrefix+hex.EncodeToString(sum[:]), requests...)
 	if err != nil {
 		return controlstate.Receipt{}, mapError(err)
@@ -409,52 +411,38 @@ func (s *Store) apply(tx *servicepb.CreateTransactionPayload) *servicepb.Request
 	}}}
 }
 
-// conflictReasons are the Ledger refusals that mean "the state moved on":
-// a version or create already taken, or a status unit no longer held. Any
-// other refusal, such as an address outside the chart, is returned as it is:
-// retrying would not help.
-// Ledger ErrorInfo reasons, by what they mean for a unit of work (ledger main
-// 547874fe3, common.proto ErrorReason; Connectivity's classifier,
-// internal/application/engine/classify.go, as a reference). A reason that is
-// in no list is a rejection: it is deterministic until proven otherwise.
-var (
-	// conflictReasons: the state moved since it was loaded. Re-load and
-	// re-plan.
-	conflictReasons = map[string]bool{
-		ledger.ReasonTransactionReferenceConflict: true, // a version taken by another writer
-		"INSUFFICIENT_FUNDS":                      true, // a status unit no longer held
-		// The key hashes the unit of work, so another content under it is the
-		// same unit written by a version of the adapter that encodes it
-		// differently, inside the key's 24 hours.
-		ledger.ReasonIdempotencyKeyConflict: true,
-	}
-	// unavailableReasons: transient. Retry the same unit.
-	// The Ledger also sends every reason of its unavailable kind with the
-	// code Unavailable (ledger main f75d690cf, internal/domain/reason.go:
-	// 126-135, internal/adapter/grpcerr/errors.go:115-116), which mapError
-	// reads as transient too, so a reason added later is retried as well.
-	unavailableReasons = map[string]bool{
-		"BALANCE_NOT_PRELOADED":     true, // a balance the preload missed, as after a node starts
-		"MAINTENANCE_MODE":          true,
-		"STALE_PROPOSAL":            true,
-		"STALE_INPUTS_RESOLUTION":   true,
-		"PRELOAD_UNAVAILABLE":       true,
-		"CLUSTER_UNHEALTHY":         true,
-		"WRITES_BLOCKED_DISK_FULL":  true,
-		"WRITES_BLOCKED_CLOCK_SKEW": true,
-		"INDEX_BUILDING":            true,
-		"STALE_CLUSTER_POLICY":      true,
-		"IDEMPOTENCY_CHECK_FAILED":  true,
-		"STORAGE_OPERATION_FAILED":  true,
-		"CHECKPOINT_NOT_READY":      true,
-	}
-)
+// conflictReasons are the refusals that mean "the state moved since it was
+// loaded": load and plan again.
+var conflictReasons = map[string]bool{
+	ledger.ReasonTransactionReferenceConflict: true, // a version taken by another writer
+	"INSUFFICIENT_FUNDS":                      true, // a status unit no longer held
+	// The key hashes the unit of work, so another content under it is the
+	// same unit written by a version of the adapter that encodes it
+	// differently, inside the key's 24 hours.
+	ledger.ReasonIdempotencyKeyConflict: true,
+}
 
-// transientCodes are gRPC codes that, without a reason, say nothing about the
-// unit of work itself.
-var transientCodes = map[codes.Code]bool{
-	codes.Unavailable: true, codes.DeadlineExceeded: true, codes.ResourceExhausted: true,
-	codes.Aborted: true, codes.Canceled: true,
+// transientReasons are the refusals that a retry may pass although their code
+// does not say so.
+var transientReasons = map[string]bool{
+	"STALE_CLUSTER_POLICY":     true, // the policy changed while the ledger admitted the batch
+	"IDEMPOTENCY_CHECK_FAILED": true,
+	"STORAGE_OPERATION_FAILED": true,
+}
+
+// transient tells whether a failure says nothing about the request itself: the
+// ledger or the transport failed, and the same request may pass later. A batch
+// cut by the transport may have landed; the same key replays it.
+func transient(st *status.Status, reason string) bool {
+	switch st.Code() {
+	case codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted, codes.Aborted, codes.Canceled:
+		return true
+	case codes.Internal, codes.Unknown:
+		if reason == "" { // the transport: the ledger's own errors carry a reason
+			return true
+		}
+	}
+	return transientReasons[reason]
 }
 
 // mapError classifies a refused commit for the port.
@@ -472,45 +460,22 @@ func mapError(err error) error {
 	// INSUFFICIENT_FUNDS, inline and stored (ledger main f75d690cf,
 	// internal/domain/processing/numscript/vm.go:181-187).
 	reason := ledger.ErrorReason(err, ledger.ErrorDomain)
+	kind := controlstate.ErrRejected // also a refusal without a reason, such as the protocol gate's
 	switch {
 	case conflictReasons[reason]:
-		return fmt.Errorf("%w: %s", controlstate.ErrConflict, st.Message())
-	case unavailableReasons[reason], st.Code() == codes.Unavailable, reason == "" && transientCodes[st.Code()]:
-		return fmt.Errorf("%w (%s): %s", controlstate.ErrUnavailable, cmp.Or(reason, st.Code().String()), st.Message())
-	case transportFailure(st, reason):
-		// A batch cut by the transport may or may not have landed. Retrying
-		// with the same key is what resolves it (a landed batch replays), so
-		// it is unavailable, not a rejection.
-		return fmt.Errorf("%w (%s): %s", controlstate.ErrUnavailable, st.Code(), st.Message())
-	default:
-		// Any other refusal, including one without a reason, is a rejection.
-		// A conflict always carries its reason on protocol 40 (ledger main
-		// e5484eac3, internal/domain/errors.go:745,872,1418), while refusals
-		// such as the protocol gate (internal/adapter/grpc/
-		// protocol_interceptor.go:32) carry none: re-planning them as a
-		// conflict would answer 409 for an incompatible Ledger.
-		return fmt.Errorf("%w (%s): %s", controlstate.ErrRejected, cmp.Or(reason, st.Code().String()), st.Message())
+		kind = controlstate.ErrConflict
+	case transient(st, reason):
+		kind = controlstate.ErrUnavailable
+	case reason == "METADATA_LIMIT_EXCEEDED":
+		kind = controlstate.ErrInvalid
 	}
+	return fmt.Errorf("%w (%s): %s", kind, cmp.Or(reason, st.Code().String()), st.Message())
 }
 
-// transportFailure reports Internal or Unknown with no reason: a failure of the
-// transport, such as a stream reset. The Ledger's own internal errors carry
-// their ErrorInfo (ledger main f75d690cf, internal/adapter/grpcerr/errors.go:24),
-// so a bare one never comes from its logic. A commit and a read classify it
-// alike, as unavailable.
-func transportFailure(st *status.Status, reason string) bool {
-	return reason == "" && (st.Code() == codes.Internal || st.Code() == codes.Unknown)
-}
-
-// mapReadError marks a transient read failure as ErrUnavailable, a transport
-// failure included; any other error is returned as it is.
+// mapReadError marks a transient read failure as ErrUnavailable; any other error
+// is returned as it is.
 func mapReadError(err error) error {
-	if err == nil {
-		return nil
-	}
-	st, ok := status.FromError(err) // unwraps to the gRPC status
-	reason := ledger.ErrorReason(err, ledger.ErrorDomain)
-	if ok && (unavailableReasons[reason] || transientCodes[st.Code()] || transportFailure(st, reason)) {
+	if st, ok := status.FromError(err); ok && err != nil && transient(st, ledger.ErrorReason(err, ledger.ErrorDomain)) {
 		return fmt.Errorf("%w: %w", controlstate.ErrUnavailable, err)
 	}
 	return err
@@ -546,9 +511,9 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, q control
 	} else {
 		filters = append(filters, ledgerschema.FilterMetadataExists(metaRecordKind, false))
 	}
-	indexed := s.layout.RecordIndexed(q.Kind)
+	fields := s.layout.RecordIndexed()
 	for _, f := range slices.Sorted(maps.Keys(q.Match)) {
-		if !slices.Contains(indexed, f) {
+		if !slices.Contains(fields[""], f) && !slices.Contains(fields[q.Kind], f) {
 			return nil, "", fmt.Errorf("%w: %s.%s is not indexed, records cannot filter on it", controlstate.ErrInvalid, cmp.Or(q.Kind, "any kind"), f)
 		}
 		filters = append(filters, ledgerschema.FilterMetadataString(f, q.Match[f]))
@@ -571,13 +536,6 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, q control
 		}
 		out = append(out, r)
 	}
-	// Sort anyway, the port promises the order.
-	slices.SortFunc(out, func(a, b controlstate.Recorded) int {
-		if q.OldestFirst {
-			return cmp.Compare(a.Seq, b.Seq)
-		}
-		return cmp.Compare(b.Seq, a.Seq)
-	})
 	return out, next, nil
 }
 
@@ -644,8 +602,6 @@ func (s *Store) Feed(ctx context.Context, kind string, after uint64, limit int) 
 		}
 		out = append(out, r)
 	}
-	// The port promises the order whatever the ledger returns.
-	slices.SortFunc(out, func(a, b controlstate.Recorded) int { return cmp.Compare(a.Seq, b.Seq) })
 	return out, nil
 }
 

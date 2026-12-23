@@ -280,7 +280,7 @@ Checked and fine: byte-equal replay (the ledger hashes the batch deterministical
 Left as known risks:
 - `Load` and the lists use no barrier: Ledger v3 reads are linearizable, and filtered reads wait for the index (see [Ledger gRPC](#ledger-grpc-r1-to-r7)).
 - The hold is a posting from the alert to itself, so it needs no shared account. Until 2026-12-21 it went through a TRANSIENT account.
-- Metadata limits are checked before the commit, against the cluster policy `Discovery` returns (since 2026-12-01).
+- The Ledger checks its metadata limits on each commit, and the adapter answers its refusal as `ErrInvalid`.
 - Restarting an unfinished alert sweep after a crash: done on 2026-12-01, see [Recovery](#recovery-pagination-and-the-occurrence-guard).
 - `List` reads every page of the match; sweeps read one page at a time with `ListPage`.
 
@@ -450,7 +450,7 @@ On 2026-12-01 an audit of the Ledger gRPC API against the spike and Connectivity
 - **No `Barrier`** before reads: it cost a Raft proposal (14.5 ms) per list, for nothing.
 - **Idempotency keys name the control ledger**, since the Ledger's keys are global to the cluster.
 - **Receipts:** a commit reports where each record landed (transaction IDs from the `Apply` response) and whether it was a replay. The evaluation returned `captureTransactionID`; since 2026-12-02 it returns the capture, whose `transactionID` is that ID.
-- **`Discovery` at startup:** protocol check, and the cluster's metadata limits checked before each commit.
+- **`Discovery` at startup:** the protocol check.
 - **Errors:** `ErrUnavailable` (retry with the same key, `503`) and `ErrRejected` (never retried) join the port.
 - **Scopes:** least privilege instead of `god=true`, which a scope-checking Ledger refuses. Proven on a Ledger with auth and TLS.
 - **Stored Numscript** by default: same throughput, batches 36 % smaller.

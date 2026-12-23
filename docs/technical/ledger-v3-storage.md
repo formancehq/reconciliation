@@ -32,7 +32,7 @@ When this page and the code disagree, the code is right.
 | Writes, reads, idempotency keys, error mapping | [`ledgerstate/ledgerstate.go`](../../internal/controlstate/ledgerstate/ledgerstate.go) |
 | Stored Numscript programs | [`ledgerstate/scripts.go`](../../internal/controlstate/ledgerstate/scripts.go) |
 | Ownership marker | [`ledgerstate/ownership.go`](../../internal/controlstate/ledgerstate/ownership.go) |
-| Protocol check and metadata limits | [`ledgerstate/discovery.go`](../../internal/controlstate/ledgerstate/discovery.go) |
+| Protocol check | [`ledgerstate/discovery.go`](../../internal/controlstate/ledgerstate/discovery.go) |
 | The port: keys, versions, units of work, records | [`controlstate/controlstate.go`](../../internal/controlstate/controlstate.go) |
 | Alert statuses, assets and fields | [`alertlife/plan.go`](../../internal/controlstate/alertlife/plan.go), [`rulelife/rulelife.go`](../../internal/controlstate/rulelife/rulelife.go) |
 | Startup order and flags | [`cmd/ledger.go`](../../cmd/ledger.go) |
@@ -130,7 +130,7 @@ whatever its reason, since the Ledger sends every reason of its unavailable kind
 reset, may have landed: it is `ErrUnavailable`, and a retry of the same unit of work replays a landed
 batch. A read (`mapReadError`) classifies the same transport failure as `ErrUnavailable`, so the
 API answers `503` for it whether it cuts a read or a commit; an `Internal` that carries a reason is the
-Ledger's own error and stays `500`, except the reasons listed in `unavailableReasons`, such as
+Ledger's own error and stays `500`, except the reasons listed in `transientReasons`, such as
 `STORAGE_OPERATION_FAILED`.
 
 ### Idempotency-Key markers
@@ -223,17 +223,12 @@ the `evaluation.failed` meta-alert keeps the same two fields. A rule change is a
 
 ### Limits
 
-The Ledger enforces metadata limits per command. `Discover` reads them from the cluster policy at
-startup. The defaults are 128 entries per entity, 256 bytes per key, 16 KiB per value, 64 KiB per
-entity and 1 MiB per command. A command is one batch: the Ledger adds up the metadata of every
-transaction in it (Ledger `main` `33b01bc66`, `internal/domain/processing/processor.go:259-262`).
-A limit that the policy leaves at 0 keeps the default. An idempotency retention of 0 means that the
-Ledger never expires a key (Ledger `main` `33b01bc66`, `misc/proto/common.proto:546`), and the
-startup log then says that keys are kept forever. The adapter
-checks every batch against the metadata limits before it sends it, so a unit of work that breaks one fails with
-`ErrInvalid` and keeps its idempotency key free. The Ledger also bounds the entries of a batch's execution
-plan, 4,096 by default (`--max-execution-plan-size`, Ledger `main` `33b01bc66`), and Discovery does not
-return that limit. The planners keep every unit of work under `controlstate.MaxUnitEntries` (3,072), and
+The Ledger enforces metadata limits per command. The defaults are 128 entries per entity, 256 bytes
+per key, 16 KiB per value, 64 KiB per entity and 1 MiB per command. A command is one batch: the Ledger
+adds up the metadata of every transaction in it (Ledger `main` `33b01bc66`,
+`internal/domain/processing/processor.go:259-262`). It refuses a batch that breaks a limit with the
+reason `METADATA_LIMIT_EXCEEDED`, which the adapter answers as `ErrInvalid`, and nothing is written. The Ledger also bounds the entries of a batch's execution
+plan, 4,096 by default (`--max-execution-plan-size`, Ledger `main` `33b01bc66`). The planners keep every unit of work under `controlstate.MaxUnitEntries` (3,072), and
 under `controlstate.MaxUnitBytes` (768 KiB) as `UnitOfWork.Bytes` measures it, an upper bound of
 what this adapter writes (`TestUnitBytesBoundTheLedgerBatch`).
 
@@ -280,17 +275,15 @@ every asset of every account, resolved history included.
 
 `provisionV3` in `cmd/ledger.go` runs in this order, before any other write:
 
-1. **`Discover`**: calls the Ledger's `Discovery`. A protocol other than the vendored
-   `grpcprotocol.Version` fails startup with a clear message. It also reads the cluster's metadata
-   limits and idempotency retention.
+1. **`CheckProtocol`**: calls the Ledger's `Discovery`. A protocol other than the vendored
+   `grpcprotocol.Version` fails startup with a clear message.
 2. **Signing key**: signing is optional (RFC 0022, M1). Startup reads the cluster's signing
    policy (`GetSigningConfig`, scope `ledger:ReadOps`). With a seed (`AUDIT_SIGNING_KEY_SEED`,
    `--audit-signing-key-seed` or `--audit-signing-key-seed-file`) it registers the audit signing
    key with the Ledger, when the Ledger does not have it, and signs every write. The Ledger takes this
    registration only while it has no key at all: on a cluster that has others, the platform registers
    the key first, or startup fails. Without one, writes are unsigned, and startup fails
-   when the cluster requires signatures. `--audit-signing-key-ephemeral` signs with a key
-   generated at boot, for development only.
+   when the cluster requires signatures.
 3. **`Claim`**: creates the control ledger when absent, with the chart in `STRICT` mode and the
    ledger metadata `reconciliation.control = rfc0022/v2`, in one command. It then reads the ledger
    back and accepts it only when it is live, normal, `STRICT` and carries that marker. A ledger

@@ -13,6 +13,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
+	"github.com/formancehq/reconciliation/internal/ledgerpb/commonpb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 )
 
@@ -48,23 +49,30 @@ func batchOf(t *testing.T, s *Store, uow controlstate.UnitOfWork) []*servicepb.R
 	return requests
 }
 
-// The Ledger counts the metadata limit per command over the whole batch, not
-// per transaction: a batch of transactions that each fit can still be
-// refused, so checkLimits refuses it first.
-func TestCheckLimitsCountsTheWholeBatch(t *testing.T) {
-	s := &Store{ledger: "c", layout: Recon{}, limits: DefaultLimits}
-	uow := controlstate.UnitOfWork{}
-	for i := range 80 {
-		uow.Put = append(uow.Put, controlstate.Write{
-			Key:    controlstate.Key{Kind: KindRule, ID: fmt.Sprintf("0193c5a2-7f2b-7c3e-9f00-%012x", i)},
-			Record: &controlstate.Record{Kind: "activity", Fields: map[string]string{"note": strings.Repeat("x", 15<<10)}},
-		})
+// checkLimits checks a batch as the Ledger does with its default policy
+// (ledger main 547874fe3, internal/domain/metadata_limits.go): each
+// transaction's metadata and each account's are an entity, and the whole batch
+// is one command.
+func checkLimits(t *testing.T, name string, requests []*servicepb.Request) {
+	t.Helper()
+	assert.LessOrEqual(t, commandBytes(requests), 1<<20, "%s: one command", name)
+	entity := func(md map[string]*commonpb.MetadataValue) {
+		size := 0
+		for k, v := range md {
+			assert.LessOrEqual(t, len(k), 256, "%s: key %s", name, k)
+			assert.LessOrEqual(t, len(v.GetStringValue()), 16<<10, "%s: value of %s", name, k)
+			size += len(k) + len(v.GetStringValue())
+		}
+		assert.LessOrEqual(t, size, 64<<10, "%s: one entity", name)
+		assert.LessOrEqual(t, len(md), 128, "%s: entries of one entity", name)
 	}
-	requests := batchOf(t, s, uow)
-	require.Greater(t, commandBytes(requests), int(DefaultLimits.CommandBytes))
-	err := checkLimits(s.limits, requests)
-	require.ErrorIs(t, err, controlstate.ErrInvalid)
-	assert.Contains(t, err.Error(), "per command")
+	for _, r := range requests {
+		tx := r.GetApply().GetAction().GetCreateTransaction()
+		entity(tx.GetMetadata())
+		for _, md := range tx.GetAccountMetadata() {
+			entity(md.GetValues())
+		}
+	}
 }
 
 // evidenceOf returns a JSON evidence of about n bytes, shaped like a
@@ -126,14 +134,13 @@ func busyPlans(t *testing.T) map[string][]controlstate.UnitOfWork {
 }
 
 // Each batch of an evaluation of a busy period fits one Ledger command: the
-// planner keeps it under the budgets, and it passes checkLimits.
+// planner keeps it under the budgets, and under the Ledger's limits.
 func TestEachBatchFitsOneLedgerCommand(t *testing.T) {
-	s := &Store{ledger: "recon-control", layout: Recon{}, limits: DefaultLimits}
+	s := &Store{ledger: "recon-control", layout: Recon{}}
 	for name, batches := range busyPlans(t) {
 		for _, uow := range batches {
 			requests := batchOf(t, s, uow)
-			assert.LessOrEqual(t, commandBytes(requests), int(DefaultLimits.CommandBytes), name)
-			assert.NoError(t, checkLimits(s.limits, requests), name)
+			checkLimits(t, name, requests)
 			entries := 0
 			for _, w := range uow.Put {
 				entries += controlstate.WriteEntries(w)
@@ -146,7 +153,7 @@ func TestEachBatchFitsOneLedgerCommand(t *testing.T) {
 // UnitOfWork.Bytes, which the planners budget with, is an upper bound of the
 // metadata this adapter writes for a unit of work.
 func TestUnitBytesBoundTheLedgerBatch(t *testing.T) {
-	s := &Store{ledger: "recon-control", layout: Recon{}, limits: DefaultLimits}
+	s := &Store{ledger: "recon-control", layout: Recon{}}
 	units := busyPlans(t)
 	rule := controlstate.Key{Kind: KindRule, ID: "0193c5a2-7f2b-7c3e-9f00-2a6b4c8d1e7f"}
 	units["a rule write with a claim"] = []controlstate.UnitOfWork{{

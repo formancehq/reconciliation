@@ -370,16 +370,13 @@ func TestIntegration_ReconCheckedResolveAndExpiry(t *testing.T) {
 	assert.Equal(t, int64(2), occurrences(b))
 }
 
-// TestIntegration_Discover reads the protocol and the cluster policy before
-// anything else.
-func TestIntegration_Discover(t *testing.T) {
+// TestIntegration_CheckProtocol: this build speaks the protocol of the ledger
+// under test.
+func TestIntegration_CheckProtocol(t *testing.T) {
 	store, _, _ := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
-	d, err := store.Discover(t.Context())
+	version, err := store.CheckProtocol(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, "40", d.ProtocolVersion)
-	assert.Positive(t, d.Limits.ValueBytes)
-	assert.Positive(t, d.Limits.EntriesPerEntity)
-	t.Logf("ledger %s: %+v", d.ServerVersion, d.Limits)
+	assert.NotEmpty(t, version)
 }
 
 // TestIntegration_ReconOversizedEvidenceCommits: an evaluation whose outcomes

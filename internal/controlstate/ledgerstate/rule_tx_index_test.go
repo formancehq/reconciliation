@@ -18,7 +18,7 @@ import (
 // where the alert list filters on it.
 func TestReconWritesNoRuleOnTransactions(t *testing.T) {
 	const ruleID = "0193c5a2-7f2b-7c3e-9f00-2a6b4c8d1e7f"
-	s := &Store{ledger: "c", layout: Recon{}, limits: DefaultLimits}
+	s := &Store{ledger: "c", layout: Recon{}}
 	rule := controlstate.Key{Kind: KindRule, ID: ruleID}
 	eval := controlstate.Key{Kind: KindEval, ID: ruleID}
 	alert := controlstate.Key{Kind: KindAlert, ID: ruleID + ":2026-12-09:ab"}
@@ -34,5 +34,5 @@ func TestReconWritesNoRuleOnTransactions(t *testing.T) {
 		assert.NotContains(t, tx.GetMetadata(), "rule", "transaction %q", tx.GetReference())
 	}
 	assert.False(t, slices.Contains(s.txIndexes(), "rule"), "no transaction index on rule: %v", s.txIndexes())
-	assert.Contains(t, Recon{}.AccountIndexes(), "rule", "the alert list still filters accounts on their rule")
+	assert.Contains(t, Recon{}.Indexed()[KindAlert], "rule", "the alert list still filters accounts on their rule")
 }

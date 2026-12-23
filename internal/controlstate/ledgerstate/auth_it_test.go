@@ -70,7 +70,7 @@ func TestIntegration_LeastPrivilegeScopes(t *testing.T) {
 	name := "auth-" + uuid.NewString()[:8]
 
 	store := ledgerstate.New(recon, name, ledgerstate.Recon{})
-	_, err := store.Discover(ctx)
+	_, err := store.CheckProtocol(ctx)
 	require.NoError(t, err)
 	require.NoError(t, ledgertest.CreateLedger(ctx, recon, name, nil, ledgerstate.Recon{}.AccountTypes(), commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT))
 	require.NoError(t, store.Provision(ctx))

@@ -33,7 +33,7 @@ func TestReconReadsTheKeyBackFromTheAddress(t *testing.T) {
 // A write sends only the fields it changes, and the ones it removes as empty
 // values. A write that changes none sends no account metadata.
 func TestAWriteSendsOnlyWhatChanges(t *testing.T) {
-	s := &Store{ledger: "c", layout: Recon{}, limits: DefaultLimits}
+	s := &Store{ledger: "c", layout: Recon{}}
 	e := controlstate.Entry{Key: controlstate.Key{Kind: KindRule, ID: "0193c5a2-7f2b-7c3e-9f00-2a6b4c8d1e7f"}, Version: 3,
 		Fields: map[string]string{"state": "active", "spec": "{}", "description": "d"}}
 	sent := func(w controlstate.Write) map[string]map[string]string {

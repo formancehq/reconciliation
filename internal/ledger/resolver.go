@@ -61,7 +61,7 @@ func (r *Reader) ListAccounts(ctx context.Context, ledgerName string, query json
 	if err := r.client.QueryAccountsFunc(ctx, ledgerName, filter, func(acct *commonpb.Account) error {
 		out = append(out, accountFromProto(ledgerName, acct))
 		if len(out) > limit {
-			return fmt.Errorf("listAccounts: matched more than %d accounts on %q (accounts budget)", limit, ledgerName)
+			return fmt.Errorf("matched more than %d accounts (accounts budget)", limit)
 		}
 
 		return nil

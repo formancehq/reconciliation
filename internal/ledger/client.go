@@ -10,8 +10,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
+	"slices"
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
@@ -27,11 +27,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/ledgerpb/servicepb"
 	"github.com/formancehq/reconciliation/internal/ledgerpb/signaturepb"
 )
-
-// nextCursorTrailerKey is the gRPC trailer the ledger sets with the opaque
-// resume token when a streamed list has more pages (matches the ledger's
-// NextCursorTrailerKey).
-const nextCursorTrailerKey = "x-next-cursor"
 
 // queryPageSize is the per-page size for streamed account queries; QueryAccounts
 // follows the cursor across pages, so this only trades round-trips for memory.
@@ -165,6 +160,16 @@ func (c *Client) Apply(ctx context.Context, requests ...*servicepb.Request) (*se
 	return c.applyIdempotent(ctx, "", requests)
 }
 
+// ensure sends a request that creates something. What exists already stays as
+// it is, which makes provisioning safe to run again.
+func (c *Client) ensure(ctx context.Context, r *servicepb.Request) error {
+	_, err := c.Apply(ctx, r)
+	if status.Code(err) == codes.AlreadyExists {
+		return nil
+	}
+	return err
+}
+
 // ApplyIdempotentReplay sends requests as one atomic batch under an
 // idempotency key: the ledger replays the first outcome for the same key and
 // content, and rejects the same key with a different content (AlreadyExists).
@@ -222,134 +227,61 @@ func (c *Client) applyIdempotent(ctx context.Context, key string, requests []*se
 	}, opts...)
 }
 
-// RegisterSigningKey registers the public half of an Ed25519 key with the ledger
-// so it will accept — and store — batches signed by the matching private key.
+// RegisterConfiguredSigningKey registers the public half of this client's
+// signing key (UseSigningKey) with the ledger, before the first signed write.
+// It does nothing for an unsigned client, or for a key the ledger knows.
 //
-// Sent UNSIGNED by construction, bypassing c.signer: the key being registered is
-// not yet known to the ledger, so it cannot sign its own registration. Idempotent
-// — a key already registered is swallowed as AlreadyExists, so re-registering the
-// same key on every boot is a no-op.
-func (c *Client) RegisterSigningKey(ctx context.Context, key *SigningKey) error {
-	_, err := c.service.Apply(ctx, &servicepb.ApplyRequest{
-		Variant: &servicepb.ApplyRequest_Unsigned{
-			Unsigned: &servicepb.ApplyBatch{
-				Requests: []*servicepb.Request{{
-					Type: &servicepb.Request_RegisterSigningKey{
-						RegisterSigningKey: &servicepb.RegisterSigningKeyRequest{
-							KeyId:     key.ID,
-							PublicKey: key.Public,
-						},
-					},
-				}},
-			},
-		},
-	})
-	if status.Code(err) == codes.AlreadyExists {
-		return nil
-	}
-
-	return err
-}
-
-// RegisterConfiguredSigningKey registers this client's own signing key (the one
-// set via UseSigningKey) with the ledger, if one is configured. Call it once at
-// startup, before the first signed write; a no-op when the client is unsigned.
-//
-// Idempotent across restarts, and it has to be by checking first: the ledger
-// accepts an UNSIGNED RegisterSigningKey only while its keystore is still empty
-// (the bootstrap window). Once our key is known, blindly re-registering it
-// unsigned would be rejected as a missing signature — not swallowed as
-// AlreadyExists — so we register only when the key is genuinely absent, and
-// check again when the ledger refuses: another replica may have come first.
+// The registration is sent unsigned, since the ledger does not know the key
+// yet, and the ledger takes an unsigned one only while it has no key at all:
+// hence the check first, and again after a refusal, because another replica may
+// have come first.
 func (c *Client) RegisterConfiguredSigningKey(ctx context.Context) error {
 	if c.signer == nil {
 		return nil
 	}
-
-	registered, err := c.signingKeyRegistered(ctx, c.signer.ID)
-	if err != nil {
+	known, err := c.knowsSigningKey(ctx)
+	if err != nil || known {
 		return err
 	}
-	if registered {
-		return nil
-	}
-
-	err = c.RegisterSigningKey(ctx, c.signer)
-	if err == nil {
-		return nil
-	}
-	if registered, rerr := c.signingKeyRegistered(ctx, c.signer.ID); rerr == nil && registered {
-		return nil
+	_, err = c.service.Apply(ctx, &servicepb.ApplyRequest{Variant: &servicepb.ApplyRequest_Unsigned{
+		Unsigned: &servicepb.ApplyBatch{Requests: []*servicepb.Request{{
+			Type: &servicepb.Request_RegisterSigningKey{
+				RegisterSigningKey: &servicepb.RegisterSigningKeyRequest{KeyId: c.signer.ID, PublicKey: c.signer.Public},
+			},
+		}}},
+	}})
+	if err != nil {
+		if known, rerr := c.knowsSigningKey(ctx); rerr == nil && known {
+			return nil
+		}
 	}
 	return err
 }
 
-// SigningKeyInfo is a registered signing key as served to callers: the key id,
-// the raw Ed25519 public key, and the parent key id (set on a rotated key that
-// descends from an earlier one). The public key is what an external auditor uses
-// to verify a control-ledger entry.
-type SigningKeyInfo struct {
-	KeyID       string
-	PublicKey   []byte
-	ParentKeyID string
+func (c *Client) knowsSigningKey(ctx context.Context) (bool, error) {
+	ids, err := c.ListSigningKeyIDs(ctx)
+	return slices.Contains(ids, c.signer.ID), err
 }
 
-// ListSigningKeys returns every signing key the ledger has registered. Few in
-// practice (one, plus any rotation ancestors), but paginated for correctness.
-func (c *Client) ListSigningKeys(ctx context.Context) ([]SigningKeyInfo, error) {
-	var (
-		keys   []SigningKeyInfo
-		cursor string
-	)
-
-	for {
+// ListSigningKeyIDs returns the ID of every signing key the ledger knows.
+func (c *Client) ListSigningKeyIDs(ctx context.Context) ([]string, error) {
+	var ids []string
+	for cursor := ""; ; {
 		stream, err := c.service.ListSigningKeys(ctx, &servicepb.ListSigningKeysRequest{
 			Options: &commonpb.ListOptions{PageSize: queryPageSize, Cursor: cursor},
+		})
+		next, err := readPage(stream, err, func(k *commonpb.SigningKey) error {
+			ids = append(ids, k.GetKeyId())
+			return nil
 		})
 		if err != nil {
 			return nil, fmt.Errorf("list signing keys: %w", err)
 		}
-
-		for {
-			key, rerr := stream.Recv()
-			if errors.Is(rerr, io.EOF) {
-				break
-			}
-
-			if rerr != nil {
-				return nil, fmt.Errorf("recv signing key: %w", rerr)
-			}
-
-			keys = append(keys, SigningKeyInfo{
-				KeyID:       key.GetKeyId(),
-				PublicKey:   key.GetPublicKey(),
-				ParentKeyID: key.GetParentKeyId(),
-			})
+		if next == "" {
+			return ids, nil
 		}
-
-		cursor = nextCursorFromTrailer(stream.Trailer())
-		if cursor == "" {
-			return keys, nil
-		}
+		cursor = next
 	}
-}
-
-// signingKeyRegistered reports whether a key with the given id is already known
-// to the ledger's keystore. See RegisterConfiguredSigningKey for why the check
-// is load-bearing rather than a mere optimisation.
-func (c *Client) signingKeyRegistered(ctx context.Context, keyID string) (bool, error) {
-	keys, err := c.ListSigningKeys(ctx)
-	if err != nil {
-		return false, err
-	}
-
-	for _, k := range keys {
-		if k.KeyID == keyID {
-			return true, nil
-		}
-	}
-
-	return false, nil
 }
 
 // CreateLedgerWithMetadata creates a ledger with an initial metadata schema,
@@ -358,7 +290,7 @@ func (c *Client) signingKeyRegistered(ctx context.Context, keyID string) (bool, 
 // STRICT. An existing ledger is left as it is: its metadata is not changed,
 // so the caller reads it back to know who made it.
 func (c *Client) CreateLedgerWithMetadata(ctx context.Context, name string, schema []*commonpb.SetMetadataFieldTypeCommand, accountTypes map[string]*commonpb.AccountType, enforcement commonpb.ChartEnforcementMode, metadata map[string]*commonpb.MetadataValue) error {
-	_, err := c.Apply(ctx, &servicepb.Request{
+	return c.ensure(ctx, &servicepb.Request{
 		Type: &servicepb.Request_CreateLedger{
 			CreateLedger: &servicepb.CreateLedgerRequest{
 				Name:                   name,
@@ -369,11 +301,6 @@ func (c *Client) CreateLedgerWithMetadata(ctx context.Context, name string, sche
 			},
 		},
 	})
-	if status.Code(err) == codes.AlreadyExists {
-		return nil
-	}
-
-	return err
 }
 
 // AddAccountType adds a single account type to an existing ledger's chart.
@@ -384,16 +311,11 @@ func (c *Client) CreateLedgerWithMetadata(ctx context.Context, name string, sche
 // pattern — or a type that already holds accounts) still surfaces
 // its error: changing an existing type is not an additive evolution.
 func (c *Client) AddAccountType(ctx context.Context, ledger string, accountType *commonpb.AccountType) error {
-	_, err := c.Apply(ctx, &servicepb.Request{
+	return c.ensure(ctx, &servicepb.Request{
 		Type: &servicepb.Request_AddAccountType{
 			AddAccountType: &servicepb.AddAccountTypeLedgerRequest{Ledger: ledger, AccountType: accountType},
 		},
 	})
-	if status.Code(err) == codes.AlreadyExists {
-		return nil
-	}
-
-	return err
 }
 
 // SetMetadataFieldType declares (or re-affirms) the type of a single metadata
@@ -438,14 +360,9 @@ func (c *Client) GetLedgerInfo(ctx context.Context, name string) (*commonpb.Ledg
 func (c *Client) CreateIndex(ctx context.Context, ledger string, index *servicepb.CreateIndexRequest) error {
 	index.Ledger = ledger
 
-	_, err := c.Apply(ctx, &servicepb.Request{
+	return c.ensure(ctx, &servicepb.Request{
 		Type: &servicepb.Request_CreateIndex{CreateIndex: index},
 	})
-	if status.Code(err) == codes.AlreadyExists {
-		return nil
-	}
-
-	return err
 }
 
 // ListIndexIDs returns the ids of the indexes declared on a ledger.
@@ -454,29 +371,21 @@ func (c *Client) ListIndexIDs(ctx context.Context, ledger string) ([]*commonpb.I
 		Scope:  servicepb.ListIndexesRequest_SCOPE_LEDGER,
 		Ledger: ledger,
 	})
-	if err != nil {
+	var ids []*commonpb.IndexID
+	if _, err = readPage(stream, err, func(index *commonpb.Index) error {
+		ids = append(ids, index.GetId())
+		return nil
+	}); err != nil {
 		return nil, fmt.Errorf("list indexes of %s: %w", ledger, err)
 	}
-
-	var ids []*commonpb.IndexID
-	for {
-		index, rerr := stream.Recv()
-		if errors.Is(rerr, io.EOF) {
-			return ids, nil
-		}
-		if rerr != nil {
-			return nil, fmt.Errorf("recv index of %s: %w", ledger, rerr)
-		}
-
-		ids = append(ids, index.GetId())
-	}
+	return ids, nil
 }
 
 // SaveNumscript registers a numscript in the ledger's library so transactions
 // can reference it by name+version instead of sending the source inline. Ignores
 // AlreadyExists. The control ledger's programs are stored this way.
 func (c *Client) SaveNumscript(ctx context.Context, ledger, name, content, version string) error {
-	_, err := c.Apply(ctx, &servicepb.Request{
+	return c.ensure(ctx, &servicepb.Request{
 		Type: &servicepb.Request_SaveNumscript{
 			SaveNumscript: &servicepb.SaveNumscriptRequest{
 				Ledger:  ledger,
@@ -486,19 +395,14 @@ func (c *Client) SaveNumscript(ctx context.Context, ledger, name, content, versi
 			},
 		},
 	})
-	if status.Code(err) == codes.AlreadyExists {
-		return nil
-	}
-
-	return err
 }
 
 // QueryAccountsFunc streams every account matching filter and invokes fn for
 // each, following the ledger's x-next-cursor across pages (one ListAccounts call
 // returns a single page). Reads live state.
-// fn returning a non-nil error aborts the stream and surfaces that error verbatim
-// — the seam a bounded reader uses to enforce an accounts budget without
-// collecting the whole set into memory first. A metadata-filtered query returns
+// fn returning a non-nil error stops the read with that error: a bounded reader
+// enforces its accounts budget that way, without collecting the whole set into
+// memory first. A metadata-filtered query returns
 // codes.Unavailable while the field's index is still building; the client's
 // retry policy absorbs only the first few seconds of that (GRPCRetryPolicy).
 func (c *Client) QueryAccountsFunc(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter, fn func(*commonpb.Account) error) error {
@@ -508,51 +412,13 @@ func (c *Client) QueryAccountsFunc(ctx context.Context, ledgerName string, filte
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	var cursor string
-
-	for {
-		stream, err := c.service.ListAccounts(ctx, &servicepb.ListAccountsRequest{
-			Ledger: ledgerName,
-			Options: &commonpb.ListOptions{
-				Filter:   filter,
-				PageSize: queryPageSize,
-				Cursor:   cursor,
-			},
-		})
-		if err != nil {
-			return fmt.Errorf("list accounts on %s: %w", ledgerName, err)
+	for cursor := ""; ; {
+		next, err := c.readAccounts(ctx, ledgerName, &commonpb.ListOptions{Filter: filter, PageSize: queryPageSize, Cursor: cursor}, fn)
+		if err != nil || next == "" {
+			return err
 		}
-
-		for {
-			acct, rerr := stream.Recv()
-			if errors.Is(rerr, io.EOF) {
-				break
-			}
-
-			if rerr != nil {
-				return fmt.Errorf("recv account on %s: %w", ledgerName, rerr)
-			}
-
-			if ferr := fn(acct); ferr != nil {
-				return ferr
-			}
-		}
-
-		cursor = nextCursorFromTrailer(stream.Trailer())
-		if cursor == "" {
-			return nil
-		}
+		cursor = next
 	}
-}
-
-// nextCursorFromTrailer reads the opaque next-page token from a streamed list's
-// trailer (empty when the last page has been drained).
-func nextCursorFromTrailer(trailer metadata.MD) string {
-	if vals := trailer.Get(nextCursorTrailerKey); len(vals) > 0 {
-		return vals[0]
-	}
-
-	return ""
 }
 
 // AggregateVolumes returns the per-asset aggregate balance (input − output) of
