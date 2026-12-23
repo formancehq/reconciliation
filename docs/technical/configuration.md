@@ -80,7 +80,6 @@ signatures.
 |---|---|---|
 | `--audit-signing-key-seed-file` | empty | The file of the Ed25519 seed, in base64 or hexadecimal, that signs every write |
 | `--audit-signing-key-seed` | empty | The seed itself. Prefer the file, or the variable `AUDIT_SIGNING_KEY_SEED`: a command line is visible to other processes. Setting both the seed and the file is refused |
-| `--audit-signing-key-ephemeral` | `false` | Signs with a key made at startup. Development only: after a restart, nothing verifies the earlier signatures |
 
 Startup registers the public key when the Ledger does not know it. The Ledger accepts that registration only while
 it has no key at all. On a cluster that has keys, its operator registers this one first. Replicas that start together with

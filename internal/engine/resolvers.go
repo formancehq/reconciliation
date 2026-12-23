@@ -6,7 +6,7 @@ import (
 	"math/big"
 )
 
-// LedgerResolver is the kernel's contract for ledger-backed sources. Reads are
+// LedgerResolver reads the monitored ledgers for the templates. Reads are
 // live: a single aggregate is internally consistent (one server-side snapshot),
 // so a rule whose universe is one ledger read is skew-free. Cross-ledger reads
 // are per-source (skew absorbed by tolerance) — the atomic multi-ledger cut is a

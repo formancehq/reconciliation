@@ -59,7 +59,7 @@ func (r *Reader) ListAccounts(ctx context.Context, ledgerName string, query json
 
 	out := make([]engine.Account, 0, 256)
 	if err := r.client.QueryAccountsFunc(ctx, ledgerName, filter, func(acct *commonpb.Account) error {
-		out = append(out, accountFromProto(ledgerName, acct))
+		out = append(out, engine.Account{Address: acct.GetAddress(), Metadata: commonpb.MetadataToMap(acct.GetMetadata())})
 		if len(out) > limit {
 			return fmt.Errorf("matched more than %d accounts (accounts budget)", limit)
 		}
@@ -158,16 +158,6 @@ func (r *Reader) validateFilter(ctx context.Context, ledgerName string, filter *
 		return fmt.Errorf("%w: %q: %w", ErrLedgerUnavailable, ledgerName, err)
 	default:
 		return err
-	}
-}
-
-// accountFromProto projects a ledger account onto the templates' view of it:
-// address and string-flattened metadata.
-func accountFromProto(ledgerName string, acct *commonpb.Account) engine.Account {
-	return engine.Account{
-		Address:  acct.GetAddress(),
-		Ledger:   ledgerName,
-		Metadata: commonpb.MetadataToMap(acct.GetMetadata()),
 	}
 }
 

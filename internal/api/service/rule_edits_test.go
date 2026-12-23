@@ -181,8 +181,8 @@ func TestAnAccountMetadataSourceThroughTheService(t *testing.T) {
 	l := &knownLedgers{
 		orchestrationLedger: orchestrationLedger{balances: map[string]map[string]*big.Int{"sub": {"USD/2": big.NewInt(100)}}},
 		accounts: map[string][]engine.Account{"psp": {
-			{Address: "psp:eu", Ledger: "psp", Metadata: map[string]string{"pspBalance": "60"}},
-			{Address: "psp:us", Ledger: "psp", Metadata: map[string]string{"pspBalance": "40"}},
+			{Address: "psp:eu", Metadata: map[string]string{"pspBalance": "60"}},
+			{Address: "psp:us", Metadata: map[string]string{"pspBalance": "40"}},
 		}},
 	}
 	f := newKnownLedgersFixture(t, l)

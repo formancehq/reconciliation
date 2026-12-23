@@ -8,7 +8,6 @@ import "math/big"
 // account by ListHoldings.
 type Account struct {
 	Address  string
-	Ledger   string
 	Metadata map[string]string
 }
 

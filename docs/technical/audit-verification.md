@@ -69,9 +69,7 @@ take the same raw public key, payload, and signature.
 - **One key across restarts.** Signing is optional. With a seed (`AUDIT_SIGNING_KEY_SEED`,
   `--audit-signing-key-seed` or `--audit-signing-key-seed-file`), it signs with the same key after a restart.
   Without one, writes are unsigned, and startup fails only when the cluster requires signatures.
-  `--audit-signing-key-ephemeral` allows a key generated at boot, for development
-  only: that key changes on every restart, and a ledger that already holds a key
-  refuses the new one. The seed is never logged.
+  The seed is never logged.
 - **Only the control ledger.** `GET /audit/entries/{sequence}` answers `404` for an
   entry that does not touch the control ledger: the sequence is bucket-wide.
   A Ledger outage answers `503`, never an empty list.

@@ -16,9 +16,7 @@
 package scheduler
 
 import (
-	"cmp"
 	"context"
-	"fmt"
 	"sync"
 	"time"
 
@@ -29,7 +27,6 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/api/service"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
-	"github.com/formancehq/reconciliation/internal/models"
 )
 
 // defaultShutdownGrace bounds how long a stopping scheduler waits for the
@@ -96,9 +93,8 @@ func New(svc TickService, interval time.Duration, logger v5log.Logger) *Schedule
 
 // Run loops until ctx is cancelled. It wakes at the next cron firing of the
 // rules listed at the previous wake, or after the poll interval, whichever
-// comes first, and ticks the window since the previous wake. A rule created
-// or changed since the previous wake is seen at the next poll, so its first
-// firing can still run up to one interval late.
+// comes first. A rule created or changed since the previous wake is seen at the
+// next poll, so its first firing can still run up to one interval late.
 //
 // Cancelling ctx stops the loop from starting new work; it does **not** cancel
 // the evaluations already running. Those hold a separate, deliberately detached
@@ -122,7 +118,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 			return
 		}
 		now := s.now()
-		if listed, ok := s.tick(workCtx, last, now); ok {
+		if listed, ok := s.tick(workCtx, now); ok {
 			rules = listed
 		}
 		last = now
@@ -152,14 +148,10 @@ func (s *Scheduler) sleepUntil(ctx context.Context, wake time.Time) bool {
 func nextWake(rules []service.ScheduledRule, last time.Time, interval time.Duration) time.Time {
 	wake := last.Add(interval)
 	for _, r := range rules {
-		if !r.Enabled || r.ScheduleErr != nil {
+		if !r.Enabled || r.Cron == nil {
 			continue
 		}
-		schedule, err := parseSchedule(r.Schedule)
-		if err != nil || schedule == nil {
-			continue
-		}
-		if next := schedule.Next(last); !next.IsZero() && next.Before(wake) {
+		if next := r.Cron.Next(last); !next.IsZero() && next.Before(wake) {
 			wake = next
 		}
 	}
@@ -198,16 +190,15 @@ type TickService interface {
 	ExpireAcceptances(ctx context.Context, id uuid.UUID) (int, error)
 }
 
-// tick evaluates every rule that came due in (last, now], for the cron
-// instant it came due at, not for the wall clock, so two replicas that run the
-// same tick name the same one and only one capture lands. Every rule that may
-// hold one (MayExpire), on or off, has its expired acceptances reopened. A rule still
-// running from an earlier wake is skipped: the window of a later wake starts at
-// its last captured tick, so the latest firing it missed runs then.
+// tick evaluates every rule with a cron instant due since its last captured
+// tick, for that instant and not for the wall clock, so two replicas that run
+// the same tick name the same one and only one capture lands. A scheduler that
+// was down, or a rule still running from an earlier wake, thus runs the latest
+// firing missed, once. Every rule that may hold one (MayExpire), on or off, has
+// its expired acceptances reopened.
 //
 // It returns the rules it listed, and false when the list failed.
-func (s *Scheduler) tick(ctx context.Context, last, now time.Time) ([]service.ScheduledRule, bool) {
-	ts := s.svc
+func (s *Scheduler) tick(ctx context.Context, now time.Time) ([]service.ScheduledRule, bool) {
 	rules, err := s.listRules(ctx)
 	if err != nil {
 		s.logger.Errorf("scheduler: list rules: %s", err)
@@ -224,44 +215,41 @@ func (s *Scheduler) tick(ctx context.Context, last, now time.Time) ([]service.Sc
 			defer s.running.Delete(r.ID)
 			ctx, cancel := context.WithTimeout(ctx, runTimeout)
 			defer cancel()
-			if r.MayExpire {
-				if n, err := ts.ExpireAcceptances(ctx, r.ID); err != nil {
-					s.logger.Errorf("scheduler: expire acceptances of rule %s: %s", r.ID, err)
-				} else if n > 0 {
-					s.logger.Infof("scheduler: rule %s: %d expired acceptances reopened", r.ID, n)
-				}
-			}
-			if !r.Enabled {
-				return
-			}
-			if r.ScheduleErr != nil {
-				s.logger.Errorf("scheduler: rule %s cannot be scheduled: %s", r.ID, r.ScheduleErr)
-				return
-			}
-			// The window starts at the rule's last captured tick when it is
-			// known, so a scheduler that was down runs the latest firing it
-			// missed, once; alertlife.EvaluateTick drops it if another replica did.
-			from := last
-			if !r.Since.IsZero() && r.Since.Before(from) {
-				from = r.Since
-			}
-			at, due, err := dueAt(r.Schedule, from, now)
-			if err != nil {
-				s.logger.Errorf("scheduler: rule %s has invalid cron %q: %s", r.ID, cronExpr(r.Schedule), err)
-				return
-			}
-			if !due {
-				return
-			}
-			out, err := ts.EvaluateScheduled(ctx, r.ID, at)
-			if err != nil {
-				s.logger.Errorf("scheduler: evaluate rule %s for %s: %s", r.ID, at.UTC().Format(time.RFC3339), err)
-				return
-			}
-			s.logger.Debugf("scheduler: rule %s tick %s: %s", r.ID, at.UTC().Format(time.RFC3339), out)
+			s.run(ctx, r, now)
 		}()
 	}
 	return rules, true
+}
+
+// run sweeps the expired acceptances of a rule, then evaluates it if it is due.
+func (s *Scheduler) run(ctx context.Context, r service.ScheduledRule, now time.Time) {
+	if r.MayExpire {
+		if n, err := s.svc.ExpireAcceptances(ctx, r.ID); err != nil {
+			s.logger.Errorf("scheduler: expire acceptances of rule %s: %s", r.ID, err)
+		} else if n > 0 {
+			s.logger.Infof("scheduler: rule %s: %d expired acceptances reopened", r.ID, n)
+		}
+	}
+	if !r.Enabled {
+		return
+	}
+	if r.Err != nil {
+		s.logger.Errorf("scheduler: rule %s cannot be scheduled: %s", r.ID, r.Err)
+		return
+	}
+	if r.Cron == nil {
+		return
+	}
+	at := latestFiring(r.Cron, r.Since, now)
+	if at.IsZero() {
+		return
+	}
+	out, err := s.svc.EvaluateScheduled(ctx, r.ID, at)
+	if err != nil {
+		s.logger.Errorf("scheduler: evaluate rule %s for %s: %s", r.ID, at.UTC().Format(time.RFC3339), err)
+		return
+	}
+	s.logger.Debugf("scheduler: rule %s tick %s: %s", r.ID, at.UTC().Format(time.RFC3339), out)
 }
 
 // listRules lists the rules within runTimeout: the loop waits for the answer.
@@ -271,80 +259,28 @@ func (s *Scheduler) listRules(ctx context.Context) ([]service.ScheduledRule, err
 	return s.svc.ActiveRules(ctx)
 }
 
-func cronExpr(sched *models.Schedule) string {
-	if sched == nil {
-		return ""
-	}
-	return sched.Expr
-}
-
-// dueAt returns the latest firing of a cron schedule in (last, now], and
-// whether there is one. Firings missed in between collapse into the latest:
-// a scheduler that slept does not replay them. A cron with no firing, such as
-// February 30th, is never due: robfig/cron answers the zero time for it.
-func dueAt(sched *models.Schedule, last, now time.Time) (time.Time, bool, error) {
-	schedule, err := parseSchedule(sched)
-	if err != nil || schedule == nil {
-		return time.Time{}, false, err
-	}
-	at, due := latestFiring(schedule, last, now)
-	return at, due, nil
-}
-
-// latestFiring returns the latest firing of s in (last, now], and whether
-// there is one, in a few dozen Next calls whatever the gap: walking every
-// firing from last cost one call per missed firing, 525,600 for a cron every
-// minute paused a year, on every rule of the same tick.
+// latestFiring returns the latest firing of a cron in (since, now], or the zero
+// time: a scheduler that slept does not replay the firings it missed. A cron
+// with no firing, such as February 30th, is never due: robfig/cron answers the
+// zero time for it.
 //
-// It looks back from now by a window that doubles until a firing lands in
-// it, then narrows to the second between a start after which something fires
-// by now (lo) and one after which nothing does (hi). Firings are whole
-// minutes apart, so the first firing after lo is the latest one. It relies
-// only on Next being monotonic, which TestLatestFiringMatchesTheWalk checks
-// against the walk across time zones with clock changes.
-func latestFiring(s cron.Schedule, last, now time.Time) (time.Time, bool) {
-	fires := func(start time.Time) bool {
-		f := s.Next(start)
-		return !f.IsZero() && !f.After(now)
+// A rule turned back on after a year has missed 525,600 firings of a cron every
+// minute, so the walk starts from the shortest window back from now, doubled
+// each time, that holds one.
+func latestFiring(c cron.Schedule, since, now time.Time) time.Time {
+	due := func(t time.Time) bool { return !t.IsZero() && !t.After(now) }
+	at := c.Next(since)
+	if !due(at) {
+		return time.Time{}
 	}
-	if !fires(last) {
-		return time.Time{}, false
-	}
-	// A century bounds the window, below time.Duration's 292 years; past it,
-	// or past last, the search starts at last.
-	const maxWindow = 100 * 365 * 24 * time.Hour
-	lo, hi := last, now
-	for d := time.Minute; d < maxWindow; d *= 2 {
-		start := now.Add(-d)
-		if !start.After(last) {
+	for back := time.Minute; back > 0 && now.Add(-back).After(at); back *= 2 { // it stops when a Duration overflows, past 200 years
+		if next := c.Next(now.Add(-back)); due(next) {
+			at = next
 			break
 		}
-		if fires(start) {
-			lo = start
-			break
-		}
-		hi = start
 	}
-	for hi.Sub(lo) > time.Second {
-		mid := lo.Add(hi.Sub(lo) / 2)
-		if fires(mid) {
-			lo = mid
-		} else {
-			hi = mid
-		}
+	for next := c.Next(at); due(next); next = c.Next(at) {
+		at = next
 	}
-	return s.Next(lo), true
-}
-
-// parseSchedule returns the cron schedule of sched in its time zone (UTC by
-// default), and nil when sched is not a cron schedule.
-func parseSchedule(sched *models.Schedule) (cron.Schedule, error) {
-	if sched == nil || sched.Kind != models.ScheduleCron || sched.Expr == "" {
-		return nil, nil
-	}
-	schedule, err := service.ParseCron(sched.Expr, sched.TZ)
-	if err != nil {
-		return nil, fmt.Errorf("parse cron %q (tz %s): %w", sched.Expr, cmp.Or(sched.TZ, "UTC"), err)
-	}
-	return schedule, nil
+	return at
 }

@@ -171,7 +171,7 @@ func newGoldenLedger(evaluator Evaluator, spec json.RawMessage, reads map[string
 			l.balances[key][asset] = n
 		}
 		for _, a := range read.Accounts {
-			l.accounts[key] = append(l.accounts[key], engine.Account{Address: a.Address, Ledger: s.Ledger, Metadata: a.Metadata})
+			l.accounts[key] = append(l.accounts[key], engine.Account{Address: a.Address, Metadata: a.Metadata})
 		}
 	}
 	return l, nil

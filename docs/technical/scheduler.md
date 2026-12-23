@@ -53,10 +53,10 @@ rule that is not still running from an earlier one:
    logs on every wake and is not evaluated: a start read as year 1 would be a window of two thousand
    years.
 4. For a rule that is on, it checks whether its cron expression came due in the
-   window (`dueAt`). A stored cron that never fires is never due. The window starts at the rule's last captured tick, else
+   window (`latestFiring`). A stored cron that never fires is never due. The window starts at the rule's last captured tick, else
    at its creation, when that is earlier than the previous tick. So a scheduler
    that was down runs the latest missed firing once (RFC 0022, Failover).
-   Missed firings collapse into the latest, which `latestFiring` finds by
+   Missed firings collapse into the latest, which it finds by
    searching back from now, in a few dozen cron lookups whatever the gap: a
    rule turned back on after a year, or a scheduler back after a long outage,
    does not step through every firing it missed. If one came due, it runs

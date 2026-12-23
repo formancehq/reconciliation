@@ -117,7 +117,6 @@ func TestIntegration_LiveListAccounts(t *testing.T) {
 	require.Len(t, byAddr, 2)
 	require.Contains(t, byAddr, acctA)
 	require.Contains(t, byAddr, acctB)
-	require.Equal(t, ledgerName, byAddr[acctA].Ledger)
 	requireEventualBalance(ctx, t, reader, ledgerName, q, asset, "300")
 
 	// Budget: limit below the match count aborts with an error, never truncates.

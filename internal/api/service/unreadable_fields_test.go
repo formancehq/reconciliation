@@ -162,7 +162,7 @@ func TestARuleWithAnUnreadableStartIsReportedNotScheduled(t *testing.T) {
 			rules, err := f.svc.ActiveRules(t.Context())
 			require.NoError(t, err)
 			require.Len(t, rules, 1)
-			require.Error(t, rules[0].ScheduleErr)
+			require.Error(t, rules[0].Err)
 		})
 	}
 }

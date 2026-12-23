@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/robfig/cron/v3"
 
 	v5log "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
@@ -304,20 +305,21 @@ func isContinuous(p models.PeriodType) bool {
 
 // ScheduledRule is a rule the scheduler considers.
 type ScheduledRule struct {
-	ID       uuid.UUID
-	Enabled  bool
-	Schedule *models.Schedule
+	ID      uuid.UUID
+	Enabled bool
+	Cron    cron.Schedule // nil for a rule on demand, and when Err is set
 	// Since is the instant after which a firing is still to run: the last
 	// tick captured, else the rule's creation. A scheduler that was down
 	// runs the latest missed firing once (RFC 0022, Failover).
 	Since time.Time
+	// Err tells why the rule cannot be scheduled: its stored schedule, or the
+	// start of its window, does not read back. The scheduler reports it on
+	// every tick.
+	Err error
 	// MayExpire is false when no acceptance of the rule can expire, so the
 	// sweep has nothing to do: the rule is periodic, so its acceptances carry
 	// no expiresAt, or it counts no accepted alert.
 	MayExpire bool
-	// ScheduleErr is set when the stored schedule does not decode: the rule
-	// cannot be scheduled, which the scheduler reports on every tick.
-	ScheduleErr error
 }
 
 // ActiveRules lists the rules that are not deleted, for the scheduler: the
@@ -346,28 +348,34 @@ func (s *PortService) ActiveRules(ctx context.Context) ([]ScheduledRule, error) 
 		if err != nil {
 			continue
 		}
-		r := ScheduledRule{ID: id, Enabled: e.Fields[rulelife.FieldEnabled] == "true", MayExpire: isContinuous(models.PeriodType(e.Fields[rulePeriodType]))}
-		if raw := e.Fields[ruleSchedule]; raw != "" {
-			if err := json.Unmarshal([]byte(raw), &r.Schedule); err != nil {
-				r.Schedule, r.ScheduleErr = nil, fmt.Errorf("decode the schedule: %w", err)
-			}
-		}
 		_, seqKey := rulelife.Keys(e.Key.ID)
-		// A start that does not read back is reported, not taken as year 1.
-		d := &decoder{f: e.Fields}
-		r.Since = d.stamp(ruleCreatedAt, e.Fields[ruleCreatedAt])
-		if last := d.stamp(alertlife.FieldTick, snap.Get(seqKey).Fields[alertlife.FieldTick]); !last.IsZero() {
-			r.Since = last
-		}
-		if d.err != nil && r.ScheduleErr == nil {
-			r.ScheduleErr = fmt.Errorf("read the start of its window: %w", d.err)
-		}
-		if snap.Get(controlstate.CountsOf(e.Key)).Balances[alertlife.AssetAccepted] == 0 {
-			r.MayExpire = false
-		}
+		r := ScheduledRule{ID: id, Enabled: e.Fields[rulelife.FieldEnabled] == "true",
+			MayExpire: isContinuous(models.PeriodType(e.Fields[rulePeriodType])) && snap.Get(controlstate.CountsOf(e.Key)).Balances[alertlife.AssetAccepted] > 0}
+		r.Cron, r.Since, r.Err = scheduleOf(e.Fields, snap.Get(seqKey).Fields[alertlife.FieldTick])
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// scheduleOf reads the cron of a rule, nil when it runs on demand, and the
+// start of its window: the last tick captured, else the rule's creation. A
+// start that does not read back is an error, never year 1.
+func scheduleOf(rule map[string]string, lastTick string) (cron.Schedule, time.Time, error) {
+	d := &decoder{f: rule}
+	var stored models.Schedule
+	d.json(ruleSchedule, rule[ruleSchedule], &stored)
+	since := d.stamp(ruleCreatedAt, rule[ruleCreatedAt])
+	if tick := d.stamp(alertlife.FieldTick, lastTick); !tick.IsZero() {
+		since = tick
+	}
+	if d.err != nil || stored.Kind != models.ScheduleCron {
+		return nil, since, d.err
+	}
+	schedule, err := ParseCron(stored.Expr, stored.TZ)
+	if err != nil {
+		return nil, since, fmt.Errorf("cron %q (tz %q): %w", stored.Expr, stored.TZ, err)
+	}
+	return schedule, since, nil
 }
 
 // captureOf reads a capture record into the API's model.

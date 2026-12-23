@@ -6,31 +6,42 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/reconciliation/internal/ledger"
 )
 
-func TestAuditSigningSeed(t *testing.T) {
+func TestAuditSigningKey(t *testing.T) {
 	t.Parallel()
 
-	file := filepath.Join(t.TempDir(), "seed")
-	require.NoError(t, os.WriteFile(file, []byte("  c2VlZA==\n"), 0o600))
-
-	got, err := auditSigningSeed("abc", "")
+	const seed = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+	want, err := ledger.SigningKeyFromSeed(seed)
 	require.NoError(t, err)
-	require.Equal(t, "abc", got, "the flag or AUDIT_SIGNING_KEY_SEED")
+	write := func(name, content string) string {
+		file := filepath.Join(t.TempDir(), name)
+		require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
+		return file
+	}
+	file := write("seed", "  "+seed+"\n")
 
-	got, err = auditSigningSeed("", file)
+	got, err := auditSigningKey(seed, "")
 	require.NoError(t, err)
-	require.Equal(t, "c2VlZA==", got, "the file, trimmed")
+	require.Equal(t, &want, got, "the flag or AUDIT_SIGNING_KEY_SEED")
 
-	_, err = auditSigningSeed("abc", file)
-	require.Error(t, err, "both is ambiguous")
-
-	empty := filepath.Join(t.TempDir(), "empty")
-	require.NoError(t, os.WriteFile(empty, nil, 0o600))
-	_, err = auditSigningSeed("", empty)
-	require.Error(t, err)
-
-	got, err = auditSigningSeed("", "")
+	got, err = auditSigningKey("", file)
 	require.NoError(t, err)
-	require.Empty(t, got, "no seed: the caller refuses to start unless the ephemeral flag is set")
+	require.Equal(t, &want, got, "the file, trimmed")
+
+	got, err = auditSigningKey("", "")
+	require.NoError(t, err)
+	require.Nil(t, got, "no seed: the writes are unsigned")
+
+	for name, bad := range map[string][2]string{
+		"both is ambiguous": {seed, file},
+		"an empty file":     {"", write("empty", "")},
+		"a missing file":    {"", filepath.Join(t.TempDir(), "absent")},
+		"not a seed":        {"c2VlZA==", ""},
+	} {
+		_, err = auditSigningKey(bad[0], bad[1])
+		require.Error(t, err, name)
+	}
 }

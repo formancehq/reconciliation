@@ -156,12 +156,10 @@ func validateSchedule(s *models.Schedule) error {
 // delay with no floor but the second, and @every 1s woke the scheduler and
 // wrote a capture every second.
 //
-// A cron at a fixed hour follows the wall clock of its time zone, as Vixie
-// cron does: a local time the clock skips fires at the first instant after
-// the jump, and a local time the clock repeats fires once, at its first
-// occurrence. robfig/cron alone skipped a daily rule on the day the clock
-// jumps forward and ran it twice on the day it falls back. A cron whose hour
-// is a wildcard (*, */n, @hourly) keeps firing on every real instant.
+// A cron at a fixed hour fires once per local day (wallClock). robfig/cron
+// alone skipped a daily rule on the day the clock jumps forward and ran it
+// twice on the day it falls back. A cron whose hour is a wildcard (*, */n,
+// @hourly) keeps firing on every real instant.
 func ParseCron(expr, tz string) (cron.Schedule, error) {
 	expr = strings.TrimSpace(expr)
 	if strings.HasPrefix(expr, "@every") {
@@ -223,76 +221,44 @@ func fixedHour(expr string) bool {
 	return fields[1] != "*" && !strings.HasPrefix(fields[1], "*/")
 }
 
-// wallClock fires at the wall times of a cron in loc. wall reads the cron on
-// wall times written as UTC instants.
+// wallClock fires once at each wall time of a cron in loc.
 type wallClock struct {
-	wall cron.Schedule
+	wall cron.Schedule // reads wall times written as UTC instants, which skip and repeat none
 	loc  *time.Location
 }
 
-// maxWallSteps bounds the walk over wall times that map to an instant not
-// after t: the minutes of a skipped or repeated hour.
-const maxWallSteps = 4 * 60
-
 // Next returns the first firing after t, or the zero time when there is none.
 func (w wallClock) Next(t time.Time) time.Time {
-	local := t.In(w.loc)
-	next := time.Date(local.Year(), local.Month(), local.Day(), local.Hour(), local.Minute(), local.Second(), local.Nanosecond(), time.UTC)
-	for range maxWallSteps {
-		next = w.wall.Next(next)
-		if next.IsZero() {
-			return next
-		}
-		// A wall time the clock skipped, or one already fired at its first
-		// occurrence, maps to an instant not after t: go on to the next.
-		if at := w.instant(next); at.After(t) {
+	for wall := w.wall.Next(sameClock(t.In(w.loc), time.UTC)); !wall.IsZero(); wall = w.wall.Next(wall) {
+		// One not after t: a skipped or repeated wall time that has fired.
+		if at := w.at(wall); at.After(t) {
 			return at
 		}
 	}
 	return time.Time{}
 }
 
-// instant returns the first instant whose wall clock in loc reads wall, or,
-// when the clock skips wall, the first instant after the jump.
-func (w wallClock) instant(wall time.Time) time.Time {
-	guess := time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), 0, w.loc)
-	var first, after time.Time
-	// The offsets in force around the guess: a clock change moves it by
-	// hours, never by half a day.
-	for _, near := range []time.Time{guess.Add(-12 * time.Hour), guess, guess.Add(12 * time.Hour)} {
-		_, offset := near.Zone()
-		at := wall.Add(-time.Duration(offset) * time.Second)
-		switch reads := at.In(w.loc); {
-		case sameWall(reads, wall):
-			if first.IsZero() || at.Before(first) {
-				first = at
-			}
-		case wallAfter(reads, wall):
-			after = at
-		}
-	}
-	if !first.IsZero() {
+// at returns the instant a wall time fires at: the first that reads it in loc,
+// or the instant the clock jumps when it skips it.
+func (w wallClock) at(wall time.Time) time.Time {
+	at := sameClock(wall, w.loc)
+	_, before := at.Add(-3 * time.Hour).Zone() // the offset in force before a change of the clock
+	first := wall.Add(-time.Duration(before) * time.Second).In(w.loc)
+	switch {
+	case sameClock(first, time.UTC).Equal(wall):
 		return first
+	case sameClock(at, time.UTC).Equal(wall):
+		return at
 	}
-	if after.IsZero() {
-		return guess
-	}
-	// The clock skipped wall: the zone in force at after began at the jump.
-	start, _ := after.In(w.loc).ZoneBounds()
-	return start.UTC()
+	jump, _ := first.ZoneBounds()
+	return jump
 }
 
-func sameWall(local, wall time.Time) bool {
-	return wallOf(local).Equal(wall)
-}
-
-func wallAfter(local, wall time.Time) bool {
-	return wallOf(local).After(wall)
-}
-
-// wallOf writes the wall clock of a local time as a UTC instant.
-func wallOf(local time.Time) time.Time {
-	return time.Date(local.Year(), local.Month(), local.Day(), local.Hour(), local.Minute(), local.Second(), local.Nanosecond(), time.UTC)
+// sameClock is the instant whose wall clock in loc reads as t's does in its own
+// location: one of the two when the clock repeats it, and one off by the jump
+// when the clock skips it (time.Date).
+func sameClock(t time.Time, loc *time.Location) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc)
 }
 
 // validatePatch checks the fields a patch changes, as create checks them.

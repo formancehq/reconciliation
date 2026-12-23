@@ -24,15 +24,11 @@ func (c *countingSchedule) Next(t time.Time) time.Time {
 }
 
 // walkLatest is the reference: every firing from last on, the latest kept.
-func walkLatest(s cron.Schedule, last, now time.Time) (time.Time, bool) {
-	next := s.Next(last)
-	if next.IsZero() || next.After(now) {
-		return time.Time{}, false
+func walkLatest(s cron.Schedule, last, now time.Time) (at time.Time) {
+	for next := s.Next(last); !next.IsZero() && !next.After(now); next = s.Next(next) {
+		at = next
 	}
-	for after := s.Next(next); !after.IsZero() && !after.After(now); after = s.Next(next) {
-		next = after
-	}
-	return next, true
+	return at
 }
 
 func parse(t *testing.T, expr, tz string) cron.Schedule {
@@ -63,9 +59,7 @@ func TestLatestFiringIsFoundWithoutWalkingEveryMissedFiring(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("%s %s from %s", tc.expr, tc.tz, tc.last.Format(time.DateOnly)), func(t *testing.T) {
 			s := &countingSchedule{Schedule: parse(t, tc.expr, tc.tz)}
-			at, due := latestFiring(s, tc.last, now)
-			require.True(t, due)
-			require.Equal(t, tc.want, at.UTC())
+			require.Equal(t, tc.want, latestFiring(s, tc.last, now).UTC())
 			require.LessOrEqual(t, s.calls, 100, "Next calls")
 		})
 	}
@@ -94,10 +88,8 @@ func TestLatestFiringMatchesTheWalk(t *testing.T) {
 				for _, gap := range gaps {
 					now := anchor.Add(time.Duration(rng.Int64N(int64(3 * time.Hour))))
 					last := now.Add(-gap)
-					wantAt, wantDue := walkLatest(s, last, now)
-					at, due := latestFiring(s, last, now)
-					require.Equal(t, wantDue, due, "%s %s (%s, %s]", expr, tz, last, now)
-					require.True(t, wantAt.Equal(at), "%s %s (%s, %s]: %s, want %s", expr, tz, last, now, at, wantAt)
+					want, at := walkLatest(s, last, now), latestFiring(s, last, now)
+					require.True(t, want.Equal(at), "%s %s (%s, %s]: %s, want %s", expr, tz, last, now, at, want)
 				}
 			}
 		}

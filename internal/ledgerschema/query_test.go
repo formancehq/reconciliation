@@ -24,7 +24,7 @@ func echoLeaf(_, key string, value any) (*commonpb.QueryFilter, error) {
 func TestTranslateQuery_Empty(t *testing.T) {
 	t.Parallel()
 
-	for _, q := range []string{``, `null`, `{}`, ` { } `, `""`, `"{}"`, `"null"`} {
+	for _, q := range []string{``, `null`, `{}`, ` { } `} {
 		f, err := schema.TranslateQuery(json.RawMessage(q), echoLeaf)
 		require.ErrorIs(t, err, schema.ErrEmptyQuery, "query %q", q)
 		require.Nil(t, f, "query %q", q)
@@ -60,20 +60,13 @@ func TestTranslateQuery_AndOrNot(t *testing.T) {
 	require.Equal(t, "c", or[1].GetNot().GetFilter().GetField().GetField().GetMetadata())
 }
 
-func TestTranslateQuery_StringWrapped(t *testing.T) {
-	t.Parallel()
-
-	// A JSON string wrapping the object (some template compilers emit that).
-	f, err := schema.TranslateQuery(json.RawMessage(`"{\"$match\":{\"k\":\"v\"}}"`), echoLeaf)
-	require.NoError(t, err)
-	require.Equal(t, "k", f.GetField().GetField().GetMetadata())
-}
-
 func TestTranslateQuery_Malformed(t *testing.T) {
 	t.Parallel()
 
-	_, err := schema.TranslateQuery(json.RawMessage(`{"$and":{"not":"an array"}}`), echoLeaf)
-	require.Error(t, err)
+	for _, q := range []string{`{"$and":{"not":"an array"}}`, `"{\"$match\":{\"k\":\"v\"}}"`} {
+		_, err := schema.TranslateQuery(json.RawMessage(q), echoLeaf)
+		require.Error(t, err, q)
+	}
 }
 
 // addressLeaf reads the address dialect alone: a trailing * is a prefix.

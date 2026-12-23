@@ -19,71 +19,43 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/api/service"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
-	"github.com/formancehq/reconciliation/internal/models"
 )
-
-func cronSched(expr string) *models.Schedule {
-	return &models.Schedule{Kind: models.ScheduleCron, Expr: expr}
-}
 
 func testLogger() v5log.Logger { return v5log.NewDefaultLogger(io.Discard, false, false, false) }
 
-func rule(enabled bool, sched *models.Schedule) service.ScheduledRule {
-	return service.ScheduledRule{ID: uuid.New(), Enabled: enabled, Schedule: sched, MayExpire: true}
+// rule is a rule of the fake service, on demand when expr is empty, whose last
+// tick was at 08:59 on 2026-03-15.
+func rule(t *testing.T, enabled bool, expr, tz string) service.ScheduledRule {
+	t.Helper()
+	r := service.ScheduledRule{ID: uuid.New(), Enabled: enabled, MayExpire: true, Since: time.Date(2026, 3, 15, 8, 59, 0, 0, time.UTC)}
+	if expr != "" {
+		r.Cron = parse(t, expr, tz)
+	}
+	return r
 }
 
-func TestDueAt(t *testing.T) {
+func TestLatestFiring(t *testing.T) {
 	t.Parallel()
-	last := time.Date(2026, 3, 15, 8, 59, 0, 0, time.UTC)
 	now := time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)
-	cases := []struct {
-		name  string
-		sched *models.Schedule
-		due   bool
-		isErr bool
+	for _, tc := range []struct {
+		name, expr, tz string
+		since          time.Time
+		want           time.Time
 	}{
-		{"every minute → due", cronSched("* * * * *"), true, false},
-		{"daily 09:00 UTC → due at the 09:00 window", cronSched("0 9 * * *"), true, false},
-		{"daily 10:00 → not due at 09:00", cronSched("0 10 * * *"), false, false},
-		{"nil schedule → not due", nil, false, false},
-		{"on_demand → not due", &models.Schedule{Kind: models.ScheduleOnDemand, Expr: "* * * * *"}, false, false},
-		{"empty expr → not due", &models.Schedule{Kind: models.ScheduleCron}, false, false},
-		{"invalid expr → error", cronSched("not a cron"), false, true},
+		{"every minute", "* * * * *", "", now.Add(-time.Minute), now},
+		{"daily 09:00 UTC, at the 09:00 window", "0 9 * * *", "", now.Add(-time.Minute), now},
+		{"daily 10:00, not due at 09:00", "0 10 * * *", "", now.Add(-time.Minute), time.Time{}},
+		{"09:00 in New York is not 09:00 UTC", "0 9 * * *", "America/New_York", now.Add(-time.Minute), time.Time{}},
+		{"@hourly", "@hourly", "", now.Add(-time.Minute), now},
 		// No February 30th: robfig/cron answers the zero time, which is not
 		// a firing at year 1.
-		{"a cron that never fires → not due", cronSched("0 0 30 2 *"), false, false},
-		// @every is a fixed delay, not a calendar: refused like an unreadable cron.
-		{"@every → error", cronSched("@every 1s"), false, true},
-		{"@hourly → due on the hour", cronSched("@hourly"), true, false},
-		{"with timezone parses", &models.Schedule{Kind: models.ScheduleCron, Expr: "0 9 * * *", TZ: "America/New_York"}, false, false}, // 9am NY ≠ 09:00 UTC
-	}
-	for _, tc := range cases {
+		{"a cron that never fires", "0 0 30 2 *", "", now.Add(-time.Minute), time.Time{}},
+		{"missed firings collapse into the latest", "*/25 * * * *", "", now.Add(-3 * time.Hour), now},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			at, due, err := dueAt(tc.sched, last, now)
-			if tc.isErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-			require.Equal(t, tc.due, due)
-			if due {
-				require.Equal(t, now, at, "the firing in the window is 09:00")
-			}
+			require.Equal(t, tc.want, latestFiring(parse(t, tc.expr, tc.tz), tc.since, now))
 		})
 	}
-}
-
-// Missed firings collapse into the latest: a scheduler that slept evaluates
-// once, for the last instant that came due.
-func TestDueAt_CollapsesMissedFirings(t *testing.T) {
-	t.Parallel()
-
-	last := time.Date(2026, 3, 15, 8, 0, 0, 0, time.UTC)
-	now := time.Date(2026, 3, 15, 9, 30, 0, 0, time.UTC)
-	at, due, err := dueAt(cronSched("*/15 * * * *"), last, now)
-	require.NoError(t, err)
-	require.True(t, due)
-	require.Equal(t, time.Date(2026, 3, 15, 9, 30, 0, 0, time.UTC), at)
 }
 
 type scheduled struct {
@@ -91,7 +63,8 @@ type scheduled struct {
 	at time.Time
 }
 
-// fakeTickSvc records what a tick asks of the service.
+// fakeTickSvc records what a tick asks of the service. An evaluation is the
+// rule's last tick from then on, as on the real one.
 type fakeTickSvc struct {
 	rules   []service.ScheduledRule
 	listErr error
@@ -102,13 +75,20 @@ type fakeTickSvc struct {
 }
 
 func (f *fakeTickSvc) ActiveRules(context.Context) ([]service.ScheduledRule, error) {
-	return f.rules, f.listErr
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.rules), f.listErr
 }
 
 func (f *fakeTickSvc) EvaluateScheduled(_ context.Context, id uuid.UUID, at time.Time) (alertlife.TickOutcome, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.evaluated = append(f.evaluated, scheduled{id, at})
+	for i := range f.rules {
+		if f.rules[i].ID == id {
+			f.rules[i].Since = at
+		}
+	}
 	return alertlife.TickCommitted, nil
 }
 
@@ -142,17 +122,15 @@ func (f *fakeTickSvc) sweptIDs() []uuid.UUID {
 func TestTick_EvaluatesDueRulesAndSweepsEveryRule(t *testing.T) {
 	t.Parallel()
 
-	due := rule(true, cronSched("* * * * *"))
-	notDue := rule(true, cronSched("0 10 * * *"))
-	onDemand := rule(true, &models.Schedule{Kind: models.ScheduleOnDemand})
-	off := rule(false, cronSched("* * * * *"))
+	due := rule(t, true, "* * * * *", "")
+	notDue := rule(t, true, "0 10 * * *", "")
+	onDemand := rule(t, true, "", "")
+	off := rule(t, false, "* * * * *", "")
 
 	svc := &fakeTickSvc{rules: []service.ScheduledRule{due, notDue, onDemand, off}}
 	s := New(svc, time.Minute, testLogger())
 
-	last := time.Date(2026, 3, 15, 8, 59, 0, 0, time.UTC)
-	now := time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)
-	s.tick(context.Background(), last, now)
+	s.tick(context.Background(), time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC))
 	s.inFlight.Wait()
 
 	require.Len(t, svc.evaluatedAt(due.ID), 1, "the due cron rule is evaluated")
@@ -169,11 +147,11 @@ func TestTick_EvaluatesDueRulesAndSweepsEveryRule(t *testing.T) {
 func TestTick_EvaluatesTheCronInstantNotTheWallClock(t *testing.T) {
 	t.Parallel()
 
-	r := rule(true, cronSched("0 9 * * *"))
+	r := rule(t, true, "0 9 * * *", "")
 	svc := &fakeTickSvc{rules: []service.ScheduledRule{r}}
 	s := New(svc, time.Minute, testLogger())
 
-	s.tick(context.Background(), time.Date(2026, 3, 15, 8, 59, 30, 0, time.UTC), time.Date(2026, 3, 15, 9, 0, 30, 0, time.UTC))
+	s.tick(context.Background(), time.Date(2026, 3, 15, 9, 0, 30, 0, time.UTC))
 	s.inFlight.Wait()
 
 	require.Equal(t, []time.Time{time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)}, svc.evaluatedAt(r.ID))
@@ -184,13 +162,13 @@ func TestTick_EvaluatesTheCronInstantNotTheWallClock(t *testing.T) {
 func TestTick_RunsTheLatestMissedFiringOnce(t *testing.T) {
 	t.Parallel()
 
-	r := rule(true, cronSched("0 * * * *")) // hourly
+	r := rule(t, true, "0 * * * *", "") // hourly
 	r.Since = time.Date(2026, 3, 15, 6, 0, 0, 0, time.UTC)
 	svc := &fakeTickSvc{rules: []service.ScheduledRule{r}}
 	s := New(svc, time.Minute, testLogger())
 
 	// The first tick after a restart at 09:30: 07:00, 08:00 and 09:00 were missed.
-	s.tick(context.Background(), time.Date(2026, 3, 15, 9, 29, 0, 0, time.UTC), time.Date(2026, 3, 15, 9, 30, 0, 0, time.UTC))
+	s.tick(context.Background(), time.Date(2026, 3, 15, 9, 30, 0, 0, time.UTC))
 	s.inFlight.Wait()
 
 	require.Equal(t, []time.Time{time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)}, svc.evaluatedAt(r.ID))
@@ -201,13 +179,13 @@ func TestTick_RunsTheLatestMissedFiringOnce(t *testing.T) {
 func TestTick_NeverEvaluatesACronThatNeverFires(t *testing.T) {
 	t.Parallel()
 
-	r := rule(true, cronSched("0 0 30 2 *"))
+	r := rule(t, true, "0 0 30 2 *", "")
 	svc := &fakeTickSvc{rules: []service.ScheduledRule{r}}
 	s := New(svc, time.Minute, testLogger())
 
 	now := time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)
 	for range 3 {
-		s.tick(context.Background(), now.Add(-time.Minute), now)
+		s.tick(context.Background(), now)
 		now = now.Add(time.Minute)
 	}
 	s.inFlight.Wait()
@@ -238,17 +216,15 @@ func TestTick_ADailyRuleRunsOnceADayAcrossAClockChange(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			r := rule(true, &models.Schedule{Kind: models.ScheduleCron, Expr: tc.expr, TZ: tc.tz})
+			r := rule(t, true, tc.expr, tc.tz)
+			r.Since = tc.from
 			svc := &fakeTickSvc{rules: []service.ScheduledRule{r}}
 			s := New(svc, time.Minute, testLogger())
 
-			last := tc.from
-			for now := last.Add(time.Minute); now.Before(tc.from.Add(48 * time.Hour)); now = now.Add(time.Minute) {
-				s.tick(context.Background(), last, now)
+			for now := tc.from; now.Before(tc.from.Add(48 * time.Hour)); now = now.Add(time.Minute) {
+				s.tick(context.Background(), now)
 				s.inFlight.Wait() // a rule still running would skip the wake
-				last = now
 			}
-			s.inFlight.Wait()
 
 			// Evaluations run concurrently: compare the instants in order.
 			got := svc.evaluatedAt(r.ID)
@@ -269,15 +245,15 @@ func TestTick_DoesNotStartARuleStillRunning(t *testing.T) {
 	t.Parallel()
 
 	start := time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)
-	slow := rule(true, cronSched("*/5 * * * *"))
+	slow := rule(t, true, "*/5 * * * *", "")
 	slow.Since = start.Add(-5 * time.Minute) // nothing captured while it runs
-	other := rule(true, cronSched("* * * * *"))
+	other := rule(t, true, "* * * * *", "")
 	svc := &slowRuleSvc{fakeTickSvc: fakeTickSvc{rules: []service.ScheduledRule{slow, other}}, slow: slow.ID, release: make(chan struct{})}
 	s := New(svc, time.Minute, testLogger())
 
 	now := start
 	for range 7 { // 09:00 to 09:06
-		s.tick(context.Background(), now.Add(-time.Minute), now)
+		s.tick(context.Background(), now)
 		now = now.Add(time.Minute)
 	}
 	require.Eventually(t, func() bool { return len(svc.evaluatedAt(other.ID)) > 0 }, 5*time.Second, time.Millisecond, "the other rule goes on")
@@ -286,8 +262,7 @@ func TestTick_DoesNotStartARuleStillRunning(t *testing.T) {
 	require.Equal(t, []time.Time{start}, svc.evaluatedAt(slow.ID), "one evaluation while it runs")
 	require.Len(t, svc.sweptOf(slow.ID), 1, "nor a second sweep")
 
-	svc.rules[0].Since = start // its capture landed
-	s.tick(context.Background(), now.Add(-time.Minute), now)
+	s.tick(context.Background(), now)
 	s.inFlight.Wait()
 	require.Equal(t, []time.Time{start, start.Add(5 * time.Minute)}, svc.evaluatedAt(slow.ID), "the firing missed meanwhile runs")
 }
@@ -320,7 +295,8 @@ func TestRun_GoesOnAfterACallThatHangs(t *testing.T) {
 		t.Run(hang, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				r := rule(true, cronSched("* * * * *"))
+				r := rule(t, true, "* * * * *", "")
+				r.Since = time.Now()
 				svc := &hangingOnceSvc{fakeTickSvc: fakeTickSvc{rules: []service.ScheduledRule{r}}, hang: hang}
 				s := New(svc, time.Minute, testLogger())
 				ctx, cancel := context.WithCancel(t.Context())
@@ -377,13 +353,13 @@ func (f *hangingOnceSvc) EvaluateScheduled(ctx context.Context, id uuid.UUID, at
 func TestTick_SweepsOnlyRulesThatHoldAnAcceptance(t *testing.T) {
 	t.Parallel()
 
-	none := rule(true, cronSched("0 10 * * *"))
+	none := rule(t, true, "0 10 * * *", "")
 	none.MayExpire = false
-	some := rule(true, cronSched("0 10 * * *"))
+	some := rule(t, true, "0 10 * * *", "")
 	svc := &fakeTickSvc{rules: []service.ScheduledRule{none, some}}
 	s := New(svc, time.Minute, testLogger())
 
-	s.tick(context.Background(), time.Date(2026, 3, 15, 8, 59, 0, 0, time.UTC), time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC))
+	s.tick(context.Background(), time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC))
 	s.inFlight.Wait()
 
 	require.Equal(t, []uuid.UUID{some.ID}, svc.sweptIDs())
@@ -393,12 +369,12 @@ func TestTick_SweepsOnlyRulesThatHoldAnAcceptance(t *testing.T) {
 func TestTick_SkipsARuleWhoseScheduleDoesNotDecode(t *testing.T) {
 	t.Parallel()
 
-	bad := rule(true, nil)
-	bad.ScheduleErr = errors.New("decode the schedule: unexpected end of JSON input")
+	bad := rule(t, true, "", "")
+	bad.Err = errors.New("decode the schedule: unexpected end of JSON input")
 	svc := &fakeTickSvc{rules: []service.ScheduledRule{bad}}
 	s := New(svc, time.Minute, testLogger())
 
-	s.tick(context.Background(), time.Date(2026, 3, 15, 8, 59, 0, 0, time.UTC), time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC))
+	s.tick(context.Background(), time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC))
 	s.inFlight.Wait()
 
 	require.Empty(t, svc.evaluatedAt(bad.ID))
@@ -408,34 +384,14 @@ func TestTick_SkipsARuleWhoseScheduleDoesNotDecode(t *testing.T) {
 func TestTick_ListErrorStartsNothing(t *testing.T) {
 	t.Parallel()
 
-	svc := &fakeTickSvc{rules: []service.ScheduledRule{rule(true, cronSched("* * * * *"))}, listErr: errors.New("ledger down")}
+	svc := &fakeTickSvc{rules: []service.ScheduledRule{rule(t, true, "* * * * *", "")}, listErr: errors.New("ledger down")}
 	s := New(svc, time.Minute, testLogger())
 
-	s.tick(context.Background(), time.Date(2026, 3, 15, 8, 59, 0, 0, time.UTC), time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC))
+	s.tick(context.Background(), time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC))
 	s.inFlight.Wait()
 
 	require.Empty(t, svc.evaluated)
 	require.Empty(t, svc.sweptIDs())
-}
-
-// A rule whose cron expression does not parse is logged and skipped; the rest of
-// the tick still fires. cronExpr is the accessor that names it in that log line.
-func TestTick_SkipsAnUnparseableCronWithoutPoisoningTheTick(t *testing.T) {
-	t.Parallel()
-
-	bad := rule(true, cronSched("not a cron"))
-	good := rule(true, cronSched("* * * * *"))
-
-	svc := &fakeTickSvc{rules: []service.ScheduledRule{bad, good}}
-	s := New(svc, time.Minute, testLogger())
-
-	s.tick(context.Background(), time.Date(2026, 3, 15, 8, 59, 0, 0, time.UTC), time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC))
-	s.inFlight.Wait()
-
-	require.Empty(t, svc.evaluatedAt(bad.ID), "an unparseable cron is skipped")
-	require.Len(t, svc.evaluatedAt(good.ID), 1, "a bad neighbour must not poison the tick")
-	require.Equal(t, "not a cron", cronExpr(bad.Schedule))
-	require.Equal(t, "", cronExpr(nil))
 }
 
 // --- shutdown ----------------------------------------------------------------
@@ -510,7 +466,7 @@ func (f *blockingTickSvc) contextErrors() []error {
 func TestRun_DrainsInFlightEvaluationOnCancel(t *testing.T) {
 	t.Parallel()
 
-	svc := newBlockingTickSvc(rule(true, cronSched("* * * * *")))
+	svc := newBlockingTickSvc(rule(t, true, "* * * * *", ""))
 	s := New(svc, time.Millisecond, testLogger())
 	s.now = minuteSteppingClock()
 	s.after = everyMillisecond
@@ -573,7 +529,7 @@ func TestShutdownGraceFitsTheStopBudget(t *testing.T) {
 func TestRun_StopsWaitingAfterTheShutdownGrace(t *testing.T) {
 	t.Parallel()
 
-	svc := newBlockingTickSvc(rule(true, cronSched("* * * * *")))
+	svc := newBlockingTickSvc(rule(t, true, "* * * * *", ""))
 	s := New(svc, time.Millisecond, testLogger())
 	s.now = minuteSteppingClock()
 	s.after = everyMillisecond
@@ -609,26 +565,24 @@ func TestNextWake(t *testing.T) {
 	last := time.Date(2026, 3, 15, 8, 59, 59, 500_000_000, time.UTC)
 	nine := time.Date(2026, 3, 15, 9, 0, 0, 0, time.UTC)
 	poll := last.Add(time.Minute)
-	badSchedule := rule(true, nil)
-	badSchedule.ScheduleErr = errors.New("decode the schedule")
+	badSchedule := rule(t, true, "", "")
+	badSchedule.Err = errors.New("decode the schedule")
 	cases := []struct {
 		name  string
 		rules []service.ScheduledRule
 		want  time.Time
 	}{
 		{"no rule → the poll", nil, poll},
-		{"a firing before the poll → the firing", []service.ScheduledRule{rule(true, cronSched("0 10 * * *")), rule(true, cronSched("0 9 * * *"))}, nine},
-		{"a firing after the poll → the poll", []service.ScheduledRule{rule(true, cronSched("0 10 * * *"))}, poll},
-		{"a rule that is off → the poll", []service.ScheduledRule{rule(false, cronSched("0 9 * * *"))}, poll},
-		{"on demand → the poll", []service.ScheduledRule{rule(true, &models.Schedule{Kind: models.ScheduleOnDemand})}, poll},
-		{"an unparseable cron → the poll", []service.ScheduledRule{rule(true, cronSched("not a cron"))}, poll},
-		{"@every → the poll", []service.ScheduledRule{rule(true, cronSched("@every 1s"))}, poll},
+		{"a firing before the poll → the firing", []service.ScheduledRule{rule(t, true, "0 10 * * *", ""), rule(t, true, "0 9 * * *", "")}, nine},
+		{"a firing after the poll → the poll", []service.ScheduledRule{rule(t, true, "0 10 * * *", "")}, poll},
+		{"a rule that is off → the poll", []service.ScheduledRule{rule(t, false, "0 9 * * *", "")}, poll},
+		{"on demand → the poll", []service.ScheduledRule{rule(t, true, "", "")}, poll},
 		{"a schedule that does not decode → the poll", []service.ScheduledRule{badSchedule}, poll},
-		{"the cron's time zone counts", []service.ScheduledRule{rule(true, &models.Schedule{Kind: models.ScheduleCron, Expr: "0 10 * * *", TZ: "Europe/Paris"})}, nine},
+		{"the cron's time zone counts", []service.ScheduledRule{rule(t, true, "0 10 * * *", "Europe/Paris")}, nine},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, nextWake(tc.rules, last, time.Minute))
+			require.Equal(t, tc.want, nextWake(tc.rules, last, time.Minute).UTC())
 		})
 	}
 }
@@ -696,7 +650,7 @@ func runInBackground(t *testing.T, s *Scheduler) {
 func TestRun_WakesAtTheCronInstant(t *testing.T) {
 	t.Parallel()
 
-	r := rule(true, cronSched("0 9 * * *"))
+	r := rule(t, true, "0 9 * * *", "")
 	svc := &fakeTickSvc{rules: []service.ScheduledRule{r}}
 	s := New(svc, time.Minute, testLogger())
 	clock := &manualClock{now: time.Date(2026, 3, 15, 8, 59, 59, 500_000_000, time.UTC)}
@@ -719,7 +673,7 @@ func TestRun_WakesAtTheCronInstant(t *testing.T) {
 func TestRun_SleepsTheRestWhenTheTimerFiresEarly(t *testing.T) {
 	t.Parallel()
 
-	r := rule(true, cronSched("0 9 * * *"))
+	r := rule(t, true, "0 9 * * *", "")
 	svc := &fakeTickSvc{rules: []service.ScheduledRule{r}}
 	s := New(svc, time.Minute, testLogger())
 	clock := &manualClock{now: time.Date(2026, 3, 15, 8, 59, 59, 500_000_000, time.UTC)}

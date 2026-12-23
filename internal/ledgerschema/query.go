@@ -39,9 +39,8 @@ var (
 	ErrMatchesNone = errors.New("no account can match the query: its conditions exclude each other")
 )
 
-// IsEmptyQuery reports whether raw holds no predicate: nothing, null, {}, or
-// a string wrapping one of those. A malformed query is not empty: its
-// translation reports it.
+// IsEmptyQuery reports whether raw holds no predicate: nothing, null or {}. A
+// malformed query is not empty: its translation reports it.
 func IsEmptyQuery(raw json.RawMessage) bool {
 	node, err := decodeQueryObject(raw)
 	return err == nil && node == nil
@@ -196,21 +195,10 @@ func DuplicateKey(raw json.RawMessage) string {
 	}
 }
 
-// decodeQueryObject unmarshals a query into a single-key map, tolerating a value
-// that is a JSON string wrapping the object (some template compilers emit that).
+// decodeQueryObject unmarshals a query, nil when it holds no predicate.
 func decodeQueryObject(raw json.RawMessage) (map[string]any, error) {
 	if len(raw) == 0 {
 		return nil, nil
-	}
-
-	// A string-wrapped object: "{\"$match\":...}" → unwrap once.
-	var asString string
-	if json.Unmarshal(raw, &asString) == nil {
-		if asString == "" {
-			return nil, nil
-		}
-
-		raw = json.RawMessage(asString)
 	}
 
 	if key := DuplicateKey(raw); key != "" {

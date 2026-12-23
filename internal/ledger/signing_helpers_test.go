@@ -2,8 +2,15 @@ package ledger
 
 import (
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
 )
+
+// GenerateSigningKey creates a fresh key pair.
+func GenerateSigningKey() (SigningKey, error) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	return SigningKey{ID: SigningKeyID(pub), Public: pub, Private: priv}, err
+}
 
 // SigningKeyFromPublic builds a verify-only key — what an auditor holds.
 func SigningKeyFromPublic(pub ed25519.PublicKey) SigningKey {

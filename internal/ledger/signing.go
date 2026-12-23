@@ -2,7 +2,6 @@ package ledger
 
 import (
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -37,17 +36,6 @@ type SigningKey struct {
 	ID      string
 	Public  ed25519.PublicKey
 	Private ed25519.PrivateKey
-}
-
-// GenerateSigningKey creates a fresh key pair. The seed can be exported once via
-// SeedBase64 and thereafter supplied by --audit-signing-key-seed, so the same
-// key — and therefore the same verifiable chain — survives restarts.
-func GenerateSigningKey() (SigningKey, error) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return SigningKey{}, fmt.Errorf("ledger: generating signing key: %w", err)
-	}
-	return SigningKey{ID: SigningKeyID(pub), Public: pub, Private: priv}, nil
 }
 
 // SigningKeyFromSeed rebuilds a key pair from a 32-byte seed supplied out of band

@@ -47,6 +47,21 @@ func TestParseCron_FixedTimesFollowTheWallClock(t *testing.T) {
 			want: []string{"2026-10-23T00:30:00Z", "2026-10-24T00:30:00Z", "2026-10-25T00:30:00Z", "2026-10-26T01:30:00Z"},
 		},
 		{
+			name: "New York, spring forward: 02:30 does not exist on 8 March, it fires at 03:00 EDT",
+			expr: "30 2 * * *", tz: "America/New_York", from: utc(3, 7, 0), to: utc(3, 10, 0),
+			want: []string{"2026-03-07T07:30:00Z", "2026-03-08T07:00:00Z", "2026-03-09T06:30:00Z"},
+		},
+		{
+			name: "New York, fall back: 01:30 happens twice on 1 November, it fires once, at 01:30 EDT",
+			expr: "30 1 * * *", tz: "America/New_York", from: utc(10, 31, 0), to: utc(11, 3, 0),
+			want: []string{"2026-10-31T05:30:00Z", "2026-11-01T05:30:00Z", "2026-11-02T06:30:00Z"},
+		},
+		{
+			name: "Paris: two times of the skipped hour fire once, at 03:00 CEST",
+			expr: "15,45 2 * * *", tz: "Europe/Paris", from: utc(3, 29, 0), to: utc(3, 30, 1),
+			want: []string{"2026-03-29T01:00:00Z", "2026-03-30T00:15:00Z", "2026-03-30T00:45:00Z"},
+		},
+		{
 			name: "Santiago: midnight does not exist on 6 September, it fires at 01:00 -03",
 			expr: "0 0 * * *", tz: "America/Santiago", from: utc(9, 4, 0), to: utc(9, 9, 0),
 			want: []string{"2026-09-04T04:00:00Z", "2026-09-05T04:00:00Z", "2026-09-06T04:00:00Z", "2026-09-07T03:00:00Z", "2026-09-08T03:00:00Z"},

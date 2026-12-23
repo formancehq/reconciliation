@@ -97,7 +97,6 @@ func TestIntegration_ReaderServesATemplate(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, accounts, 1)
 	require.Equal(t, statement, accounts[0].Address)
-	require.Equal(t, name, accounts[0].Ledger)
 }
 
 // TestIntegration_AccountDifferences runs account_differences through the

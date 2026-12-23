@@ -50,9 +50,9 @@ func TestTickOnTheService(t *testing.T) {
 
 	s := New(svc, time.Minute, testLogger())
 	now := time.Now().UTC().Add(2 * time.Minute)
-	s.tick(ctx, now.Add(-time.Minute), now)
+	s.tick(ctx, now)
 	s.inFlight.Wait()
-	s.tick(ctx, now.Add(-time.Minute), now) // the same tick again: one capture
+	s.tick(ctx, now) // the same tick again: one capture
 	s.inFlight.Wait()
 
 	caps, err := svc.ListCaptures(ctx, rule.ID, store.Page[store.CapturesFilters]{})
