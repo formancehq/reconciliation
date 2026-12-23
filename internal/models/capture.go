@@ -45,7 +45,6 @@ type Capture struct {
 	CapturedAt    time.Time       `json:"capturedAt"`
 	Evidence      json.RawMessage `json:"evidence,omitempty"`
 	RuleRevision  string          `json:"ruleRevision,omitempty"`
-	PIT           time.Time       `json:"pit,omitzero"`
 	StartedAt     time.Time       `json:"startedAt,omitzero"`
 	Error         string          `json:"error,omitempty"`
 	// FailedStage is where a failed evaluation stopped: read, evaluate or commit.

@@ -171,14 +171,13 @@ type Alert struct {
 	Resolution *Resolution       `json:"resolution,omitempty"`
 	Snooze     *Snooze           `json:"snooze,omitempty"`
 	Labels     map[string]string `json:"labels,omitempty"`
-	CreatedAt  time.Time         `json:"createdAt"`
 	UpdatedAt  time.Time         `json:"updatedAt"`
 	// StateVersion is the alert's version on the control ledger (its V
 	// balance, RFC 0022) and its ETag. Every change takes a new one: a
 	// transition, a snooze, and an occurrence, whose evidence or amount
 	// differs from the last one. A failure that reports the same gap again
 	// keeps it.
-	StateVersion uint64 `json:"version,string"`
+	StateVersion uint64 `json:"version"`
 }
 
 // AlertEventType discriminates the trigger of an event. Reopen is not a
@@ -221,11 +220,7 @@ type AlertEvent struct {
 	PrevStatus   *AlertStatus    `json:"prevStatus,omitempty"`
 	NewStatus    AlertStatus     `json:"newStatus"`
 	Payload      json.RawMessage `json:"payload,omitempty"`
-	// Notify says whether the transition is published to the message bus. The
-	// control-ledger reader sets it true on every event: the relay publishes
-	// every recorded transition, and none is suppressed.
-	Notify bool      `json:"notify"`
-	At     time.Time `json:"at"`
+	At           time.Time       `json:"at"`
 	// IsReopen is true on a failure that opened a resolved or accepted alert
 	// again. An accepted alert reads as RESOLVED, so the previous status alone
 	// does not tell: a failure its acceptance covers leaves it RESOLVED, and is

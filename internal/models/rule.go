@@ -128,7 +128,7 @@ type Rule struct {
 	Revision string    `json:"revision,omitempty"`
 	// StateVersion is the rule's version on the control ledger (its V
 	// balance, RFC 0022) and its ETag: send it back quoted in If-Match.
-	StateVersion uint64            `json:"version,string"`
+	StateVersion uint64            `json:"version"`
 	Name         string            `json:"name"`
 	TemplateKind TemplateKind      `json:"templateKind"`
 	TemplateSpec json.RawMessage   `json:"templateSpec"`

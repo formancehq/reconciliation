@@ -25,8 +25,8 @@ func TestPreviewRule_FailsOnTheCurrentBalancesAndStoresNothing(t *testing.T) {
 		TemplateSpec: paritySpec(t, "sub", "control", `"q"`, map[string]int64{"USD/2": 20}),
 	})
 	require.NoError(t, err)
-	require.Equal(t, models.EvaluationFail, preview.Result)
-	require.False(t, preview.PIT.IsZero())
+	require.Equal(t, models.VerdictFail, preview.Verdict)
+	require.False(t, preview.StartedAt.IsZero())
 	outcomes := decodeRetainedOutcomes(t, preview.Evidence)
 	require.Len(t, outcomes, 1)
 	require.Equal(t, "50", outcomes[0].Evidence.Residual, "the evidence is the capture format")
@@ -38,7 +38,7 @@ func TestPreviewRule_FailsOnTheCurrentBalancesAndStoresNothing(t *testing.T) {
 		TemplateSpec: paritySpec(t, "sub", "control", `"q"`, map[string]int64{"USD/2": 20}),
 	})
 	require.NoError(t, err)
-	require.Equal(t, models.EvaluationPass, preview.Result, "a preview reads the balances of the moment")
+	require.Equal(t, models.VerdictPass, preview.Verdict, "a preview reads the balances of the moment")
 	requireNothingStored(t, cs)
 }
 
@@ -51,8 +51,10 @@ func TestPreviewRule_ReadFailureIsAnErrorPreview(t *testing.T) {
 		TemplateSpec: paritySpec(t, "sub", "control", `"q"`, nil),
 	})
 	require.NoError(t, err, "a read failure is the preview's verdict, not a request error")
-	require.Equal(t, models.EvaluationError, preview.Result)
+	require.Equal(t, models.VerdictError, preview.Verdict)
 	require.Contains(t, preview.Error, "ledger unavailable")
+	require.Equal(t, "read", preview.FailedStage)
+	require.Empty(t, preview.Evidence)
 	requireNothingStored(t, cs)
 }
 

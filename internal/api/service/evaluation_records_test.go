@@ -123,7 +123,7 @@ func TestAPreviewThatHangsEnds(t *testing.T) {
 		})
 		require.NoError(t, err)
 		assert.Equal(t, EvaluationTimeout, time.Since(began))
-		assert.Equal(t, models.EvaluationError, preview.Result)
+		assert.Equal(t, models.VerdictError, preview.Verdict)
 		assert.Contains(t, preview.Error, "did not finish within 5m0s")
 	})
 }

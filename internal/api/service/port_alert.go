@@ -120,7 +120,6 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 			Actor: d.actor(alertSnoozeActor),
 		}
 	}
-	a.CreatedAt = a.FirstSeenAt
 	a.UpdatedAt = a.LastSeenAt
 	for _, t := range []time.Time{d.stamp(alertlife.FieldResolvedAt, f[alertlife.FieldResolvedAt]), d.stamp("ackAt", f["ackAt"]), d.stamp("acceptedAt", f["acceptedAt"]), d.stamp("snoozedAt", f["snoozedAt"])} {
 		if t.After(a.UpdatedAt) {
@@ -271,7 +270,7 @@ func alertEventOf(alertID uuid.UUID, r controlstate.Recorded) (models.AlertEvent
 	}
 	ev := models.AlertEvent{
 		AlertID: alertID, Type: typ, NewStatus: apiStatus(f["toStatus"]), At: d.stamp("at", f["at"]),
-		Notify: true, TransactionID: new(r.Seq),
+		TransactionID: new(r.Seq),
 	}
 	ev.ID = d.uuid("event", f["event"])
 	if from := apiStatus(f["fromStatus"]); from != "" {

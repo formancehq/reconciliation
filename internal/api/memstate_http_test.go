@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -172,19 +173,19 @@ func TestHTTPOnMemstate(t *testing.T) {
 	t.Run("a stale If-Match on an alert answers 409 with the current ETag", func(t *testing.T) {
 		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/ack", `{}`, "If-Match", `"9"`)
 		require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
-		require.Equal(t, `"`+alert.Version+`"`, rec.Header().Get("ETag"))
+		require.Equal(t, fmt.Sprintf(`"%d"`, alert.Version), rec.Header().Get("ETag"))
 	})
 
 	for _, tag := range []string{`""`, `W/""`, `"*"`} {
 		t.Run("If-Match "+tag+" on an alert answers 409, it does not skip the check", func(t *testing.T) {
 			rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/ack", `{}`, "If-Match", tag)
 			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
-			require.Equal(t, `"`+alert.Version+`"`, rec.Header().Get("ETag"))
+			require.Equal(t, fmt.Sprintf(`"%d"`, alert.Version), rec.Header().Get("ETag"))
 		})
 	}
 
 	t.Run("a weak or bare If-Match that matches is accepted", func(t *testing.T) {
-		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/ack", `{}`, "If-Match", `W/"`+alert.Version+`"`)
+		rec := do(t, h, http.MethodPost, "/alerts/"+alert.ID+"/ack", `{}`, "If-Match", fmt.Sprintf(`W/"%d"`, alert.Version))
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	})
 

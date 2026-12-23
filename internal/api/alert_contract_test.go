@@ -251,7 +251,7 @@ func TestAnswersMatchTheShippedContract(t *testing.T) {
 			c.request(t, "RulePatchRequest", `{`+definition+`}`)
 			c.request(t, "RulePatchRequest", `{"templateSpec":`+spec+`}`)
 			preview := answer(t, h, http.MethodPost, "/rules/preview", `{`+definition+`}`, "RulePreviewResponse", http.StatusOK)
-			require.Equal(t, "FAIL", preview["data"].(map[string]any)["result"])
+			require.Equal(t, "fail", preview["data"].(map[string]any)["verdict"])
 
 			rule := answer(t, h, http.MethodPost, "/rules", `{"name":"r","labels":{"team":"ops"},`+definition+`}`, "RuleResponse", http.StatusCreated)
 			id, _ := rule["data"].(map[string]any)["id"].(string)

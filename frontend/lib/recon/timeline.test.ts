@@ -13,7 +13,6 @@ function ev(partial: Partial<AlertEvent>): AlertEvent {
     newStatus: "OPEN",
     at: `2026-12-01T10:${String(seq).padStart(2, "0")}:00Z`,
     isReopen: false,
-    notify: true,
     ...partial,
   }
 }

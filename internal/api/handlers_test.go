@@ -204,9 +204,9 @@ func TestPreviewRule_Nominal(t *testing.T) {
 
 	req := &service.PreviewRuleRequest{TemplateKind: models.TemplateBalanceBounds, TemplateSpec: json.RawMessage(`{"x":1}`)}
 	mockSvc.EXPECT().PreviewRule(gomock.Any(), req).Return(&service.RulePreview{
-		Result:   models.EvaluationFail,
-		Evidence: json.RawMessage(`[{"fingerprint":"asset:USD/2","passed":false}]`),
-		PIT:      time.Now().UTC(),
+		Verdict:   models.VerdictFail,
+		Evidence:  json.RawMessage(`[{"fingerprint":"asset:USD/2","passed":false}]`),
+		StartedAt: time.Now().UTC(),
 	}, nil)
 
 	body, _ := json.Marshal(req)
@@ -217,7 +217,7 @@ func TestPreviewRule_Nominal(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, "a preview stores nothing, so it is not a 201")
 	var got sharedapi.BaseResponse[rulePreviewResponse]
 	sharedapi.Decode(t, rec.Body, &got)
-	require.Equal(t, string(models.EvaluationFail), got.Data.Result)
+	require.Equal(t, string(models.VerdictFail), got.Data.Verdict)
 	require.JSONEq(t, `[{"fingerprint":"asset:USD/2","passed":false}]`, string(got.Data.Evidence))
 }
 
@@ -748,5 +748,5 @@ func TestAckAlert_CurrentIfMatchApplies(t *testing.T) {
 	require.Equal(t, `"2"`, rec.Header().Get("ETag"))
 	var got sharedapi.BaseResponse[alertResponse]
 	sharedapi.Decode(t, rec.Body, &got)
-	require.Equal(t, "2", got.Data.Version)
+	require.EqualValues(t, 2, got.Data.Version)
 }

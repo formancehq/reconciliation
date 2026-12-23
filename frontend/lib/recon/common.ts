@@ -243,7 +243,6 @@ export interface EvaluationActivityPayload extends Record<string, unknown> {
   Trigger?: Trigger;
   Evidence?: unknown;
   RuleRevision?: string;
-  PIT?: string;
   StartedAt?: string;
   Error?: string;
   templateKind?: string;
@@ -254,7 +253,6 @@ export interface EvaluationActivityPayload extends Record<string, unknown> {
   trigger?: Trigger;
   evidence?: unknown;
   ruleRevision?: string;
-  pit?: string;
   startedAt?: string;
   error?: string;
   transitionCount?: number;
@@ -287,7 +285,6 @@ interface RuleActivityBase<
   ruleRevision?: string;
   correlationID?: string;
   occurredAt: string;
-  recordedAt: string;
   payload?: P;
 }
 
@@ -330,7 +327,6 @@ export interface AlertEvent {
   payload?: Record<string, unknown>;
   at: string;
   isReopen: boolean;
-  notify: boolean;
   /**
    * Control-ledger transaction id of the write behind this event.
    */

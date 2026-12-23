@@ -13,7 +13,7 @@ Reconciliation publishes on the Stack broker through the go-libs publisher, on t
   "app": "reconciliation",
   "version": "v3",
   "type": "RESOLVED_ALERT",
-  "payload": { "alert": {}, "alertVersion": 3, "event": {} }
+  "payload": { "alert": {}, "event": {} }
 }
 ```
 
@@ -46,10 +46,9 @@ The types are the v2.5.0 ones, so existing webhook subscriptions keep matching.
 
 ## Payload
 
-The payload carries three fields, so a consumer can act without an API call:
+The payload carries the alert and the event as the API answers them, so a consumer reads one shape and can act without an API call:
 
-- `alert`: the alert as it stands **when the event is published**, in the shape of `GET /alerts/{alertID}`. The relay reads it at publish time, so it can already show a later transition.
-- `alertVersion`: the alert's version on the control ledger at that time.
+- `alert`: the alert as it stands **when the event is published**, in the shape of `GET /alerts/{alertID}`. The relay reads it at publish time, so it can already show a later transition. `alert.version` is the alert's version at that time.
 - `event`: the transition, as `GET /alerts/{alertID}/events` returns it. `event.id` is the event ID. `event.payload` holds the fields of the transition's record: `action`, `at`, `event`, `fromVersion`, `fromStatus`, `toStatus`, and, depending on the transition, `evaluation`, `reason`, `resolution`, `amount`, `actor`, `by` and `note`.
 
 Example `RESOLVED_ALERT` payload, after a corrective booking:
@@ -76,11 +75,9 @@ Example `RESOLVED_ALERT` payload, after a corrective booking:
       "actor": { "subject": "ops@example.com", "source": "token" }
     },
     "labels": { "team": "treasury" },
-    "createdAt": "2026-12-01T09:00:00Z",
     "updatedAt": "2026-12-01T14:05:12Z",
-    "version": "7"
+    "version": 7
   },
-  "alertVersion": 7,
   "event": {
     "id": "0193a1c4-7e2b-7c41-9d0e-5b8f2a6c1d34",
     "alertID": "6f0d6c1e-2a4b-4c8e-9f51-0b7c2d3e4f50",
@@ -98,10 +95,8 @@ Example `RESOLVED_ALERT` payload, after a corrective booking:
       "by": "ops@example.com",
       "note": "Booked the missing transfer"
     },
-    "notify": true,
     "at": "2026-12-01T14:05:12Z",
     "isReopen": false,
-    "createdAt": "2026-12-01T14:05:12Z",
     "transactionID": 4182
   }
 }
@@ -113,7 +108,7 @@ Example `RESOLVED_ALERT` payload, after a corrective booking:
 - **At least once.** The cursor is an entity of the control ledger (`relay:events`), moved with compare-and-swap. A broker failure, or a crash between publish and cursor, publishes the same events again with the same IDs. A restore rewinds the cursor with the records, so the relay never republishes what the restore removed.
 - **No duplicate webhook deliveries.** Webhooks deduplicates on the broker message UUID, which is the event ID.
 - **One relay per Stack.** The relay runs on the replica that runs the scheduler, and only with a broker configured. Without a broker, the events wait in the control ledger and go out, from the first one, once a broker is configured.
-- **Ordering.** One relay publishes in commit order. After a retry, two events of one alert may arrive out of order. Keep the `alert` with the highest `alertVersion`, and deduplicate on `event.id`. Several events can carry the same `alertVersion`: `alert` is read when the event is published, so events published from one page see the same state. `event.payload.fromVersion` is the version each transition started from.
+- **Ordering.** One relay publishes in commit order. After a retry, two events of one alert may arrive out of order. Keep the `alert` with the highest `version`, and deduplicate on `event.id`. Several events can carry the same `alert.version`: `alert` is read when the event is published, so events published from one page see the same state. `event.payload.fromVersion` is the version each transition started from.
 - **No Ledger events sink.** The sink filters on event types only, publishes ledger log events, and identifies them by a log sequence that a restore reuses. Reconciliation does not use it (Jira EN-2724 is not needed).
 
 ## Evolution
@@ -125,7 +120,7 @@ Within v3 the payload only grows. Later minors add fields and enum values, such 
 | | v2.5.0 | v3 |
 |---|---|---|
 | Envelope `version` | `v1` | `v3` |
-| Payload | `{alert, event}`, with the v2 alert event row | `{alert, alertVersion, event}` |
+| Payload | `{alert, event}`, with the v2 alert event row | `{alert, event}`, as the API answers them. `event.notify`, which was `true` on every message sent, and the two `createdAt` (now `event.at` and `alert.firstSeenAt`) are gone |
 | `idempotency_key` | The alert event row ID | The event ID, a UUIDv7 stored with the transition; also the message UUID |
 | Snooze events | Published | Published (snooze ships in v3.0.0) |
 | Repeat failure | `UPDATED_ALERT` on every failing run | `UPDATED_ALERT` when the gap or the evidence changed; the alert takes a new version |

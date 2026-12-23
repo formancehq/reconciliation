@@ -1686,7 +1686,7 @@ const ACTION_META: Record<
  */
 export type AlertActionTarget = {
   id: string
-  version?: string
+  version?: number
   periodID?: string
   fingerprint?: string
   gap?: string

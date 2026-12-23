@@ -84,10 +84,10 @@ func scenarioRules(s *seed) rules {
 		"sources": []any{src("held", s.data, "held:main", "USD/2"), src("owed", s.data, "owed:main", "USD/2")},
 		"terms":   []any{map[string]any{"source": "held", "coefficient": 1}, map[string]any{"source": "owed", "coefficient": -1}},
 	}
-	waitPreview("balance_equation", out.eqSpec, "PASS")
+	waitPreview("balance_equation", out.eqSpec, "pass")
 	p := call("POST", "/rules/preview", map[string]any{"templateKind": "balance_equation", "templateSpec": out.eqSpec})
 	status("preview balance_equation", p, 200)
-	check("preview has evidence, pit, startedAt, endedAt", get(p.JSON, "evidence") != nil && get(p.JSON, "pit") != nil && get(p.JSON, "startedAt") != nil && get(p.JSON, "endedAt") != nil, "%s", trunc(p.Raw))
+	check("preview has evidence, startedAt, endedAt", get(p.JSON, "evidence") != nil && get(p.JSON, "startedAt") != nil && get(p.JSON, "endedAt") != nil, "%s", trunc(p.Raw))
 	bad := call("POST", "/rules/preview", map[string]any{"templateKind": "balance_equation", "templateSpec": map[string]any{
 		"sources": []any{src("held", "e2e-missing-ledger", "held:main", "USD/2"), src("owed", s.data, "owed:main", "USD/2")},
 		"terms":   []any{map[string]any{"source": "held", "coefficient": 1}, map[string]any{"source": "owed", "coefficient": -1}},
@@ -613,7 +613,7 @@ func scenarioAccountDifferences(s *seed) {
 		"accounts": src("batches", s.bank, "statement:*", "EUR/2"), "limit": map[string]any{"max": "0"},
 	}})
 	errCode("preview on a ledger with no account-asset index", noIndex, 400, "VALIDATION")
-	waitPreview("account_differences", spec, "FAIL")
+	waitPreview("account_differences", spec, "fail")
 	p := call("POST", "/rules/preview", map[string]any{"templateKind": "account_differences", "templateSpec": spec})
 	countsThree := func(name string, r resp) {
 		outcomes, _ := get(r.JSON, "evidence").([]any)
@@ -744,14 +744,14 @@ func scenarioScheduler(s *seed, sk *sink) {
 	if !check("the scheduler evaluated the cron rule", tick != nil, "no scheduled failing capture in 150 s") {
 		return
 	}
-	pit, _ := time.Parse(time.RFC3339Nano, tick["pit"].(string))
+	read, _ := time.Parse(time.RFC3339Nano, tick["capturedAt"].(string))
 	// The service just restarted: a firing it missed is caught up at its first
 	// poll, so the delay counts from the start when that comes last.
-	due := pit.Truncate(time.Minute)
+	due := read.Truncate(time.Minute)
 	if start.After(due) {
 		due = start
 	}
-	check("a scheduled capture is read just after its firing", pit.Sub(due) < 5*time.Second, "pit %s, due %s", tick["pit"], due)
+	check("a scheduled capture is read just after its firing", read.Sub(due) < 5*time.Second, "read at %s, due %s", tick["capturedAt"], due)
 	a := alertOf(id)
 	if a == nil {
 		return

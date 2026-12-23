@@ -52,7 +52,7 @@ Open questions:
 | RFC | Status | Summary |
 |---|---|---|
 | [K/V store for control state](./rfc-kv-store-control-state.md) | Draft | What a planned Ledger 3.1 generic K/V store would change for mutable control state (safe concurrent rule updates for 2.4.1 parity, no more marker accounts). Reviewed 2026-10-07: the store is unspecified and unscheduled (EN-1426), so the defects found are fixed with today's Ledger v3 primitives, and the code hides compare-and-swap behind one storage port so the switch replaces an adapter. |
-| [Reconciliation v3 alert events](./events-v3/README.md) | Draft | The broker events of RFC 0022, as the spike's relay publishes them: the v2.5.0 types kept (snooze included), envelope `version` `v3`, payload `{alert, alertVersion, event}` with a JSON Schema, event ID = a persisted UUIDv7 used as `idempotency_key` and message UUID, at least once, `UPDATED_ALERT` on every occurrence. S13 (EN-2763) brings them to `main`. |
+| [Reconciliation v3 alert events](./events-v3/README.md) | Draft | The broker events of RFC 0022, as the spike's relay publishes them: the v2.5.0 types kept (snooze included), envelope `version` `v3`, payload `{alert, event}`, both as the API answers them, with a JSON Schema, event ID = a persisted UUIDv7 used as `idempotency_key` and message UUID, at least once, `UPDATED_ALERT` on every occurrence. S13 (EN-2763) brings them to `main`. |
 
 ### What slice S12 changes in the contract
 
@@ -61,8 +61,6 @@ Open questions:
 | Change | Today |
 |---|---|
 | `X-Request-ID` on every request and response | Not sent |
-| `version` is an integer | A string, with the same digits |
-| `POST /rules/preview` answers `verdict`, `failedStage`, `startedAt` and `endedAt`, like a capture | `result`, `pit`, `startedAt` and `endedAt` |
 | `resolution.transactionRefs` gives `{ledger, transactionID \| reference}` objects, as the request does | Strings `ledger#id` or `ledger@reference` |
 | Evidence `schemaVersion` `3`, with `readAt` and `readSequence` on each source once the Ledger returns them (EN-2329, EN-1480) | `2`, without them |
 | 401 `UNAUTHENTICATED` and 403 `PERMISSION_DENIED`, with the error body | A bare 401, from the go-libs auth middleware |

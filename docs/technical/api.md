@@ -232,7 +232,7 @@ The routes are in [`internal/api/router.go`](../../internal/api/router.go) and
 
 ### Versions, ETags and If-Match
 
-Rules and alerts carry a `version`: their version on the control ledger, an integer as a string.
+Rules and alerts carry a `version`: their version on the control ledger, an integer.
 It is also the `ETag` of `POST /rules`, `GET`, `PATCH` and every alert action, quoted (`"7"`).
 Send it back in `If-Match` on `PATCH /rules/{id}`, `DELETE /rules/{id}` and the alert actions.
 
@@ -356,8 +356,9 @@ See [templates.md](./templates.md) for per-template spec schemas.
 Takes the `templateKind` and `templateSpec` a create would send, validates them as a create does
 (`400 VALIDATION`, a data ledger that does not exist included; `503 UNAVAILABLE` when the Ledger
 cannot be reached), and evaluates them on the current balances. It writes nothing: no rule, capture
-or alert. It answers `200` with `result` (`PASS`, `FAIL` or `ERROR`), the `evidence` in the capture
-format, `error` when the sources could not be read, `pit`, `startedAt` and `endedAt`. For
+or alert. It answers `200` in the words of a capture: `templateKind`, `verdict` (`pass`, `fail` or
+`error`), `evidence`, `startedAt` and `endedAt`. On an `error`, `error` says why and `failedStage` where
+it stopped (`read` or `evaluate`), without `evidence`. For
 `account_differences`, a preview names no account with one alert per rule; with one alert per account, `evidence`
 holds the summary, then one outcome per account above its limit.
 
@@ -382,7 +383,7 @@ most recent evaluation, read from the rule's sequence:
 
 | Field | Meaning |
 |---|---|
-| `lastEvaluatedAt` | The time of the rule's last evaluation: the `pit` of its last capture. |
+| `lastEvaluatedAt` | The time of the rule's last evaluation. |
 | `lastVerdict` | `pass` · `fail` · `error` — `error` means the sources could not be read or evaluated (resolver timeout, budget exceeded), not a data break. |
 | `lastEvaluationID` | That evaluation's ID. Its capture (`evaluationID`) and the alerts it opened, reopened or recorded an occurrence on (`lastEvaluationID`) carry the same one. An alert it resolved or found unchanged keeps the ID of its last recorded failure. |
 
@@ -488,7 +489,6 @@ work, or in several when it moves hundreds of alerts
   "trigger":         "manual",
   "capturedAt":      "…",
   "ruleRevision":    "sha256:…",
-  "pit":             "…",
   "startedAt":       "…",
   "transitionCount": 1,
   "notable":         true,
@@ -496,25 +496,23 @@ work, or in several when it moves hundreds of alerts
 }
 ```
 
-The response is the capture as stored, so a later read and a replay under the same
-`Idempotency-Key` give the same one. `evidence` lists every passing and failing fingerprint with the
-values used for its verdict; a large one is kept as a summary
-([templates.md](./templates.md#evidence-size)), and on an error it is `{"error": "…"}`. On an
-`account_differences` rule it holds the figures of the run and names no account
-([templates.md](./templates.md#6-account_differences)).
-`transactionID` is the control-ledger transaction of the capture. `startedAt` and `capturedAt` are
-when the read of the sources started and ended (`readStartedAt`, `readEndedAt` on the record), so
-their difference is the read's duration; `pit` is the run's time, which names the period. A failure to read or evaluate the
-sources is not an HTTP error: the verdict is `error`, the capture records `error` and
-`failedStage`, and the `evaluation.failed` meta-alert opens. An evaluation that does not read its sources and compute within
-five minutes fails the same way (`failedStage` is `read`). `verdict` is the outcome; the
-capture has no separate `result`. `transitionCount` is how many alert transitions the evaluation
-made, `0` when it moved none. `occurrencesUnchanged` counts the failing alerts whose evidence did not
-change, which record no occurrence and send no event; it is absent when zero. `actor` is who asked for the
-evaluation, absent on a scheduled one.
-`notable` is true when the evaluation changed the verdict, or opened,
-reopened or resolved an alert: the evaluations the timeline keeps on `view=changes`. A client knows
-from the response whether that view shows the run, with no read of the timeline.
+The response is the capture as stored, so a later read and a replay under the same `Idempotency-Key`
+give the same one. `evidence` lists every passing and failing fingerprint with the values used for
+its verdict; a large one is kept as a summary ([templates.md](./templates.md#evidence-size)), and an
+error has none, unless it found more alerts than the rule allows. On an `account_differences` rule
+it holds the figures of the run and names no account
+([templates.md](./templates.md#6-account_differences)). `transactionID` is the control-ledger
+transaction of the capture. `startedAt` and `capturedAt` are when the read of the sources started
+and ended (`readStartedAt`, `readEndedAt` on the record), so their difference is the read's
+duration. A failure to read or evaluate the sources is not an HTTP error: the verdict is `error`,
+the capture records `error` and `failedStage`, and the `evaluation.failed` meta-alert opens. An
+evaluation that does not read its sources and compute within five minutes fails the same way
+(`failedStage` is `read`). `transitionCount` is how many alert transitions the evaluation made, `0`
+when it moved none. `occurrencesUnchanged` counts the failing alerts whose evidence did not change,
+which record no occurrence and send no event; it is absent when zero. `actor` is who asked for the
+evaluation, absent on a scheduled one. `notable` is true when the evaluation changed the verdict, or
+opened, reopened or resolved an alert: the evaluations the timeline keeps on `view=changes`. A
+client knows from the response whether that view shows the run, with no read of the timeline.
 
 A rule that is turned off returns `409 INVALID_TRANSITION`. A deleted rule returns `404`. When another
 evaluation of the rule starts before this one is complete, it replaces it: the answer is `409 CONFLICT`,
@@ -563,7 +561,6 @@ readable.
         "trigger":         "scheduled",
         "capturedAt":      "2026-03-01T00:00:00Z",
         "ruleRevision":    "sha256:…",
-        "pit":             "2026-03-01T00:00:00Z",
         "startedAt":       "2026-03-01T00:00:00Z",
         "transitionCount": 1,
         "notable":         true,
@@ -658,7 +655,6 @@ acknowledged.
   "ack":              { "by": "…", "at": "…", "note": "…", "actor": { … } },
   "snooze":           { "until": "…", "by": "…", "at": "…", "note": "…", "actor": { … } },
   "labels":           { "team": "treasury" },
-  "createdAt":        "…",
   "updatedAt":        "…",
   "version":          "3"
 }
@@ -700,8 +696,7 @@ fields as `payload` (for example `reason` on a reopen, `resolution` when an eval
 | `ack`, `accept`, `snooze`, `unsnooze` | the action of that name |
 
 Each event also carries the `transactionID` of the control-ledger write behind it, an integer like
-every transaction ID the API returns. `notify` is always
-`true`.
+every transaction ID the API returns.
 
 `view=changes` keeps the transitions and hides the occurrences (`payload.action = "alert.occurred"`),
 on the control ledger: every transition record carries `notable=true`, an occurrence does not. A
@@ -866,7 +861,6 @@ Every item uses a common envelope:
   "ruleRevision": "sha256:…",
   "correlationID": "evaluation UUID",
   "occurredAt": "2026-07-18T10:30:00Z",
-  "recordedAt": "2026-07-18T10:30:00Z",
   "payload": {}
 }
 ```
@@ -920,15 +914,14 @@ use the Ledger events sink, for the reasons in
 | `ACCEPTED_ALERT` | A person accepted it. |
 | `SNOOZED_ALERT` / `UNSNOOZED_ALERT` | A person snoozed it, or lifted the snooze. |
 
-The payload holds the alert as it stands when the event is published, its version, and the event
-as [`GET /alerts/{id}/events`](#get-alertsidevents--append-only-timeline) shows it (with `createdAt`,
-without `isReopen`). `payload` holds the raw record, whose statuses are the stored ones (`open`,
-`ack`, `accepted`, `resolved`):
+The payload holds the alert as it stands when the event is published, as
+[`GET /alerts/{id}`](#get-alertsid--fetch) answers it, and the event, as
+[`GET /alerts/{id}/events`](#get-alertsidevents--append-only-timeline) answers it. `event.payload`
+holds the raw record, whose statuses are the stored ones (`open`, `ack`, `accepted`, `resolved`):
 
 ```json
 {
-  "alert": { "id": "…", "ruleID": "…", "periodID": "2026-03", "status": "RESOLVED", "…": "…" },
-  "alertVersion": 4,
+  "alert": { "id": "…", "ruleID": "…", "periodID": "2026-03", "status": "RESOLVED", "version": 4, "…": "…" },
   "event": {
     "id": "0193…",
     "alertID": "…",
@@ -937,14 +930,13 @@ without `isReopen`). `payload` holds the raw record, whose statuses are the stor
     "newStatus": "RESOLVED",
     "payload": { "action": "alert.resolved", "actor": "…", "by": "…", "note": "…", "fromStatus": "ack", "toStatus": "resolved", "…": "…" },
     "at": "2026-06-22T10:00:00Z",
-    "createdAt": "2026-06-22T10:00:00Z",
-    "notify": true,
+    "isReopen": false,
     "transactionID": 4219
   }
 }
 ```
 
-Order an alert's events by `event.transactionID`; the event ID is for identity only. `alertVersion`
+Order an alert's events by `event.transactionID`; the event ID is for identity only. `alert.version`
 is the version when the event was published, not when it happened: two events published together
 carry the same one. Reconciliation does not suppress repeats or honor snoozes when it
 publishes: a consumer does, from the `UPDATED_ALERT` events and the alert's `snooze` (see

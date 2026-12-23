@@ -274,7 +274,7 @@ export const reconClient = {
   async patchRule(
     id: string,
     body: RulePatchRequest,
-    version?: string,
+    version?: number,
     idempotencyKey = newIdempotencyKey()
   ) {
     const response = await reconRequest<RuleResponse>(
@@ -433,7 +433,7 @@ export const reconClient = {
   async ackAlert(
     id: string,
     body: AckAlertRequest,
-    version?: string,
+    version?: number,
     idempotencyKey = newIdempotencyKey()
   ) {
     const response = await reconRequest<AlertResponse>(
@@ -446,7 +446,7 @@ export const reconClient = {
   async resolveAlert(
     id: string,
     body: ResolveAlertRequest,
-    version?: string,
+    version?: number,
     idempotencyKey = newIdempotencyKey()
   ) {
     const response = await reconRequest<AlertResponse>(
@@ -459,7 +459,7 @@ export const reconClient = {
   async acceptAlert(
     id: string,
     body: AcceptAlertRequest,
-    version?: string,
+    version?: number,
     idempotencyKey = newIdempotencyKey()
   ) {
     const response = await reconRequest<AlertResponse>(
@@ -472,7 +472,7 @@ export const reconClient = {
   async snoozeAlert(
     id: string,
     body: SnoozeAlertRequest,
-    version?: string,
+    version?: number,
     idempotencyKey = newIdempotencyKey()
   ) {
     const response = await reconRequest<AlertResponse>(
@@ -485,7 +485,7 @@ export const reconClient = {
   async unsnoozeAlert(
     id: string,
     body: UnsnoozeAlertRequest,
-    version?: string,
+    version?: number,
     idempotencyKey = newIdempotencyKey()
   ) {
     const response = await reconRequest<AlertResponse>(

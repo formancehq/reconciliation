@@ -316,11 +316,6 @@ function AlertEventRow({
             evaluation {event.evaluationID.slice(-8)}
           </span>
         )}
-        {!event.notify && (
-          <span className="rounded-full border px-1.5 py-px" title="Recorded for audit but not published to the message bus">
-            not notified
-          </span>
-        )}
       </div>
     </>
   )

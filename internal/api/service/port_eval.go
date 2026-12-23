@@ -30,22 +30,32 @@ import (
 // evaluation.failed, not a rule that hangs in silence.
 const EvaluationTimeout = 5 * time.Minute
 
-// evaluateTemplate runs a template within EvaluationTimeout. The error it
-// returns is recorded and shown, so it names nothing of the transport; the
-// logs keep the cause.
-func evaluateTemplate(ctx context.Context, ev templates.Evaluator, spec json.RawMessage, ledgers engine.LedgerResolver, active []string) ([]templates.Outcome, error) {
+// evaluateTemplate reads the sources of a spec and evaluates them, within
+// EvaluationTimeout. A failure is an alertlife.StageError: reading a source, or
+// evaluating what was read. It is recorded and shown, so it names nothing of
+// the transport; the logs keep the cause.
+func (s *PortService) evaluateTemplate(ctx context.Context, kind models.TemplateKind, spec json.RawMessage, active []string) ([]templates.Outcome, error) {
+	ev, err := s.templates.Get(kind)
+	if err != nil {
+		return nil, &alertlife.StageError{Stage: alertlife.StageEvaluate, Err: fmt.Errorf("template kind %q is not available in this build: %w", kind, err)}
+	}
 	readCtx, cancel := context.WithTimeout(ctx, EvaluationTimeout)
 	defer cancel()
-	outcomes, err := ev.Evaluate(readCtx, spec, ledgers, active)
+	reads := &readTracker{next: s.ledgers}
+	outcomes, err := ev.Evaluate(readCtx, spec, reads, active)
 	if err == nil {
 		return outcomes, nil
 	}
-	v5log.FromContext(ctx).Errorf("evaluate %s: %v", ev.Kind(), err)
+	v5log.FromContext(ctx).Errorf("evaluate %s: %v", kind, err)
+	stage := alertlife.StageEvaluate
+	if reads.failed {
+		stage = alertlife.StageRead
+	}
 	err = ledger.PublicError(err)
 	if ctx.Err() == nil && errors.Is(readCtx.Err(), context.DeadlineExceeded) {
 		err = fmt.Errorf("the evaluation did not finish within %s: %w", EvaluationTimeout, err)
 	}
-	return nil, err
+	return nil, &alertlife.StageError{Stage: stage, Err: err}
 }
 
 // evaluator reads the sources and runs the template of the rule as each
@@ -66,21 +76,7 @@ func (s *PortService) evaluator(run alertlife.Run) alertlife.Evaluator {
 		}
 		describeRule(run, rule)
 		delete(capture, alertlife.FieldEvidence) // a previous attempt's
-		var outcomes []templates.Outcome
-		ev, err := s.templates.Get(rule.TemplateKind)
-		if err != nil {
-			err = &alertlife.StageError{Stage: alertlife.StageEvaluate, Err: fmt.Errorf("template kind %q is not available in this build: %w", rule.TemplateKind, err)}
-		} else {
-			reads := &readTracker{next: s.ledgers}
-			outcomes, err = evaluateTemplate(ctx, ev, rule.TemplateSpec, reads, active)
-			if err != nil {
-				stage := alertlife.StageEvaluate
-				if reads.failed {
-					stage = alertlife.StageRead
-				}
-				err = &alertlife.StageError{Stage: stage, Err: err}
-			}
-		}
+		outcomes, err := s.evaluateTemplate(ctx, rule.TemplateKind, rule.TemplateSpec, active)
 		capture[captureReadStartedAt], capture[captureReadEndedAt] = stamp(started), stamp(s.now())
 		if err != nil {
 			return nil, err
@@ -328,7 +324,7 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) (models.Capture, error
 	c := models.Capture{
 		TransactionID: r.Seq, RuleID: ruleID, PeriodID: f["period"], TemplateKind: f[captureTemplateKind],
 		Verdict: models.Verdict(f["verdict"]), Trigger: f["trigger"], CapturedAt: d.stampOf(captureReadEndedAt, "at"), RuleRevision: f[captureRuleRevision],
-		PIT: d.stamp("at", f["at"]), StartedAt: d.stampOf(captureReadStartedAt, "at"), Error: f[alertlife.FieldError], FailedStage: f[alertlife.FieldFailedStage],
+		StartedAt: d.stampOf(captureReadStartedAt, "at"), Error: f[alertlife.FieldError], FailedStage: f[alertlife.FieldFailedStage],
 	}
 	c.TransitionCount = int(d.int("transitionCount"))
 	c.OccurrencesUnchanged = int(d.int("occurrencesUnchanged"))
@@ -338,9 +334,7 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) (models.Capture, error
 	switch {
 	case f[alertlife.FieldEvidence] != "":
 		c.Evidence = json.RawMessage(f[alertlife.FieldEvidence])
-	case c.Error != "":
-		c.Evidence = json.RawMessage(encodeJSON(map[string]string{"error": c.Error}))
-	default:
+	case c.Error == "":
 		c.Evidence = json.RawMessage("[]")
 	}
 	if d.err != nil {
@@ -466,7 +460,7 @@ func activitiesOf(ruleID uuid.UUID, r controlstate.Recorded) ([]models.RuleActiv
 		return nil, fmt.Errorf("record %d of rule %s: %w", r.Seq, ruleID, d.err)
 	}
 	base := models.RuleActivity{
-		TransactionID: r.Seq, RuleID: ruleID, OccurredAt: at, RecordedAt: at,
+		TransactionID: r.Seq, RuleID: ruleID, OccurredAt: at,
 	}
 	if r.Kind != "capture" {
 		a := base

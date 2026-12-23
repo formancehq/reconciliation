@@ -7,7 +7,6 @@ import type {
   AlertStatus,
   CursorResponse,
   Data,
-  EvaluationResult,
   PeriodType,
   Resolution,
   ResolveAlertRequest,
@@ -154,7 +153,7 @@ interface RuleCommon {
   id: string
   revision: string
   /** The rule's version on the control ledger: its ETag, sent back as If-Match. */
-  version: string
+  version: number
   name: string
   enabled: boolean
   severity: Severity
@@ -413,10 +412,11 @@ export interface RulePreviewRequest {
 
 /** A dry run of a configuration on the current balances. Nothing is stored. */
 export interface RulePreview {
-  result: EvaluationResult
-  evidence?: Outcome[] | Record<string, unknown>
+  templateKind: TemplateKind
+  verdict: Verdict
+  evidence?: Outcome[]
   error?: string
-  pit: string
+  failedStage?: "read" | "evaluate"
   startedAt: string
   endedAt: string
 }
@@ -435,7 +435,6 @@ export interface Capture {
   trigger: Trigger
   capturedAt: string
   ruleRevision?: string
-  pit?: string
   startedAt?: string
   error?: string
   /** How many alert transitions the evaluation made. */
@@ -473,10 +472,9 @@ export interface Alert {
   resolution?: Resolution<Evidence>
   snooze?: Snooze
   labels?: Record<string, string>
-  createdAt: string
   updatedAt: string
   /** Lifecycle version, also the ETag: send it back as If-Match on an action. */
-  version?: string
+  version?: number
 }
 
 export type RuleResponse = Data<Rule>

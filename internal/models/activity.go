@@ -18,6 +18,5 @@ type RuleActivity struct {
 	RuleRevision  string          `json:"ruleRevision,omitempty"`
 	CorrelationID string          `json:"correlationID,omitempty"`
 	OccurredAt    time.Time       `json:"occurredAt"`
-	RecordedAt    time.Time       `json:"recordedAt"`
 	Payload       json.RawMessage `json:"payload,omitempty"`
 }

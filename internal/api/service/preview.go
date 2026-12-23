@@ -3,9 +3,12 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/templates"
 )
@@ -18,22 +21,22 @@ type PreviewRuleRequest struct {
 }
 
 // RulePreview is what a dry run of a rule configuration found on the current
-// balances. Result is pass, fail or error, like an evaluation's; Evidence has
-// the capture evidence format. Nothing of it is stored.
+// balances, in a capture's words, its evidence in full. Nothing is stored.
 type RulePreview struct {
-	Result    models.EvaluationResult `json:"result"`
-	Evidence  json.RawMessage         `json:"evidence,omitempty"`
-	Error     string                  `json:"error,omitempty"`
-	PIT       time.Time               `json:"pit"`
-	StartedAt time.Time               `json:"startedAt"`
-	EndedAt   time.Time               `json:"endedAt"`
+	TemplateKind models.TemplateKind `json:"templateKind"`
+	Verdict      models.Verdict      `json:"verdict"`
+	Evidence     json.RawMessage     `json:"evidence,omitempty"`
+	Error        string              `json:"error,omitempty"`
+	FailedStage  string              `json:"failedStage,omitempty"`
+	StartedAt    time.Time           `json:"startedAt"`
+	EndedAt      time.Time           `json:"endedAt"`
 }
 
 // PreviewRule evaluates a rule configuration on the current balances without
 // writing anything: no rule, no evaluation, no capture, no alert. The spec is
 // validated as on create, so an invalid configuration is an ErrInvalidSpec
-// (400); a failure while reading the sources is a preview with result error,
-// as the same failure on a saved rule would be an ERROR evaluation.
+// (400); a failure while reading the sources is a preview with the verdict
+// error, as the same failure on a saved rule is.
 func (s *PortService) PreviewRule(ctx context.Context, req *PreviewRuleRequest) (*RulePreview, error) {
 	if req == nil {
 		return nil, fmt.Errorf("%w: request is nil", templates.ErrInvalidSpec)
@@ -55,23 +58,15 @@ func (s *PortService) PreviewRule(ctx context.Context, req *PreviewRuleRequest) 
 		return nil, err
 	}
 
-	preview := &RulePreview{PIT: s.now()}
-	preview.StartedAt = s.now()
-	outcomes, evalErr := evaluateTemplate(ctx, ev, req.TemplateSpec, s.ledgers, nil)
+	preview := &RulePreview{TemplateKind: req.TemplateKind, Verdict: models.VerdictPass, StartedAt: s.now()}
+	outcomes, evalErr := s.evaluateTemplate(ctx, req.TemplateKind, req.TemplateSpec, nil)
 	preview.EndedAt = s.now()
-
-	if evalErr != nil {
-		preview.Result = models.EvaluationError
-		preview.Error = evalErr.Error()
-		preview.Evidence = json.RawMessage(encodeJSON(map[string]string{"error": preview.Error}))
+	if failed, ok := errors.AsType[*alertlife.StageError](evalErr); ok {
+		preview.Verdict, preview.Error, preview.FailedStage = models.VerdictError, failed.Error(), failed.Stage
 		return preview, nil
 	}
-	preview.Result = models.EvaluationPass
-	for _, o := range outcomes {
-		if !o.Passed {
-			preview.Result = models.EvaluationFail
-			break
-		}
+	if slices.ContainsFunc(outcomes, func(o templates.Outcome) bool { return !o.Passed }) {
+		preview.Verdict = models.VerdictFail
 	}
 	if preview.Evidence, err = marshalOutcomes(outcomes); err != nil {
 		return nil, err

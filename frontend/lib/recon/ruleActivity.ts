@@ -35,7 +35,6 @@ export interface EvaluationActivityDetails {
   trigger?: Trigger
   evidence?: unknown
   ruleRevision?: string
-  pit?: string
   startedAt?: string
   result: EvaluationResult
   error?: string
@@ -130,7 +129,6 @@ export function evaluationActivityDetails(
     ruleRevision:
       read<string>(payload, "RuleRevision", "ruleRevision") ??
       activity.ruleRevision,
-    pit: read<string>(payload, "PIT", "pit"),
     startedAt: read<string>(payload, "StartedAt", "startedAt"),
     result: verdictResult(verdict),
     error: read<string>(payload, "Error", "error"),

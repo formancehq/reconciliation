@@ -7,7 +7,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/models"
 )
 
-// The answers as a client decodes them: IDs and versions are strings.
+// The answers as a client decodes them: IDs are strings, versions are numbers.
 
 type ruleResponse struct {
 	ID                string              `json:"id"`
@@ -22,7 +22,7 @@ type ruleResponse struct {
 	CreatedAt         time.Time           `json:"createdAt"`
 	UpdatedAt         time.Time           `json:"updatedAt"`
 	Revision          string              `json:"revision,omitempty"`
-	Version           string              `json:"version,omitempty"`
+	Version           uint64              `json:"version"`
 	LastEvaluatedAt   *time.Time          `json:"lastEvaluatedAt,omitempty"`
 	LastVerdict       string              `json:"lastVerdict,omitempty"`
 	LastEvaluationID  string              `json:"lastEvaluationID,omitempty"`
@@ -54,9 +54,8 @@ type alertResponse struct {
 	Resolution       *models.Resolution `json:"resolution,omitempty"`
 	Snooze           *models.Snooze     `json:"snooze,omitempty"`
 	Labels           map[string]string  `json:"labels,omitempty"`
-	CreatedAt        time.Time          `json:"createdAt"`
 	UpdatedAt        time.Time          `json:"updatedAt"`
-	Version          string             `json:"version"`
+	Version          uint64             `json:"version"`
 }
 
 type alertEventResponse struct {
@@ -69,7 +68,6 @@ type alertEventResponse struct {
 	Payload       json.RawMessage `json:"payload,omitempty"`
 	At            time.Time       `json:"at"`
 	IsReopen      bool            `json:"isReopen"`
-	Notify        bool            `json:"notify"`
 	TransactionID *uint64         `json:"transactionID,omitempty"`
 }
 
@@ -84,7 +82,6 @@ type captureResponse struct {
 	CapturedAt           time.Time       `json:"capturedAt"`
 	Evidence             json.RawMessage `json:"evidence,omitempty"`
 	RuleRevision         string          `json:"ruleRevision,omitempty"`
-	PIT                  *time.Time      `json:"pit,omitempty"`
 	StartedAt            *time.Time      `json:"startedAt,omitempty"`
 	TransitionCount      int             `json:"transitionCount"`
 	Notable              bool            `json:"notable"`
@@ -95,10 +92,9 @@ type captureResponse struct {
 }
 
 type rulePreviewResponse struct {
-	Result    string          `json:"result"`
+	Verdict   string          `json:"verdict"`
 	Evidence  json.RawMessage `json:"evidence,omitempty"`
 	Error     string          `json:"error,omitempty"`
-	PIT       time.Time       `json:"pit"`
 	StartedAt time.Time       `json:"startedAt"`
 	EndedAt   time.Time       `json:"endedAt"`
 }

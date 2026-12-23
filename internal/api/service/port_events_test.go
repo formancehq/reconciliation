@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -54,8 +55,7 @@ type publishedEvent struct {
 			ID     string `json:"id"`
 			Status string `json:"status"`
 		} `json:"alert"`
-		AlertVersion uint64 `json:"alertVersion"`
-		Event        struct {
+		Event struct {
 			ID         string  `json:"id"`
 			NewStatus  string  `json:"newStatus"`
 			PrevStatus *string `json:"prevStatus"`
@@ -116,22 +116,22 @@ func TestEventRelayPublishesEachAlertEventOnce(t *testing.T) {
 		assert.Equal(t, EventVersion, ev.Version)
 		assert.Equal(t, ev.Payload.Event.ID, ev.ID, "the message UUID is the stored event ID")
 		assert.Equal(t, a.ID.String(), ev.Payload.Alert.ID)
-		assert.NotZero(t, ev.Payload.AlertVersion)
-		assert.NotEmpty(t, ev.Payload.Event.At)
-		assert.Equal(t, ev.Payload.Event.At, ev.Payload.Event.CreatedAt)
 	}
 	assert.Nil(t, got[0].Payload.Event.PrevStatus, "an open has no previous status")
 	require.NotNil(t, got[1].Payload.Event.PrevStatus)
 	assert.Equal(t, "OPEN", *got[1].Payload.Event.PrevStatus, "an occurrence keeps the status")
 
+	// The payload is the alert and the event, as the API answers them.
+	alert, err := f.svc.GetAlert(ctx, a.ID)
+	require.NoError(t, err)
 	events, err := f.svc.ListAlertEvents(ctx, a.ID, store.Page[store.AlertEventsFilters]{})
 	require.NoError(t, err)
-	stored := map[string]bool{}
-	for _, e := range events.Data {
-		stored[e.ID.String()] = true
-	}
-	for _, ev := range got {
-		assert.True(t, stored[ev.ID], "event %s is the one stored with its transition", ev.ID)
+	slices.Reverse(events.Data) // the oldest first, as published
+	for i, m := range broker.msgs {
+		var env struct{ Payload json.RawMessage }
+		require.NoError(t, json.Unmarshal(m.Payload, &env))
+		assert.JSONEq(t, encodeJSON(map[string]any{"alert": alert, "event": events.Data[i]}), string(env.Payload))
+		assert.False(t, events.Data[i].IsReopen, "a first failure and a repeat are no reopen")
 	}
 
 	n, err = relay.Drain(ctx)

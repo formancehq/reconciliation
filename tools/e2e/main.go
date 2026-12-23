@@ -331,14 +331,14 @@ func (s *seed) closing(v int64) {
 		map[string]*commonpb.MetadataValue{"closingBalance": {Type: &commonpb.MetadataValue_IntValue{IntValue: v}}}))
 }
 
-// waitPreview polls the preview until it gives the wanted result, so the
+// waitPreview polls the preview until it gives the wanted verdict, so the
 // Ledger's reads have caught up with the seeding.
 func waitPreview(kind string, spec any, want string) {
 	deadline := time.Now().Add(20 * time.Second)
 	var last resp
 	for time.Now().Before(deadline) {
 		last = call("POST", "/rules/preview", map[string]any{"templateKind": kind, "templateSpec": spec})
-		if last.s("result") == want {
+		if last.s("verdict") == want {
 			return
 		}
 		time.Sleep(200 * time.Millisecond)

@@ -7,16 +7,11 @@
   "$defs": {
     "AlertEventPayload": {
       "type": "object",
-      "required": ["alert", "alertVersion", "event"],
+      "required": ["alert", "event"],
       "properties": {
         "alert": {
           "description": "The alert as it stands when the event is published, which can be later than the transition.",
           "$ref": "#/$defs/Alert"
-        },
-        "alertVersion": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "The alert's version on the control ledger when the event is published. The relay reads the alert at publish time, so several events can carry the same value. Keep the alert with the highest alertVersion."
         },
         "event": {
           "$ref": "#/$defs/AlertEvent"
@@ -25,7 +20,7 @@
     },
     "AlertEvent": {
       "type": "object",
-      "required": ["id", "alertID", "type", "newStatus", "notify", "at", "isReopen", "createdAt"],
+      "required": ["id", "alertID", "type", "newStatus", "at", "isReopen"],
       "properties": {
         "id": {
           "type": "string",
@@ -79,10 +74,8 @@
           },
           "additionalProperties": { "type": "string" }
         },
-        "notify": { "type": "boolean", "description": "Always true for a published event." },
         "at": { "type": "string", "format": "date-time" },
         "isReopen": { "type": "boolean", "description": "True on a failure that opened a resolved or accepted alert again." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Copy of at." },
         "transactionID": {
           "type": "integer",
           "description": "The control ledger transaction that recorded the transition. A restore can reuse it: use id for identity."
@@ -91,7 +84,7 @@
     },
     "Alert": {
       "type": "object",
-      "required": ["id", "ruleID", "fingerprint", "periodID", "status", "severity", "firstSeenAt", "lastSeenAt", "occurrenceCount", "lastEvaluationID", "createdAt", "updatedAt", "version"],
+      "required": ["id", "ruleID", "fingerprint", "periodID", "status", "severity", "firstSeenAt", "lastSeenAt", "occurrenceCount", "lastEvaluationID", "updatedAt", "version"],
       "properties": {
         "id": { "type": "string", "format": "uuid" },
         "ruleID": { "type": "string", "format": "uuid" },
@@ -112,9 +105,8 @@
         "resolution": { "$ref": "#/$defs/Resolution" },
         "snooze": { "$ref": "#/$defs/Snooze" },
         "labels": { "type": "object", "additionalProperties": { "type": "string" } },
-        "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" },
-        "version": { "type": "string", "pattern": "^[0-9]+$", "description": "alertVersion as a decimal string, as the API answers it." }
+        "version": { "type": "integer", "minimum": 1, "description": "The alert's version on the control ledger when the event is published. Several events can carry the same value. Keep the alert with the highest version." }
       }
     },
     "Actor": {

@@ -422,11 +422,6 @@ function EvaluationActivityBody({
           <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
             <span>Started <ActivityTime value={details.startedAt} relative={false} /></span>
             <span>Ended <ActivityTime value={details.capturedAt} relative={false} /></span>
-            {details.pit && (
-              <span title="The instant the ledger balances were read">
-                Balances read at <ActivityTime value={details.pit} relative={false} />
-              </span>
-            )}
             <span className="font-mono">transaction {activity.transactionID}</span>
           </div>
         </details>

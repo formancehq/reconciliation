@@ -137,9 +137,7 @@ func TestPortEvaluationErrors(t *testing.T) {
 		ev := f.evaluate(r.ID)
 		assert.Equal(t, "error", string(ev.Verdict))
 		assert.Contains(t, ev.Error, "ledger unavailable")
-		var evidence map[string]string
-		require.NoError(t, json.Unmarshal(ev.Evidence, &evidence))
-		assert.Equal(t, ev.Error, evidence["error"])
+		assert.Empty(t, ev.Evidence, "nothing was evaluated")
 		assert.NotZero(t, ev.TransactionID)
 		assert.Equal(t, "read", ev.FailedStage)
 		requireOneCaptureAndAMetaAlert(t, f, r.ID, ev)

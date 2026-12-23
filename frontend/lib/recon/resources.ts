@@ -138,7 +138,7 @@ export async function patchRuleEnabled(
   rule: Rule,
   enabled: boolean
 ): Promise<Rule> {
-  return reconClient.patchRule(rule.id, { enabled }, ruleETag(rule))
+  return reconClient.patchRule(rule.id, { enabled }, rule.version)
 }
 
 export async function deleteRule(
@@ -149,7 +149,7 @@ export async function deleteRule(
 export function acknowledgeAlert(
   alertId: string,
   body: AckAlertRequest,
-  version?: string,
+  version?: number,
   idempotencyKey?: string
 ): Promise<Alert> {
   return reconClient.ackAlert(alertId, body, version, idempotencyKey)
@@ -158,7 +158,7 @@ export function acknowledgeAlert(
 export function resolveAlert(
   alertId: string,
   body: ResolveAlertRequest,
-  version?: string,
+  version?: number,
   idempotencyKey?: string
 ): Promise<Alert> {
   return reconClient.resolveAlert(alertId, body, version, idempotencyKey)
@@ -167,7 +167,7 @@ export function resolveAlert(
 export function acceptAlert(
   alertId: string,
   body: AcceptAlertRequest,
-  version?: string,
+  version?: number,
   idempotencyKey?: string
 ): Promise<Alert> {
   return reconClient.acceptAlert(alertId, body, version, idempotencyKey)
@@ -176,7 +176,7 @@ export function acceptAlert(
 export function snoozeAlert(
   alertId: string,
   body: SnoozeAlertRequest,
-  version?: string,
+  version?: number,
   idempotencyKey?: string
 ): Promise<Alert> {
   return reconClient.snoozeAlert(alertId, body, version, idempotencyKey)
@@ -185,13 +185,8 @@ export function snoozeAlert(
 export function unsnoozeAlert(
   alertId: string,
   body: UnsnoozeAlertRequest,
-  version?: string,
+  version?: number,
   idempotencyKey?: string
 ): Promise<Alert> {
   return reconClient.unsnoozeAlert(alertId, body, version, idempotencyKey)
-}
-
-/** The tag a rule write sends as If-Match: the rule's version on the control ledger. */
-export function ruleETag(rule: { version: string }): string {
-  return rule.version
 }

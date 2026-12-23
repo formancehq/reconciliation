@@ -54,7 +54,6 @@ import {
   type FormRule,
   type FormTemplateKind,
 } from "@/lib/recon"
-import { ruleETag } from "@/lib/recon/resources"
 import { NamedSourcesEditor } from "../NamedSourcesEditor"
 import {
   BalanceBoundsEditor,
@@ -206,7 +205,7 @@ function CreateRuleDialogOpen({
           schedule: request.schedule,
           enabled: request.enabled,
         }
-        const version = ruleETag(editRule)
+        const version = editRule.version
         rule = await reconClient.patchRule(
           editRule.id,
           patch,
@@ -538,16 +537,16 @@ function Field({
   )
 }
 
-const PREVIEW_TONE: Record<RulePreview["result"], string> = {
-  PASS: "border-green-foreground/25 bg-green-background/50",
-  FAIL: "border-destructive/40 bg-destructive/5",
-  ERROR: "border-warning/40 bg-warning/5",
+const PREVIEW_TONE: Record<RulePreview["verdict"], string> = {
+  pass: "border-green-foreground/25 bg-green-background/50",
+  fail: "border-destructive/40 bg-destructive/5",
+  error: "border-warning/40 bg-warning/5",
 }
 
-const PREVIEW_TITLE: Record<RulePreview["result"], string> = {
-  PASS: "Passes on the current balances",
-  FAIL: "Fails on the current balances",
-  ERROR: "Could not be evaluated",
+const PREVIEW_TITLE: Record<RulePreview["verdict"], string> = {
+  pass: "Passes on the current balances",
+  fail: "Fails on the current balances",
+  error: "Could not be evaluated",
 }
 
 /** The verdict of a dry run, with its evidence. Nothing of it was saved. */
@@ -559,15 +558,15 @@ function PreviewResult({ preview, stale }: { preview: RulePreview; stale: boolea
   }, [preview])
   const outcomes = captureEvidenceOutcomes(preview.evidence)
   const gap = evidenceGap(preview.evidence)
-  const at = new Date(preview.pit).toLocaleTimeString()
+  const at = new Date(preview.startedAt).toLocaleTimeString()
   return (
     <section
       ref={ref}
       aria-live="polite"
-      className={`space-y-3 rounded-md border p-3 ${PREVIEW_TONE[preview.result]} ${stale ? "opacity-60" : ""}`}
+      className={`space-y-3 rounded-md border p-3 ${PREVIEW_TONE[preview.verdict]} ${stale ? "opacity-60" : ""}`}
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-semibold">{PREVIEW_TITLE[preview.result]}</h3>
+        <h3 className="text-sm font-semibold">{PREVIEW_TITLE[preview.verdict]}</h3>
         <span className="text-xs text-muted-foreground">
           Test at {at} · not saved, no alert opened
         </span>
@@ -578,7 +577,7 @@ function PreviewResult({ preview, stale }: { preview: RulePreview; stale: boolea
         </p>
       )}
       {gap && <p className="text-sm">{gap}</p>}
-      {preview.result === "ERROR" && preview.error && (
+      {preview.verdict === "error" && preview.error && (
         <p className="break-words font-mono text-xs text-muted-foreground">{preview.error}</p>
       )}
       {outcomes.length > 0 && (

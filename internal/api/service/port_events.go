@@ -47,18 +47,11 @@ var eventTypes = map[string]string{
 }
 
 // AlertEventPayload is the v3 payload: the transition, and the alert as it
-// stands when the event is published, with its version. A consumer orders
-// the events by event.transactionID; the event ID is for identity only.
+// stands when the event is published, both as the API answers them. A consumer
+// orders the events by event.transactionID; the event ID is for identity only.
 type AlertEventPayload struct {
-	Alert        *models.Alert  `json:"alert"`
-	AlertVersion uint64         `json:"alertVersion"`
-	Event        PublishedEvent `json:"event"`
-}
-
-// PublishedEvent is the event as the API answers it. CreatedAt repeats At.
-type PublishedEvent struct {
-	models.AlertEvent
-	CreatedAt time.Time `json:"createdAt"`
+	Alert *models.Alert     `json:"alert"`
+	Event models.AlertEvent `json:"event"`
 }
 
 // relayCursor is where the relay keeps the sequence of the last record it
@@ -225,7 +218,7 @@ func (r *EventRelay) publish(ctx context.Context, page []controlstate.Recorded) 
 			App:            EventApp,
 			Version:        EventVersion,
 			Type:           eventTypes[rec.Fields["action"]],
-			Payload:        AlertEventPayload{Alert: alert, AlertVersion: uint64(e.Version), Event: PublishedEvent{AlertEvent: ev, CreatedAt: ev.At}},
+			Payload:        AlertEventPayload{Alert: alert, Event: ev},
 		})
 		msg.UUID = id
 		if err := r.pub.Publish(EventTopic, msg); err != nil {
