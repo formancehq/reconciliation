@@ -1,6 +1,7 @@
 package service
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -53,11 +54,12 @@ func TestPortAlertCounts(t *testing.T) {
 // counts is the rule's live alert tally, as the rules list serves it.
 func (f *portFixture) counts(ruleID uuid.UUID) models.AlertCounts {
 	f.t.Helper()
-	page, err := f.svc.ListRules(f.t.Context(), where(`{"$match":{"id":"`+ruleID.String()+`"}}`))
+	page, err := f.svc.ListRules(f.t.Context(), store.Page[store.RulesFilters]{})
 	require.NoError(f.t, err)
-	require.Len(f.t, page.Data, 1)
-	require.NotNil(f.t, page.Data[0].Alerts)
-	return *page.Data[0].Alerts
+	i := slices.IndexFunc(page.Data, func(r models.Rule) bool { return r.ID == ruleID })
+	require.GreaterOrEqual(f.t, i, 0)
+	require.NotNil(f.t, page.Data[i].Alerts)
+	return *page.Data[i].Alerts
 }
 
 // An acceptance on a periodic rule has no expiresAt, so the scheduler never
@@ -101,9 +103,9 @@ func TestPortListAlertsFilters(t *testing.T) {
 	f.evaluate(d.ID)
 	require.NoError(t, f.svc.DeleteRule(ctx, d.ID)) // resolves its alert, not accepted
 
-	list := func(q string) []uuid.UUID {
+	list := func(q store.AlertsFilters) []uuid.UUID {
 		t.Helper()
-		page, err := f.svc.ListAlerts(ctx, where(q))
+		page, err := f.svc.ListAlerts(ctx, store.Page[store.AlertsFilters]{Filters: q})
 		require.NoError(t, err)
 		var rules []uuid.UUID
 		for _, al := range page.Data {
@@ -111,30 +113,33 @@ func TestPortListAlertsFilters(t *testing.T) {
 		}
 		return rules
 	}
-	assert.ElementsMatch(t, []uuid.UUID{a.ID}, list(`{"$match":{"status":"OPEN"}}`))
-	assert.ElementsMatch(t, []uuid.UUID{b.ID}, list(`{"$match":{"status":"ACKNOWLEDGED"}}`))
-	assert.ElementsMatch(t, []uuid.UUID{c.ID, d.ID}, list(`{"$match":{"status":"RESOLVED"}}`), "an accepted alert is listed as resolved")
-	assert.ElementsMatch(t, []uuid.UUID{c.ID}, list(`{"$match":{"accepted":true}}`), "the acceptances that hold, whatever the status key")
-	assert.ElementsMatch(t, []uuid.UUID{c.ID}, list(`{"$and":[{"$match":{"accepted":"true"}},{"$match":{"status":"RESOLVED"}}]}`))
-	assert.ElementsMatch(t, []uuid.UUID{d.ID}, list(`{"$and":[{"$match":{"accepted":false}},{"$match":{"status":"RESOLVED"}}]}`), "resolved, acceptances left out")
-	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(`{"$match":{"accepted":false}}`), "without status, the active view")
-	assert.Empty(t, list(`{"$and":[{"$match":{"accepted":true}},{"$match":{"status":"OPEN"}}]}`), "an accepted alert is never open")
-	assert.ElementsMatch(t, []uuid.UUID{c.ID}, list(`{"$and":[{"$match":{"accepted":true}},{"$match":{"ruleID":"`+c.ID.String()+`"}}]}`))
-	assert.ElementsMatch(t, []uuid.UUID{b.ID}, list(`{"$match":{"ruleID":"`+b.ID.String()+`"}}`))
-	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(""), "the active view by default: open and acknowledged")
-	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(`{"$match":{"periodID":"continuous"}}`))
-	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(`{"$match":{"fingerprint":"asset:USD/2"}}`))
-	assert.ElementsMatch(t, []uuid.UUID{c.ID, d.ID}, list(`{"$and":[{"$match":{"status":"RESOLVED"}},{"$match":{"periodID":"continuous"}}]}`))
-	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(`{"$match":{"severity":"high"}}`), "severity is filtered by the list")
-	assert.Empty(t, list(`{"$match":{"severity":"low"}}`))
-	assert.Empty(t, list(`{"$match":{"fingerprint":"asset:EUR/2"}}`))
+	for _, tc := range []struct {
+		filters store.AlertsFilters
+		want    []uuid.UUID
+		why     string
+	}{
+		{store.AlertsFilters{}, []uuid.UUID{a.ID, b.ID}, "the active view by default"},
+		{store.AlertsFilters{Status: "OPEN"}, []uuid.UUID{a.ID}, ""},
+		{store.AlertsFilters{Status: "ACKNOWLEDGED"}, []uuid.UUID{b.ID}, ""},
+		{store.AlertsFilters{Status: "RESOLVED"}, []uuid.UUID{c.ID, d.ID}, "an accepted alert is listed as resolved"},
+		{store.AlertsFilters{Accepted: "true"}, []uuid.UUID{c.ID}, "the acceptances that hold"},
+		{store.AlertsFilters{Accepted: "true", Status: "RESOLVED"}, []uuid.UUID{c.ID}, ""},
+		{store.AlertsFilters{Accepted: "true", Status: "OPEN"}, nil, "an accepted alert is never open"},
+		{store.AlertsFilters{Accepted: "false", Status: "RESOLVED"}, []uuid.UUID{d.ID}, "resolved, acceptances left out"},
+		{store.AlertsFilters{Accepted: "false"}, []uuid.UUID{a.ID, b.ID}, "without status, the active view"},
+		{store.AlertsFilters{RuleID: b.ID.String()}, []uuid.UUID{b.ID}, ""},
+		{store.AlertsFilters{PeriodID: "continuous"}, []uuid.UUID{a.ID, b.ID}, ""},
+		{store.AlertsFilters{PeriodID: "continuous", Status: "RESOLVED"}, []uuid.UUID{c.ID, d.ID}, ""},
+		{store.AlertsFilters{Fingerprint: "asset:USD/2"}, []uuid.UUID{a.ID, b.ID}, ""},
+		{store.AlertsFilters{Fingerprint: "asset:EUR/2"}, nil, ""},
+		{store.AlertsFilters{Severity: "high"}, []uuid.UUID{a.ID, b.ID}, ""},
+		{store.AlertsFilters{Severity: "low"}, nil, ""},
+	} {
+		assert.ElementsMatch(t, tc.want, list(tc.filters), "%+v %s", tc.filters, tc.why)
+	}
 
-	_, err = f.svc.ListAlerts(ctx, where(`{"$match":{"status":"SNOOZED"}}`))
-	require.ErrorIs(t, err, store.ErrInvalidQuery)
-	_, err = f.svc.ListAlerts(ctx, where(`{"$match":{"accepted":"yes"}}`))
-	require.ErrorIs(t, err, store.ErrInvalidQuery)
-}
-
-func where(q string) store.Page[store.Expression] {
-	return store.Page[store.Expression]{Filters: store.Expression(q)}
+	for _, unknown := range []store.AlertsFilters{{Status: "SNOOZED"}, {Accepted: "yes"}, {Severity: "urgent"}} {
+		_, err = f.svc.ListAlerts(ctx, store.Page[store.AlertsFilters]{Filters: unknown})
+		require.ErrorIs(t, err, store.ErrInvalidQuery)
+	}
 }

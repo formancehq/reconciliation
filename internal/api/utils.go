@@ -2,39 +2,39 @@ package api
 
 import (
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"time"
 
-	"github.com/formancehq/go-libs/v5/pkg/query"
+	"github.com/google/uuid"
+
 	bunpaginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
 
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 )
 
-// maxQueryBuilderBodySize bounds the optional request body carrying query
-// filters on list endpoints: without it, io.ReadAll would buffer an
-// arbitrarily large body in memory.
-const maxQueryBuilderBodySize = 1 << 20 // 1MiB
+// rulesFilters reads the filters of the rules list.
+func rulesFilters(r *http.Request) (store.RulesFilters, error) {
+	qs := r.URL.Query()
+	return store.RulesFilters{Enabled: qs.Get(QueryKeyEnabled), TemplateKind: qs.Get(QueryKeyTemplateKind)}, nil
+}
 
-// readExpression reads the `query` filter of the rules and alerts lists, from
-// the body or the query parameter. An empty object filters nothing.
-func readExpression(r *http.Request) (store.Expression, error) {
-	data, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxQueryBuilderBodySize))
-	if err != nil {
-		return nil, err
+// alertsFilters reads the filters of the alerts list.
+func alertsFilters(r *http.Request) (store.AlertsFilters, error) {
+	qs := r.URL.Query()
+	f := store.AlertsFilters{
+		Status: qs.Get(QueryKeyStatus), Accepted: qs.Get(QueryKeyAccepted), PeriodID: qs.Get(QueryKeyPeriod),
+		Fingerprint: qs.Get(QueryKeyFingerprint), Severity: qs.Get(QueryKeySeverity),
 	}
-
-	if len(data) == 0 {
-		data = []byte(r.URL.Query().Get(QueryKeyQuery))
+	if v := qs.Get(QueryKeyRule); v != "" {
+		id, err := uuid.Parse(v)
+		if err != nil {
+			return f, fmt.Errorf("invalid '%s' query param: not a UUID", QueryKeyRule)
+		}
+		f.RuleID = id.String()
 	}
-	expr, err := query.ParseJSON(string(data))
-	if err != nil || expr == nil {
-		return nil, err
-	}
-	return data, nil
+	return f, nil
 }
 
 // readPage reads the page a list request asks for: from its cursor, or, on the

@@ -326,7 +326,7 @@ On 2026-12-01 the service and the console moved to the port. `internal/api/servi
 Known limits of `PortService`:
 - Every list pages on the ledger: the captures, alerts, rule timeline and alert events since 2026-12-07 (see Pagination), the rules since 2026-12-22.
 - A capture's `at` is the instant planned, so the console shows a duration of 0 ms. Since 2026-12-02 that instant is the service's clock when the run starts.
-- The rules list filters on `enabled`, `templateKind` and `id` only.
+- The rules list filters on `enabled` and `templateKind` only.
 
 ## Recovery, pagination and the occurrence guard
 

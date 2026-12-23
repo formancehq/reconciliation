@@ -19,9 +19,16 @@ const (
 
 	QueryKeyCursor   = "cursor"
 	QueryKeyPageSize = "pageSize"
-	QueryKeyQuery    = "query"
 	QueryKeyPeriod   = "periodID"
 	QueryKeyVerdict  = "verdict"
+	// The rules and the alerts lists.
+	QueryKeyEnabled      = "enabled"
+	QueryKeyTemplateKind = "templateKind"
+	QueryKeyStatus       = "status"
+	QueryKeyAccepted     = "accepted"
+	QueryKeyRule         = "ruleID"
+	QueryKeyFingerprint  = "fingerprint"
+	QueryKeySeverity     = "severity"
 	// A rule's timeline.
 	QueryKeyView      = "view"
 	QueryKeyCategory  = "category"
@@ -63,11 +70,11 @@ func validateCursorPageSize(pageSize uint64) error {
 	return nil
 }
 
-// validateQueryParams rejects a malformed query string and every query
-// parameter outside allowed. A list endpoint that ignored one returned the whole
-// list, so a typo or an unsupported filter such as ?status=OPEN looked like a
-// filtered answer. It parses rawQuery itself because url.URL.Query drops a
-// malformed pair, such as status=%ZZ, without an error.
+// validateQueryParams rejects a malformed query string, every parameter outside
+// allowed and one sent twice. A list endpoint that ignored one, or the second
+// value, would answer another list than the one asked for. It parses rawQuery
+// itself because url.URL.Query drops a malformed pair, such as status=%ZZ,
+// without an error.
 func validateQueryParams(rawQuery string, allowed ...string) error {
 	q, err := url.ParseQuery(rawQuery)
 	if err != nil {
@@ -78,6 +85,8 @@ func validateQueryParams(rawQuery string, allowed ...string) error {
 	for _, key := range slices.Sorted(maps.Keys(q)) {
 		if !slices.Contains(allowed, key) {
 			unknown = append(unknown, strconv.Quote(key))
+		} else if len(q[key]) > 1 {
+			return fmt.Errorf("query parameter %q takes one value, not %d", key, len(q[key]))
 		}
 	}
 	if len(unknown) == 0 {

@@ -125,7 +125,7 @@ func (f *portFixture) everyAlert() []models.Alert {
 	f.t.Helper()
 	var out []models.Alert
 	for _, st := range []string{"OPEN", "ACKNOWLEDGED", "RESOLVED"} {
-		q := where(`{"$match":{"status":"` + st + `"}}`)
+		q := store.Page[store.AlertsFilters]{Filters: store.AlertsFilters{Status: st}}
 		for {
 			page, err := f.svc.ListAlerts(f.t.Context(), q)
 			require.NoError(f.t, err)
@@ -133,7 +133,7 @@ func (f *portFixture) everyAlert() []models.Alert {
 			if page.Next == "" {
 				break
 			}
-			q = store.Page[store.Expression]{}
+			q = store.Page[store.AlertsFilters]{}
 			require.NoError(f.t, bunpaginate.UnmarshalCursor(page.Next, &q))
 		}
 	}
@@ -191,14 +191,14 @@ func TestPortRuleLifecycle(t *testing.T) {
 	assert.Equal(t, "rule.created", acts.Data[2].Kind)
 	assert.Contains(t, string(acts.Data[2].Payload), `"snapshot"`)
 
-	list, err := f.svc.ListRules(ctx, store.Page[store.Expression]{})
+	list, err := f.svc.ListRules(ctx, store.Page[store.RulesFilters]{})
 	require.NoError(t, err)
 	require.Len(t, list.Data, 1)
 
 	require.NoError(t, f.svc.DeleteRule(ctx, r.ID))
 	_, err = f.svc.GetRule(ctx, r.ID)
 	require.ErrorIs(t, err, store.ErrNotFound)
-	list, err = f.svc.ListRules(ctx, store.Page[store.Expression]{})
+	list, err = f.svc.ListRules(ctx, store.Page[store.RulesFilters]{})
 	require.NoError(t, err)
 	assert.Empty(t, list.Data, "a deleted rule leaves the list")
 }
@@ -233,7 +233,7 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 
 	// The rules list names the last run, so a client links it to its alerts
 	// without reading a capture per rule.
-	rules, err := f.svc.ListRules(ctx, store.Page[store.Expression]{})
+	rules, err := f.svc.ListRules(ctx, store.Page[store.RulesFilters]{})
 	require.NoError(t, err)
 	require.Len(t, rules.Data, 1)
 	assert.Equal(t, "fail", string(rules.Data[0].LastVerdict))

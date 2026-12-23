@@ -1,7 +1,5 @@
 package store
 
-import "encoding/json"
-
 // Page asks for one page of a list: what to keep, how many items, and where to
 // resume. The cursor of the API is this value, encoded: a client only sends it
 // back.
@@ -15,9 +13,23 @@ type Page[F any] struct {
 	Continue string `json:"continue,omitempty"`
 }
 
-// Expression is the filter of the rules and alerts lists: the `query` of the
-// API, as sent. Empty keeps everything.
-type Expression = json.RawMessage
+// RulesFilters narrow the rules list: exact matches, an empty field keeps
+// everything.
+type RulesFilters struct {
+	Enabled      string `json:"enabled,omitempty"`
+	TemplateKind string `json:"templateKind,omitempty"`
+}
+
+// AlertsFilters narrow the alerts list: exact matches. An empty field keeps
+// everything, but Status, whose default is the active view.
+type AlertsFilters struct {
+	Status      string `json:"status,omitempty"`
+	Accepted    string `json:"accepted,omitempty"`
+	RuleID      string `json:"ruleID,omitempty"`
+	PeriodID    string `json:"periodID,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Severity    string `json:"severity,omitempty"`
+}
 
 // AlertEventsFilters narrow an alert's events. Changes hides the
 // occurrences: it keeps the transitions only.

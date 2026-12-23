@@ -128,22 +128,6 @@ func TestAPreviewThatHangsEnds(t *testing.T) {
 	})
 }
 
-func TestAListFilterHasABoundedDepth(t *testing.T) {
-	nested := func(n int) store.Expression {
-		return store.Expression(strings.Repeat(`{"$and":[`, n) + `{"$match":{"status":"OPEN"}}` + strings.Repeat(`]}`, n))
-	}
-	conds, _, err := matchConditions(nested(maxFilterDepth))
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"status": "OPEN"}, conds)
-	_, _, err = matchConditions(nested(maxFilterDepth + 1))
-	require.ErrorIs(t, err, store.ErrInvalidQuery)
-
-	began := time.Now()
-	_, _, err = matchConditions(nested(5000))
-	require.ErrorIs(t, err, store.ErrInvalidQuery)
-	assert.Less(t, time.Since(began), time.Second)
-}
-
 // A rule shows the evaluation that is writing its alerts, or was cut short,
 // until its capture or a change of the rule.
 func TestARuleShowsTheEvaluationThatWrites(t *testing.T) {

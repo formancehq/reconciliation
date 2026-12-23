@@ -12,6 +12,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
+	"github.com/formancehq/reconciliation/internal/store"
 )
 
 // A stored value that does not read back is an error, never a zero
@@ -112,7 +113,7 @@ func TestAnAlertWithAnUnreadableIDFailsTheList(t *testing.T) {
 	require.Len(t, found, 1)
 	f.corrupt(found[0].Key, alertlife.FieldID, "")
 
-	_, err = f.svc.ListAlerts(t.Context(), where(""))
+	_, err = f.svc.ListAlerts(t.Context(), store.Page[store.AlertsFilters]{})
 	require.ErrorContains(t, err, found[0].Key.ID)
 }
 

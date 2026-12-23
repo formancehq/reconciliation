@@ -392,21 +392,18 @@ export const reconClient = {
    * them in address order (rule, period, fingerprint), not by time.
    */
   async listAlertsPage(opts: AlertPageOptions = {}) {
-    const match: { $match: Record<string, string> }[] = []
-    if (opts.status) match.push({ $match: { status: opts.status } })
-    if (opts.ruleID) match.push({ $match: { ruleID: opts.ruleID } })
-    if (opts.severity) match.push({ $match: { severity: opts.severity } })
-    const query =
-      match.length === 0
-        ? undefined
-        : JSON.stringify(match.length === 1 ? match[0] : { $and: match })
     const response = await reconRequest<AlertsResponse>(
       "GET",
       "/alerts",
       {
         query: opts.cursor
           ? { cursor: opts.cursor }
-          : { pageSize: opts.pageSize ?? ALERT_PAGE_SIZE, query },
+          : {
+              pageSize: opts.pageSize ?? ALERT_PAGE_SIZE,
+              status: opts.status,
+              ruleID: opts.ruleID,
+              severity: opts.severity,
+            },
         signal: opts.signal,
       }
     )

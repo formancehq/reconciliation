@@ -136,7 +136,7 @@ func TestPortAlertsPageThroughTheActiveView(t *testing.T) {
 
 	c := &countingReads{Store: f.cs}
 	f.svc.cs = c
-	q := store.Page[store.Expression]{PageSize: 2}
+	q := store.Page[store.AlertsFilters]{PageSize: 2}
 	var statuses []models.AlertStatus
 	var rules []string
 	requests := 0
@@ -155,7 +155,7 @@ func TestPortAlertsPageThroughTheActiveView(t *testing.T) {
 		if page.Next == "" {
 			break
 		}
-		q = follow[store.Page[store.Expression]](t, page.Next)
+		q = follow[store.Page[store.AlertsFilters]](t, page.Next)
 	}
 	assert.ElementsMatch(t, []models.AlertStatus{models.AlertOpen, models.AlertOpen, models.AlertOpen, models.AlertAcknowledged}, statuses,
 		"the accepted alert is not in the active view")
@@ -174,12 +174,12 @@ func TestPortAlertsPageAcrossAnAck(t *testing.T) {
 		f.evaluate(r.ID)
 		want = append(want, f.onlyAlert(r.ID).ID)
 	}
-	first, err := f.svc.ListAlerts(t.Context(), store.Page[store.Expression]{PageSize: 2})
+	first, err := f.svc.ListAlerts(t.Context(), store.Page[store.AlertsFilters]{PageSize: 2})
 	require.NoError(t, err)
 	require.Len(t, first.Data, 2)
 	_, err = f.svc.AckAlert(t.Context(), first.Data[0].ID, &AckAlertRequest{})
 	require.NoError(t, err)
-	second, err := f.svc.ListAlerts(t.Context(), follow[store.Page[store.Expression]](t, first.Next))
+	second, err := f.svc.ListAlerts(t.Context(), follow[store.Page[store.AlertsFilters]](t, first.Next))
 	require.NoError(t, err)
 	var got []uuid.UUID
 	for _, a := range append(first.Data, second.Data...) {

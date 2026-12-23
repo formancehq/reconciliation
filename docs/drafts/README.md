@@ -62,7 +62,6 @@ Open questions:
 |---|---|
 | `X-Request-ID` on every request and response | Not sent |
 | `version` is an integer | A string, with the same digits |
-| The rules and alerts lists take their filters as query parameters (`status`, `ruleID`, `periodID`, `severity`, `enabled`, `templateKind`), as the captures and the timeline do | A `query` filter, in JSON |
 | `POST /rules/preview` answers `verdict`, `failedStage`, `startedAt` and `endedAt`, like a capture | `result`, `pit`, `startedAt` and `endedAt` |
 | `resolution.transactionRefs` gives `{ledger, transactionID \| reference}` objects, as the request does | Strings `ledger#id` or `ledger@reference` |
 | Evidence `schemaVersion` `3`, with `readAt` and `readSequence` on each source once the Ledger returns them (EN-2329, EN-1480) | `2`, without them |

@@ -181,7 +181,7 @@ func (mr *MockServiceMockRecorder) ListAlertEvents(ctx, alertID, q any) *gomock.
 }
 
 // ListAlerts mocks base method.
-func (m *MockService) ListAlerts(ctx context.Context, q store.Page[store.Expression]) (*paginate.Cursor[models.Alert], error) {
+func (m *MockService) ListAlerts(ctx context.Context, q store.Page[store.AlertsFilters]) (*paginate.Cursor[models.Alert], error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListAlerts", ctx, q)
 	ret0, _ := ret[0].(*paginate.Cursor[models.Alert])
@@ -226,7 +226,7 @@ func (mr *MockServiceMockRecorder) ListRuleActivities(ctx, ruleID, q any) *gomoc
 }
 
 // ListRules mocks base method.
-func (m *MockService) ListRules(ctx context.Context, q store.Page[store.Expression]) (*paginate.Cursor[models.Rule], error) {
+func (m *MockService) ListRules(ctx context.Context, q store.Page[store.RulesFilters]) (*paginate.Cursor[models.Rule], error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListRules", ctx, q)
 	ret0, _ := ret[0].(*paginate.Cursor[models.Rule])

@@ -67,31 +67,6 @@ func TestAlertOfReadsWhatIsStored(t *testing.T) {
 	assert.Len(t, a.Resolution.TransactionRefs, 1)
 }
 
-// Two equality filters on one key with different values match nothing: the
-// list is empty, not filtered on the last value.
-func TestContradictoryFiltersMatchNothing(t *testing.T) {
-	f := newPortFixture(t)
-	r := f.rule(true)
-	f.evaluate(r.ID)
-	ctx := t.Context()
-
-	alerts, err := f.svc.ListAlerts(ctx, where(`{"$and":[{"$match":{"status":"RESOLVED"}},{"$match":{"status":"OPEN"}}]}`))
-	require.NoError(t, err)
-	assert.Empty(t, alerts.Data)
-	assert.Empty(t, alerts.Next)
-
-	alerts, err = f.svc.ListAlerts(ctx, where(`{"$and":[{"$match":{"status":"OPEN"}},{"$match":{"status":"OPEN"}}]}`))
-	require.NoError(t, err)
-	assert.Len(t, alerts.Data, 1, "the same value twice is one filter")
-
-	rules, err := f.svc.ListRules(ctx, where(`{"$and":[{"$match":{"enabled":false}},{"$match":{"enabled":true}}]}`))
-	require.NoError(t, err)
-	assert.Empty(t, rules.Data)
-
-	_, err = f.svc.ListAlerts(ctx, where(`{"$and":[{"$match":{"owner":"a"}},{"$match":{"owner":"b"}}]}`))
-	require.ErrorIs(t, err, store.ErrInvalidQuery, "an unknown key is refused even when the filter matches nothing")
-}
-
 // An accepted evaluation.failed whose acceptance expires reopens without an
 // evaluation: its error is carried on. The capture keeps what was found.
 func TestAnExpiredAcceptanceKeepsTheError(t *testing.T) {

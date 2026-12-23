@@ -93,7 +93,7 @@ func TestPortSnoozeAndUnsnooze(t *testing.T) {
 	require.ErrorIs(t, err, ErrValidation)
 	_, err = f.svc.SnoozeAlert(ctx, a.ID, &SnoozeAlertRequest{Until: f.clock.Add(alertlife.MaxSnooze + time.Hour)})
 	require.ErrorIs(t, err, ErrValidation)
-	listed, err := f.svc.ListAlerts(ctx, store.Page[store.Expression]{})
+	listed, err := f.svc.ListAlerts(ctx, store.Page[store.AlertsFilters]{})
 	require.NoError(t, err, "a refused snooze leaves the list readable")
 	require.Len(t, listed.Data, 1)
 	_, err = f.svc.SnoozeAlert(ctx, a.ID, nil)
@@ -240,7 +240,7 @@ func TestPortPeriodicRuleOpensACasePerPeriod(t *testing.T) {
 	f.evaluate(r.ID)
 	f.advance(31 * 24 * time.Hour)
 	f.evaluate(r.ID)
-	page, err := f.svc.ListAlerts(ctx, store.Page[store.Expression]{})
+	page, err := f.svc.ListAlerts(ctx, store.Page[store.AlertsFilters]{})
 	require.NoError(t, err)
 	require.Len(t, page.Data, 2)
 	periods := map[string]models.Alert{}
@@ -286,54 +286,36 @@ func TestPortListFiltersAndPages(t *testing.T) {
 	require.NoError(t, patchErr(f.svc.PatchRule(ctx, ids[0], store.RulePatch{Enabled: &off})))
 	f.evaluate(ids[1])
 
-	list, err := f.svc.ListRules(ctx, where(`{"$match":{"enabled":false}}`))
+	list, err := f.svc.ListRules(ctx, store.Page[store.RulesFilters]{Filters: store.RulesFilters{Enabled: "false"}})
 	require.NoError(t, err)
 	require.Len(t, list.Data, 1)
 	assert.Equal(t, ids[0], list.Data[0].ID)
 
-	byID := func(id, more string) string { return `{"$and":[{"$match":{"id":"` + id + `"}}` + more + `]}` }
-	list, err = f.svc.ListRules(ctx, where(byID(ids[1].String(), `,{"$match":{"enabled":true}}`)))
-	require.NoError(t, err)
-	require.Len(t, list.Data, 1)
-	assert.Equal(t, ids[1], list.Data[0].ID)
-	assert.False(t, list.HasMore)
-	for name, q := range map[string]string{
-		"a rule the other condition leaves out": byID(ids[0].String(), `,{"$match":{"enabled":true}}`),
-		"an unknown ID":                         byID(uuid.NewString(), ""),
-		"not a UUID":                            byID("x", ""),
-	} {
-		list, err = f.svc.ListRules(ctx, where(q))
-		require.NoError(t, err, name)
-		assert.Empty(t, list.Data, name)
+	for _, unknown := range []store.RulesFilters{{Enabled: "yes"}, {TemplateKind: "nope"}} {
+		_, err = f.svc.ListRules(ctx, store.Page[store.RulesFilters]{Filters: unknown})
+		require.ErrorIs(t, err, store.ErrInvalidQuery, "an unknown value")
 	}
-
-	for _, key := range []string{"owner", "name", "lastVerdict"} {
-		_, err = f.svc.ListRules(ctx, where(`{"$match":{"`+key+`":"x"}}`))
-		require.ErrorIs(t, err, store.ErrInvalidQuery, "an unknown key")
-	}
-	_, err = f.svc.ListRules(ctx, where(`{"$or":[{"$match":{"enabled":true}}]}`))
-	require.ErrorIs(t, err, store.ErrInvalidQuery, "only $match and $and")
 
 	// The cursor carries the filter: the second page of the two enabled rules
 	// is the last one.
-	enabled := where(`{"$match":{"enabled":true}}`)
-	enabled.PageSize = 1
-	page, err := f.svc.ListRules(ctx, enabled)
+	page, err := f.svc.ListRules(ctx, store.Page[store.RulesFilters]{PageSize: 1, Filters: store.RulesFilters{
+		Enabled: "true", TemplateKind: string(models.TemplateBalanceEquation),
+	}})
 	require.NoError(t, err)
 	require.True(t, page.HasMore)
-	page, err = f.svc.ListRules(ctx, follow[store.Page[store.Expression]](t, page.Next))
+	page, err = f.svc.ListRules(ctx, follow[store.Page[store.RulesFilters]](t, page.Next))
 	require.NoError(t, err)
 	require.Len(t, page.Data, 1)
 	assert.NotEqual(t, ids[0], page.Data[0].ID)
 	assert.False(t, page.HasMore)
 
-	first, err := f.svc.ListRules(ctx, store.Page[store.Expression]{PageSize: 2})
+	first, err := f.svc.ListRules(ctx, store.Page[store.RulesFilters]{PageSize: 2})
 	require.NoError(t, err)
 	require.Len(t, first.Data, 2)
 	assert.True(t, first.HasMore)
 	assert.Empty(t, first.Previous)
 	require.NotEmpty(t, first.Next)
-	var q store.Page[store.Expression]
+	var q store.Page[store.RulesFilters]
 	require.NoError(t, bunpaginate.UnmarshalCursor(first.Next, &q))
 	second, err := f.svc.ListRules(ctx, q)
 	require.NoError(t, err)
@@ -355,7 +337,7 @@ func TestPortRulesPageOnTheStore(t *testing.T) {
 		f.rule(true)
 	}
 	c := &countingReads{Store: f.cs}
-	page, err := f.serviceOn(c).ListRules(t.Context(), store.Page[store.Expression]{PageSize: 2})
+	page, err := f.serviceOn(c).ListRules(t.Context(), store.Page[store.RulesFilters]{PageSize: 2})
 	require.NoError(t, err)
 	require.Len(t, page.Data, 2)
 	assert.True(t, page.HasMore)

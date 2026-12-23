@@ -184,8 +184,8 @@ func answer[T any](w http.ResponseWriter, r *http.Request, read func() (*T, erro
 
 func listRulesHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		serveList(w, r, []string{QueryKeyQuery}, readExpression, nil,
-			func(q store.Page[store.Expression]) (*bunpaginate.Cursor[models.Rule], error) {
+		serveList(w, r, []string{QueryKeyEnabled, QueryKeyTemplateKind}, rulesFilters, nil,
+			func(q store.Page[store.RulesFilters]) (*bunpaginate.Cursor[models.Rule], error) {
 				return svc.ListRules(r.Context(), q)
 			})
 	}
@@ -193,8 +193,8 @@ func listRulesHandler(svc backend.Service) http.HandlerFunc {
 
 func listAlertsHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		serveList(w, r, []string{QueryKeyQuery}, readExpression, nil,
-			func(q store.Page[store.Expression]) (*bunpaginate.Cursor[models.Alert], error) {
+		serveList(w, r, []string{QueryKeyStatus, QueryKeyAccepted, QueryKeyRule, QueryKeyPeriod, QueryKeyFingerprint, QueryKeySeverity}, alertsFilters, nil,
+			func(q store.Page[store.AlertsFilters]) (*bunpaginate.Cursor[models.Alert], error) {
 				return svc.ListAlerts(r.Context(), q)
 			})
 	}

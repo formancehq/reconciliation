@@ -143,7 +143,7 @@ func TestAlertsListDefaultsToTheActiveView(t *testing.T) {
 	sharedapi.Decode(t, active.Body, &page)
 	assert.Empty(t, page.Cursor.Data, "a resolved alert leaves the default list")
 
-	resolved := do(t, h, http.MethodGet, "/alerts?query="+url.QueryEscape(`{"$match":{"status":"RESOLVED"}}`), "")
+	resolved := do(t, h, http.MethodGet, "/alerts?status=RESOLVED", "")
 	require.Equal(t, http.StatusOK, resolved.Code, resolved.Body.String())
 	sharedapi.Decode(t, resolved.Body, &page)
 	require.Len(t, page.Cursor.Data, 1)

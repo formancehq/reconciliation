@@ -58,12 +58,8 @@ func evaluateUntil(name, id, want string) resp {
 }
 
 func alertsOf(ruleID, extra string) []map[string]any {
-	f := `{"$match":{"ruleID":"` + ruleID + `"}}`
-	if extra != "" {
-		f = `{"$and":[{"$match":{"ruleID":"` + ruleID + `"}},` + extra + `]}`
-	}
 	var out []map[string]any
-	path := "/alerts?pageSize=100&query=" + q(f)
+	path := "/alerts?pageSize=100&ruleID=" + ruleID + extra
 	for {
 		r := call("GET", path, nil)
 		if r.Status != 200 {
@@ -294,16 +290,15 @@ func scenarioLifecycle(s *seed, r rules) {
 		check("accepted: RESOLVED accepted_by_business, amount 3000", acc.s("status") == "RESOLVED" && acc.s("resolution", "kind") == "accepted_by_business" &&
 			acc.s("resolution", "acceptedAmount") == "30", "%s", trunc(acc.Raw))
 	}
-	byRule := `{"$match":{"ruleID":"` + r.eq + `"}}`
 	listed := func(filter string) string {
 		var ids []string
-		for _, a := range data(call("GET", "/alerts?query="+q(filter), nil)) {
+		for _, a := range data(call("GET", "/alerts?ruleID="+r.eq+filter, nil)) {
 			ids = append(ids, fmt.Sprint(get(a, "id")))
 		}
 		return strings.Join(ids, ",")
 	}
-	check("the accepted filter lists the acceptance", listed(`{"$and":[`+byRule+`,{"$match":{"accepted":true}}]}`) == id, "")
-	check("accepted=false leaves it out of the resolved", !strings.Contains(listed(`{"$and":[`+byRule+`,{"$match":{"accepted":false}},{"$match":{"status":"RESOLVED"}}]}`), id), "")
+	check("the accepted filter lists the acceptance", listed("&accepted=true") == id, "")
+	check("accepted=false leaves it out of the resolved", !strings.Contains(listed("&accepted=false&status=RESOLVED"), id), "")
 	evaluate("the same gap while accepted", r.eq, "fail")
 	g = getAlert(id)
 	check("an accepted alert stays accepted on the same amount", g.s("resolution", "kind") == "accepted_by_business", "%s", trunc(g.Raw))
@@ -362,7 +357,7 @@ func scenarioLifecycle(s *seed, r rules) {
 	for _, t := range []string{"fail", "ack", "snooze", "unsnooze", "resolve", "accept", "pass"} {
 		check("alert events include "+t, types[t] > 0, "%v", types)
 	}
-	rs := call("GET", "/alerts?query="+q(`{"$and":[{"$match":{"ruleID":"`+r.eq+`"}},{"$match":{"status":"RESOLVED"}}]}`), nil)
+	rs := call("GET", "/alerts?status=RESOLVED&ruleID="+r.eq, nil)
 	check("status RESOLVED lists the resolved alert", status("list resolved", rs, 200) && len(data(rs)) == 1, "%s", trunc(rs.Raw))
 }
 
@@ -502,17 +497,15 @@ func scenarioLists(r rules) {
 	big := call("GET", "/rules?pageSize=150", nil)
 	check("pageSize 150 reads as 100", status("rules pageSize 150", big, 200) && big.s("cursor", "pageSize") == "100", "%s", big.s("cursor", "pageSize"))
 	errCode("pageSize 0", call("GET", "/rules?pageSize=0", nil), 400, "VALIDATION")
-	byKind := call("GET", "/rules?query="+q(`{"$match":{"templateKind":"source_consensus"}}`), nil)
+	byKind := call("GET", "/rules?templateKind=source_consensus", nil)
 	check("rules filtered by templateKind", status("rules by kind", byKind, 200) && len(data(byKind)) == 1 && data(byKind)[0]["id"] == r.cons, "%s", trunc(byKind.Raw))
-	errCode("rules filter $or", call("GET", "/rules?query="+q(`{"$or":[{"$match":{"name":"a"}}]}`), nil), 400, "VALIDATION")
-	errCode("rules filter lastVerdict", call("GET", "/rules?query="+q(`{"$match":{"lastVerdict":"fail"}}`), nil), 400, "VALIDATION")
-	byID := call("GET", "/rules?query="+q(`{"$match":{"id":"`+r.cons+`"}}`), nil)
-	check("rules filtered by id", status("rules by id", byID, 200) && len(data(byID)) == 1 && data(byID)[0]["id"] == r.cons, "%s", trunc(byID.Raw))
-	errCode("alerts filter ruleId (wrong case)", call("GET", "/alerts?query="+q(`{"$match":{"ruleId":"x"}}`), nil), 400, "VALIDATION")
-	errCode("alerts unknown parameter", call("GET", "/alerts?status=OPEN", nil), 400, "VALIDATION")
-	body := call("GET", "/alerts", `{"$match":{"ruleID":"`+r.rate+`"}}`)
-	check("alerts filter as the GET body", status("alerts by body", body, 200) && len(data(body)) == 1, "%s", trunc(body.Raw))
-	sev := call("GET", "/alerts?query="+q(`{"$match":{"severity":"urgent"}}`), nil)
+	errCode("rules filter lastVerdict", call("GET", "/rules?lastVerdict=fail", nil), 400, "VALIDATION")
+	errCode("rules filter enabled", call("GET", "/rules?enabled=yes", nil), 400, "VALIDATION")
+	errCode("alerts filter ruleId (wrong case)", call("GET", "/alerts?ruleId=x", nil), 400, "VALIDATION")
+	errCode("alerts unknown status", call("GET", "/alerts?status=CLOSED", nil), 400, "VALIDATION")
+	errCode("alerts one status twice", call("GET", "/alerts?status=OPEN&status=RESOLVED", nil), 400, "VALIDATION")
+	errCode("alerts JSON filter", call("GET", "/alerts?query="+q(`{"$match":{"status":"OPEN"}}`), nil), 400, "VALIDATION")
+	sev := call("GET", "/alerts?severity=urgent", nil)
 	errCode("alerts unknown severity", sev, 400, "VALIDATION")
 }
 
@@ -681,12 +674,8 @@ func scenarioAccountDifferences(s *seed) {
 func scenarioRelay(sk *sink) {
 	// Every alert event recorded so far, read through the API.
 	want := map[string]string{}
-	for _, st := range []string{"", `{"$match":{"status":"RESOLVED"}}`} {
-		path := "/alerts?pageSize=100"
-		if st != "" {
-			path += "&query=" + q(st)
-		}
-		for _, a := range data(call("GET", path, nil)) {
+	for _, st := range []string{"", "&status=RESOLVED"} {
+		for _, a := range data(call("GET", "/alerts?pageSize=100"+st, nil)) {
 			for _, e := range data(call("GET", "/alerts/"+a["id"].(string)+"/events?pageSize=100", nil)) {
 				want[e["id"].(string)] = e["type"].(string)
 			}
@@ -776,7 +765,7 @@ func scenarioScheduler(s *seed, sk *sink) {
 	errCode("resolve an accepted alert", res, 409, "INVALID_TRANSITION")
 
 	// Expiry: accept a continuous alert for a few seconds, the sweep reopens it.
-	rate := call("GET", "/rules?query="+q(`{"$match":{"templateKind":"exchange_rate_bounds"}}`), nil)
+	rate := call("GET", "/rules?templateKind=exchange_rate_bounds", nil)
 	rid := data(rate)[0]["id"].(string)
 	ra := alertOf(rid)
 	if ra == nil {
@@ -833,11 +822,11 @@ func scenarioDeleteSweep(s *seed, sk *sink) {
 		time.Sleep(250 * time.Millisecond)
 	}
 	check("150 failing assets open 150 alerts", ev.s("transitionCount") == "150", "%s", trunc(ev.Raw))
-	rl := call("GET", "/rules?query="+q(`{"$match":{"id":"`+id+`"}}`), nil)
-	check("the list counts 150 open", len(data(rl)) == 1 && fmt.Sprint(get(data(rl)[0], "alerts", "open")) == "150", "%s", trunc(rl.Raw))
+	rl := call("GET", "/rules?pageSize=1", nil) // the newest rule
+	check("the list counts 150 open", len(data(rl)) == 1 && data(rl)[0]["id"] == id && fmt.Sprint(get(data(rl)[0], "alerts", "open")) == "150", "%s", trunc(rl.Raw))
 	one := alertsOf(id, "")[0]["id"].(string)
 	status("ack one of them", call("POST", "/alerts/"+one+"/ack", map[string]any{}), 200)
-	first := call("GET", "/alerts?pageSize=100&query="+q(`{"$match":{"ruleID":"`+id+`"}}`), nil)
+	first := call("GET", "/alerts?pageSize=100&ruleID="+id, nil)
 	next, _ := get(first.JSON, "cursor", "next").(string)
 	last := call("GET", "/alerts?cursor="+q(next), nil)
 	seen := map[any]bool{}
@@ -888,7 +877,7 @@ func scenarioDeleteSweep(s *seed, sk *sink) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	check("startup recovery or the DELETE finishes the sweep", left == 0, "%d alerts still active", left)
-	res := alertsOf(id, `{"$match":{"status":"RESOLVED"}}`)
+	res := alertsOf(id, "&status=RESOLVED")
 	allDel := len(res) == 150
 	for _, a := range res {
 		allDel = allDel && get(a, "resolution", "kind") == "rule_deleted" && get(a, "snooze") == nil

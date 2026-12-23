@@ -24,7 +24,7 @@ func TestHTTPRuleContract(t *testing.T) {
 
 	listed := func(t *testing.T, filter string) []string {
 		t.Helper()
-		rec := do(t, h, http.MethodGet, "/rules", filter)
+		rec := do(t, h, http.MethodGet, "/rules?"+filter, "")
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		var page struct {
 			Cursor struct {
@@ -41,30 +41,21 @@ func TestHTTPRuleContract(t *testing.T) {
 		return ids
 	}
 
-	t.Run("the list matches an id exactly, never by prefix", func(t *testing.T) {
-		require.Equal(t, []string{id}, listed(t, `{"$match":{"id":"`+id+`"}}`))
-		require.Empty(t, listed(t, `{"$match":{"id":"`+id[:8]+`"}}`))
-	})
-
 	t.Run("the list matches an enabled state and a template", func(t *testing.T) {
-		require.Equal(t, []string{id}, listed(t, `{"$match":{"enabled":true}}`))
-		require.Empty(t, listed(t, `{"$match":{"enabled":false}}`))
-		require.Equal(t, []string{id}, listed(t, `{"$match":{"templateKind":"balance_equation"}}`))
-		require.Empty(t, listed(t, `{"$match":{"templateKind":"balance_bounds"}}`))
+		require.Equal(t, []string{id}, listed(t, "enabled=true"))
+		require.Empty(t, listed(t, "enabled=false"))
+		require.Equal(t, []string{id}, listed(t, "enabled=true&templateKind=balance_equation"))
+		require.Empty(t, listed(t, "templateKind=balance_bounds"))
 	})
 
 	for name, filter := range map[string]string{
-		"$not":                             `{"$not":{"$match":{"enabled":true}}}`,
-		"a comparison on a date":           `{"$lt":{"createdAt":"2030-01-01T00:00:00Z"}}`,
-		"a match on a date":                `{"$match":{"lastEvaluatedAt":"2030-01-01T00:00:00Z"}}`,
-		"$or":                              `{"$or":[{"$match":{"enabled":true}}]}`,
-		"a name":                           `{"$match":{"name":"x"}}`,
-		"a last verdict":                   `{"$match":{"lastVerdict":"fail"}}`,
-		"an unknown template":              `{"$match":{"templateKind":"balance"}}`,
-		"an enabled that is not a boolean": `{"$match":{"enabled":"yes"}}`,
+		"a name":                           "name=x",
+		"a last verdict":                   "lastVerdict=fail",
+		"an unknown template":              "templateKind=balance",
+		"an enabled that is not a boolean": "enabled=yes",
 	} {
 		t.Run("the list refuses "+name, func(t *testing.T) {
-			rec := do(t, h, http.MethodGet, "/rules", filter)
+			rec := do(t, h, http.MethodGet, "/rules?"+filter, "")
 			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 		})
 	}

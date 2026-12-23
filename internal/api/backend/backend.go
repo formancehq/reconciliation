@@ -20,7 +20,7 @@ type Service interface {
 	// Rules
 	CreateRule(ctx context.Context, req *service.CreateRuleRequest) (*models.Rule, error)
 	GetRule(ctx context.Context, id uuid.UUID) (*models.Rule, error)
-	ListRules(ctx context.Context, q store.Page[store.Expression]) (*bunpaginate.Cursor[models.Rule], error)
+	ListRules(ctx context.Context, q store.Page[store.RulesFilters]) (*bunpaginate.Cursor[models.Rule], error)
 	PatchRule(ctx context.Context, id uuid.UUID, patch store.RulePatch) (*models.Rule, error)
 	DeleteRule(ctx context.Context, id uuid.UUID) error
 	EvaluateRule(ctx context.Context, id uuid.UUID) (*models.Capture, error)
@@ -34,7 +34,7 @@ type Service interface {
 
 	// Alerts
 	GetAlert(ctx context.Context, id uuid.UUID) (*models.Alert, error)
-	ListAlerts(ctx context.Context, q store.Page[store.Expression]) (*bunpaginate.Cursor[models.Alert], error)
+	ListAlerts(ctx context.Context, q store.Page[store.AlertsFilters]) (*bunpaginate.Cursor[models.Alert], error)
 	ListAlertEvents(ctx context.Context, alertID uuid.UUID, q store.Page[store.AlertEventsFilters]) (*bunpaginate.Cursor[models.AlertEvent], error)
 	AckAlert(ctx context.Context, id uuid.UUID, req *service.AckAlertRequest) (*models.Alert, error)
 	ResolveAlert(ctx context.Context, id uuid.UUID, req *service.ResolveAlertRequest) (*models.Alert, error)

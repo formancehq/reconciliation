@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"strconv"
 	"time"
 
@@ -190,40 +188,24 @@ func (s *PortService) GetRule(ctx context.Context, id uuid.UUID) (*models.Rule, 
 // newest first: a rule's ID grows with its creation time, so the Ledger lists
 // them in that order. A page is two reads, whatever the number of rules: the
 // rules, then their sequences and alert counts in one Load.
-func (s *PortService) ListRules(ctx context.Context, q store.Page[store.Expression]) (*bunpaginate.Cursor[models.Rule], error) {
-	conds, none, err := matchConditions(q.Filters)
-	if err != nil {
-		return nil, err
-	}
+func (s *PortService) ListRules(ctx context.Context, q store.Page[store.RulesFilters]) (*bunpaginate.Cursor[models.Rule], error) {
+	f := q.Filters
 	match := controlstate.Match{rulelife.FieldState: {rulelife.StateActive}}
-	for k, v := range conds {
-		switch k {
-		case "enabled":
-			if v != "true" && v != "false" {
-				return nil, fmt.Errorf("%w: enabled must be true or false, not %q", store.ErrInvalidQuery, v)
-			}
-			match[rulelife.FieldEnabled] = []string{v}
-		case "templateKind":
-			if _, err := s.templates.Get(models.TemplateKind(v)); err != nil {
-				return nil, fmt.Errorf("%w: unknown template %q", store.ErrInvalidQuery, v)
-			}
-			match[ruleTemplate] = []string{v}
-		case "id":
-		default:
-			return nil, fmt.Errorf("%w: unknown rule filter key %q", store.ErrInvalidQuery, k)
-		}
-	}
-	var entries []controlstate.Entry
-	next := ""
-	id, byID := conds["id"]
-	switch {
-	case none: // two values for one key: nothing matches both
-	case byID:
-		entries, err = s.matchingRule(ctx, id, match)
+	switch f.Enabled {
+	case "":
+	case "true", "false":
+		match[rulelife.FieldEnabled] = []string{f.Enabled}
 	default:
-		entries, next, err = s.cs.ListPage(ctx, rulelife.KindRule, match,
-			controlstate.Page{Cursor: q.Continue, Limit: pageLimit(q.PageSize), Descending: true})
+		return nil, fmt.Errorf("%w: enabled must be true or false, not %q", store.ErrInvalidQuery, f.Enabled)
 	}
+	if f.TemplateKind != "" {
+		if _, err := s.templates.Get(models.TemplateKind(f.TemplateKind)); err != nil {
+			return nil, fmt.Errorf("%w: unknown template %q", store.ErrInvalidQuery, f.TemplateKind)
+		}
+		match[ruleTemplate] = []string{f.TemplateKind}
+	}
+	entries, next, err := s.cs.ListPage(ctx, rulelife.KindRule, match,
+		controlstate.Page{Cursor: q.Continue, Limit: pageLimit(q.PageSize), Descending: true})
 	if err != nil {
 		return nil, portErr(err)
 	}
@@ -232,26 +214,6 @@ func (s *PortService) ListRules(ctx context.Context, q store.Page[store.Expressi
 		return nil, portErr(err)
 	}
 	return ledgerPage(q, rules, next), nil
-}
-
-// matchingRule is the rule of that ID when it matches, else no rule.
-func (s *PortService) matchingRule(ctx context.Context, raw string, match controlstate.Match) ([]controlstate.Entry, error) {
-	id, err := uuid.Parse(raw)
-	if err != nil || id.String() != raw {
-		return nil, nil
-	}
-	key, _ := rulelife.Keys(raw)
-	snap, err := s.cs.Load(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-	e := snap.Get(key)
-	for field, values := range match {
-		if !slices.Contains(values, e.Fields[field]) {
-			return nil, nil
-		}
-	}
-	return []controlstate.Entry{e}, nil
 }
 
 // listedRules completes the rules of a page with their last evaluation and
@@ -411,63 +373,4 @@ func (s *PortService) deleteRule(ctx context.Context, id uuid.UUID) error {
 	}
 	_, err = rulelife.Delete(ctx, s.cs, snap, id.String(), ifMatch(ctx), stamp(s.now()), s.attempts, map[string]string{recordActor: encodeJSON(actor)})
 	return portErr(err)
-}
-
-// maxFilterDepth bounds the $and inside one another in a list filter. A list
-// has under ten filter keys, and $and takes any number of conditions side by side.
-const maxFilterDepth = 10
-
-// matchConditions reads a list query made of exact matches joined by $and,
-// the only shape the port's lists answer, into field = value pairs. It bounds
-// the nesting, because each level decodes what is under it again. none is
-// true when a key is matched against two different values: equality on both
-// cannot hold, so the list is empty once the keys are checked.
-func matchConditions(raw store.Expression) (out map[string]string, none bool, err error) {
-	out = map[string]string{}
-	if len(raw) == 0 || string(raw) == "null" {
-		return out, false, nil
-	}
-	var walk func(json.RawMessage, int) error
-	walk = func(node json.RawMessage, depth int) error {
-		if depth > maxFilterDepth {
-			return fmt.Errorf("%w: more than %d nested $and", store.ErrInvalidQuery, maxFilterDepth)
-		}
-		var obj map[string]json.RawMessage
-		if err := json.Unmarshal(node, &obj); err != nil || len(obj) != 1 {
-			return fmt.Errorf("%w: only $match and $and are supported", store.ErrInvalidQuery)
-		}
-		for op, body := range obj {
-			switch op {
-			case "$and":
-				var items []json.RawMessage
-				if err := json.Unmarshal(body, &items); err != nil {
-					return fmt.Errorf("%w: $and expects a list", store.ErrInvalidQuery)
-				}
-				for _, it := range items {
-					if err := walk(it, depth+1); err != nil {
-						return err
-					}
-				}
-			case "$match":
-				var m map[string]any
-				if err := json.Unmarshal(body, &m); err != nil {
-					return fmt.Errorf("%w: $match expects an object", store.ErrInvalidQuery)
-				}
-				for k, v := range m {
-					value := fmt.Sprint(v)
-					if prev, ok := out[k]; ok && prev != value {
-						none = true
-					}
-					out[k] = value
-				}
-			default:
-				return fmt.Errorf("%w: operator %s is not supported on this store", store.ErrInvalidQuery, op)
-			}
-		}
-		return nil
-	}
-	if err := walk(raw, 0); err != nil {
-		return nil, false, err
-	}
-	return maps.Clone(out), none, nil
 }

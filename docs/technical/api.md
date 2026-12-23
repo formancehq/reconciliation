@@ -285,47 +285,27 @@ How it is stored is in [ledger-v3-storage.md](./ledger-v3-storage.md#idempotency
 
 ### Filtering lists
 
-`GET /rules` and `GET /alerts` take one filter, as JSON in the `query` parameter. They read only
-`query`, `pageSize`, and `cursor`. Any other parameter returns `400 VALIDATION`, so
-`GET /alerts?status=OPEN` fails instead of returning every alert.
-
-URL-encode the filter:
+Filters are plain query parameters, one per field. Several filters are combined: the list keeps the
+items that match all of them. Each endpoint lists its parameters below.
 
 ```bash
-curl -G "${RECON_URL:-http://localhost:8081}/alerts" --data-urlencode 'query={"$match":{"status":"OPEN"}}'
+curl "${RECON_URL:-http://localhost:8081}/alerts?status=OPEN&severity=high"
 ```
 
-You can also send the filter as the JSON body of the `GET`. When the body is not empty, the server
-reads the body and ignores `query`.
+Every match is exact, on an indexed metadata field of the control ledger: there is no prefix, no
+"one of several values", no exclusion and no date filter. An empty value (`status=`) is no filter.
 
-A filter is exact matches joined by `$and`. Nothing else is supported
-([`matchConditions`](../../internal/api/service/port_rule.go)):
-
-| Operator | Meaning | Example |
-|---|---|---|
-| `$match` | The key equals the value. | `{"$match": {"status": "OPEN"}}` |
-| `$and` | All of a list of filters. | `{"$and": [{"$match": {"ruleID": "…"}}, {"$match": {"status": "OPEN"}}]}` |
-
-An `$and` that matches one key against two different values matches nothing: the list is empty.
-At most 10 `$and` nest inside one another; a deeper filter answers `400 VALIDATION`.
-The same value twice is one filter. Every key is still checked, so an unknown key returns
-`400 VALIDATION` even then.
-
-`$or`, `$not` and the comparisons (`$gt`, `$gte`, `$lt`, `$lte`) return `400 VALIDATION`, and so
-do the datetime keys. To filter on two keys, put each in its own `$match` and join them with
-`$and`.
-
-The server returns `400 VALIDATION` for an unknown key. Each endpoint lists its keys below. The
-match is exact, on an indexed metadata field of the control ledger.
+These return `400 VALIDATION`, so that a typo never looks like a filtered answer: a parameter the
+endpoint does not read, the same parameter twice, and a value the parameter does not take.
 
 Every list pages on the control ledger: a request reads one ledger page, never the whole list, and
 `next` carries the ledger's own cursor. A list pages forward only: a client that shows a previous
-page keeps the cursors it used. `next` is absent on the last page. The `next` cursor carries the filter, so later
-pages stay filtered. When you pass `cursor`, the server ignores `query`, `pageSize`, and the body;
-a cursor the ledger cannot read returns `400 VALIDATION`. A cursor belongs to the list that returned
-it, for one rule or alert: any other list refuses it with `400 VALIDATION`. `pageSize` is 15 by default and at most 100: a larger
-value reads as 100, and the page's `pageSize` says so, as in go-libs and the Ledger. `0`, or a
-value that is not a positive integer, returns `400 VALIDATION`.
+page keeps the cursors it used. `next` is absent on the last page. The `next` cursor carries the
+filter, so later pages stay filtered. When you pass `cursor`, the server ignores the filters and
+`pageSize`; a cursor the ledger cannot read returns `400 VALIDATION`. A cursor belongs to the list
+that returned it, for one rule or alert: any other list refuses it with `400 VALIDATION`. `pageSize`
+is 15 by default and at most 100: a larger value reads as 100, and the page's `pageSize` says so, as
+in go-libs and the Ledger. `0`, or a value that is not a positive integer, returns `400 VALIDATION`.
 
 ### Rules
 
@@ -383,24 +363,17 @@ holds the summary, then one outcome per account above its limit.
 
 #### `GET /rules` — cursor-paginated list
 
-Deleted rules are left out. Rules are sorted newest first. Filter the list with the `query`
-parameter (see [Filtering lists](#filtering-lists)). The rule keys are:
+Deleted rules are left out. Rules are sorted newest first. The list takes these
+[filters](#filtering-lists):
 
-| Key | Value |
+| Parameter | Value |
 |---|---|
-| `enabled` | `true` or `false`, as a JSON boolean. |
+| `enabled` | `true` or `false`. |
 | `templateKind` | A template kind, for example `balance_equation`. |
-| `id` | A rule id, exact. |
 
-Names, labels, last verdicts, source ledgers and datetimes are not filter keys. The rules that need
-attention are those with an active alert: list the alerts. An evaluation that ended in an error
-opens the alert `evaluation.failed`.
-
-This filter returns the rules that are on:
-
-```json
-{"$match": {"enabled": true}}
-```
+`GET /rules?enabled=true` returns the rules that are on. Names, labels, last verdicts, source
+ledgers and datetimes are not filters. The rules that need attention are those with an active alert:
+list the alerts. An evaluation that ended in an error opens the alert `evaluation.failed`.
 
 ##### Liveness: `lastEvaluatedAt` / `lastVerdict` / `lastEvaluationID`
 
@@ -646,43 +619,26 @@ data alerts.
 
 #### `GET /alerts` — list
 
-Without a `status` key, the list is the active view: the open and the acknowledged alerts. The order
+Without `status`, the list is the active view: the open and the acknowledged alerts. The order
 is the control ledger's, one for the whole list: by rule, then period, then fingerprint, whatever the
 status or the time. Sort by `lastSeenAt` on the client, since the Ledger does not order a list by a
-field. A page is one read on the control ledger. Filter the list with the `query` parameter (see
-[Filtering lists](#filtering-lists)). The alert keys are:
+field. A page is one read on the control ledger. The list takes these [filters](#filtering-lists):
 
-| Key | Matched | Value |
-|---|---|---|
-| `id` | on the ledger | An alert id. |
-| `ruleID` | on the ledger | A rule id. The key is `ruleID`, as in the response. The server rejects `ruleId` with `400 VALIDATION`. |
-| `status` | on the ledger | `OPEN`, `ACKNOWLEDGED`, or `RESOLVED`. Values are case-sensitive. `RESOLVED` returns the resolved and the accepted alerts. Absent, the open and the acknowledged ones. |
-| `fingerprint` | on the ledger | A fingerprint, for example `asset:USD/2`. |
-| `periodID` | on the ledger | A period, for example `2026-03`, `continuous` or `meta`. |
-| `severity` | on the ledger | `info`, `low`, `medium`, `high`, or `critical`. Another value returns `400 VALIDATION`. |
-| `accepted` | on the ledger | `true` or `false`, as a JSON boolean or a string. `true` returns the alerts whose acceptance still holds: they read as `RESOLVED` with `resolution.kind = "accepted_by_business"`. With a `status` key other than `RESOLVED`, it returns nothing. `false` leaves them out, so `RESOLVED` returns the resolved alerts only. Another value returns `400 VALIDATION`. |
+| Parameter | Value |
+|---|---|
+| `ruleID` | A rule id. The name is `ruleID`, as in the response: `ruleId` returns `400 VALIDATION`. |
+| `status` | `OPEN`, `ACKNOWLEDGED`, or `RESOLVED`. Values are case-sensitive. `RESOLVED` returns the resolved and the accepted alerts. Absent, the open and the acknowledged ones. |
+| `fingerprint` | A fingerprint, for example `asset:USD/2`. |
+| `periodID` | A period, for example `2026-03`, `continuous` or `meta`. |
+| `severity` | `info`, `low`, `medium`, `high`, or `critical`. Another value returns `400 VALIDATION`. |
+| `accepted` | `true` or `false`. `true` returns the alerts whose acceptance still holds: they read as `RESOLVED` with `resolution.kind = "accepted_by_business"`. With a `status` other than `RESOLVED`, it returns nothing. `false` leaves them out, so `RESOLVED` returns the resolved alerts only. Another value returns `400 VALIDATION`. |
 
-`accepted` lists the accepted alerts of a rule without reading every resolved alert, whose number
-only grows:
+`GET /alerts?ruleID=…&accepted=true` lists the accepted alerts of a rule without reading every
+resolved alert, whose number only grows.
 
-```json
-{"$and": [
-  {"$match": {"ruleID": "…"}},
-  {"$match": {"accepted": true}}
-]}
-```
-
-There is no datetime key. This filter returns the open alerts of March 2026:
-
-```json
-{"$and": [
-  {"$match": {"periodID": "2026-03"}},
-  {"$match": {"status": "OPEN"}}
-]}
-```
-
-March 2026 is green when the same filter without `status` returns nothing: that is the active
-view, open and acknowledged.
+`GET /alerts?periodID=2026-03&status=OPEN` lists the open alerts of March 2026. March 2026 is green
+when the same request without `status` returns nothing: that is the active view, open and
+acknowledged.
 
 #### `GET /alerts/{id}` — fetch
 
@@ -1046,10 +1002,10 @@ the Ledger refuses it carries the Ledger's message, which says what to fix.
 A failure to read or evaluate a rule's sources is not an HTTP error: the evaluation answers `200`
 with `verdict: "error"` and the `evaluation.failed` meta-alert opens.
 
-Every list endpoint rejects a query parameter that it does not read. The server returns
-`400 VALIDATION`, and the message names the parameters that the endpoint reads, for example
-`unknown query parameter "status": this endpoint reads only cursor, pageSize, and query`. A
-malformed query string, such as `status=%ZZ` or a `;` separator, also returns `400 VALIDATION`.
+Every list endpoint rejects a query parameter that it does not read, and one sent twice. The server
+returns `400 VALIDATION`, and the message names the parameters that the endpoint reads, for example
+`unknown query parameter "name": this endpoint reads only cursor, enabled, pageSize, templateKind`.
+A malformed query string, such as `status=%ZZ` or a `;` separator, also returns `400 VALIDATION`.
 
 An evaluation that finds more alerts to open or reopen than the rule allows (`maxAlerts`, 200 by default) fails the same way: it answers `200` with
 `verdict: "error"` and moves no data alert

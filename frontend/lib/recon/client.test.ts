@@ -142,13 +142,11 @@ test("listAlertsPage sends the filters on the first page and the cursor alone af
   stubFetch(200, { cursor: { pageSize: 100, hasMore: true, next: "c2", data: [] } })
   await reconClient.listAlertsPage({ status: "RESOLVED", ruleID: "r1", severity: "high" })
   const first = new URL(calls[0].url, "http://x")
-  assert.equal(first.searchParams.get("pageSize"), "100")
-  assert.deepEqual(JSON.parse(first.searchParams.get("query") ?? ""), {
-    $and: [
-      { $match: { status: "RESOLVED" } },
-      { $match: { ruleID: "r1" } },
-      { $match: { severity: "high" } },
-    ],
+  assert.deepEqual(Object.fromEntries(first.searchParams), {
+    pageSize: "100",
+    status: "RESOLVED",
+    ruleID: "r1",
+    severity: "high",
   })
 
   stubFetch(200, { cursor: { pageSize: 100, hasMore: false, data: [] } })
@@ -158,16 +156,10 @@ test("listAlertsPage sends the filters on the first page and the cursor alone af
   assert.equal(next.searchParams.get("cursor"), "c2")
 })
 
-test("listAlertsPage with one filter sends a bare $match, with none no query", async () => {
-  stubFetch(200, { cursor: { pageSize: 100, hasMore: false, data: [] } })
-  await reconClient.listAlertsPage({ status: "RESOLVED" })
-  assert.deepEqual(
-    JSON.parse(new URL(calls[0].url, "http://x").searchParams.get("query") ?? ""),
-    { $match: { status: "RESOLVED" } }
-  )
+test("listAlertsPage without a filter sends the page size alone", async () => {
   stubFetch(200, { cursor: { pageSize: 100, hasMore: false, data: [] } })
   await reconClient.listAlertsPage()
-  assert.equal(new URL(calls[0].url, "http://x").searchParams.get("query"), null)
+  assert.deepEqual([...new URL(calls[0].url, "http://x").searchParams.keys()], ["pageSize"])
 })
 
 test("listActiveAlerts reads the active view only, and says when it stops short", async () => {
@@ -184,7 +176,7 @@ test("listActiveAlerts reads the active view only, and says when it stops short"
   const { alerts, complete } = await reconClient.listActiveAlerts()
   assert.equal(complete, false, "more pages than the budget: partial, not an error")
   assert.equal(alerts.length, ACTIVE_ALERT_PAGES)
-  assert.equal(new URL(calls[0].url, "http://x").searchParams.get("query"), null, "the default view: open and acknowledged")
+  assert.equal(new URL(calls[0].url, "http://x").searchParams.get("status"), null, "the default view: open and acknowledged")
 })
 
 test("listAlertPages re-reads the pages already loaded and returns the cursor after them", async () => {
@@ -202,10 +194,10 @@ test("listAlertPages re-reads the pages already loaded and returns the cursor af
   assert.deepEqual(alerts.map((a) => a.id), ["a1", "a2", "a3"])
   assert.equal(next, "c3", "the next Load more starts after the third page")
   const first = new URL(calls[0].url, "http://x").searchParams
-  assert.ok(first.get("query"), "the filters go on the first page")
+  assert.equal(first.get("ruleID"), "r1", "the filters go on the first page")
   const second = new URL(calls[1].url, "http://x").searchParams
   assert.equal(second.get("cursor"), "c1")
-  assert.equal(second.get("query"), null, "a later page sends the cursor alone")
+  assert.deepEqual([...second.keys()], ["cursor"], "a later page sends the cursor alone")
 })
 
 test("listAlertPages has no cursor once the last page is read", async () => {

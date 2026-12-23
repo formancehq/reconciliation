@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -156,70 +155,51 @@ func (s *PortService) GetAlert(ctx context.Context, id uuid.UUID) (*models.Alert
 	return a, err
 }
 
+// listedStatuses are the stored statuses behind each status of the API: the
+// active view without one, and an accepted alert is RESOLVED.
+var listedStatuses = map[models.AlertStatus][]string{
+	"":                       {alertlife.StatusOpen, alertlife.StatusAck},
+	models.AlertOpen:         {alertlife.StatusOpen},
+	models.AlertAcknowledged: {alertlife.StatusAck},
+	models.AlertResolved:     {alertlife.StatusResolved, alertlife.StatusAccepted},
+}
+
 // ListAlerts returns one page of alerts, with exact matches on the indexed
-// fields: id, ruleID, periodID, fingerprint, severity and status. Without a
-// status it reads the active view, the open and acknowledged alerts; RESOLVED
-// reads the resolved and the accepted ones. The order is the Ledger's address
-// order: rule, period, fingerprint.
-func (s *PortService) ListAlerts(ctx context.Context, q store.Page[store.Expression]) (*bunpaginate.Cursor[models.Alert], error) {
-	conds, none, err := matchConditions(q.Filters)
-	if err != nil {
-		return nil, err
+// fields. The order is the Ledger's address order: rule, period, fingerprint.
+func (s *PortService) ListAlerts(ctx context.Context, q store.Page[store.AlertsFilters]) (*bunpaginate.Cursor[models.Alert], error) {
+	f := q.Filters
+	statuses, known := listedStatuses[models.AlertStatus(f.Status)]
+	if !known {
+		return nil, fmt.Errorf("%w: unknown alert status %q", store.ErrInvalidQuery, f.Status)
 	}
-	match := controlstate.Match{}
-	statuses := []string{alertlife.StatusOpen, alertlife.StatusAck}
-	accepted := ""
-	for k, v := range conds {
-		switch k {
-		case "id":
-			match[alertlife.FieldID] = []string{v}
-		case "ruleID":
-			match[alertlife.FieldRule] = []string{v}
-		case "periodID":
-			match[alertlife.FieldPeriod] = []string{v}
-		case "fingerprint":
-			match[alertlife.FieldFingerprint] = []string{v}
-		case "status":
-			switch models.AlertStatus(v) {
-			case models.AlertOpen:
-				statuses = []string{alertlife.StatusOpen}
-			case models.AlertAcknowledged:
-				statuses = []string{alertlife.StatusAck}
-			case models.AlertResolved:
-				statuses = []string{alertlife.StatusResolved, alertlife.StatusAccepted}
-			default:
-				return nil, fmt.Errorf("%w: unknown alert status %q", store.ErrInvalidQuery, v)
-			}
-		case "accepted":
-			if v != "true" && v != "false" {
-				return nil, fmt.Errorf("%w: accepted must be true or false, not %q", store.ErrInvalidQuery, v)
-			}
-			accepted = v
-		case "severity":
-			if !validSeverity(models.Severity(v)) {
-				return nil, fmt.Errorf("%w: unknown severity %q", store.ErrInvalidQuery, v)
-			}
-			match[alertSeverity] = []string{v}
-		default:
-			return nil, fmt.Errorf("%w: unknown alert filter key %q", store.ErrInvalidQuery, k)
-		}
+	if f.Severity != "" && !validSeverity(models.Severity(f.Severity)) {
+		return nil, fmt.Errorf("%w: unknown severity %q", store.ErrInvalidQuery, f.Severity)
 	}
-	// An accepted alert is RESOLVED in the contract, and the control ledger
-	// keeps it under a status of its own. accepted=true lists that status
-	// alone, empty when the status key asks for another one; false leaves
-	// it out of what the status key, or the active view, lists.
-	switch accepted {
+	// accepted=true lists the accepted alerts alone, none beside another
+	// status than RESOLVED; false leaves them out of RESOLVED.
+	resolved := f.Status == string(models.AlertResolved)
+	switch f.Accepted {
+	case "":
 	case "true":
-		_, byStatus := conds["status"]
-		none = none || byStatus && !slices.Contains(statuses, alertlife.StatusAccepted)
+		if f.Status != "" && !resolved {
+			return ledgerPage(q, []models.Alert(nil), ""), nil
+		}
 		statuses = []string{alertlife.StatusAccepted}
 	case "false":
-		statuses = slices.DeleteFunc(statuses, func(s string) bool { return s == alertlife.StatusAccepted })
+		if resolved {
+			statuses = []string{alertlife.StatusResolved}
+		}
+	default:
+		return nil, fmt.Errorf("%w: accepted must be true or false, not %q", store.ErrInvalidQuery, f.Accepted)
 	}
-	if none {
-		return ledgerPage(q, []models.Alert(nil), ""), nil
+	match := controlstate.Match{alertlife.FieldStatus: statuses}
+	for field, value := range map[string]string{
+		alertlife.FieldRule: f.RuleID, alertlife.FieldPeriod: f.PeriodID, alertlife.FieldFingerprint: f.Fingerprint, alertSeverity: f.Severity,
+	} {
+		if value != "" {
+			match[field] = []string{value}
+		}
 	}
-	match[alertlife.FieldStatus] = statuses
 	entries, next, err := s.cs.ListPage(ctx, rulelife.KindAlert, match, controlstate.Page{Cursor: q.Continue, Limit: pageLimit(q.PageSize)})
 	if err != nil {
 		return nil, portErr(err)

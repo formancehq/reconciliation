@@ -34,12 +34,16 @@ func TestValidateQueryParams(t *testing.T) {
 		{name: "allowed parameters", allowed: []string{QueryKeyPageSize, QueryKeyCursor}, query: "pageSize=10&cursor=abc"},
 		{name: "empty allowed value", allowed: []string{QueryKeyPageSize}, query: "pageSize="},
 		{
-			name: "one unknown parameter", allowed: []string{QueryKeyQuery, QueryKeyPageSize}, query: "status=OPEN",
-			message: `unknown query parameter "status": this endpoint reads only pageSize, query`,
+			name: "one unknown parameter", allowed: []string{QueryKeyView, QueryKeyPageSize}, query: "status=OPEN",
+			message: `unknown query parameter "status": this endpoint reads only pageSize, view`,
 		},
 		{
-			name: "unknown beside allowed", allowed: []string{QueryKeyCursor, QueryKeyPageSize, QueryKeyQuery}, query: "pageSize=10&since=2026-06-01",
-			message: `unknown query parameter "since": this endpoint reads only cursor, pageSize, query`,
+			name: "unknown beside allowed", allowed: []string{QueryKeyCursor, QueryKeyPageSize, QueryKeyView}, query: "pageSize=10&since=2026-06-01",
+			message: `unknown query parameter "since": this endpoint reads only cursor, pageSize, view`,
+		},
+		{
+			name: "one parameter twice", allowed: []string{QueryKeyStatus}, query: "status=OPEN&status=RESOLVED",
+			message: `query parameter "status" takes one value, not 2`,
 		},
 		{
 			name: "several unknown parameters, sorted", allowed: []string{QueryKeyPageSize}, query: "status=OPEN&ruleId=x&severity=high",
@@ -86,8 +90,8 @@ func TestListEndpointsRejectUnknownQueryParameters(t *testing.T) {
 		path  string
 		reads string
 	}{
-		{path: "/rules", reads: "reads only cursor, pageSize, query"},
-		{path: "/alerts", reads: "reads only cursor, pageSize, query"},
+		{path: "/rules", reads: "reads only cursor, enabled, pageSize, templateKind"},
+		{path: "/alerts", reads: "reads only accepted, cursor, fingerprint, pageSize, periodID, ruleID, severity, status"},
 		{path: "/rules/" + id + "/captures", reads: "reads only afterTransactionID, beforeTransactionID, cursor, order, pageSize, periodID, verdict"},
 		{path: "/rules/" + id + "/timeline", reads: "reads only category, cursor, endTime, pageSize, periodID, startTime, verdict, view"},
 		{path: "/alerts/" + id + "/events", reads: "reads only cursor, pageSize, view"},
@@ -110,17 +114,16 @@ func TestListEndpointsRejectUnknownQueryParameters(t *testing.T) {
 	}
 }
 
-// The plain filter parameters the docs once described are now rejected, and so
-// is a malformed pair, which url.URL.Query would otherwise drop in silence.
-func TestListAlerts_RejectsPlainAndMalformedParameters(t *testing.T) {
+// A malformed pair is refused: url.URL.Query would drop it in silence.
+func TestListAlerts_RejectsMalformedParameters(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
 		target  string
 		message string
 	}{
-		{target: "/alerts?status=OPEN", message: `unknown query parameter "status": this endpoint reads only cursor, pageSize, query`},
 		{target: "/alerts?status=%ZZ", message: `invalid query string: invalid URL escape "%ZZ"`},
+		{target: "/alerts?ruleID=nope", message: `invalid 'ruleID' query param: not a UUID`},
 		{target: "/alerts?pageSize=10;status=OPEN", message: `invalid query string: invalid semicolon separator in query`},
 	} {
 		t.Run(tc.target, func(t *testing.T) {
@@ -147,8 +150,6 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 	t.Parallel()
 
 	id := uuid.New()
-	filter := url.QueryEscape(`{"$match":{"status":"OPEN"}}`)
-
 	for _, tc := range []struct {
 		name   string
 		target string
@@ -156,28 +157,28 @@ func TestListEndpointsAcceptTheirParameters(t *testing.T) {
 	}{
 		{
 			name:   "rules",
-			target: "/rules?pageSize=10&query=" + filter + "&cursor=",
+			target: "/rules?pageSize=10&enabled=true&templateKind=balance_equation&cursor=",
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListRules(gomock.Any(), gomock.Any()).Return(&bunpaginate.Cursor[models.Rule]{}, nil)
 			},
 		},
 		{
 			name:   "rules page two",
-			target: "/rules?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.Expression]{List: "/rules", PageSize: 10})),
+			target: "/rules?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.RulesFilters]{List: "/rules", PageSize: 10})),
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListRules(gomock.Any(), gomock.Any()).Return(&bunpaginate.Cursor[models.Rule]{}, nil)
 			},
 		},
 		{
 			name:   "alerts",
-			target: "/alerts?pageSize=10&query=" + filter,
+			target: "/alerts?pageSize=10&status=OPEN&accepted=false&ruleID=" + id.String() + "&periodID=2026-03&fingerprint=asset:USD/2&severity=high",
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListAlerts(gomock.Any(), gomock.Any()).Return(&bunpaginate.Cursor[models.Alert]{}, nil)
 			},
 		},
 		{
 			name:   "alerts page two",
-			target: "/alerts?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.Expression]{List: "/alerts", PageSize: 10})),
+			target: "/alerts?cursor=" + url.QueryEscape(bunpaginate.EncodeCursor(store.Page[store.AlertsFilters]{List: "/alerts", PageSize: 10})),
 			expect: func(svc *backend.MockService) {
 				svc.EXPECT().ListAlerts(gomock.Any(), gomock.Any()).Return(&bunpaginate.Cursor[models.Alert]{}, nil)
 			},

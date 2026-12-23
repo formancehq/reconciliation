@@ -214,7 +214,7 @@ func TestHTTPOnMemstate(t *testing.T) {
 	})
 
 	t.Run("a filter on an unknown severity answers 400", func(t *testing.T) {
-		rec := do(t, h, http.MethodGet, `/alerts?query={"$match":{"severity":"urgent"}}`, "")
+		rec := do(t, h, http.MethodGet, "/alerts?severity=urgent", "")
 		require.Equal(t, http.StatusBadRequest, rec.Code)
 	})
 

@@ -44,22 +44,16 @@ paths:
       parameters:
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/Cursor'
-        - name: query
+        - name: enabled
           in: query
           required: false
-          description: |
-            The filter, as URL-encoded JSON in the `QueryBuilder` format. It is
-            the only filter. The server reads only `query`, `pageSize`, and
-            `cursor`, and returns 400 for any other parameter.
-
-            A filter is exact matches (`$match`) joined by `$and`; any other
-            operator returns 400. Rule keys: `enabled` (a boolean),
-            `templateKind`, and `id` (the whole id, never a prefix). Any other
-            key returns 400, and so does a value that `enabled` or
-            `templateKind` does not take.
-          schema: { type: string }
-          example: '{"$match":{"enabled":true}}'
-      requestBody: { $ref: '#/components/requestBodies/ListFilter' }
+          description: Only the enabled rules, or only the disabled ones.
+          schema: { type: boolean }
+        - name: templateKind
+          in: query
+          required: false
+          description: Only the rules of this template.
+          schema: { $ref: '#/components/schemas/TemplateKind' }
       responses:
         '200': { $ref: '#/components/responses/Rules' }
         default: { $ref: '#/components/responses/ErrorResponse' }
@@ -274,7 +268,7 @@ paths:
     get:
       summary: List alerts
       description: |
-        Without a `status` key, the active view: the open and the acknowledged
+        Without `status`, the active view: the open and the acknowledged
         alerts. Ordered by rule, period and fingerprint, as the control ledger
         lists them, whatever the status or the time.
       operationId: listAlerts
@@ -282,25 +276,38 @@ paths:
       parameters:
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/Cursor'
-        - name: query
+        - name: status
+          in: query
+          required: false
+          description: Only this status. Absent, the active view, open and acknowledged.
+          schema: { type: string, enum: [OPEN, ACKNOWLEDGED, RESOLVED] }
+        - name: accepted
           in: query
           required: false
           description: |
-            The filter, as URL-encoded JSON in the `QueryBuilder` format. It is
-            the only filter. The server reads only `query`, `pageSize`, and
-            `cursor`, and returns 400 for any other parameter, such as
-            `?status=OPEN`.
-
-            Alert keys: `id`, `ruleID` (not `ruleId`), `status` (`OPEN`,
-            `ACKNOWLEDGED`, or `RESOLVED`; absent, the active view), `severity`,
-            `fingerprint`, `periodID`, and `accepted`, all exact matches on the
-            control ledger. `accepted` is `true` or `false`: `true` returns the
-            alerts whose acceptance still holds (`RESOLVED`, resolution
-            `accepted_by_business`), nothing with another `status`; `false`
-            leaves them out.
+            `true` returns the alerts whose acceptance still holds (`RESOLVED`,
+            resolution `accepted_by_business`), nothing with another `status`;
+            `false` leaves them out.
+          schema: { type: boolean }
+        - name: ruleID
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+        - name: periodID
+          in: query
+          required: false
+          description: Exact match, for example `2026-03`, `continuous` or `meta`.
           schema: { type: string }
-          example: '{"$and":[{"$match":{"periodID":"2026-03"}},{"$match":{"status":"OPEN"}}]}'
-      requestBody: { $ref: '#/components/requestBodies/ListFilter' }
+          example: '2026-03'
+        - name: fingerprint
+          in: query
+          required: false
+          description: Exact match, never a prefix.
+          schema: { type: string }
+        - name: severity
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/Severity' }
       responses:
         '200': { $ref: '#/components/responses/Alerts' }
         default: { $ref: '#/components/responses/ErrorResponse' }
@@ -603,14 +610,6 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/RulePatchRequest' }
-    ListFilter:
-      description: |
-        The same filter as the `query` parameter, sent as the JSON body of the
-        GET. When the body is not empty, the server reads it and ignores
-        `query`.
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/QueryBuilder' }
   schemas:
     ServerInfo:
       type: object
@@ -740,16 +739,6 @@ components:
               type: array
               items: { $ref: '#/components/schemas/RuleActivity' }
 
-    QueryBuilder:
-      type: object
-      additionalProperties: true
-      description: |
-        A list filter: exact matches joined by `$and`. `$match` tests that a key
-        equals a value, and `$and` takes a list of filters. Two different values
-        for one key match nothing. Each list operation documents its keys. The
-        server returns 400 for an unknown key and for any other operator (`$or`,
-        `$not`, `$gt`, `$gte`, `$lt`, `$lte`).
-      example: { "$and": [ { "$match": { "status": "OPEN" } }, { "$match": { "periodID": "2026-03" } } ] }
     TemplateKind:
       type: string
       description: |
@@ -1318,8 +1307,8 @@ components:
           format: int64
           description: >-
             Alerts whose acceptance still holds, across every period. They can reopen, so they stay
-            counted. Their `status` is `RESOLVED`: to find them, list the alerts with the filter
-            `{"$match":{"accepted":true}}`.
+            counted. Their `status` is `RESOLVED`: to find them, list the alerts with
+            `accepted=true`.
     BalanceEquationRule:
       allOf:
         - $ref: '#/components/schemas/RuleCommon'
