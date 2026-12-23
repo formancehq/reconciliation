@@ -64,7 +64,7 @@ func (s *PortService) validateQueries(ctx context.Context, ev templates.Evaluato
 	return nil
 }
 
-func probeSource(ctx context.Context, v queryValidator, src templates.SourceSpec) error {
+func probeSource(ctx context.Context, v queryValidator, src templates.Source) error {
 	if src.Holdings {
 		return v.ValidateHoldingsQuery(ctx, src.Ledger, src.Query, src.Asset)
 	}

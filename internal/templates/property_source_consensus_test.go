@@ -14,7 +14,7 @@ import (
 // max - min <= tolerances[asset] (0 without an entry); ties for min or max go
 // to the first source in request order; missingSources lists absent sources in
 // request order.
-func refSourceConsensus(p *sourcePlan, sources []V2NamedSource, tolerances Tolerances) []refOutcome {
+func refSourceConsensus(p *sourcePlan, sources []Source, tolerances Tolerances) []refOutcome {
 	var out []refOutcome
 	for _, asset := range p.universe() {
 		tol := refTolerance(tolerances, asset)
@@ -118,8 +118,8 @@ func TestProperty_SourceConsensus(t *testing.T) {
 				stats["asset without entry"]++
 			}
 			s := o.Evidence["spread"].(string)
-			if GapAmount(o.Evidence) != s {
-				f.fail("%s: gap %q, want the spread %q", ctx, GapAmount(o.Evidence), s)
+			if o.Gap != s {
+				f.fail("%s: gap %q, want the spread %q", ctx, o.Gap, s)
 			}
 			if strings.HasPrefix(s, "-") {
 				f.fail("%s: negative spread %s", ctx, s)
@@ -136,8 +136,8 @@ func TestEdge_SourceConsensus(t *testing.T) {
 	t.Parallel()
 	ev := NewSourceConsensus()
 	big60 := tenPow(60)
-	three := func(asset string) []V2NamedSource {
-		return []V2NamedSource{edgeSource("a", asset), edgeSource("b", asset), edgeSource("c", asset)}
+	three := func(asset string) []Source {
+		return []Source{edgeSource("a", asset), edgeSource("b", asset), edgeSource("c", asset)}
 	}
 	cases := []struct {
 		name      string
@@ -173,7 +173,7 @@ func TestEdge_SourceConsensus(t *testing.T) {
 
 	for _, pair := range [][2]string{{"USD/2", "USD/4"}, {"USD", "USD/2"}, {"BTC/8", "BTC/18"}} {
 		err := ev.Validate(mustJSON(t, SourceConsensusSpec{
-			Sources: []V2NamedSource{edgeSource("a", pair[0]), edgeSource("b", pair[1])},
+			Sources: []Source{edgeSource("a", pair[0]), edgeSource("b", pair[1])},
 		}))
 		require.ErrorIs(t, err, ErrInvalidSpec, "%s vs %s", pair[0], pair[1])
 	}

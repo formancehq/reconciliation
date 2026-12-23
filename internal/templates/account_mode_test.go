@@ -33,12 +33,12 @@ func (l *bookLedger) ListAccounts(context.Context, string, json.RawMessage, int)
 	return nil, errors.New("not used")
 }
 
-func (l *bookLedger) ListHoldings(_ context.Context, _ string, query json.RawMessage, _ string, limit int) (engine.Holdings, error) {
+func (l *bookLedger) ListHoldings(_ context.Context, _ string, query json.RawMessage, _ string, limit int) ([]engine.Holding, error) {
 	if string(query) == batchQuery {
-		return engine.Holdings{Accounts: l.selected}, nil
+		return l.selected, nil
 	}
 	if l.failRead != nil {
-		return engine.Holdings{}, l.failRead
+		return nil, l.failRead
 	}
 	var q struct {
 		Or []struct {
@@ -48,7 +48,7 @@ func (l *bookLedger) ListHoldings(_ context.Context, _ string, query json.RawMes
 		} `json:"$or"`
 	}
 	if err := json.Unmarshal(query, &q); err != nil {
-		return engine.Holdings{}, err
+		return nil, err
 	}
 	var read []string
 	var out []engine.Holding
@@ -60,9 +60,9 @@ func (l *bookLedger) ListHoldings(_ context.Context, _ string, query json.RawMes
 	}
 	l.exact = append(l.exact, read)
 	if len(out) > limit {
-		return engine.Holdings{}, errors.New("over the budget")
+		return nil, errors.New("over the budget")
 	}
-	return engine.Holdings{Accounts: out}, nil
+	return out, nil
 }
 
 func perAccount(limit AccountLimit) AccountDifferencesSpec {
@@ -119,7 +119,7 @@ func TestAccountDifferences_PerAccount(t *testing.T) {
 	require.False(t, more.Summary)
 	require.Equal(t, "batch:more", more.Evidence["account"])
 	require.Equal(t, "2500", more.Evidence["balance"])
-	require.Equal(t, "2500", GapAmount(more.Evidence), "an acceptance compares the account's own balance")
+	require.Equal(t, "2500", more.Gap, "an acceptance compares the account's own balance")
 	require.Equal(t, "over_limit", more.Evidence["reason"])
 	require.Equal(t, "books", more.Evidence["ledger"])
 	require.Equal(t, map[string]ContextValue{"network": {Value: ptr("visa")}}, more.Evidence["context"])

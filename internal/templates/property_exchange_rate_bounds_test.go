@@ -14,7 +14,7 @@ import (
 // missing quote, then a zero base fail as undefined; inside the inclusive band
 // the gap is 0, outside it is (observed - bound) / bound in basis points,
 // rounded away from zero.
-func refExchangeRate(base, quote V2NamedSource, bh, qh refHolding, band refBand) refOutcome {
+func refExchangeRate(base, quote Source, bh, qh refHolding, band refBand) refOutcome {
 	evidence := map[string]any{
 		"schemaVersion":   2,
 		"operation":       "exchange_rate_bounds",
@@ -126,9 +126,9 @@ func TestProperty_ExchangeRateBounds(t *testing.T) {
 		}
 		base := w.fixedSource(baseID, baseAsset, bh.balance, bh.present)
 		quote := w.fixedSource(quoteID, quoteAsset, qh.balance, qh.present)
-		sources := []V2NamedSource{base, quote}
+		sources := []Source{base, quote}
 		if baseID != ids[0] {
-			sources = []V2NamedSource{quote, base}
+			sources = []Source{quote, base}
 		}
 
 		spec := mustJSON(t, ExchangeRateBoundsSpec{Sources: sources, BaseSource: baseID, QuoteSource: quoteID, Rate: band.constraint})
@@ -144,7 +144,7 @@ func TestProperty_ExchangeRateBounds(t *testing.T) {
 		if refPrecision(baseAsset) != refPrecision(quoteAsset) {
 			stats["mixed precisions"]++
 		}
-		gap := GapAmount(o.Evidence)
+		gap := o.Gap
 		if _, undefined := o.Evidence["undefinedReason"]; undefined {
 			if gap != "" || o.Passed {
 				f.fail("%s: undefined rate must fail with no gap (gap %q)", ctx, gap)
@@ -158,7 +158,7 @@ func TestProperty_ExchangeRateBounds(t *testing.T) {
 
 func exchangeEdgeSpec(baseAsset, quoteAsset string, rate RateConstraint) ExchangeRateBoundsSpec {
 	return ExchangeRateBoundsSpec{
-		Sources:     []V2NamedSource{edgeSource("base", baseAsset), edgeSource("quote", quoteAsset)},
+		Sources:     []Source{edgeSource("base", baseAsset), edgeSource("quote", quoteAsset)},
 		BaseSource:  "base",
 		QuoteSource: "quote",
 		Rate:        rate,
@@ -203,7 +203,7 @@ func TestEdge_ExchangeRateBounds(t *testing.T) {
 			require.Len(t, out, 1)
 			require.Equal(t, "baseSource:base|quoteSource:quote", out[0].Fingerprint)
 			require.Equal(t, tc.passed, out[0].Passed)
-			require.Equal(t, tc.gap, GapAmount(out[0].Evidence))
+			require.Equal(t, tc.gap, out[0].Gap)
 			if tc.reason != "" {
 				require.Equal(t, tc.reason, out[0].Evidence["undefinedReason"])
 				require.NotContains(t, out[0].Evidence, "observedRate")

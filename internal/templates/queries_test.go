@@ -10,7 +10,7 @@ import (
 )
 
 // Queries() is the create-time guard's only input: Service.validateQueries
-// calls it and runs every returned SourceSpec through the ledger's
+// calls it and runs every returned Source through the ledger's
 // ValidateQuery, so an unindexed metadata key or an unsupported predicate is
 // rejected when the rule is created rather than on every evaluation forever
 // after.
@@ -26,24 +26,24 @@ import (
 // without one.
 var queriesCases = map[models.TemplateKind]struct {
 	spec json.RawMessage
-	want []SourceSpec
+	want []Source
 }{
 	models.TemplateBalanceEquation: {
 		spec: mustMarshal(BalanceEquationSpec{
-			Sources: []V2NamedSource{
+			Sources: []Source{
 				{ID: "a", Ledger: "ledger-a", Query: json.RawMessage(`{"$match":{"address":"assets:*"}}`), Asset: "USD/2"},
 				{ID: "b", Ledger: "ledger-b", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
 			},
-			Terms: []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
+			Terms: []Term{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 		}),
-		want: []SourceSpec{
+		want: []Source{
 			{Ledger: "ledger-a", Query: json.RawMessage(`{"$match":{"address":"assets:*"}}`), Asset: "USD/2"},
 			{Ledger: "ledger-b", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
 		},
 	},
 	models.TemplateExchangeRateBounds: {
 		spec: mustMarshal(ExchangeRateBoundsSpec{
-			Sources: []V2NamedSource{
+			Sources: []Source{
 				{ID: "eur", Ledger: "book", Query: json.RawMessage(`{"$match":{"address":"eur:*"}}`), Asset: "EUR/2"},
 				{ID: "usd", Ledger: "book", Query: json.RawMessage(`{"$match":{"address":"usd:*"}}`), Asset: "USD/2"},
 			},
@@ -51,21 +51,21 @@ var queriesCases = map[models.TemplateKind]struct {
 			QuoteSource: "usd",
 			Rate:        RateConstraint{Min: "1", Max: "1.25"},
 		}),
-		want: []SourceSpec{
+		want: []Source{
 			{Ledger: "book", Query: json.RawMessage(`{"$match":{"address":"eur:*"}}`), Asset: "EUR/2"},
 			{Ledger: "book", Query: json.RawMessage(`{"$match":{"address":"usd:*"}}`), Asset: "USD/2"},
 		},
 	},
 	models.TemplateSourceConsensus: {
 		spec: mustMarshal(SourceConsensusSpec{
-			Sources: []V2NamedSource{
+			Sources: []Source{
 				{ID: "book", Ledger: "books", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
 				{ID: "bank", Ledger: "bank", Query: json.RawMessage(`{"$match":{"address":"bank:*"}}`), Asset: "USD/2"},
 				{ID: "processor", Ledger: "processor", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
 			},
 			Tolerances: Tolerances{"USD/2": "10"},
 		}),
-		want: []SourceSpec{
+		want: []Source{
 			{Ledger: "books", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
 			{Ledger: "bank", Query: json.RawMessage(`{"$match":{"address":"bank:*"}}`), Asset: "USD/2"},
 			{Ledger: "processor", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
@@ -73,16 +73,16 @@ var queriesCases = map[models.TemplateKind]struct {
 	},
 	models.TemplateCoverageRatioBounds: {
 		spec: mustMarshal(CoverageRatioBoundsSpec{
-			Sources: []V2NamedSource{
+			Sources: []Source{
 				{ID: "cash", Ledger: "books", Query: json.RawMessage(`{"$match":{"address":"cash:*"}}`), Asset: "USD/2"},
 				{ID: "securities", Ledger: "books", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
 				{ID: "liabilities", Ledger: "books", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
 			},
-			NumeratorTerms:   []BalanceEquationTerm{{Source: "cash", Coefficient: 1}, {Source: "securities", Coefficient: 1}},
-			DenominatorTerms: []BalanceEquationTerm{{Source: "liabilities", Coefficient: 1}},
+			NumeratorTerms:   []Term{{Source: "cash", Coefficient: 1}, {Source: "securities", Coefficient: 1}},
+			DenominatorTerms: []Term{{Source: "liabilities", Coefficient: 1}},
 			Ratio:            RateConstraint{Min: "1", Max: "1.25"},
 		}),
-		want: []SourceSpec{
+		want: []Source{
 			{Ledger: "books", Query: json.RawMessage(`{"$match":{"address":"cash:*"}}`), Asset: "USD/2"},
 			{Ledger: "books", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
 			{Ledger: "books", Query: json.RawMessage(anyQuery), Asset: "USD/2"},
@@ -90,25 +90,25 @@ var queriesCases = map[models.TemplateKind]struct {
 	},
 	models.TemplateBalanceBounds: {
 		spec: mustMarshal(BalanceBoundsSpec{
-			Source: V2NamedSource{
+			Source: Source{
 				ID: "treasury", Ledger: "book",
 				Query: json.RawMessage(`{"$match":{"address":"treasury:*"}}`), Asset: "USD/2",
 			},
 			Bounds: map[string]BalanceBound{"USD/2": {Min: "0", Max: "1000000"}},
 		}),
-		want: []SourceSpec{
+		want: []Source{
 			{Ledger: "book", Query: json.RawMessage(`{"$match":{"address":"treasury:*"}}`), Asset: "USD/2"},
 		},
 	},
 	models.TemplateAccountDifferences: {
 		spec: mustMarshal(AccountDifferencesSpec{
-			Accounts: V2NamedSource{
+			Accounts: Source{
 				ID: "batches", Ledger: "settlement",
 				Query: json.RawMessage(`{"$match":{"address":"batch:*"}}`), Asset: "EUR/2",
 			},
 			Limit: AccountLimit{Min: "-500", Max: "500"},
 		}),
-		want: []SourceSpec{
+		want: []Source{
 			{Ledger: "settlement", Query: json.RawMessage(`{"$match":{"address":"batch:*"}}`), Asset: "EUR/2", Holdings: true},
 		},
 	},
@@ -156,7 +156,7 @@ func TestQueriesReturnsEveryDeclaredSource(t *testing.T) {
 			got, err := evaluator.Queries(tc.spec)
 			require.NoError(t, err)
 
-			require.Len(t, got, len(tc.want), "one SourceSpec per declared source")
+			require.Len(t, got, len(tc.want), "one Source per declared source")
 
 			for i := range tc.want {
 				require.Equal(t, tc.want[i].Ledger, got[i].Ledger, "source %d ledger", i)
@@ -168,7 +168,7 @@ func TestQueriesReturnsEveryDeclaredSource(t *testing.T) {
 }
 
 // Whatever a template returns has to be usable by the guard: validateQueries
-// passes each SourceSpec straight to ValidateQuery(ctx, src.Ledger, src.Query),
+// passes each Source straight to ValidateQuery(ctx, src.Ledger, src.Query),
 // so a blank ledger or a query that is not valid JSON means that source is
 // either skipped or rejected for the wrong reason.
 func TestQueriesReturnsValidatableSpecs(t *testing.T) {

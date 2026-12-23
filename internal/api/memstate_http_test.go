@@ -29,7 +29,7 @@ type balances struct {
 	// instead of USD/2.
 	assets []string
 	// holdings are the accounts every query matches.
-	holdings engine.Holdings
+	holdings []engine.Holding
 }
 
 func (b *balances) setAssets(assets []string) {
@@ -47,7 +47,7 @@ func (b *balances) set(ledger string, v int64) {
 func (b *balances) hold(accounts ...engine.Holding) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.holdings = engine.Holdings{Accounts: accounts}
+	b.holdings = accounts
 }
 
 func (b *balances) AggregateBalance(_ context.Context, ledger string, _ json.RawMessage) (map[string]*big.Int, error) {
@@ -63,11 +63,11 @@ func (b *balances) AggregateBalance(_ context.Context, ledger string, _ json.Raw
 	return out, nil
 }
 
-func (b *balances) ListHoldings(_ context.Context, _ string, _ json.RawMessage, _ string, limit int) (engine.Holdings, error) {
+func (b *balances) ListHoldings(_ context.Context, _ string, _ json.RawMessage, _ string, limit int) ([]engine.Holding, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.holdings.Accounts) > limit {
-		return engine.Holdings{}, errors.New("more accounts than the budget")
+	if len(b.holdings) > limit {
+		return nil, errors.New("more accounts than the budget")
 	}
 	return b.holdings, nil
 }

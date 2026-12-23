@@ -27,11 +27,11 @@ func TestAssetWildcard_FansOutPerAsset(t *testing.T) {
 	}}
 
 	spec := mustJSON(t, BalanceEquationSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			v2LedgerSource("book", "book", anyQuery, AssetWildcard),
 			v2LedgerSource("mirror", "mirror", anyQuery, AssetWildcard),
 		},
-		Terms: []BalanceEquationTerm{{Source: "book", Coefficient: 1}, {Source: "mirror", Coefficient: -1}},
+		Terms: []Term{{Source: "book", Coefficient: 1}, {Source: "mirror", Coefficient: -1}},
 	})
 	if err := NewBalanceEquation().Validate(spec); err != nil {
 		t.Fatalf("a wildcard spec must validate: %v", err)
@@ -80,11 +80,11 @@ func TestAssetWildcard_AssetMissingOnOneSource(t *testing.T) {
 	}}
 
 	spec := mustJSON(t, BalanceEquationSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			v2LedgerSource("book", "book", anyQuery, AssetWildcard),
 			v2LedgerSource("mirror", "mirror", anyQuery, AssetWildcard),
 		},
-		Terms: []BalanceEquationTerm{{Source: "book", Coefficient: 1}, {Source: "mirror", Coefficient: -1}},
+		Terms: []Term{{Source: "book", Coefficient: 1}, {Source: "mirror", Coefficient: -1}},
 	})
 	outcomes, err := NewBalanceEquation().Evaluate(context.Background(), spec, ledger, nil)
 	if err != nil {
@@ -108,28 +108,28 @@ func TestAssetWildcard_Validation(t *testing.T) {
 
 	t.Run("mixing wildcard and named assets is rejected", func(t *testing.T) {
 		spec := mustJSON(t, BalanceEquationSpec{
-			Sources: []V2NamedSource{
+			Sources: []Source{
 				v2LedgerSource("a", "l", anyQuery, AssetWildcard),
 				v2LedgerSource("b", "l", anyQuery, "USD/2"),
 			},
-			Terms: []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
+			Terms: []Term{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 		})
 		err := NewBalanceEquation().Validate(spec)
-		if err == nil || !strings.Contains(err.Error(), "no defined alignment") {
+		if err == nil || !strings.Contains(err.Error(), "must declare the same asset") {
 			t.Fatalf("expected a mixed spec to be rejected, got %v", err)
 		}
 	})
 
 	t.Run("a metadata source cannot be a wildcard", func(t *testing.T) {
 		spec := mustJSON(t, BalanceEquationSpec{
-			Sources: []V2NamedSource{
+			Sources: []Source{
 				v2LedgerSource("a", "l", anyQuery, AssetWildcard),
 				{
 					ID: "b", Kind: SourceAccountMetadata, Ledger: "l",
 					Query: json.RawMessage(anyQuery), MetadataKey: "reported", Asset: AssetWildcard,
 				},
 			},
-			Terms: []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
+			Terms: []Term{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 		})
 		err := NewBalanceEquation().Validate(spec)
 		if err == nil || !strings.Contains(err.Error(), "declares the one asset its key represents") {
@@ -159,11 +159,11 @@ func TestAssetWildcard_MatchesRetiredMultiAssetParity(t *testing.T) {
 	}
 	ledger := &fakeLedger{balances: balances}
 	spec := mustJSON(t, BalanceEquationSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			v2LedgerSource("sub", "sub", anyQuery, AssetWildcard),
 			v2LedgerSource("control", "control", anyQuery, AssetWildcard),
 		},
-		Terms: []BalanceEquationTerm{{Source: "sub", Coefficient: 1}, {Source: "control", Coefficient: -1}},
+		Terms: []Term{{Source: "sub", Coefficient: 1}, {Source: "control", Coefficient: -1}},
 	})
 	outcomes, err := NewBalanceEquation().Evaluate(context.Background(), spec, ledger, nil)
 	if err != nil {

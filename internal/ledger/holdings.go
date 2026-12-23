@@ -20,26 +20,26 @@ import (
 // it started.
 //
 // It aborts with an error, and never truncates, past limit accounts.
-func (r *Reader) ListHoldings(ctx context.Context, ledgerName string, query json.RawMessage, asset string, limit int) (engine.Holdings, error) {
+func (r *Reader) ListHoldings(ctx context.Context, ledgerName string, query json.RawMessage, asset string, limit int) ([]engine.Holding, error) {
 	filter, err := holdingsFilter(query, asset)
 	if err != nil {
-		return engine.Holdings{}, fmt.Errorf("translate query for %s: %w", ledgerName, err)
+		return nil, fmt.Errorf("translate query for %s: %w", ledgerName, err)
 	}
 
-	out := engine.Holdings{Accounts: make([]engine.Holding, 0, 256)}
+	out := make([]engine.Holding, 0, 256)
 	if err := r.client.QueryAccountsFunc(ctx, ledgerName, filter, func(acct *commonpb.Account) error {
-		if len(out.Accounts) >= limit {
+		if len(out) >= limit {
 			return fmt.Errorf("listHoldings: matched more than %d accounts holding %s on %q (accounts budget)", limit, asset, ledgerName)
 		}
 		holding, err := holdingOf(acct, asset)
 		if err != nil {
-			return fmt.Errorf("listHoldings on %q: account %d of the list: %w", ledgerName, len(out.Accounts)+1, err)
+			return fmt.Errorf("listHoldings on %q: account %d of the list: %w", ledgerName, len(out)+1, err)
 		}
-		out.Accounts = append(out.Accounts, holding)
+		out = append(out, holding)
 
 		return nil
 	}); err != nil {
-		return engine.Holdings{}, err
+		return nil, err
 	}
 
 	return out, nil

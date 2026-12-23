@@ -10,13 +10,13 @@ import (
 func TestCoverageRatioBounds_Validate(t *testing.T) {
 	t.Parallel()
 	valid := CoverageRatioBoundsSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			v2LedgerSource("cash", "books", anyQuery, "USD/2"),
 			v2LedgerSource("securities", "books", anyQuery, "USD/2"),
 			v2LedgerSource("liabilities", "books", anyQuery, "USD/2"),
 		},
-		NumeratorTerms:   []BalanceEquationTerm{{Source: "cash", Coefficient: 1}, {Source: "securities", Coefficient: 1}},
-		DenominatorTerms: []BalanceEquationTerm{{Source: "liabilities", Coefficient: 1}},
+		NumeratorTerms:   []Term{{Source: "cash", Coefficient: 1}, {Source: "securities", Coefficient: 1}},
+		DenominatorTerms: []Term{{Source: "liabilities", Coefficient: 1}},
 		Ratio:            RateConstraint{Min: "1", Max: "1.25"},
 	}
 	requireValidSpec(t, NewCoverageRatioBounds(), valid)
@@ -24,12 +24,12 @@ func TestCoverageRatioBounds_Validate(t *testing.T) {
 	cases := map[string]CoverageRatioBoundsSpec{
 		"source reused": func() CoverageRatioBoundsSpec {
 			s := valid
-			s.DenominatorTerms = []BalanceEquationTerm{{Source: "cash", Coefficient: 1}}
+			s.DenominatorTerms = []Term{{Source: "cash", Coefficient: 1}}
 			return s
 		}(),
 		"source unused": func() CoverageRatioBoundsSpec {
 			s := valid
-			s.NumeratorTerms = []BalanceEquationTerm{{Source: "cash", Coefficient: 1}}
+			s.NumeratorTerms = []Term{{Source: "cash", Coefficient: 1}}
 			return s
 		}(),
 		"empty numerator": func() CoverageRatioBoundsSpec {
@@ -39,7 +39,7 @@ func TestCoverageRatioBounds_Validate(t *testing.T) {
 		}(),
 		"different assets": func() CoverageRatioBoundsSpec {
 			s := valid
-			s.Sources = append([]V2NamedSource(nil), valid.Sources...)
+			s.Sources = append([]Source(nil), valid.Sources...)
 			s.Sources[1].Asset = "EUR/2"
 			return s
 		}(),
@@ -67,13 +67,13 @@ func TestCoverageRatioBounds_ExactPortfoliosAtMaximumTolerance(t *testing.T) {
 		"books|" + qLiab: {"USD/2": new(big.Int).Mul(big.NewInt(80), scale)},
 	}}
 	spec := CoverageRatioBoundsSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			v2LedgerSource("cash", "books", qCash, "USD/2"),
 			v2LedgerSource("securities", "books", qSec, "USD/2"),
 			v2LedgerSource("liabilities", "books", qLiab, "USD/2"),
 		},
-		NumeratorTerms:   []BalanceEquationTerm{{Source: "cash", Coefficient: 1}, {Source: "securities", Coefficient: 1}},
-		DenominatorTerms: []BalanceEquationTerm{{Source: "liabilities", Coefficient: 1}},
+		NumeratorTerms:   []Term{{Source: "cash", Coefficient: 1}, {Source: "securities", Coefficient: 1}},
+		DenominatorTerms: []Term{{Source: "liabilities", Coefficient: 1}},
 		Ratio:            RateConstraint{Target: "1.25", ToleranceBps: intPtr(9_999)},
 	}
 	raw := mustJSON(t, spec)
@@ -100,12 +100,12 @@ func TestCoverageRatioBounds_ZeroDenominatorIsFailure(t *testing.T) {
 		"liabilities|" + q: {"USD/2": big.NewInt(0)},
 	}}
 	spec := CoverageRatioBoundsSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			v2LedgerSource("assets", "assets", q, "USD/2"),
 			v2LedgerSource("liabilities", "liabilities", q, "USD/2"),
 		},
-		NumeratorTerms:   []BalanceEquationTerm{{Source: "assets", Coefficient: 1}},
-		DenominatorTerms: []BalanceEquationTerm{{Source: "liabilities", Coefficient: 1}},
+		NumeratorTerms:   []Term{{Source: "assets", Coefficient: 1}},
+		DenominatorTerms: []Term{{Source: "liabilities", Coefficient: 1}},
 		Ratio:            RateConstraint{Min: "1", Max: "2"},
 	}
 	raw := mustJSON(t, spec)

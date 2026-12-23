@@ -161,7 +161,7 @@ const (
 // Outcome is what an evaluation found for one fingerprint. Amount is the
 // signed integer the acceptance window compares, in the gap's unit: minor
 // units of the asset, or basis points for exchange_rate_bounds (see
-// templates.GapAmount); empty when the template has none.
+// templates.Outcome.Gap); empty when the template has none.
 //
 // Extra holds what the caller keeps about a failure, such as its evidence:
 // written to the alert's fields when it opens or reopens, and over them on an

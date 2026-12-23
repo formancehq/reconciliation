@@ -13,7 +13,7 @@ func intPtr(v int) *int { return &v }
 
 func TestExchangeRateBounds_ValidateRateShapes(t *testing.T) {
 	t.Parallel()
-	base := []V2NamedSource{
+	base := []Source{
 		v2LedgerSource("eur", "books", anyQuery, "EUR/2"),
 		v2LedgerSource("usd", "bank", anyQuery, "USD/6"),
 	}
@@ -57,7 +57,7 @@ func TestExchangeRateBounds_ExactSignedAtMaximumTolerance(t *testing.T) {
 		"bank|" + qQuote: {"USD/6": quote},
 	}}
 	spec := ExchangeRateBoundsSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			v2LedgerSource("eur", "books", qBase, "EUR/2"),
 			v2LedgerSource("usd", "bank", qQuote, "USD/6"),
 		},
@@ -91,7 +91,7 @@ func TestExchangeRateBounds_BaseZeroIsUndefinedFailure(t *testing.T) {
 		"bank|" + q:  {"USD/2": big.NewInt(0)},
 	}}
 	spec := ExchangeRateBoundsSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			v2LedgerSource("eur", "books", q, "EUR/2"),
 			v2LedgerSource("usd", "bank", q, "USD/2"),
 		},
@@ -117,7 +117,7 @@ func TestExchangeRateBounds_BaseZeroStillResolvesInvalidQuote(t *testing.T) {
 		accounts: map[string][]engine.Account{"bank|" + q: {{Address: "mirror:bank", Metadata: map[string]string{"amount": "invalid"}}}},
 	}
 	spec := ExchangeRateBoundsSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			v2LedgerSource("eur", "books", q, "EUR/2"),
 			{ID: "usd", Kind: SourceAccountMetadata, Ledger: "bank", Query: []byte(q), MetadataKey: "amount", Asset: "USD/2"},
 		},

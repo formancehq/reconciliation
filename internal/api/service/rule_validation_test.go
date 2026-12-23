@@ -32,8 +32,8 @@ func (validatingLedger) ListAccounts(context.Context, string, json.RawMessage, i
 	return nil, nil
 }
 
-func (validatingLedger) ListHoldings(context.Context, string, json.RawMessage, string, int) (engine.Holdings, error) {
-	return engine.Holdings{}, nil
+func (validatingLedger) ListHoldings(context.Context, string, json.RawMessage, string, int) ([]engine.Holding, error) {
+	return nil, nil
 }
 
 func (l validatingLedger) ValidateHoldingsQuery(context.Context, string, json.RawMessage, string) error {

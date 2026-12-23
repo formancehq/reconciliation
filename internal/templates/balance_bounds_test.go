@@ -11,7 +11,7 @@ import (
 func boundsSpec(t *testing.T, asset string, bounds map[string]BalanceBound) json.RawMessage {
 	t.Helper()
 	return mustJSON(t, BalanceBoundsSpec{
-		Source: V2NamedSource{
+		Source: Source{
 			ID: "treasury", Ledger: "book",
 			Query: json.RawMessage(anyQuery), Asset: asset,
 		},

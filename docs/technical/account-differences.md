@@ -94,7 +94,7 @@ configured keeps working as in step 1 after step 2 ships.
 
 | Field | Rule |
 |---|---|
-| `accounts` | A `V2NamedSource` of kind `ledger` with one named asset. One rule per asset in the first version: a limit in minor units means nothing across currencies. |
+| `accounts` | A `Source` of kind `ledger` with one named asset. One rule per asset in the first version: a limit in minor units means nothing across currencies. |
 | `limit` | Either `min` and `max` (at least one of the two, `min <= 0 <= max`), or `bps` with one of `of` and `ofVolume`. Never both forms (D15). An exact check is `"min": "0", "max": "0"`, written out. |
 | `limit.bps` | An integer from 0 to 10,000, applied on both sides of zero. `of` names a metadata key on the same account. |
 | `limit.ofVolume` | `input` (total credited) or `output` (total debited) of the same account, in place of `of` (D28). The field name is a proposal. |

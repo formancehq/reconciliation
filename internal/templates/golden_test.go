@@ -130,10 +130,10 @@ type goldenLedger struct {
 func newGoldenLedger(evaluator Evaluator, spec json.RawMessage, reads map[string]goldenRead) (*goldenLedger, error) {
 	l := &goldenLedger{balances: map[string]map[string]*big.Int{}, accounts: map[string][]engine.Account{}, holdings: map[string][]engine.Holding{}}
 	var shape struct {
-		Sources []V2NamedSource `json:"sources"`
-		Source  *V2NamedSource  `json:"source"`
+		Sources []Source `json:"sources"`
+		Source  *Source  `json:"source"`
 		// account_differences checks each account of one source.
-		Accounts *V2NamedSource `json:"accounts"`
+		Accounts *Source `json:"accounts"`
 	}
 	if err := json.Unmarshal(spec, &shape); err != nil {
 		return nil, err
@@ -213,14 +213,14 @@ func (l *goldenLedger) ListAccounts(_ context.Context, ledger string, query json
 	return l.accounts[key], nil
 }
 
-func (l *goldenLedger) ListHoldings(_ context.Context, ledger string, query json.RawMessage, asset string, limit int) (engine.Holdings, error) {
+func (l *goldenLedger) ListHoldings(_ context.Context, ledger string, query json.RawMessage, asset string, limit int) ([]engine.Holding, error) {
 	key, err := goldenKey(ledger, query)
 	if err != nil {
-		return engine.Holdings{}, err
+		return nil, err
 	}
 	accounts := l.holdings[key+"|"+asset]
 	if len(accounts) > limit {
-		return engine.Holdings{}, errors.New("golden: over the accounts budget")
+		return nil, errors.New("golden: over the accounts budget")
 	}
-	return engine.Holdings{Accounts: accounts}, nil
+	return accounts, nil
 }

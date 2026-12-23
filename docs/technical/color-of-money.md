@@ -50,7 +50,7 @@ Above the client, nothing carries a bucket either:
 - **The rule query DSL** admits exactly two leaves — `address` and `metadata[…]`
   (`dataLedgerLeaf` in [resolver.go](../../internal/ledger/resolver.go)). There is no third.
 - **A source** is `(id, kind, ledger, query, asset[, metadataKey])`
-  ([v2_source.go](../../internal/templates/v2_source.go)). One source, one declared asset amount.
+  ([source.go](../../internal/templates/source.go)). One source, one declared asset amount.
 - **A fingerprint** carries `asset` on five of the six templates, and
   `baseSource`/`quoteSource` on `exchange_rate_bounds`
   ([helpers.go](../../internal/templates/helpers.go)). No bucket axis exists.

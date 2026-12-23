@@ -360,8 +360,8 @@ func (w *propWorld) label(id string) string {
 
 // ledgerSource declares a ledger-kind source holding exactly `holds` (a copy:
 // the reference keeps its own values).
-func (w *propWorld) ledgerSource(id, asset string, holds map[string]*big.Int) V2NamedSource {
-	s := V2NamedSource{ID: id, Label: w.label(id), Ledger: "l-" + id, Query: propQuery(id), Asset: asset}
+func (w *propWorld) ledgerSource(id, asset string, holds map[string]*big.Int) Source {
+	s := Source{ID: id, Label: w.label(id), Ledger: "l-" + id, Query: propQuery(id), Asset: asset}
 	if w.r.IntN(2) == 0 {
 		s.Kind = SourceLedger
 	}
@@ -376,8 +376,8 @@ func (w *propWorld) ledgerSource(id, asset string, holds map[string]*big.Int) V2
 // metadataSource declares an account_metadata source whose matched accounts
 // sum to total; zero accounts means the source reports nothing (total must
 // then be 0).
-func (w *propWorld) metadataSource(id, asset string, total *big.Int, accounts int) V2NamedSource {
-	s := V2NamedSource{
+func (w *propWorld) metadataSource(id, asset string, total *big.Int, accounts int) Source {
+	s := Source{
 		ID: id, Label: w.label(id), Kind: SourceAccountMetadata,
 		Ledger: "m-" + id, Query: propQuery(id), MetadataKey: "synced_balance", Asset: asset,
 	}
@@ -407,7 +407,7 @@ type refHolding struct {
 // fixedSource draws a source on one declared asset: ledger or metadata kind,
 // present or missing, with unrelated assets around it (same base, other
 // precision) that must never leak into the value.
-func (w *propWorld) fixedSource(id, asset string, balance *big.Int, present bool) V2NamedSource {
+func (w *propWorld) fixedSource(id, asset string, balance *big.Int, present bool) Source {
 	if !present {
 		balance = new(big.Int)
 	}
@@ -432,7 +432,7 @@ func (w *propWorld) fixedSource(id, asset string, balance *big.Int, present bool
 }
 
 // refSourceEvidence is the documented source snapshot.
-func refSourceEvidence(s V2NamedSource, asset string, h refHolding) map[string]any {
+func refSourceEvidence(s Source, asset string, h refHolding) map[string]any {
 	kind := string(s.Kind)
 	if kind == "" {
 		kind = "ledger"
@@ -665,8 +665,8 @@ func (p *sourcePlan) universe() []string {
 	return out
 }
 
-func (p *sourcePlan) register(w *propWorld) []V2NamedSource {
-	out := make([]V2NamedSource, 0, len(p.ids))
+func (p *sourcePlan) register(w *propWorld) []Source {
+	out := make([]Source, 0, len(p.ids))
 	for _, id := range p.ids {
 		if p.wildcard {
 			holds := map[string]*big.Int{}
@@ -686,8 +686,8 @@ func (p *sourcePlan) register(w *propWorld) []V2NamedSource {
 
 // --- edge-case helpers ----------------------------------------------------------
 
-func edgeSource(id, asset string) V2NamedSource {
-	return V2NamedSource{ID: id, Ledger: "l-" + id, Query: propQuery(id), Asset: asset}
+func edgeSource(id, asset string) Source {
+	return Source{ID: id, Ledger: "l-" + id, Query: propQuery(id), Asset: asset}
 }
 
 // edgeLedger builds a ledger from id → asset → integer string.
@@ -784,7 +784,7 @@ func countBand(stats propStats, o Outcome, key string, band refBand) {
 	default:
 		stats["outside"]++
 	}
-	if gap := GapAmount(o.Evidence); gap == "1" || gap == "-1" {
+	if gap := o.Gap; gap == "1" || gap == "-1" {
 		stats["gap ±1"]++
 	}
 	if observed.Sign() < 0 {

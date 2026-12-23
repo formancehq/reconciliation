@@ -43,12 +43,12 @@ func (f *fakeLedger) ListAccounts(_ context.Context, ledger string, query json.R
 	return accts, nil
 }
 
-func (f *fakeLedger) ListHoldings(_ context.Context, ledger string, query json.RawMessage, asset string, limit int) (engine.Holdings, error) {
+func (f *fakeLedger) ListHoldings(_ context.Context, ledger string, query json.RawMessage, asset string, limit int) ([]engine.Holding, error) {
 	accts := f.holdings[ledger+"|"+string(query)+"|"+asset]
 	if len(accts) > limit {
-		return engine.Holdings{}, errors.New("listHoldings: exceeded accounts budget")
+		return nil, errors.New("listHoldings: exceeded accounts budget")
 	}
-	return engine.Holdings{Accounts: accts}, nil
+	return accts, nil
 }
 
 func mustJSON(t *testing.T, v any) json.RawMessage {

@@ -13,8 +13,8 @@ import (
 // refBalanceEquation is the documented definition:
 // abs(sum(coefficient_i * balance_i)) <= tolerances[asset], per asset, an
 // asset without an entry being checked exactly.
-func refBalanceEquation(p *sourcePlan, sources []V2NamedSource, terms []BalanceEquationTerm, tolerances Tolerances) []refOutcome {
-	byID := map[string]V2NamedSource{}
+func refBalanceEquation(p *sourcePlan, sources []Source, terms []Term, tolerances Tolerances) []refOutcome {
+	byID := map[string]Source{}
 	for _, s := range sources {
 		byID[s.ID] = s
 	}
@@ -65,9 +65,9 @@ func TestProperty_BalanceEquation(t *testing.T) {
 		}
 		p := planSources(r, propIDs(r, n), r.IntN(4) == 0, 62)
 		sources := p.register(w)
-		terms := make([]BalanceEquationTerm, 0, n)
+		terms := make([]Term, 0, n)
 		for _, k := range r.Perm(n) { // term order differs from source order
-			terms = append(terms, BalanceEquationTerm{Source: p.ids[k], Coefficient: randCoefficient(r)})
+			terms = append(terms, Term{Source: p.ids[k], Coefficient: randCoefficient(r)})
 		}
 
 		// Aim each asset's tolerance at its own residual so equality is hit often.
@@ -101,8 +101,8 @@ func TestProperty_BalanceEquation(t *testing.T) {
 				stats["asset without entry"]++
 			}
 			residual := o.Evidence["residual"].(string)
-			if GapAmount(o.Evidence) != residual {
-				f.fail("%s: gap %q, want the residual %q", ctx, GapAmount(o.Evidence), residual)
+			if o.Gap != residual {
+				f.fail("%s: gap %q, want the residual %q", ctx, o.Gap, residual)
 			}
 			if residual == "0" && !o.Passed {
 				f.fail("%s: a zero residual must pass\nspec: %s", ctx, spec)
@@ -145,8 +145,8 @@ func TestEdge_BalanceEquation_ToleranceBoundary(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// residual = a + coef*b
 			out := edgeEval(t, ev, BalanceEquationSpec{
-				Sources:    []V2NamedSource{edgeSource("a", "USD/2"), edgeSource("b", "USD/2")},
-				Terms:      []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: tc.coef}},
+				Sources:    []Source{edgeSource("a", "USD/2"), edgeSource("b", "USD/2")},
+				Terms:      []Term{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: tc.coef}},
 				Tolerances: Tolerances{"USD/2": tc.tolerance},
 			}, edgeLedger(t, map[string]map[string]string{"a": {"USD/2": tc.a}, "b": {"USD/2": tc.b}}))
 			require.Len(t, out, 1)
@@ -163,8 +163,8 @@ func TestEdge_BalanceEquation_AssetsAreComparedExactly(t *testing.T) {
 	for _, pair := range [][2]string{{"USD/2", "USD/4"}, {"USD", "USD/2"}, {"USD/2", "EUR/2"}, {"USD/2", "*"}} {
 		t.Run(pair[0]+" vs "+pair[1], func(t *testing.T) {
 			err := ev.Validate(mustJSON(t, BalanceEquationSpec{
-				Sources: []V2NamedSource{edgeSource("a", pair[0]), edgeSource("b", pair[1])},
-				Terms:   []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
+				Sources: []Source{edgeSource("a", pair[0]), edgeSource("b", pair[1])},
+				Terms:   []Term{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 			}))
 			require.ErrorIs(t, err, ErrInvalidSpec)
 		})
@@ -172,8 +172,8 @@ func TestEdge_BalanceEquation_AssetsAreComparedExactly(t *testing.T) {
 	// A fixed USD/2 source ignores the USD/4 and USD volumes of the same account
 	// set: they are other assets, never rescaled or added.
 	out := edgeEval(t, ev, BalanceEquationSpec{
-		Sources: []V2NamedSource{edgeSource("a", "USD/2"), edgeSource("b", "USD/2")},
-		Terms:   []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
+		Sources: []Source{edgeSource("a", "USD/2"), edgeSource("b", "USD/2")},
+		Terms:   []Term{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 	}, edgeLedger(t, map[string]map[string]string{
 		"a": {"USD/2": "100", "USD/4": "10000", "USD": "1"},
 		"b": {"USD/2": "100"},
@@ -186,8 +186,8 @@ func TestEdge_BalanceEquation_AssetsAreComparedExactly(t *testing.T) {
 func TestEdge_BalanceEquation_WildcardNeverMixesPrecisions(t *testing.T) {
 	t.Parallel()
 	out := edgeEval(t, NewBalanceEquation(), BalanceEquationSpec{
-		Sources: []V2NamedSource{edgeSource("a", "*"), edgeSource("b", "*")},
-		Terms:   []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
+		Sources: []Source{edgeSource("a", "*"), edgeSource("b", "*")},
+		Terms:   []Term{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 	}, edgeLedger(t, map[string]map[string]string{
 		// 1.00 USD/2 == 1.0000 USD/4 in value, but they are different assets.
 		"a": {"USD/2": "100", "USD/4": "0"},
@@ -208,8 +208,8 @@ func TestEdge_BalanceEquation_ToleranceAndCoefficientValidation(t *testing.T) {
 	ev := NewBalanceEquation()
 	spec := func(tolerance string, coef int64) []byte {
 		return mustJSON(t, BalanceEquationSpec{
-			Sources:    []V2NamedSource{edgeSource("a", "USD/2"), edgeSource("b", "USD/2")},
-			Terms:      []BalanceEquationTerm{{Source: "a", Coefficient: coef}, {Source: "b", Coefficient: -1}},
+			Sources:    []Source{edgeSource("a", "USD/2"), edgeSource("b", "USD/2")},
+			Terms:      []Term{{Source: "a", Coefficient: coef}, {Source: "b", Coefficient: -1}},
 			Tolerances: Tolerances{"USD/2": tolerance},
 		})
 	}

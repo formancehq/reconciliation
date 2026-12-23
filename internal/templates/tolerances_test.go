@@ -7,8 +7,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/formancehq/reconciliation/internal/models"
 )
 
 // withField returns spec with one more top-level field.
@@ -60,36 +58,18 @@ func TestUnmarshalSpec_RejectsUnknownFields(t *testing.T) {
 	}
 }
 
-func TestUnmarshalSpec_ScalarToleranceWasReplaced(t *testing.T) {
-	t.Parallel()
-	for _, kind := range []string{"balance_equation", "source_consensus"} {
-		ev, err := DefaultRegistry().Get(models.TemplateKind(kind))
-		require.NoError(t, err)
-		spec := withField(t, queriesCases[models.TemplateKind(kind)].spec, "tolerance", `"5"`)
-		err = ev.Validate(spec)
-		require.ErrorIs(t, err, ErrInvalidSpec, kind)
-		require.ErrorContains(t, err, "tolerance was replaced by tolerances, a map of asset to an integer in minor units", kind)
-	}
-	// A template that never had a tolerance names the field like any other.
-	ev, err := DefaultRegistry().Get(models.TemplateKind("balance_bounds"))
-	require.NoError(t, err)
-	err = ev.Validate(withField(t, queriesCases[models.TemplateKind("balance_bounds")].spec, "tolerance", `"5"`))
-	require.ErrorIs(t, err, ErrInvalidSpec)
-	require.ErrorContains(t, err, `unknown field "tolerance"`)
-}
-
 func TestTolerances_Validation(t *testing.T) {
 	t.Parallel()
 	equation := func(asset string, tolerances Tolerances) json.RawMessage {
 		return mustJSON(t, BalanceEquationSpec{
-			Sources:    []V2NamedSource{edgeSource("a", asset), edgeSource("b", asset)},
-			Terms:      []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
+			Sources:    []Source{edgeSource("a", asset), edgeSource("b", asset)},
+			Terms:      []Term{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 			Tolerances: tolerances,
 		})
 	}
 	consensus := func(asset string, tolerances Tolerances) json.RawMessage {
 		return mustJSON(t, SourceConsensusSpec{
-			Sources:    []V2NamedSource{edgeSource("a", asset), edgeSource("b", asset)},
+			Sources:    []Source{edgeSource("a", asset), edgeSource("b", asset)},
 			Tolerances: tolerances,
 		})
 	}
@@ -151,8 +131,8 @@ func TestTolerances_PerAssetUnderWildcard(t *testing.T) {
 	big60 := tenPow(60)
 
 	equation := edgeEval(t, NewBalanceEquation(), BalanceEquationSpec{
-		Sources:    []V2NamedSource{edgeSource("a", "*"), edgeSource("b", "*")},
-		Terms:      []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
+		Sources:    []Source{edgeSource("a", "*"), edgeSource("b", "*")},
+		Terms:      []Term{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 		Tolerances: tolerances,
 	}, edgeLedger(t, map[string]map[string]string{
 		"a": {"USD/2": decAdd(big60, 100), "JPY": "2", "EUR/2": "10"},
@@ -174,7 +154,7 @@ func TestTolerances_PerAssetUnderWildcard(t *testing.T) {
 	}
 
 	consensus := edgeEval(t, NewSourceConsensus(), SourceConsensusSpec{
-		Sources:    []V2NamedSource{edgeSource("a", "*"), edgeSource("b", "*")},
+		Sources:    []Source{edgeSource("a", "*"), edgeSource("b", "*")},
 		Tolerances: tolerances,
 	}, edgeLedger(t, map[string]map[string]string{
 		"a": {"USD/2": "101", "JPY": "2"},

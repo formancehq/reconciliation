@@ -15,12 +15,12 @@ import (
 // signed portfolio totals; a missing source, D == 0 and D < 0 fail with an
 // undefinedReason and no ratio; the gap is N minus the crossed bound times D,
 // rounded away from zero, in minor units.
-func refCoverage(p *sourcePlan, sources []V2NamedSource, num, den []BalanceEquationTerm, band refBand) []refOutcome {
-	byID := map[string]V2NamedSource{}
+func refCoverage(p *sourcePlan, sources []Source, num, den []Term, band refBand) []refOutcome {
+	byID := map[string]Source{}
 	for _, s := range sources {
 		byID[s.ID] = s
 	}
-	portfolio := func(asset string, terms []BalanceEquationTerm) (*big.Int, []map[string]any, []string) {
+	portfolio := func(asset string, terms []Term) (*big.Int, []map[string]any, []string) {
 		total := new(big.Int)
 		evidence := make([]map[string]any, 0, len(terms))
 		var missing []string
@@ -87,7 +87,7 @@ func refCoverage(p *sourcePlan, sources []V2NamedSource, num, den []BalanceEquat
 
 // pinTotal makes a portfolio total exactly `total` by setting the first term's
 // coefficient to ±1 and solving its balance.
-func pinTotal(r *rand.Rand, p *sourcePlan, terms []BalanceEquationTerm, total *big.Int) {
+func pinTotal(r *rand.Rand, p *sourcePlan, terms []Term, total *big.Int) {
 	c := int64(1)
 	if r.IntN(2) == 0 {
 		c = -1
@@ -125,9 +125,9 @@ func TestProperty_CoverageRatioBounds(t *testing.T) {
 		}
 		order := r.Perm(n)
 		split := 1 + r.IntN(n-1)
-		var num, den []BalanceEquationTerm
+		var num, den []Term
 		for k, idx := range order {
-			term := BalanceEquationTerm{Source: p.ids[idx], Coefficient: randCoefficient(r)}
+			term := Term{Source: p.ids[idx], Coefficient: randCoefficient(r)}
 			if k < split {
 				num = append(num, term)
 			} else {
@@ -177,7 +177,7 @@ func TestProperty_CoverageRatioBounds(t *testing.T) {
 // outcome passes, none when the ratio is undefined, and moving the numerator by
 // it reaches the crossed bound while one unit less does not.
 func checkCoverageGap(f *propFailures, ctx string, o Outcome, band refBand) {
-	gap := GapAmount(o.Evidence)
+	gap := o.Gap
 	if _, undefined := o.Evidence["undefinedReason"]; undefined {
 		if gap != "" || o.Passed {
 			f.fail("%s: undefined ratio must fail with no gap (gap %q, passed %v)", ctx, gap, o.Passed)
@@ -210,9 +210,9 @@ func checkCoverageGap(f *propFailures, ctx string, o Outcome, band refBand) {
 
 func coverageEdgeSpec(asset string, ratio RateConstraint) CoverageRatioBoundsSpec {
 	return CoverageRatioBoundsSpec{
-		Sources:          []V2NamedSource{edgeSource("cash", asset), edgeSource("liabilities", asset)},
-		NumeratorTerms:   []BalanceEquationTerm{{Source: "cash", Coefficient: 1}},
-		DenominatorTerms: []BalanceEquationTerm{{Source: "liabilities", Coefficient: 1}},
+		Sources:          []Source{edgeSource("cash", asset), edgeSource("liabilities", asset)},
+		NumeratorTerms:   []Term{{Source: "cash", Coefficient: 1}},
+		DenominatorTerms: []Term{{Source: "liabilities", Coefficient: 1}},
 		Ratio:            ratio,
 	}
 }
@@ -251,7 +251,7 @@ func TestEdge_CoverageRatioBounds(t *testing.T) {
 			}))
 			require.Len(t, out, 1)
 			require.Equal(t, tc.passed, out[0].Passed)
-			require.Equal(t, tc.excursion, GapAmount(out[0].Evidence))
+			require.Equal(t, tc.excursion, out[0].Gap)
 			if tc.reason == "" {
 				require.NotContains(t, out[0].Evidence, "undefinedReason")
 			} else {

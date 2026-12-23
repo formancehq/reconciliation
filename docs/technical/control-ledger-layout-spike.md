@@ -203,7 +203,7 @@ Superseded: the service and the console moved to the port on 2026-12-01 (see [Th
 
 The service then ran on the prototype store, so the console could only show what that store served. On 2026-11-30 the prototype service gained the alert rules of `alertlife`, so that the console tells the truth:
 
-- **Acceptance window.** An evaluation drops the failures that an acceptance still covers (`alertlife.AcceptanceEnds`), so an accepted alert no longer reopens on the same gap. The gap is read from the outcome's evidence (`residual`, `excursion` or `spread`, `templates.GapAmount`). The prototype keeps no occurrence on the accepted alert for them.
+- **Acceptance window.** An evaluation drops the failures that an acceptance still covers (`alertlife.AcceptanceEnds`), so an accepted alert no longer reopens on the same gap. The gap is the one the template gives with its outcome (`templates.Outcome.Gap`). The prototype keeps no occurrence on the accepted alert for them.
 - **Accept** takes `mode`, `limit` and `marginBps`, checks `expiresAt` against the rule's period type, and stores the terms on the resolution (`acceptedAmount`, `acceptMode`, `acceptLimit`, `acceptMarginBps`). Invalid terms answer `400`.
 - **Resolve on a continuous rule** evaluates the rule first, without writing, and answers `409 INVALID_TRANSITION` while the gap is still there, or `503` when the sources cannot be read.
 - **`not_reported`.** A fingerprint that disappears from the result is resolved with this kind instead of `auto`.
@@ -578,7 +578,7 @@ A second review of the branch, file by file, against RFC 0022 and the Formance e
 - `scheduler`: `TestTick_RunsTheLatestMissedFiringOnce`, `TestTick_SweepsOnlyRulesThatHoldAnAcceptance`, `TestTick_SkipsARuleWhoseScheduleDoesNotDecode`, `TestTickOnTheService`.
 - `api/service`: `TestPortTimelineNamesWhoResolved`, `TestEventRelaySkipsAMalformedAlertRecord`, `TestEventRelayRunDrainsOnNudge`, `TestPortGaugePath`, `TestPortListAlertsFilters`, `TestIntegration_LedgerTransactionsChecker`, and the actor cases for an unattributed action and a token without a subject.
 - `api`: `TestHTTPOnMemstate` (stale and weak `If-Match`, a dated evaluation, an unknown field, a body that names its actor in `by`, an unknown severity, a second `DELETE`), `TestGetAuditEntryIsScopedToTheControlLedger`, and the outage, `limit` and integrity cases of the audit tests; the `client_id` case of the subject tests.
-- `cmd`: `TestAuditSigningSeed`. `templates`: `TestUnmarshalSpec_RejectsUnknownFields`, `TestUnmarshalSpec_ScalarToleranceWasReplaced`, `TestTolerances_Validation`, `TestTolerances_PerAssetUnderWildcard`.
+- `cmd`: `TestAuditSigningSeed`. `templates`: `TestUnmarshalSpec_RejectsUnknownFields`, `TestTolerances_Validation`, `TestTolerances_PerAssetUnderWildcard`.
 - Console: `acceptance`, `captureEvidence`, `client`, `display`, `ruleForm` and `transactionRefs` tests in `frontend/lib/recon/`.
 
 ## Closing a period: decision of 2026-12-01

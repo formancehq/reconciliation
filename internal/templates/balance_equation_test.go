@@ -8,19 +8,19 @@ import (
 	"testing"
 )
 
-func v2LedgerSource(id, ledger, query, asset string) V2NamedSource {
-	return V2NamedSource{ID: id, Ledger: ledger, Query: json.RawMessage(query), Asset: asset}
+func v2LedgerSource(id, ledger, query, asset string) Source {
+	return Source{ID: id, Ledger: ledger, Query: json.RawMessage(query), Asset: asset}
 }
 
 func TestBalanceEquation_Validate(t *testing.T) {
 	t.Parallel()
 	tmpl := NewBalanceEquation()
 	valid := BalanceEquationSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			v2LedgerSource("a", "ledger", anyQuery, "USD/2"),
 			v2LedgerSource("b", "ledger", anyQuery, "USD/2"),
 		},
-		Terms: []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
+		Terms: []Term{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 	}
 	if err := tmpl.Validate(mustJSON(t, valid)); err != nil {
 		t.Fatalf("valid spec rejected: %v", err)
@@ -29,25 +29,25 @@ func TestBalanceEquation_Validate(t *testing.T) {
 	cases := map[string]BalanceEquationSpec{
 		"duplicate source ID": func() BalanceEquationSpec {
 			s := valid
-			s.Sources = append([]V2NamedSource(nil), valid.Sources...)
+			s.Sources = append([]Source(nil), valid.Sources...)
 			s.Sources[1].ID = "a"
 			return s
 		}(),
 		"invalid source ID": func() BalanceEquationSpec {
 			s := valid
-			s.Sources = append([]V2NamedSource(nil), valid.Sources...)
+			s.Sources = append([]Source(nil), valid.Sources...)
 			s.Sources[0].ID = "a|bad"
 			return s
 		}(),
 		"different assets": func() BalanceEquationSpec {
 			s := valid
-			s.Sources = append([]V2NamedSource(nil), valid.Sources...)
+			s.Sources = append([]Source(nil), valid.Sources...)
 			s.Sources[1].Asset = "EUR/2"
 			return s
 		}(),
 		"zero coefficient": func() BalanceEquationSpec {
 			s := valid
-			s.Terms = append([]BalanceEquationTerm(nil), valid.Terms...)
+			s.Terms = append([]Term(nil), valid.Terms...)
 			s.Terms[0].Coefficient = 0
 			return s
 		}(),
@@ -80,12 +80,12 @@ func TestBalanceEquation_ExactBigInt(t *testing.T) {
 		"books|" + qC: {"USD/2": c},
 	}}
 	spec := BalanceEquationSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			v2LedgerSource("a", "books", qA, "USD/2"),
 			v2LedgerSource("b", "books", qB, "USD/2"),
 			v2LedgerSource("c", "books", qC, "USD/2"),
 		},
-		Terms: []BalanceEquationTerm{
+		Terms: []Term{
 			{Source: "a", Coefficient: 1},
 			{Source: "b", Coefficient: 1},
 			{Source: "c", Coefficient: -1},
@@ -116,11 +116,11 @@ func TestBalanceEquation_MissingLedgerAssetIsExplicitZero(t *testing.T) {
 		"empty|" + q: {},
 	}}
 	raw := mustJSON(t, BalanceEquationSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			v2LedgerSource("a", "books", q, "USD/2"),
 			v2LedgerSource("b", "empty", q, "USD/2"),
 		},
-		Terms: []BalanceEquationTerm{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
+		Terms: []Term{{Source: "a", Coefficient: 1}, {Source: "b", Coefficient: -1}},
 	})
 	outcomes, err := NewBalanceEquation().Evaluate(context.Background(), raw, ledger, nil)
 	if err != nil {

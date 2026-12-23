@@ -20,10 +20,9 @@ import (
 
 // Outcome is one fingerprint-scoped pass/fail result from a template evaluation.
 // A single rule evaluation produces N outcomes (one per asset / account / etc.
-// depending on template). The service layer (task #5) opens/updates incidents
-// from these — one incident per failing Outcome's Fingerprint.
+// depending on template), and one alert per failing outcome's fingerprint.
 type Outcome struct {
-	// Fingerprint is the stable dedup key for incident matching. Format is
+	// Fingerprint is the stable dedup key of an alert. Format is
 	// template-dependent but always "axis:value" segments joined by '|'.
 	// Examples:
 	//   "asset:USD/2"
@@ -33,9 +32,18 @@ type Outcome struct {
 	// Passed is true when the rule's invariant holds for this fingerprint.
 	Passed bool
 
-	// Evidence is the breakdown the template wants to expose on the resulting
-	// incident's `evidence` jsonb column — the actual balances, accounts,
-	// drift, etc. examined to produce this outcome.
+	// Gap is the signed gap: in minor units, the residual of a balance
+	// equation, the excursion outside a balance bound or a coverage ratio bound
+	// (on the numerator), the spread between consensus sources, or the balance
+	// of an account; in basis points, the excursion of an exchange rate outside
+	// its band. A residual, a spread and a balance are whole, the tolerated part
+	// included; an excursion counts only what lies beyond the bound. Empty when the
+	// outcome has none, such as a ratio with a zero denominator. The acceptance
+	// of an alert compares gaps of one rule, so of one unit.
+	Gap string
+
+	// Evidence is what the outcome shows: the balances, the limits and the
+	// difference it was decided on.
 	Evidence map[string]any
 
 	// Summary marks the outcome that sums up a run whose other outcomes are
@@ -59,7 +67,7 @@ type Evaluator interface {
 	// ready, type-compatible accounts index — rather than letting a bad query
 	// ERROR at evaluation. Returns ErrInvalidSpec (wrapped) if the spec does not
 	// unmarshal. Called after Validate, so the spec is otherwise well-formed.
-	Queries(spec json.RawMessage) ([]SourceSpec, error)
+	Queries(spec json.RawMessage) ([]Source, error)
 
 	// Evaluate reads the sources live and returns one Outcome per fingerprint.
 	// A read that fails is returned as a single non-nil error — the caller

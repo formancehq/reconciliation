@@ -37,9 +37,9 @@ func parseTolerances(tolerances Tolerances, declaredAsset string) (map[string]*b
 		if declaredAsset != AssetWildcard && asset != declaredAsset {
 			return nil, fmt.Errorf("%w: %s: the sources declare %s, so a tolerance on another asset never applies", ErrInvalidSpec, field, declaredAsset)
 		}
-		n, err := parseNonNegativeInteger(tolerances[asset], field)
-		if err != nil {
-			return nil, err
+		n, err := parseInteger(tolerances[asset], field)
+		if err != nil || n == nil || n.Sign() < 0 {
+			return nil, fmt.Errorf("%w: %s must be a non-negative base-10 integer string of at most %d digits", ErrInvalidSpec, field, maxAmountDigits)
 		}
 		out[asset] = n
 	}

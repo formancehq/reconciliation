@@ -3,7 +3,6 @@ package templates
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"math/big"
 
 	"github.com/formancehq/reconciliation/internal/engine"
@@ -14,8 +13,8 @@ import (
 // exist and agree: the max-minus-min spread stays within the tolerance of the
 // asset, in minor units (an asset without an entry is checked exactly).
 type SourceConsensusSpec struct {
-	Sources    []V2NamedSource `json:"sources"`
-	Tolerances Tolerances      `json:"tolerances,omitempty"`
+	Sources    []Source   `json:"sources"`
+	Tolerances Tolerances `json:"tolerances,omitempty"`
 }
 
 type SourceConsensus struct{}
@@ -24,101 +23,73 @@ func NewSourceConsensus() *SourceConsensus { return &SourceConsensus{} }
 
 func (*SourceConsensus) Kind() models.TemplateKind { return models.TemplateSourceConsensus }
 
-func (t *SourceConsensus) Validate(raw json.RawMessage) error {
-	var spec SourceConsensusSpec
+func (*SourceConsensus) parse(raw json.RawMessage) (spec SourceConsensusSpec, tolerances map[string]*big.Int, err error) {
 	if err := unmarshalSpec(raw, &spec); err != nil {
-		return err
+		return spec, nil, err
 	}
-	if _, err := validateV2Sources(spec.Sources); err != nil {
-		return err
+	if _, err := validateSources(spec.Sources); err != nil {
+		return spec, nil, err
 	}
-	if err := requireSameSourceAsset(spec.Sources, "source_consensus"); err != nil {
-		return err
+	if err := requireSameAsset(spec.Sources); err != nil {
+		return spec, nil, err
 	}
-	_, err := parseTolerances(spec.Tolerances, spec.Sources[0].Asset)
+	tolerances, err = parseTolerances(spec.Tolerances, spec.Sources[0].Asset)
+	return spec, tolerances, err
+}
+
+func (t *SourceConsensus) Validate(raw json.RawMessage) error {
+	_, _, err := t.parse(raw)
 	return err
 }
 
-func (*SourceConsensus) Queries(raw json.RawMessage) ([]SourceSpec, error) {
-	var spec SourceConsensusSpec
-	if err := unmarshalSpec(raw, &spec); err != nil {
-		return nil, err
-	}
-	return v2Queries(spec.Sources), nil
+func (t *SourceConsensus) Queries(raw json.RawMessage) ([]Source, error) {
+	spec, _, err := t.parse(raw)
+	return spec.Sources, err
 }
 
 func (t *SourceConsensus) Evaluate(ctx context.Context, raw json.RawMessage, ledger engine.LedgerResolver, _ []string) ([]Outcome, error) {
-	var spec SourceConsensusSpec
-	if err := unmarshalSpec(raw, &spec); err != nil {
-		return nil, err
-	}
-	if len(spec.Sources) == 0 {
-		return nil, fmt.Errorf("%w: sources are required", ErrInvalidSpec)
-	}
-	tolerances, err := parseTolerances(spec.Tolerances, spec.Sources[0].Asset)
+	spec, tolerances, err := t.parse(raw)
 	if err != nil {
 		return nil, err
 	}
-
-	return evaluatePerAsset(ctx, spec.Sources, ledger,
-		func(asset string, resolvedSources map[string]resolvedV2Source) (Outcome, error) {
-			return sourceConsensusOutcome(&spec, asset, resolvedSources, toleranceFor(tolerances, asset)), nil
-		})
+	return evaluatePerAsset(ctx, spec.Sources, ledger, func(asset string, readings map[string]reading) Outcome {
+		return sourceConsensusOutcome(spec.Sources, asset, readings, toleranceFor(tolerances, asset))
+	})
 }
 
 // sourceConsensusOutcome is the per-asset arithmetic: every source must be
 // present and the widest spread must stay within the asset's tolerance.
-func sourceConsensusOutcome(
-	spec *SourceConsensusSpec,
-	asset string,
-	resolvedSources map[string]resolvedV2Source,
-	tolerance *big.Int,
-) Outcome {
-	sourceEvidence := make([]map[string]any, 0, len(spec.Sources))
-	missing := make([]string, 0)
-	var minimum, maximum *resolvedV2Source
-	for _, source := range spec.Sources {
-		resolved := resolvedSources[source.ID]
-		sourceEvidence = append(sourceEvidence, resolved.evidence())
-		if !resolved.Present {
-			missing = append(missing, source.ID)
+func sourceConsensusOutcome(sources []Source, asset string, readings map[string]reading, tolerance *big.Int) Outcome {
+	evidence := make([]map[string]any, 0, len(sources))
+	lowest, highest := readings[sources[0].ID], readings[sources[0].ID]
+	for _, source := range sources {
+		r := readings[source.ID]
+		evidence = append(evidence, r.evidence())
+		if r.Balance.Cmp(lowest.Balance) < 0 {
+			lowest = r
 		}
-		if minimum == nil || resolved.Balance.Cmp(minimum.Balance) < 0 {
-			candidate := resolved
-			minimum = &candidate
-		}
-		if maximum == nil || resolved.Balance.Cmp(maximum.Balance) > 0 {
-			candidate := resolved
-			maximum = &candidate
+		if r.Balance.Cmp(highest.Balance) > 0 {
+			highest = r
 		}
 	}
-
-	spread := new(big.Int).Sub(maximum.Balance, minimum.Balance)
+	missing := missingSources(sources, readings)
+	spread := new(big.Int).Sub(highest.Balance, lowest.Balance)
 	return Outcome{
 		Fingerprint: fingerprintFor("asset", asset),
 		Passed:      len(missing) == 0 && spread.Cmp(tolerance) <= 0,
+		Gap:         spread.String(),
 		Evidence: map[string]any{
 			"schemaVersion":  2,
 			"operation":      "source_consensus",
 			"asset":          asset,
-			"sources":        sourceEvidence,
-			"minimumSource":  minimum.Spec.ID,
-			"minimumBalance": minimum.Balance.String(),
-			"maximumSource":  maximum.Spec.ID,
-			"maximumBalance": maximum.Balance.String(),
+			"sources":        evidence,
+			"minimumSource":  lowest.Source.ID,
+			"minimumBalance": lowest.Balance.String(),
+			"maximumSource":  highest.Source.ID,
+			"maximumBalance": highest.Balance.String(),
 			"spread":         spread.String(),
 			"tolerance":      tolerance.String(),
 			"missingSources": missing,
 		},
 	}
-}
-
-func requireSameSourceAsset(sources []V2NamedSource, operation string) error {
-	asset := sources[0].Asset
-	for i := 1; i < len(sources); i++ {
-		if sources[i].Asset != asset {
-			return fmt.Errorf("%w: %s sources must declare the same asset (field: sources[%d].asset)", ErrInvalidSpec, operation, i)
-		}
-	}
-	return nil
 }

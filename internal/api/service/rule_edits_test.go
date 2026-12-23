@@ -40,8 +40,8 @@ func (k *knownLedgers) ValidateHoldingsQuery(ctx context.Context, name string, q
 	return k.ValidateQuery(ctx, name, query)
 }
 
-func (k *knownLedgers) ListHoldings(context.Context, string, json.RawMessage, string, int) (engine.Holdings, error) {
-	return engine.Holdings{}, errors.New("not used")
+func (k *knownLedgers) ListHoldings(context.Context, string, json.RawMessage, string, int) ([]engine.Holding, error) {
+	return nil, errors.New("not used")
 }
 
 func (k *knownLedgers) ListAccounts(_ context.Context, name string, _ json.RawMessage, _ int) ([]engine.Account, error) {
@@ -58,7 +58,7 @@ func newKnownLedgersFixture(t *testing.T, l *knownLedgers) *portFixture {
 func boundsSpec(t *testing.T, ledgerName, maxAmount string) json.RawMessage {
 	t.Helper()
 	b, err := json.Marshal(templates.BalanceBoundsSpec{
-		Source: templates.V2NamedSource{ID: "books", Ledger: ledgerName, Query: json.RawMessage(`{"$match":{"address":"a"}}`), Asset: "USD/2"},
+		Source: templates.Source{ID: "books", Ledger: ledgerName, Query: json.RawMessage(`{"$match":{"address":"a"}}`), Asset: "USD/2"},
 		Bounds: map[string]templates.BalanceBound{"USD/2": {Max: maxAmount}},
 	})
 	require.NoError(t, err)
@@ -187,11 +187,11 @@ func TestAnAccountMetadataSourceThroughTheService(t *testing.T) {
 	}
 	f := newKnownLedgersFixture(t, l)
 	spec, err := json.Marshal(templates.BalanceEquationSpec{
-		Sources: []templates.V2NamedSource{
+		Sources: []templates.Source{
 			{ID: "books", Ledger: "sub", Query: json.RawMessage(`{"$match":{"address":"a"}}`), Asset: "USD/2"},
 			{ID: "psp", Kind: templates.SourceAccountMetadata, Ledger: "psp", Query: json.RawMessage(`{"$match":{"address":"psp:*"}}`), MetadataKey: "pspBalance", Asset: "USD/2"},
 		},
-		Terms: []templates.BalanceEquationTerm{{Source: "books", Coefficient: 1}, {Source: "psp", Coefficient: -1}},
+		Terms: []templates.Term{{Source: "books", Coefficient: 1}, {Source: "psp", Coefficient: -1}},
 	})
 	require.NoError(t, err)
 	enabled := true
@@ -206,5 +206,5 @@ func TestAnAccountMetadataSourceThroughTheService(t *testing.T) {
 	alert := f.onlyAlert(r.ID)
 	var evidence map[string]any
 	require.NoError(t, json.Unmarshal(alert.Evidence, &evidence))
-	assert.Equal(t, "30", templates.GapAmount(evidence), "100 on the books, 70 at the PSP")
+	assert.Equal(t, "30", evidence["residual"], "100 on the books, 70 at the PSP")
 }

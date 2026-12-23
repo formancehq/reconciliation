@@ -23,8 +23,3 @@ type Holding struct {
 
 // Balance is the signed balance of the holding.
 func (h Holding) Balance() *big.Int { return new(big.Int).Sub(h.Input, h.Output) }
-
-// Holdings is the answer of LedgerResolver.ListHoldings.
-type Holdings struct {
-	Accounts []Holding
-}

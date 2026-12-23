@@ -120,7 +120,7 @@ The fields, and why each one has its shape:
 
 | Field | Rule |
 |---|---|
-| `items` | A `V2NamedSource` of kind `ledger`, with one named asset. Its query selects the whole item universe. Every segment query is joined to it with `and`. |
+| `items` | A `Source` of kind `ledger`, with one named asset. Its query selects the whole item universe. Every segment query is joined to it with `and`. |
 | `clock.key` | The metadata key that dates the item. It must be declared on the Ledger (`datetime` or an integer type) and indexed for accounts. Rule creation probes it through `Queries()` and `ValidateQuery`, as `stale_holds` did. |
 | `clock.meaning` | `entered`: the key holds when the item entered its current state, and the deadline is entry plus the segment's limit. `due`: the key holds the deadline itself, such as a processor's hold expiry, and the limit is an optional grace period. |
 | `clock.fallback` | The second key, used when an item does not carry the first one. Expiry-else-creation from `stale_holds` is `{key: expires_at, meaning: due}` with a fallback `{key: created_at, meaning: entered}`. The query expresses it as an `$or` over `$exists`, as before. |

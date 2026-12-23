@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	"reflect"
 	"sort"
 	"strings"
 
@@ -82,9 +81,6 @@ func unmarshalSpec(raw json.RawMessage, into any) error {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(into); err != nil {
 		if field, ok := unknownField(err); ok {
-			if field == "tolerance" && hasJSONField(into, "tolerances") {
-				return fmt.Errorf("%w: tolerance was replaced by tolerances, a map of asset to an integer in minor units (field: tolerance)", ErrInvalidSpec)
-			}
 			return fmt.Errorf("%w: unknown field %q", ErrInvalidSpec, field)
 		}
 		return fmt.Errorf("%w: %v", ErrInvalidSpec, err)
@@ -128,20 +124,14 @@ func unknownField(err error) (string, bool) {
 	return strings.Trim(rest, `"`), true
 }
 
-// hasJSONField reports whether the struct v points to has a field encoded
-// under name.
-func hasJSONField(v any, name string) bool {
-	t := reflect.TypeOf(v)
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t == nil || t.Kind() != reflect.Struct {
-		return false
-	}
-	for f := range t.Fields() {
-		if tag, _, _ := strings.Cut(f.Tag.Get("json"), ","); tag == name {
-			return true
+// missingSources lists, in the order of the spec, the sources that report
+// nothing for the asset. It is never nil.
+func missingSources(sources []Source, readings map[string]reading) []string {
+	missing := []string{}
+	for _, s := range sources {
+		if !readings[s.ID].Present {
+			missing = append(missing, s.ID)
 		}
 	}
-	return false
+	return missing
 }

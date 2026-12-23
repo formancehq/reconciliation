@@ -29,5 +29,5 @@ type LedgerResolver interface {
 	// ListAccounts does. A large answer takes several pages, each read from
 	// its own snapshot: one account's figures agree with each other, and two
 	// accounts' figures can be a moment apart.
-	ListHoldings(ctx context.Context, ledger string, query json.RawMessage, asset string, limit int) (Holdings, error)
+	ListHoldings(ctx context.Context, ledger string, query json.RawMessage, asset string, limit int) ([]Holding, error)
 }

@@ -16,7 +16,7 @@ import (
 // the source does not hold the asset; inclusive min and max, either optional;
 // excursion = balance - min below, balance - max above, 0 inside;
 // breachedBound only on a failing outcome.
-func refBalanceBounds(source V2NamedSource, holds map[string]refHolding, bounds map[string]BalanceBound) []refOutcome {
+func refBalanceBounds(source Source, holds map[string]refHolding, bounds map[string]BalanceBound) []refOutcome {
 	assets := make([]string, 0, len(bounds))
 	for a := range bounds {
 		assets = append(assets, a)
@@ -108,7 +108,7 @@ func TestProperty_BalanceBounds(t *testing.T) {
 		id := propIDs(r, 1)[0]
 		holds := map[string]refHolding{}
 		bounds := map[string]BalanceBound{}
-		var source V2NamedSource
+		var source Source
 		if r.IntN(3) == 0 {
 			// Wildcard: the table names some held assets and some that are not.
 			pool := randAssetPool(r)
@@ -162,7 +162,7 @@ func TestProperty_BalanceBounds(t *testing.T) {
 			if o.Evidence["source"].(map[string]any)["present"] == false {
 				stats["not held"]++
 			}
-			if gap := GapAmount(o.Evidence); (gap == "0") != o.Passed {
+			if gap := o.Gap; (gap == "0") != o.Passed {
 				f.fail("%s: gap %q but passed=%v", ctx, gap, o.Passed)
 			}
 		}

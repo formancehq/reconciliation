@@ -519,9 +519,9 @@ func (d *scenarioData) AggregateBalance(context.Context, string, json.RawMessage
 	return out, nil
 }
 
-func (d *scenarioData) ListHoldings(_ context.Context, _ string, query json.RawMessage, _ string, _ int) (engine.Holdings, error) {
+func (d *scenarioData) ListHoldings(_ context.Context, _ string, query json.RawMessage, _ string, _ int) ([]engine.Holding, error) {
 	if d.down {
-		return engine.Holdings{}, errors.New("the ledger is down")
+		return nil, errors.New("the ledger is down")
 	}
 	// A second read asks for the accounts it names: "$or" of addresses.
 	var named struct {
@@ -532,7 +532,7 @@ func (d *scenarioData) ListHoldings(_ context.Context, _ string, query json.RawM
 		} `json:"$or"`
 	}
 	if err := json.Unmarshal(query, &named); err != nil {
-		return engine.Holdings{}, err
+		return nil, err
 	}
 	asked := map[string]bool{}
 	for _, m := range named.Or {
@@ -549,7 +549,7 @@ func (d *scenarioData) ListHoldings(_ context.Context, _ string, query json.RawM
 	if named.Or == nil {
 		d.afterRead()
 	}
-	return engine.Holdings{Accounts: out}, nil
+	return out, nil
 }
 
 // gaps is what a rule must find on the current balances: the amount of each

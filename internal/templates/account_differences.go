@@ -35,10 +35,7 @@ const (
 	maxAccountEvidenceBytes = 1024
 	// recheckChunk bounds the addresses of one exact read.
 	recheckChunk = 100
-	// maxAmountDigits bounds an amount read from metadata, as it bounds a limit.
-	maxAmountDigits = 78
-
-	bpsScale = 10_000
+	bpsScale     = 10_000
 )
 
 // MaxAlertsPerEvaluation bounds AccountDifferencesSpec.MaxAlerts: each alert
@@ -87,9 +84,9 @@ type AccountLimit struct {
 
 // AccountDifferencesSpec is the typed spec for account_differences.
 type AccountDifferencesSpec struct {
-	Accounts    V2NamedSource `json:"accounts"`
-	Limit       AccountLimit  `json:"limit"`
-	ContextKeys []string      `json:"contextKeys,omitempty"`
+	Accounts    Source       `json:"accounts"`
+	Limit       AccountLimit `json:"limit"`
+	ContextKeys []string     `json:"contextKeys,omitempty"`
 	// MaxAccountsScanned lowers the engine's accounts budget for this rule.
 	MaxAccountsScanned *int `json:"maxAccountsScanned,omitempty"`
 	// AlertPer is "rule", one alert for the set (the default), or "account",
@@ -113,20 +110,6 @@ func MaxAlerts(kind models.TemplateKind, raw json.RawMessage) int {
 // perAccount reports whether the rule has one alert per account.
 func (spec *AccountDifferencesSpec) perAccount() bool { return spec.AlertPer == AlertPerAccount }
 
-// accountRow is what the evidence of one account's alert says about it.
-type accountRow struct {
-	Account string `json:"account"`
-	Asset   string `json:"asset"`
-	Balance string `json:"balance"`
-	State   string `json:"state"`
-	Reason  string `json:"reason,omitempty"`
-	// Reported and LimitApplied are set with a limit in basis points, when the
-	// reported amount reads. LimitApplied is rounded down, for display only.
-	Reported     string                  `json:"reported,omitempty"`
-	LimitApplied string                  `json:"limitApplied,omitempty"`
-	Context      map[string]ContextValue `json:"context,omitempty"`
-}
-
 // ContextValue is the value of one context key on an account.
 type ContextValue struct {
 	Value *string `json:"value,omitempty"`
@@ -144,7 +127,7 @@ func (*AccountDifferences) Kind() models.TemplateKind { return models.TemplateAc
 
 // accountLimit is a parsed AccountLimit: bounds, or a share when bps is set.
 type accountLimit struct {
-	bounds resolvedBound
+	bounds bounds
 	bps    *big.Int
 	of     string
 	volume string
@@ -167,23 +150,18 @@ func (l AccountLimit) resolve() (accountLimit, error) {
 }
 
 func (l AccountLimit) resolveBounds() (accountLimit, error) {
-	minimum, err := parseSignedInteger(l.Min, "limit.min")
-	if err != nil {
+	b, err := parseBounds(BalanceBound{Min: l.Min, Max: l.Max}, "limit")
+	switch {
+	case err != nil:
 		return accountLimit{}, err
-	}
-	maximum, err := parseSignedInteger(l.Max, "limit.max")
-	if err != nil {
-		return accountLimit{}, err
-	}
 	// The read skips an account that holds nothing, so a limit that refuses
 	// zero would pass on an emptied account.
-	if minimum != nil && minimum.Sign() > 0 {
-		return accountLimit{}, fmt.Errorf("%w: limit.min must be zero or less, because an account at zero is always within its limit (got %s) (field: limit.min)", ErrInvalidSpec, minimum)
+	case b.min != nil && b.min.Sign() > 0:
+		return accountLimit{}, fmt.Errorf("%w: limit.min must be zero or less, because an account at zero is always within its limit (got %s) (field: limit.min)", ErrInvalidSpec, b.min)
+	case b.max != nil && b.max.Sign() < 0:
+		return accountLimit{}, fmt.Errorf("%w: limit.max must be zero or more, because an account at zero is always within its limit (got %s) (field: limit.max)", ErrInvalidSpec, b.max)
 	}
-	if maximum != nil && maximum.Sign() < 0 {
-		return accountLimit{}, fmt.Errorf("%w: limit.max must be zero or more, because an account at zero is always within its limit (got %s) (field: limit.max)", ErrInvalidSpec, maximum)
-	}
-	return accountLimit{bounds: resolvedBound{Min: minimum, Max: maximum}}, nil
+	return accountLimit{bounds: b}, nil
 }
 
 func (l AccountLimit) resolveShare() (accountLimit, error) {
@@ -232,136 +210,129 @@ func (l accountLimit) reported(h engine.Holding) (amount *big.Int, ok bool) {
 	return new(big.Int).SetString(raw, 10)
 }
 
-// accountVerdict is one account against its limit. An account at zero has
-// neither within nor above set.
+// accountVerdict is one account against its limit.
 type accountVerdict struct {
-	balance    *big.Int
-	within     bool
-	above      bool
-	unreadable bool
-	reported   *big.Int
-	applied    *big.Int
+	balance       *big.Int
+	state, reason string
+	// reported and applied are set with a limit in basis points, when the
+	// reported amount reads. applied is rounded down, for display only.
+	reported, applied *big.Int
 }
 
 // check compares one account with its limit, with no division and no rounding.
 // Zero is always within, so an unreadable amount only fails an account that
 // still holds something.
 func (l accountLimit) check(h engine.Holding) accountVerdict {
-	v := accountVerdict{balance: h.Balance()}
+	v := accountVerdict{balance: h.Balance(), state: accountZero}
 	if v.balance.Sign() == 0 {
 		return v
 	}
+	var within bool
 	if l.bps == nil {
-		v.within, _ = l.bounds.within(v.balance)
-		v.above = !v.within
-		return v
+		within = l.bounds.excursion(v.balance).Sign() == 0
+	} else {
+		reported, ok := l.reported(h)
+		if !ok {
+			v.state, v.reason = accountAbove, reasonReportedAmountUnreadable
+			return v
+		}
+		scale := big.NewInt(bpsScale)
+		share := new(big.Int).Abs(reported)
+		share.Mul(share, l.bps)
+		within = new(big.Int).Mul(new(big.Int).Abs(v.balance), scale).Cmp(share) <= 0
+		v.reported, v.applied = reported, new(big.Int).Quo(share, scale)
 	}
-	reported, ok := l.reported(h)
-	if !ok {
-		v.above, v.unreadable = true, true
-		return v
+	if within {
+		v.state = accountWithin
+	} else {
+		v.state, v.reason = accountAbove, reasonOverLimit
 	}
-	share := new(big.Int).Abs(reported)
-	share.Mul(share, l.bps)
-	scaled := new(big.Int).Abs(v.balance)
-	scaled.Mul(scaled, big.NewInt(bpsScale))
-	v.reported, v.applied = reported, new(big.Int).Quo(share, big.NewInt(bpsScale))
-	v.within = scaled.Cmp(share) <= 0
-	v.above = !v.within
 	return v
 }
 
-func (t *AccountDifferences) Validate(raw json.RawMessage) error {
-	var spec AccountDifferencesSpec
+func (*AccountDifferences) parse(raw json.RawMessage) (spec AccountDifferencesSpec, limit accountLimit, err error) {
 	if err := unmarshalSpec(raw, &spec); err != nil {
-		return err
+		return spec, limit, err
 	}
-	if err := spec.Accounts.validateAt("accounts"); err != nil {
-		return err
+	if err := spec.Accounts.validate("accounts"); err != nil {
+		return spec, limit, err
 	}
-	if kind := spec.Accounts.effectiveKind(); kind != SourceLedger {
-		return fmt.Errorf("%w: Source %q kind must be %q, because the balance of each account is checked (got %q) (field: accounts.kind)",
-			ErrInvalidSpec, spec.Accounts.displayLabel(), SourceLedger, kind)
+	if limit, err = spec.Limit.resolve(); err != nil {
+		return spec, limit, err
 	}
-	if spec.Accounts.wildcard() {
-		return fmt.Errorf("%w: Source %q must name one asset, because a limit in minor units means nothing across currencies: use one rule per asset (field: accounts.asset)",
-			ErrInvalidSpec, spec.Accounts.displayLabel())
+	refuse := func(format string, args ...any) (AccountDifferencesSpec, accountLimit, error) {
+		return spec, limit, fmt.Errorf("%w: %s", ErrInvalidSpec, fmt.Sprintf(format, args...))
 	}
-	if _, err := spec.Limit.resolve(); err != nil {
-		return err
-	}
-	if len(spec.ContextKeys) > maxContextKeys {
-		return fmt.Errorf("%w: contextKeys must contain at most %d keys (got %d) (field: contextKeys)", ErrInvalidSpec, maxContextKeys, len(spec.ContextKeys))
+	name := spec.Accounts.displayLabel()
+	switch {
+	case spec.Accounts.kind() != SourceLedger:
+		return refuse("Source %q kind must be %q, because the balance of each account is checked (got %q) (field: accounts.kind)", name, SourceLedger, spec.Accounts.kind())
+	case spec.Accounts.wildcard():
+		return refuse("Source %q must name one asset, because a limit in minor units means nothing across currencies: use one rule per asset (field: accounts.asset)", name)
+	case len(spec.ContextKeys) > maxContextKeys:
+		return refuse("contextKeys must contain at most %d keys (got %d) (field: contextKeys)", maxContextKeys, len(spec.ContextKeys))
+	case spec.AlertPer != "" && spec.AlertPer != AlertPerRule && spec.AlertPer != AlertPerAccount:
+		return refuse("alertPer must be %q or %q (got %q) (field: alertPer)", AlertPerRule, AlertPerAccount, spec.AlertPer)
+	case spec.MaxAlerts != nil && !spec.perAccount():
+		return refuse("maxAlerts needs alertPer %q: with one alert per rule there is nothing to limit (field: maxAlerts)", AlertPerAccount)
+	case outside(spec.MaxAlerts, MaxAlertsPerEvaluation):
+		return refuse("maxAlerts must be between 1 and %d (got %d) (field: maxAlerts)", MaxAlertsPerEvaluation, *spec.MaxAlerts)
+	case outside(spec.MaxAccountsScanned, engine.MaxAccountsScanned):
+		return refuse("maxAccountsScanned must be between 1 and %d (got %d) (field: maxAccountsScanned)", engine.MaxAccountsScanned, *spec.MaxAccountsScanned)
 	}
 	for i, key := range spec.ContextKeys {
-		if key == "" {
-			return fmt.Errorf("%w: contextKeys[%d] is empty (field: contextKeys[%d])", ErrInvalidSpec, i, i)
-		}
-		if slices.Contains(spec.ContextKeys[:i], key) {
-			return fmt.Errorf("%w: contextKeys names %q twice (field: contextKeys[%d])", ErrInvalidSpec, key, i)
+		if key == "" || slices.Contains(spec.ContextKeys[:i], key) {
+			return refuse("contextKeys must name each key once, and none empty (got %q) (field: contextKeys[%d])", key, i)
 		}
 	}
-	if spec.AlertPer != "" && spec.AlertPer != AlertPerRule && spec.AlertPer != AlertPerAccount {
-		return fmt.Errorf("%w: alertPer must be %q or %q (got %q) (field: alertPer)", ErrInvalidSpec, AlertPerRule, AlertPerAccount, spec.AlertPer)
-	}
-	if spec.MaxAlerts != nil && !spec.perAccount() {
-		return fmt.Errorf("%w: maxAlerts needs alertPer %q: with one alert per rule there is nothing to limit (field: maxAlerts)", ErrInvalidSpec, AlertPerAccount)
-	}
-	if spec.MaxAlerts != nil && (*spec.MaxAlerts < 1 || *spec.MaxAlerts > MaxAlertsPerEvaluation) {
-		return fmt.Errorf("%w: maxAlerts must be between 1 and %d (got %d) (field: maxAlerts)", ErrInvalidSpec, MaxAlertsPerEvaluation, *spec.MaxAlerts)
-	}
-	if most := engine.MaxAccountsScanned; spec.MaxAccountsScanned != nil && (*spec.MaxAccountsScanned < 1 || *spec.MaxAccountsScanned > most) {
-		return fmt.Errorf("%w: maxAccountsScanned must be between 1 and %d (got %d) (field: maxAccountsScanned)", ErrInvalidSpec, most, *spec.MaxAccountsScanned)
-	}
-	return nil
+	return spec, limit, nil
 }
 
-func (t *AccountDifferences) Queries(raw json.RawMessage) ([]SourceSpec, error) {
-	var spec AccountDifferencesSpec
-	if err := unmarshalSpec(raw, &spec); err != nil {
-		return nil, err
-	}
-	source := spec.Accounts.sourceSpec()
-	source.Holdings = true
-	return []SourceSpec{source}, nil
+// outside reports an optional number that is not between 1 and most.
+func outside(n *int, most int) bool { return n != nil && (*n < 1 || *n > most) }
+
+func (t *AccountDifferences) Validate(raw json.RawMessage) error {
+	_, _, err := t.parse(raw)
+	return err
 }
 
-func (t *AccountDifferences) Evaluate(
-	ctx context.Context,
-	raw json.RawMessage,
-	ledger engine.LedgerResolver,
-	alerted []string,
-) ([]Outcome, error) {
-	var spec AccountDifferencesSpec
-	if err := unmarshalSpec(raw, &spec); err != nil {
+func (t *AccountDifferences) Queries(raw json.RawMessage) ([]Source, error) {
+	spec, _, err := t.parse(raw)
+	if err != nil {
 		return nil, err
 	}
-	limit, err := spec.Limit.resolve()
+	spec.Accounts.Holdings = true
+	return []Source{spec.Accounts}, nil
+}
+
+func (t *AccountDifferences) Evaluate(ctx context.Context, raw json.RawMessage, ledger engine.LedgerResolver, alerted []string) ([]Outcome, error) {
+	spec, limit, err := t.parse(raw)
 	if err != nil {
 		return nil, err
 	}
 	budget := engine.MaxAccountsScanned
 	if spec.MaxAccountsScanned != nil {
-		budget = min(budget, *spec.MaxAccountsScanned)
+		budget = *spec.MaxAccountsScanned
 	}
-
 	source := spec.Accounts
-	read, err := ledger.ListHoldings(ctx, source.Ledger, source.Query, source.Asset, budget)
+	accounts, err := ledger.ListHoldings(ctx, source.Ledger, source.Query, source.Asset, budget)
 	if err != nil {
 		return nil, fmt.Errorf("resolve Source %q: %w", source.displayLabel(), err)
 	}
 
 	tally := newAccountTally()
-	var perAccount []Outcome
+	limitEvidence := limit.evidence()
+	summary := Outcome{Fingerprint: fingerprintFor("accounts", source.ID, "asset", source.Asset), Summary: spec.perAccount()}
+	outcomes := []Outcome{summary}
 	active := map[string]bool{}
 	for _, fp := range alerted {
 		active[fp] = true
 	}
-	for _, h := range read.Accounts {
+	for _, h := range accounts {
 		v := limit.check(h)
 		tally.add(v)
-		if fp := spec.accountFingerprint(h.Address); spec.perAccount() && (v.above || active[fp]) {
-			perAccount = append(perAccount, Outcome{Fingerprint: fp, Passed: !v.above, Evidence: spec.accountEvidence(h, v, limit)})
+		if fp := spec.accountFingerprint(h.Address); spec.perAccount() && (v.state == accountAbove || active[fp]) {
+			outcomes = append(outcomes, spec.accountOutcome(h, v, limitEvidence))
 			delete(active, fp)
 		}
 	}
@@ -370,7 +341,7 @@ func (t *AccountDifferences) Evaluate(
 		if err != nil {
 			return nil, fmt.Errorf("resolve Source %q: read the accounts of active alerts: %w", source.displayLabel(), err)
 		}
-		perAccount = append(perAccount, gone...)
+		outcomes = append(outcomes, gone...)
 	}
 
 	evidence := tally.evidence()
@@ -378,24 +349,16 @@ func (t *AccountDifferences) Evaluate(
 	evidence["operation"] = string(models.TemplateAccountDifferences)
 	evidence["asset"] = source.Asset
 	evidence["source"] = accountsSourceEvidence(source)
-	evidence["limit"] = limit.evidence()
+	evidence["limit"] = limitEvidence
 	if spec.perAccount() {
 		evidence["alertPer"] = AlertPerAccount
-		summary := Outcome{
-			Fingerprint: fingerprintFor("accounts", source.ID, "asset", source.Asset),
-			Passed:      tally.above == 0, Evidence: evidence, Summary: true,
-		}
-		return append([]Outcome{summary}, perAccount...), nil
 	}
-	return []Outcome{{
-		Fingerprint: fingerprintFor("accounts", source.ID, "asset", source.Asset),
-		Passed:      tally.above == 0,
-		Evidence:    evidence,
-	}}, nil
+	outcomes[0].Passed, outcomes[0].Evidence = tally.above == 0, evidence
+	return outcomes, nil
 }
 
-func accountsSourceEvidence(source V2NamedSource) map[string]any {
-	out := map[string]any{"id": source.ID, "kind": string(source.effectiveKind()), "ledger": source.Ledger, "asset": source.Asset}
+func accountsSourceEvidence(source Source) map[string]any {
+	out := map[string]any{"id": source.ID, "kind": string(source.kind()), "ledger": source.Ledger, "asset": source.Asset}
 	if source.Label != "" {
 		out["label"] = source.Label
 	}
@@ -421,26 +384,24 @@ func newAccountTally() *accountTally {
 
 func (t *accountTally) add(v accountVerdict) {
 	t.read++
-	positive, negative := t.withinPositive, t.withinNegative
-	switch {
-	case v.above:
-		t.above++
-		positive, negative = t.abovePositive, t.aboveNegative
-	default:
-		t.ok++
-		if !v.within {
-			return // at zero: no total moves
-		}
-		t.within++
-	}
-	if v.unreadable {
+	if v.reason == reasonReportedAmountUnreadable {
 		t.unreadable++
 	}
-	total := positive
-	if v.balance.Sign() < 0 {
-		total = negative
+	positive, negative := t.withinPositive, t.withinNegative
+	switch v.state {
+	case accountAbove:
+		t.above++
+		positive, negative = t.abovePositive, t.aboveNegative
+	case accountWithin:
+		t.ok++
+		t.within++
+	default:
+		t.ok++
 	}
-	total.Add(total, v.balance)
+	if v.balance.Sign() < 0 {
+		positive = negative
+	}
+	positive.Add(positive, v.balance)
 }
 
 func (t *accountTally) evidence() map[string]any {
@@ -455,29 +416,6 @@ func (t *accountTally) evidence() map[string]any {
 		"abovePositive":      t.abovePositive.String(),
 		"aboveNegative":      t.aboveNegative.String(),
 	}
-}
-
-// row renders one account, its context values cut at cut bytes.
-func (spec *AccountDifferencesSpec) row(h engine.Holding, v accountVerdict, cut int) accountRow {
-	row := accountRow{
-		Account: h.Address, Asset: spec.Accounts.Asset, Balance: v.balance.String(),
-		Context: accountContext(h.Metadata, spec.ContextKeys, cut),
-	}
-	switch {
-	case v.above:
-		row.State, row.Reason = accountAbove, reasonOverLimit
-		if v.unreadable {
-			row.Reason = reasonReportedAmountUnreadable
-		}
-	case v.within:
-		row.State = accountWithin
-	default:
-		row.State = accountZero
-	}
-	if v.reported != nil {
-		row.Reported, row.LimitApplied = v.reported.String(), v.applied.String()
-	}
-	return row
 }
 
 // AccountAlert reports whether a fingerprint is the one of an account's alert
@@ -498,29 +436,31 @@ func (spec *AccountDifferencesSpec) accountPrefix() string {
 	return fingerprintFor("ledger", spec.Accounts.Ledger, "asset", spec.Accounts.Asset, "account", "")
 }
 
-// accountEvidence is the evidence of one account's alert, under
-// maxAccountEvidenceBytes: its context values are cut shorter until it fits.
-func (spec *AccountDifferencesSpec) accountEvidence(h engine.Holding, v accountVerdict, limit accountLimit) map[string]any {
-	for cut := maxContextValueBytes; ; cut /= 2 {
-		row := spec.row(h, v, cut)
-		ev := map[string]any{
-			"schemaVersion": 2, "operation": operationAccountDifference,
-			"ledger": spec.Accounts.Ledger, "account": row.Account, "asset": row.Asset, "balance": row.Balance,
-			"state": row.State, "limit": limit.evidence(),
-		}
-		if row.Reason != "" {
-			ev["reason"] = row.Reason
-		}
-		if row.Reported != "" {
-			ev["reported"], ev["limitApplied"] = row.Reported, row.LimitApplied
-		}
-		if row.Context != nil {
-			ev["context"] = row.Context
-		}
+// accountOutcome is the outcome of one account's alert. Its evidence stays
+// under maxAccountEvidenceBytes: the context values are cut shorter until it
+// fits.
+func (spec *AccountDifferencesSpec) accountOutcome(h engine.Holding, v accountVerdict, limit map[string]any) Outcome {
+	ev := map[string]any{
+		"schemaVersion": 2, "operation": operationAccountDifference,
+		"ledger": spec.Accounts.Ledger, "account": h.Address, "asset": spec.Accounts.Asset, "balance": v.balance.String(),
+		"state": v.state,
+	}
+	if limit != nil {
+		ev["limit"] = limit
+	}
+	if v.reason != "" {
+		ev["reason"] = v.reason
+	}
+	if v.reported != nil {
+		ev["reported"], ev["limitApplied"] = v.reported.String(), v.applied.String()
+	}
+	for cut := maxContextValueBytes; len(spec.ContextKeys) > 0; cut /= 2 {
+		ev["context"] = accountContext(h.Metadata, spec.ContextKeys, cut)
 		if b, err := json.Marshal(ev); cut == 0 || (err == nil && len(b) <= maxAccountEvidenceBytes) {
-			return ev
+			break
 		}
 	}
+	return Outcome{Fingerprint: spec.accountFingerprint(h.Address), Passed: v.state != accountAbove, Gap: v.balance.String(), Evidence: ev}
 }
 
 // recheck reads the exact address of each active alert the query no longer
@@ -549,12 +489,12 @@ func (spec *AccountDifferencesSpec) recheck(ctx context.Context, ledger engine.L
 		if err != nil {
 			return nil, err
 		}
-		read, err := ledger.ListHoldings(ctx, spec.Accounts.Ledger, query, spec.Accounts.Asset, len(chunk))
+		accounts, err := ledger.ListHoldings(ctx, spec.Accounts.Ledger, query, spec.Accounts.Asset, len(chunk))
 		if err != nil {
 			return nil, err
 		}
 		held := map[string]engine.Holding{}
-		for _, h := range read.Accounts {
+		for _, h := range accounts {
 			held[h.Address] = h
 		}
 		for _, address := range chunk {
@@ -565,10 +505,9 @@ func (spec *AccountDifferencesSpec) recheck(ctx context.Context, ledger engine.L
 			if !found {
 				h = engine.Holding{Address: address, Input: new(big.Int), Output: new(big.Int)}
 			}
-			ev := spec.accountEvidence(h, accountVerdict{balance: new(big.Int)}, accountLimit{})
-			ev["found"] = found
-			delete(ev, "limit")
-			out = append(out, Outcome{Fingerprint: spec.accountFingerprint(address), Passed: true, Evidence: ev})
+			o := spec.accountOutcome(h, accountVerdict{balance: new(big.Int), state: accountZero}, nil)
+			o.Evidence["found"] = found
+			out = append(out, o)
 		}
 	}
 	return out, nil
@@ -577,9 +516,6 @@ func (spec *AccountDifferencesSpec) recheck(ctx context.Context, ledger engine.L
 // accountContext copies the context keys of one account. A missing key is
 // shown as missing: it never changes the verdict.
 func accountContext(metadata map[string]string, keys []string, cut int) map[string]ContextValue {
-	if len(keys) == 0 {
-		return nil
-	}
 	out := make(map[string]ContextValue, len(keys))
 	for _, key := range keys {
 		value, present := metadata[key]

@@ -15,7 +15,7 @@ import (
 func TestSourceConsensus_Validate(t *testing.T) {
 	t.Parallel()
 	valid := SourceConsensusSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			v2LedgerSource("book", "books", anyQuery, "USD/2"),
 			v2LedgerSource("bank", "bank", anyQuery, "USD/2"),
 			v2LedgerSource("processor", "processor", anyQuery, "USD/2"),
@@ -25,7 +25,7 @@ func TestSourceConsensus_Validate(t *testing.T) {
 	requireValidSpec(t, NewSourceConsensus(), valid)
 
 	differentAsset := valid
-	differentAsset.Sources = append([]V2NamedSource(nil), valid.Sources...)
+	differentAsset.Sources = append([]Source(nil), valid.Sources...)
 	differentAsset.Sources[2].Asset = "EUR/2"
 	if err := NewSourceConsensus().Validate(mustJSON(t, differentAsset)); !errors.Is(err, ErrInvalidSpec) {
 		t.Fatalf("different assets: expected ErrInvalidSpec, got %v", err)
@@ -52,7 +52,7 @@ func TestSourceConsensus_ExactSpread(t *testing.T) {
 		"proc|" + qC:  {"USD/2": new(big.Int).Add(new(big.Int).Set(base), big.NewInt(7))},
 	}}
 	spec := SourceConsensusSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			v2LedgerSource("book", "books", qA, "USD/2"),
 			v2LedgerSource("bank", "bank", qB, "USD/2"),
 			v2LedgerSource("processor", "proc", qC, "USD/2"),
@@ -82,7 +82,7 @@ func TestSourceConsensus_MissingSourceFails(t *testing.T) {
 		"bank|" + q:  {},
 	}}
 	spec := SourceConsensusSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			v2LedgerSource("book", "books", q, "USD/2"),
 			v2LedgerSource("bank", "bank", q, "USD/2"),
 		},
@@ -110,7 +110,7 @@ func TestSourceConsensus_EmptyMetadataQueryIsMissing(t *testing.T) {
 		"bank|" + q: nil,
 	}}
 	spec := SourceConsensusSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			{ID: "book", Kind: SourceAccountMetadata, Ledger: "book", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 			{ID: "bank", Kind: SourceAccountMetadata, Ledger: "bank", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 		},
@@ -136,7 +136,7 @@ func TestSourceConsensus_MissingSourceStillResolvesLaterInvalidSource(t *testing
 		"bank|" + q: {{Address: "mirror:bank", Metadata: map[string]string{"amount": "invalid"}}},
 	}}
 	spec := SourceConsensusSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			{ID: "book", Kind: SourceAccountMetadata, Ledger: "book", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 			{ID: "bank", Kind: SourceAccountMetadata, Ledger: "bank", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 		},
@@ -156,7 +156,7 @@ func TestV2MetadataSourcesShareEvaluationAccountBudget(t *testing.T) {
 		"bank|" + q: {{Address: "mirror:bank", Metadata: map[string]string{"amount": "10"}}},
 	}}
 	spec := SourceConsensusSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			{ID: "book", Kind: SourceAccountMetadata, Ledger: "book", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 			{ID: "bank", Kind: SourceAccountMetadata, Ledger: "bank", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 		},
@@ -175,7 +175,7 @@ func TestV2MetadataSourcesAllowZeroMatchAtExhaustedBudget(t *testing.T) {
 		"bank|" + q: nil,
 	}}
 	spec := SourceConsensusSpec{
-		Sources: []V2NamedSource{
+		Sources: []Source{
 			{ID: "book", Kind: SourceAccountMetadata, Ledger: "book", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 			{ID: "bank", Kind: SourceAccountMetadata, Ledger: "bank", Query: json.RawMessage(q), MetadataKey: "amount", Asset: "USD/2"},
 		},

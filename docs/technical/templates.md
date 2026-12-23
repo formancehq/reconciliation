@@ -126,7 +126,7 @@ Reconciliation compares amounts exactly, the way the Ledger keeps them. Checked 
 - **A malformed amount stops the evaluation.** An aggregated volume whose input or output is not a canonical big integer, or which has no asset, makes the read fail (`ERROR`, meta-alert `evaluation.failed`). It is never read as zero.
 - **Metadata sources** (`account_metadata`) sum integer metadata values that the source declares to be minor units of its asset. A missing or non-integer value on a matched account is an error, not zero. A source that matches no account reads `"0"` with `present: false`, like an absent asset.
 - **Tolerances are per asset.** `balance_equation` and `source_consensus` take `tolerances`, a map of asset code to a non-negative integer string in minor units of that asset: `{"USD/2": "5"}` tolerates 5 cents. An asset without an entry is checked exactly. There is no default tolerance and no `*` key: one number cannot mean the same amount on assets of different precision or value. With a fixed-asset source, an entry for any other asset is refused, so a mistyped key cannot leave the asset checked exactly. Under a wildcard, each outcome looks up its own asset, and its evidence reports the `tolerance` applied (`"0"` without an entry). The ratio templates keep their basis-point `toleranceBps`.
-- **Specs are decoded strictly.** An unknown field, at the top level or inside a source, is refused at rule creation with `unknown field "<name>"`. On a template with `tolerances`, a scalar `tolerance` is refused with `tolerance was replaced by tolerances, a map of asset to an integer in minor units`.
+- **Specs are decoded strictly.** An unknown field, at the top level or inside a source, is refused at rule creation with `unknown field "<name>"`, a scalar `tolerance` included.
 
 ## Tolerance and acceptance
 
@@ -137,7 +137,7 @@ alert: it carries a note, ends with `expiresAt`, with the period or when the rul
 (a new tolerance is one), and never changes the verdict. A
 failing run on an accepted alert still records an occurrence when its evidence or amount changed.
 
-An acceptance compares the gap that the evidence reports (`templates.GapAmount`). It never reads the
+An acceptance compares the gap that the template reports (`templates.Outcome.Gap`). It never reads the
 rule's tolerance:
 
 | Template | Tolerance in the spec | Gap the acceptance compares | Unit of the gap |
@@ -798,7 +798,7 @@ func (*MyTemplate) Validate(spec json.RawMessage) error {
     // Parse + check required fields. Return ErrInvalidSpec on failure.
 }
 
-func (*MyTemplate) Queries(spec json.RawMessage) ([]SourceSpec, error) {
+func (*MyTemplate) Queries(spec json.RawMessage) ([]Source, error) {
     // Return the (ledger, query) sources the spec reads, so the service can
     // validate each query against its ledger before a rule is saved.
 }

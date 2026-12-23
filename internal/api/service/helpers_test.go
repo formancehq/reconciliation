@@ -39,9 +39,9 @@ func (f *orchestrationLedger) AggregateBalance(_ context.Context, ledger string,
 	return out, nil
 }
 
-func (f *orchestrationLedger) ListHoldings(_ context.Context, _ string, query json.RawMessage, _ string, _ int) (engine.Holdings, error) {
+func (f *orchestrationLedger) ListHoldings(_ context.Context, _ string, query json.RawMessage, _ string, _ int) ([]engine.Holding, error) {
 	if f.holdings == nil {
-		return engine.Holdings{}, errors.New("no holdings")
+		return nil, errors.New("no holdings")
 	}
 	var exact struct {
 		Or []struct {
@@ -57,9 +57,9 @@ func (f *orchestrationLedger) ListHoldings(_ context.Context, _ string, query js
 				out = append(out, h)
 			}
 		}
-		return engine.Holdings{Accounts: out}, nil
+		return out, nil
 	}
-	return engine.Holdings{Accounts: f.holdings}, nil
+	return f.holdings, nil
 }
 
 func (f *orchestrationLedger) ListAccounts(context.Context, string, json.RawMessage, int) ([]engine.Account, error) {
@@ -75,11 +75,11 @@ func paritySpec(t *testing.T, leftLedger, rightLedger, query string, tol map[str
 		tolerances[asset] = strconv.FormatInt(v, 10)
 	}
 	spec := templates.BalanceEquationSpec{
-		Sources: []templates.V2NamedSource{
+		Sources: []templates.Source{
 			{ID: "left", Ledger: leftLedger, Query: json.RawMessage(query), Asset: templates.AssetWildcard},
 			{ID: "right", Ledger: rightLedger, Query: json.RawMessage(query), Asset: templates.AssetWildcard},
 		},
-		Terms: []templates.BalanceEquationTerm{
+		Terms: []templates.Term{
 			{Source: "left", Coefficient: 1},
 			{Source: "right", Coefficient: -1},
 		},

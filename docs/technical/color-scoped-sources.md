@@ -12,7 +12,7 @@ therefore reachable today, against a shipped ledger, with no new RPC:
 
 1. Stop collapsing on the `AggregateVolumes` call, and key balances by `(asset, color)`. For
    `account_differences`, stop adding the colors of each account in `holdingOf`.
-2. Add an optional `color` to the source spec, and thread it into `resolvedV2Source`.
+2. Add an optional `color` to `templates.Source`, and thread it into its `read`.
 3. Append a `color:` axis to the fingerprint of the templates that fan out.
 4. Carry the bucket in the evidence, so the operator sees which universe broke.
 5. Generalize the `asset: "*"` fan-out from per-asset to per-bucket.

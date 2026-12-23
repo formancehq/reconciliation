@@ -21,7 +21,7 @@ func holding(address string, in, out int64, metadata map[string]string) engine.H
 
 func batches(limit AccountLimit) AccountDifferencesSpec {
 	return AccountDifferencesSpec{
-		Accounts: V2NamedSource{ID: "batches", Ledger: "books", Query: json.RawMessage(batchQuery), Asset: "EUR/2"},
+		Accounts: Source{ID: "batches", Ledger: "books", Query: json.RawMessage(batchQuery), Asset: "EUR/2"},
 		Limit:    limit,
 	}
 }
@@ -61,9 +61,8 @@ func TestAccountDifferences_Budget(t *testing.T) {
 		set  *int
 		want int
 	}{
-		"none":   {nil, engine.MaxAccountsScanned},
-		"lower":  {new(7), 7},
-		"higher": {new(engine.MaxAccountsScanned + 1), engine.MaxAccountsScanned},
+		"none":  {nil, engine.MaxAccountsScanned},
+		"lower": {new(7), 7},
 	} {
 		spec := batches(AccountLimit{Max: "0"})
 		spec.MaxAccountsScanned = tc.set
@@ -81,9 +80,9 @@ type budgetLedger struct {
 	limit int
 }
 
-func (l *budgetLedger) ListHoldings(_ context.Context, _ string, _ json.RawMessage, _ string, limit int) (engine.Holdings, error) {
+func (l *budgetLedger) ListHoldings(_ context.Context, _ string, _ json.RawMessage, _ string, limit int) ([]engine.Holding, error) {
 	l.limit = limit
-	return engine.Holdings{}, errRead
+	return nil, errRead
 }
 
 // TestProperty_AccountDifferences checks the template against the documented

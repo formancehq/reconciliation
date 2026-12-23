@@ -118,7 +118,7 @@ func (s *PortService) evaluator(run alertlife.Run, last *evalResult) alertlife.E
 					extra[alertLabels] = encodeJSON(rule.Labels)
 				}
 			}
-			out = append(out, alertlife.Outcome{Fingerprint: o.Fingerprint, Passed: o.Passed, Amount: templates.GapAmount(o.Evidence), Extra: extra})
+			out = append(out, alertlife.Outcome{Fingerprint: o.Fingerprint, Passed: o.Passed, Amount: o.Gap, Extra: extra})
 		}
 		if summaries != nil {
 			capture[alertlife.FieldEvidence] = encodeJSON(summaries)
@@ -213,7 +213,7 @@ func (r *readTracker) ListAccounts(ctx context.Context, ledger string, query jso
 	return out, err
 }
 
-func (r *readTracker) ListHoldings(ctx context.Context, ledger string, query json.RawMessage, asset string, limit int) (engine.Holdings, error) {
+func (r *readTracker) ListHoldings(ctx context.Context, ledger string, query json.RawMessage, asset string, limit int) ([]engine.Holding, error) {
 	out, err := r.next.ListHoldings(ctx, ledger, query, asset, limit)
 	r.failed = r.failed || err != nil
 	return out, err
