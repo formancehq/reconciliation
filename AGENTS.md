@@ -77,10 +77,11 @@ Before you write or review a page under `docs/`, read `.claude/skills/write-docs
 
 1. The change and its docs, per the table above.
 2. `docs/technical/v3-handover.md` in the same commit: its "Code" line names the previous commit plus the one that follows, and its "Last integration run" line says what was tested. Both lines replace the former text: `git log` keeps the history.
-3. `just tests` passes.
-4. `nix develop --impure --command just pre-commit` leaves no diff: it generates, tidies and lints with the `it` tag, as CI's Dirty job does.
-5. The integration suite passes when the change touches `internal/ledger*`, `internal/controlstate/ledgerstate`, `internal/api/service` or `cmd` (see Tests).
-6. The final diff holds only the change. A check you could not run is reported as not run.
+3. No path added for a rare case without looking first for what can be removed so that the case no longer exists. The commit message says why nothing could go.
+4. `just tests` passes.
+5. `nix develop --impure --command just pre-commit` leaves no diff: it generates, tidies and lints with the `it` tag, as CI's Dirty job does.
+6. The integration suite passes when the change touches `internal/ledger*`, `internal/controlstate/ledgerstate`, `internal/api/service` or `cmd` (see Tests).
+7. The final diff holds only the change. A check you could not run is reported as not run.
 
 ## Known traps
 
