@@ -231,7 +231,7 @@ func (s *PortService) ListRules(ctx context.Context, q store.Page[store.Expressi
 	if err != nil {
 		return nil, portErr(err)
 	}
-	return ledgerPage(q, rules, next, 0, next == ""), nil
+	return ledgerPage(q, rules, next), nil
 }
 
 // matchingRule is the rule of that ID when it matches, else no rule.

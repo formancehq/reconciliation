@@ -374,7 +374,7 @@ export const reconClient = {
     return collectReconPages(page)
   },
   /**
-   * The active alerts: the default view of GET /alerts, open then
+   * The active alerts: the default view of GET /alerts, open and
    * acknowledged. At most ACTIVE_ALERT_PAGES pages; complete is false
    * past that. Resolved alerts only accumulate, so the console never reads
    * them whole: see listAlertsPage.
@@ -388,8 +388,8 @@ export const reconClient = {
   },
   /**
    * One page of GET /alerts. The filters go on the first page; the cursor
-   * carries them, so a later page sends it alone. The server lists each
-   * status in address order (rule, period, fingerprint), not by time.
+   * carries them, so a later page sends it alone. The server lists
+   * them in address order (rule, period, fingerprint), not by time.
    */
   async listAlertsPage(opts: AlertPageOptions = {}) {
     const match: { $match: Record<string, string> }[] = []

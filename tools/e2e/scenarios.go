@@ -837,6 +837,16 @@ func scenarioDeleteSweep(s *seed, sk *sink) {
 	check("the list counts 150 open", len(data(rl)) == 1 && fmt.Sprint(get(data(rl)[0], "alerts", "open")) == "150", "%s", trunc(rl.Raw))
 	one := alertsOf(id, "")[0]["id"].(string)
 	status("ack one of them", call("POST", "/alerts/"+one+"/ack", map[string]any{}), 200)
+	first := call("GET", "/alerts?pageSize=100&query="+q(`{"$match":{"ruleID":"`+id+`"}}`), nil)
+	next, _ := get(first.JSON, "cursor", "next").(string)
+	last := call("GET", "/alerts?cursor="+q(next), nil)
+	seen := map[any]bool{}
+	for _, a := range slices.Concat(data(first), data(last)) {
+		seen[a["id"]] = true
+	}
+	check("two pages list the 150 active alerts once", len(data(first)) == 100 && len(data(last)) == 50 && len(seen) == 150 && get(last.JSON, "cursor", "hasMore") == false,
+		"%d + %d, %d distinct", len(data(first)), len(data(last)), len(seen))
+	check("an acknowledged alert keeps its place in the list", len(data(first)) > 0 && data(first)[0]["id"] == one && data(first)[0]["status"] == "ACKNOWLEDGED", "%s", trunc(first.Raw))
 
 	done := make(chan int, 1)
 	go func() {

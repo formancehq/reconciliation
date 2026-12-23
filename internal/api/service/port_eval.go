@@ -411,7 +411,7 @@ func (s *PortService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q stor
 		}
 		captures = append(captures, c)
 	}
-	return ledgerPage(q, captures, next, 0, next == ""), nil
+	return ledgerPage(q, captures, next), nil
 }
 
 // ListRuleActivities returns one page of the rule's timeline, newest first:
@@ -432,7 +432,7 @@ func (s *PortService) ListRuleActivities(ctx context.Context, ruleID uuid.UUID, 
 		}
 		items = append(items, acts...)
 	}
-	return ledgerPage(q, items, next, 0, next == ""), nil
+	return ledgerPage(q, items, next), nil
 }
 
 // timelineQuery reads the timeline filters as a records query: a rule change

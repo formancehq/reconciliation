@@ -121,7 +121,7 @@ func TestPortListAlertsFilters(t *testing.T) {
 	assert.Empty(t, list(`{"$and":[{"$match":{"accepted":true}},{"$match":{"status":"OPEN"}}]}`), "an accepted alert is never open")
 	assert.ElementsMatch(t, []uuid.UUID{c.ID}, list(`{"$and":[{"$match":{"accepted":true}},{"$match":{"ruleID":"`+c.ID.String()+`"}}]}`))
 	assert.ElementsMatch(t, []uuid.UUID{b.ID}, list(`{"$match":{"ruleID":"`+b.ID.String()+`"}}`))
-	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(""), "the active view by default: open, then acknowledged")
+	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(""), "the active view by default: open and acknowledged")
 	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(`{"$match":{"periodID":"continuous"}}`))
 	assert.ElementsMatch(t, []uuid.UUID{a.ID, b.ID}, list(`{"$match":{"fingerprint":"asset:USD/2"}}`))
 	assert.ElementsMatch(t, []uuid.UUID{c.ID, d.ID}, list(`{"$and":[{"$match":{"status":"RESOLVED"}},{"$match":{"periodID":"continuous"}}]}`))

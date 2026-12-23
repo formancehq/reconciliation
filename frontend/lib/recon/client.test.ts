@@ -184,7 +184,7 @@ test("listActiveAlerts reads the active view only, and says when it stops short"
   const { alerts, complete } = await reconClient.listActiveAlerts()
   assert.equal(complete, false, "more pages than the budget: partial, not an error")
   assert.equal(alerts.length, ACTIVE_ALERT_PAGES)
-  assert.equal(new URL(calls[0].url, "http://x").searchParams.get("query"), null, "the default view: open, then acknowledged")
+  assert.equal(new URL(calls[0].url, "http://x").searchParams.get("query"), null, "the default view: open and acknowledged")
 })
 
 test("listAlertPages re-reads the pages already loaded and returns the cursor after them", async () => {

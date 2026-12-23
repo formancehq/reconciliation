@@ -219,7 +219,7 @@ func TestIntegration_ReconRuleDeletion(t *testing.T) {
 	require.NoError(t, err)
 	n, err := rulelife.CloseAlerts(ctx, store, rid, "2026-11-30T10:00:00Z", 3)
 	require.NoError(t, err)
-	assert.Equal(t, 2, n, "the sweep lists the open, then the acknowledged alerts, on the ledger")
+	assert.Equal(t, 2, n, "the sweep lists the open and the acknowledged alerts, on the ledger")
 	n, err = rulelife.CloseAlerts(ctx, store, rid, "2026-11-30T10:00:00Z", 3)
 	require.NoError(t, err)
 	assert.Zero(t, n, "a second sweep finds nothing")

@@ -113,8 +113,8 @@ func TestPortCapturesFilterOnTheStore(t *testing.T) {
 	assert.Empty(t, list(store.CapturesFilters{Period: "2026-12"}))
 }
 
-// The default alert list reads the open alerts, then the acknowledged ones,
-// a store page at a time; a page may cross from one status to the next.
+// The default alert list reads the open and the acknowledged alerts, one store
+// page per request.
 func TestPortAlertsPageThroughTheActiveView(t *testing.T) {
 	f := newPortFixture(t)
 	var acked uuid.UUID
@@ -138,6 +138,7 @@ func TestPortAlertsPageThroughTheActiveView(t *testing.T) {
 	f.svc.cs = c
 	q := store.Page[store.Expression]{PageSize: 2}
 	var statuses []models.AlertStatus
+	var rules []string
 	requests := 0
 	for {
 		page, err := f.svc.ListAlerts(t.Context(), q)
@@ -146,6 +147,7 @@ func TestPortAlertsPageThroughTheActiveView(t *testing.T) {
 		require.LessOrEqual(t, len(page.Data), 2)
 		for _, a := range page.Data {
 			statuses = append(statuses, a.Status)
+			rules = append(rules, a.RuleID.String())
 			if a.Status == models.AlertAcknowledged {
 				assert.Equal(t, acked, a.ID)
 			}
@@ -155,15 +157,36 @@ func TestPortAlertsPageThroughTheActiveView(t *testing.T) {
 		}
 		q = follow[store.Page[store.Expression]](t, page.Next)
 	}
-	assert.Equal(t, []models.AlertStatus{models.AlertOpen, models.AlertOpen, models.AlertOpen, models.AlertAcknowledged}, statuses,
-		"open first, then acknowledged; the accepted alert is not in the active view")
+	assert.ElementsMatch(t, []models.AlertStatus{models.AlertOpen, models.AlertOpen, models.AlertOpen, models.AlertAcknowledged}, statuses,
+		"the accepted alert is not in the active view")
+	assert.IsIncreasing(t, rules, "one order for the whole list, whatever the status")
 	assert.Equal(t, 2, requests)
-	assert.LessOrEqual(t, int(c.pages.Load()), 2*requests, "at most one store page per status a request crosses")
+	assert.Equal(t, requests, int(c.pages.Load()), "one store page per request")
+}
 
-	bad := store.Page[store.Expression]{}
-	bad.Phase = 7
-	_, err = f.svc.ListAlerts(t.Context(), bad)
-	require.ErrorIs(t, err, store.ErrInvalidQuery, "a cursor phase out of range")
+// An alert acknowledged while a client goes through the pages is not listed a
+// second time.
+func TestPortAlertsPageAcrossAnAck(t *testing.T) {
+	f := newPortFixture(t)
+	var want []uuid.UUID
+	for range 3 {
+		r := f.rule(true)
+		f.evaluate(r.ID)
+		want = append(want, f.onlyAlert(r.ID).ID)
+	}
+	first, err := f.svc.ListAlerts(t.Context(), store.Page[store.Expression]{PageSize: 2})
+	require.NoError(t, err)
+	require.Len(t, first.Data, 2)
+	_, err = f.svc.AckAlert(t.Context(), first.Data[0].ID, &AckAlertRequest{})
+	require.NoError(t, err)
+	second, err := f.svc.ListAlerts(t.Context(), follow[store.Page[store.Expression]](t, first.Next))
+	require.NoError(t, err)
+	var got []uuid.UUID
+	for _, a := range append(first.Data, second.Data...) {
+		got = append(got, a.ID)
+	}
+	assert.ElementsMatch(t, want, got)
+	assert.False(t, second.HasMore)
 }
 
 func TestPortTimelinesPageOnTheStore(t *testing.T) {

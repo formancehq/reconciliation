@@ -11,11 +11,8 @@ type Page[F any] struct {
 	// PageSize is the default size when zero.
 	PageSize uint64 `json:"pageSize"`
 	Filters  F      `json:"filters"`
-	// Continue is where a list read on the Ledger resumes: the Ledger's own
-	// cursor, empty at the start of Phase. Phase numbers the successive reads
-	// one list is made of, such as one status after another.
+	// Continue is where the list resumes: the Ledger's own cursor.
 	Continue string `json:"continue,omitempty"`
-	Phase    int    `json:"phase,omitempty"`
 }
 
 // Expression is the filter of the rules and alerts lists: the `query` of the

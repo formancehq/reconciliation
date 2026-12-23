@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"time"
 
@@ -159,18 +158,15 @@ func (s *PortService) GetAlert(ctx context.Context, id uuid.UUID) (*models.Alert
 
 // ListAlerts returns one page of alerts, with exact matches on the indexed
 // fields: id, ruleID, periodID, fingerprint, severity and status. Without a
-// status it reads the active view, open then acknowledged; RESOLVED reads the
-// resolved then the accepted alerts. Within a status, the order is the
-// Ledger's address order: rule, period, fingerprint.
+// status it reads the active view, the open and acknowledged alerts; RESOLVED
+// reads the resolved and the accepted ones. The order is the Ledger's address
+// order: rule, period, fingerprint.
 func (s *PortService) ListAlerts(ctx context.Context, q store.Page[store.Expression]) (*bunpaginate.Cursor[models.Alert], error) {
 	conds, none, err := matchConditions(q.Filters)
 	if err != nil {
 		return nil, err
 	}
 	match := controlstate.Match{}
-	// The active view by default, as the contract says: open, then
-	// acknowledged. Each status is one read in address order (rule,
-	// period, fingerprint), so a page never needs the whole list.
 	statuses := []string{alertlife.StatusOpen, alertlife.StatusAck}
 	accepted := ""
 	for k, v := range conds {
@@ -221,35 +217,22 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.Page[store.Express
 		statuses = slices.DeleteFunc(statuses, func(s string) bool { return s == alertlife.StatusAccepted })
 	}
 	if none {
-		return ledgerPage(q, []models.Alert(nil), "", 0, true), nil
+		return ledgerPage(q, []models.Alert(nil), ""), nil
 	}
-	limit := pageLimit(q.PageSize)
-	phase, cursor := q.Phase, q.Continue
-	if phase < 0 || phase >= len(statuses) {
-		return nil, fmt.Errorf("%w: cursor phase %d", store.ErrInvalidQuery, phase)
+	match[alertlife.FieldStatus] = statuses
+	entries, next, err := s.cs.ListPage(ctx, rulelife.KindAlert, match, controlstate.Page{Cursor: q.Continue, Limit: pageLimit(q.PageSize)})
+	if err != nil {
+		return nil, portErr(err)
 	}
-	alerts := []models.Alert{}
-	for phase < len(statuses) && len(alerts) < limit {
-		m := maps.Clone(match)
-		m[alertlife.FieldStatus] = statuses[phase : phase+1]
-		entries, next, err := s.cs.ListPage(ctx, rulelife.KindAlert, m, controlstate.Page{Cursor: cursor, Limit: limit - len(alerts)})
+	alerts := make([]models.Alert, 0, len(entries))
+	for _, e := range entries {
+		a, err := alertOf(e)
 		if err != nil {
-			return nil, portErr(err)
+			return nil, err
 		}
-		for _, e := range entries {
-			a, err := alertOf(e)
-			if err != nil {
-				return nil, err
-			}
-			alerts = append(alerts, *a)
-		}
-		if next != "" {
-			cursor = next
-			break
-		}
-		phase, cursor = phase+1, ""
+		alerts = append(alerts, *a)
 	}
-	return ledgerPage(q, alerts, cursor, phase, phase >= len(statuses)), nil
+	return ledgerPage(q, alerts, next), nil
 }
 
 // ListAlertEvents returns one page of the alert's activity records, newest
@@ -277,7 +260,7 @@ func (s *PortService) ListAlertEvents(ctx context.Context, alertID uuid.UUID, q 
 		}
 		events = append(events, ev)
 	}
-	return ledgerPage(q, events, next, 0, next == ""), nil
+	return ledgerPage(q, events, next), nil
 }
 
 func apiStatus(s string) models.AlertStatus {

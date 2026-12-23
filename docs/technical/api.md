@@ -646,18 +646,17 @@ data alerts.
 
 #### `GET /alerts` — list
 
-Without a `status` key, the list is the active view: the open alerts, then the acknowledged
-ones. Within a status, the order is the control ledger's: by rule, then period, then
-fingerprint, not by time; sort by `lastSeenAt` on the client, since the Ledger does not order a list
-by a field. A page may run from the open alerts into the
-acknowledged ones. Filter the list with the `query` parameter (see
+Without a `status` key, the list is the active view: the open and the acknowledged alerts. The order
+is the control ledger's, one for the whole list: by rule, then period, then fingerprint, whatever the
+status or the time. Sort by `lastSeenAt` on the client, since the Ledger does not order a list by a
+field. A page is one read on the control ledger. Filter the list with the `query` parameter (see
 [Filtering lists](#filtering-lists)). The alert keys are:
 
 | Key | Matched | Value |
 |---|---|---|
 | `id` | on the ledger | An alert id. |
 | `ruleID` | on the ledger | A rule id. The key is `ruleID`, as in the response. The server rejects `ruleId` with `400 VALIDATION`. |
-| `status` | on the ledger | `OPEN`, `ACKNOWLEDGED`, or `RESOLVED`. Values are case-sensitive. `RESOLVED` returns resolved, then accepted alerts. Absent, the open then acknowledged alerts. |
+| `status` | on the ledger | `OPEN`, `ACKNOWLEDGED`, or `RESOLVED`. Values are case-sensitive. `RESOLVED` returns the resolved and the accepted alerts. Absent, the open and the acknowledged ones. |
 | `fingerprint` | on the ledger | A fingerprint, for example `asset:USD/2`. |
 | `periodID` | on the ledger | A period, for example `2026-03`, `continuous` or `meta`. |
 | `severity` | on the ledger | `info`, `low`, `medium`, `high`, or `critical`. Another value returns `400 VALIDATION`. |
