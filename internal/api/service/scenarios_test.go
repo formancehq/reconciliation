@@ -215,10 +215,13 @@ func (s *scenario) actOnAlert(ctx context.Context) {
 			req.ExpiresAt = &until
 		}
 		if s.random.IntN(2) == 0 {
-			req.Mode, req.MarginBps = alertlife.AcceptUpTo, 5000
+			// A meta-alert has no amount, so no limit.
+			if gap, err := strconv.ParseInt(e.Fields[alertlife.FieldAmount], 10, 64); err == nil {
+				req.Limit = strconv.FormatInt(gap*3/2, 10)
+			}
 		}
 		_, err := s.svc.AcceptAlert(ctx, id, req)
-		s.did(err, "accept %s %s", name, req.Mode)
+		s.did(err, "accept %s up to %q", name, req.Limit)
 	case 4:
 		_, err := s.svc.SnoozeAlert(ctx, id, &SnoozeAlertRequest{Until: s.clock.Add(5 * time.Hour)})
 		s.did(err, "snooze %s", name)
@@ -439,8 +442,8 @@ func nextStatus(t *testing.T, e controlstate.Entry, gap int64, ruleMax string, n
 	if gap == accepted {
 		return alertlife.StatusAccepted
 	}
-	if f[alertlife.FieldAcceptMode] == alertlife.AcceptUpTo {
-		limit, err := strconv.ParseInt(cmp.Or(f[alertlife.FieldAcceptLimit], f[alertlife.FieldAcceptedAmount]), 10, 64)
+	if raw := f[alertlife.FieldAcceptLimit]; raw != "" {
+		limit, err := strconv.ParseInt(raw, 10, 64)
 		require.NoError(t, err)
 		if limit > 0 && 0 < gap && gap <= limit || limit < 0 && limit <= gap && gap < 0 {
 			return alertlife.StatusAccepted

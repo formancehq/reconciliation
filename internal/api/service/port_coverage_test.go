@@ -173,10 +173,6 @@ func TestPortAlertActionValidation(t *testing.T) {
 	for name, call := range map[string]func() error{
 		"accept without a body": func() error { _, err := f.svc.AcceptAlert(ctx, a.ID, nil); return err },
 		"accept without a note": func() error { _, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{}); return err },
-		"accept with a bad mode": func() error {
-			_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "n", Mode: "most"})
-			return err
-		},
 		"accept without expiry": func() error {
 			_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "n"})
 			return err

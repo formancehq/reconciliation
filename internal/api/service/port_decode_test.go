@@ -24,13 +24,13 @@ func storedAlert(status string, fields map[string]string) controlstate.Entry {
 }
 
 // A stored field that does not read back is an error, never a zero or a
-// dropped value (precision rule): the alert would otherwise show an accepted
-// margin of 0, no labels or no transaction references, as if that were true.
+// dropped value (precision rule): the alert would otherwise show an acceptance
+// with no end, no labels or no transaction references, as if that were true.
 func TestAlertOfRefusesAnUnreadableField(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]controlstate.Entry{
-		"margin":    storedAlert(alertlife.StatusAccepted, map[string]string{alertlife.FieldAcceptMarginBps: "ten"}),
+		"expiry":    storedAlert(alertlife.StatusAccepted, map[string]string{alertlife.FieldExpiresAt: "soon"}),
 		"labels":    storedAlert(alertlife.StatusOpen, map[string]string{alertLabels: `{"team":`}),
 		"refs":      storedAlert(alertlife.StatusResolved, map[string]string{alertlife.FieldResolution: alertlife.ResolutionManual, alertTxRefs: `["l:1"`}),
 		"ack actor": storedAlert(alertlife.StatusAck, map[string]string{"ackBy": "ana", alertActor: `{"source":`}),
@@ -43,18 +43,17 @@ func TestAlertOfRefusesAnUnreadableField(t *testing.T) {
 	}
 }
 
-// Absent fields stay absent: an accepted alert without a margin reads 0, and
-// one with labels and references reads them back.
+// Absent fields stay absent, and labels and references read back.
 func TestAlertOfReadsWhatIsStored(t *testing.T) {
 	t.Parallel()
 
 	a, err := alertOf(storedAlert(alertlife.StatusAccepted, nil))
 	require.NoError(t, err)
-	assert.Zero(t, a.Resolution.AcceptMarginBps)
+	assert.Empty(t, a.Resolution.AcceptLimit)
 
-	a, err = alertOf(storedAlert(alertlife.StatusAccepted, map[string]string{alertlife.FieldAcceptMarginBps: "25", alertLabels: `{"team":"ops"}`}))
+	a, err = alertOf(storedAlert(alertlife.StatusAccepted, map[string]string{alertlife.FieldAcceptLimit: "25", alertLabels: `{"team":"ops"}`}))
 	require.NoError(t, err)
-	assert.Equal(t, int64(25), a.Resolution.AcceptMarginBps)
+	assert.Equal(t, "25", a.Resolution.AcceptLimit)
 	assert.Equal(t, map[string]string{"team": "ops"}, a.Labels)
 
 	a, err = alertOf(storedAlert(alertlife.StatusResolved, map[string]string{alertlife.FieldResolution: alertlife.ResolutionManual, alertTxRefs: `["l:1"]`}))

@@ -157,13 +157,12 @@ alert, and so does the acceptance of the rule's `evaluation.failed` alert.
 
 So, for a bank account 1,500.00 USD short of books, with 1,000.00 USD allowed:
 
-- `balance_equation` reports `150000`. An acceptance with `marginBps: 1000` sets its ceiling at
-  `165000`.
-- A `balance_bounds` floor at 1,000.00 USD below the books reports `-50000`. The same margin gives
-  `-55000`.
+- `balance_equation` reports `150000`. To accept it with a margin of 10 %, send `limit: "165000"`.
+- A `balance_bounds` floor at 1,000.00 USD below the books reports `-50000`. The same margin is
+  `limit: "-55000"`.
 
-`marginBps` is a share of the gap accepted, not of the balances. `toleranceBps` is a share of the
-target ratio or rate.
+A `limit` is an amount of the gap, not of the balances. `toleranceBps` is a share of the target ratio
+or rate.
 
 **A tolerance relative to volume.** `tolerances` is a fixed amount. To allow a gap that grows with
 volume, such as books and bank within 0.1 %, compare the two sides with `coverage_ratio_bounds`:

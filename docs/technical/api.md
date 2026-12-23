@@ -771,8 +771,7 @@ reference; when several fail, the answer names the first in the request's order.
 {
   "note":      "Settlement lag on GBP corridor — confirmed by treasury.",
   "expiresAt": "2026-07-17T00:00:00Z",
-  "mode":      "up_to",
-  "marginBps": 1000
+  "limit":     "-1375"
 }
 ```
 
@@ -789,12 +788,11 @@ balance. The alert reads `ACCEPTED`, with `resolution.kind = "accepted_by_busine
 latest amount is kept as `resolution.acceptedAmount`, and the evidence as
 `resolution.evidenceSnapshot`.
 
-- **`mode`**: `exact` (default) holds for that amount only. `up_to` holds while a later gap keeps
-  the same sign and is no larger in absolute value than a ceiling.
-- **The ceiling** is the amount accepted, or `limit` (a string holding a signed integer in the gap's unit, on the
-  side of the gap and not below it), or the amount plus `marginBps` basis points of that amount (at
-  most 10,000). Give `limit` or `marginBps`, not both; either implies `up_to`. The alert keeps
-  `resolution.acceptLimit` and `resolution.acceptMarginBps`.
+- **`limit`** is the largest gap the acceptance covers: a string holding a signed integer in the gap's unit, on
+  the side of the gap and not below it. The acceptance then holds while a later gap keeps the same sign
+  and is no larger in absolute value. With the gap itself as `limit`, a gap that shrinks stays
+  accepted. Without `limit`, the acceptance holds for the exact amount only. The alert keeps it as
+  `resolution.acceptLimit`. To accept a margin, send the amount it gives: 10 % on `-1250` is `-1375`.
 - **The gap's unit** is minor units of the asset, except for `exchange_rate_bounds`, whose gap is
   `excursionBps`, in basis points: there `acceptedAmount` and `limit` are basis points too. Which
   evidence value is the gap, and whether it includes the rule's tolerance, is in
@@ -803,7 +801,7 @@ latest amount is kept as `resolution.acceptedAmount`, and the evidence as
   the gap again. A periodic rule refuses it: its acceptance ends with the period.
 
 Each of these mistakes answers `400 VALIDATION`, with a message that names it (for example
-`give a limit or a margin, not both`), and nothing is written.
+`limit -40 is below the gap -50: the next run would reopen the alert`), and nothing is written.
 
 While the acceptance holds, the alert stays accepted. A failing run whose evidence or amount changed adds an
 occurrence; one that finds the same gap writes nothing on the alert. A run

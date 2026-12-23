@@ -437,8 +437,8 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					]}
 				/>
 				<P>
-					The form shows the resulting ceiling before you confirm. A margin is computed once, at acceptance,
-					and rounded towards the gap, so the ceiling never exceeds what you asked. Alert details show the
+					The form shows the resulting limit before you confirm. A margin becomes an amount when you accept,
+					rounded towards the gap, so the limit never exceeds what you asked. Alert details show the
 					terms under <strong>Acceptance</strong>: what stays accepted and when it ends. Past its end date an
 					acceptance is marked <strong>Expired</strong>, and the next run of the rule decides: it reopens the alert when
 					the gap is still there, and closes it when the rule passes. While the rule is off, nothing changes.

@@ -34,7 +34,7 @@ func TestAnActionReturnsTheAlertAsStored(t *testing.T) {
 			return alertlife.Ack(t.Context(), cs, a)
 		}},
 		{"accept", func(cs controlstate.ControlState, a alertlife.Action) (controlstate.Entry, error) {
-			return alertlife.Accept(t.Context(), cs, a, alertlife.AcceptOptions{Continuous: true, ExpiresAt: &until, MarginBps: 1000})
+			return alertlife.Accept(t.Context(), cs, a, alertlife.AcceptOptions{Continuous: true, ExpiresAt: &until, Limit: "-100"})
 		}},
 	} {
 		a := f.action("a")

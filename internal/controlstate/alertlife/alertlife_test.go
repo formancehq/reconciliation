@@ -647,30 +647,33 @@ func TestResolveCheckedOnARuleThatIsOffSkipsTheCheck(t *testing.T) {
 	assert.Equal(t, alertlife.ResolutionManual, f.alert("a").Fields[alertlife.FieldResolution])
 }
 
-func TestAcceptUpTo(t *testing.T) {
-	accept := func(f *fixture, upTo bool) {
+// An acceptance covers the exact gap, or every gap on its side up to a limit.
+func TestAcceptanceLimit(t *testing.T) {
+	accept := func(t *testing.T, f *fixture, limit string) error {
 		t.Helper()
 		exp := f.clock.Add(24 * time.Hour)
-		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &exp, UpTo: upTo})
-		require.NoError(t, err)
+		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &exp, Limit: limit})
+		return err
 	}
 	for _, tc := range []struct {
-		name   string
-		upTo   bool
-		amount string
-		kept   bool
+		name, gap, limit, next string
+		kept                   bool
 	}{
-		{"exact: a smaller gap reopens", false, "-30", false},
-		{"up to: a smaller gap stays accepted", true, "-30", true},
-		{"up to: the same gap stays accepted", true, "-50", true},
-		{"up to: a larger gap reopens", true, "-80", false},
-		{"up to: the other side reopens", true, "30", false},
+		{"exact: the same gap stays accepted", "-50", "", "-50", true},
+		{"exact: a smaller gap reopens", "-50", "", "-30", false},
+		{"limit at the gap: a smaller gap stays accepted", "-50", "-50", "-30", true},
+		{"limit at the gap: a larger gap reopens", "-50", "-50", "-80", false},
+		{"limit: a larger gap within it stays accepted", "-50", "-100", "-80", true},
+		{"limit: at it stays accepted", "200", "250", "250", true},
+		{"limit: beyond it reopens", "-50", "-100", "-120", false},
+		{"limit: the other side reopens", "-50", "-100", "10", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			f.eval(fail("a", "-50"))
-			accept(f, tc.upTo)
-			sum := f.eval(fail("a", tc.amount))
+			f.eval(fail("a", tc.gap))
+			require.NoError(t, accept(t, f, tc.limit))
+			assert.Equal(t, tc.limit, f.alert("a").Fields[alertlife.FieldAcceptLimit])
+			sum := f.eval(fail("a", tc.next))
 			if tc.kept {
 				assert.Equal(t, 1, sum.Kept)
 				assert.Equal(t, alertlife.StatusAccepted, f.alert("a").Fields[alertlife.FieldStatus])
@@ -680,82 +683,23 @@ func TestAcceptUpTo(t *testing.T) {
 			assert.Equal(t, alertlife.ReasonAmountChanged, f.alert("a").Fields[alertlife.FieldReopenReason])
 		})
 	}
-}
-
-// An up-to acceptance can carry its own ceiling: an explicit limit or a
-// margin on the amount accepted. Both become one integer at acceptance time.
-func TestAcceptCeiling(t *testing.T) {
-	accept := func(t *testing.T, f *fixture, opts alertlife.AcceptOptions) error {
-		t.Helper()
-		exp := f.clock.Add(24 * time.Hour)
-		opts.Continuous, opts.ExpiresAt = true, &exp
-		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), opts)
-		return err
-	}
-	for _, tc := range []struct {
-		name    string
-		gap     string
-		opts    alertlife.AcceptOptions
-		ceiling string
-		next    string
-		kept    bool
-	}{
-		{"limit: a larger gap within it stays accepted", "-50", alertlife.AcceptOptions{Limit: "-100"}, "-100", "-80", true},
-		{"limit: beyond it reopens", "-50", alertlife.AcceptOptions{Limit: "-100"}, "-100", "-120", false},
-		{"limit: the other side reopens", "-50", alertlife.AcceptOptions{Limit: "-100"}, "-100", "10", false},
-		{"margin: 10 % on -50 gives -55", "-50", alertlife.AcceptOptions{MarginBps: 1000}, "-55", "-55", true},
-		{"margin: beyond it reopens", "-50", alertlife.AcceptOptions{MarginBps: 1000}, "-55", "-56", false},
-		{"margin: rounded towards the gap", "-5005", alertlife.AcceptOptions{MarginBps: 1000}, "-5505", "-5506", false},
-		{"margin on a positive gap", "200", alertlife.AcceptOptions{MarginBps: 2500}, "250", "250", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
-			f.eval(fail("a", tc.gap))
-			require.NoError(t, accept(t, f, tc.opts))
-			a := f.alert("a")
-			assert.Equal(t, alertlife.AcceptUpTo, a.Fields[alertlife.FieldAcceptMode], "a limit or a margin implies up to")
-			assert.Equal(t, tc.ceiling, a.Fields[alertlife.FieldAcceptLimit])
-			sum := f.eval(fail("a", tc.next))
-			if tc.kept {
-				assert.Equal(t, 1, sum.Kept)
-			} else {
-				assert.Equal(t, 1, sum.Reopened)
-			}
-		})
-	}
-	t.Run("the margin is kept beside the ceiling", func(t *testing.T) {
-		f := newFixture(t)
-		f.eval(fail("a", "-50"))
-		require.NoError(t, accept(t, f, alertlife.AcceptOptions{MarginBps: 1000}))
-		assert.Equal(t, "1000", f.alert("a").Fields[alertlife.FieldAcceptMarginBps])
-	})
-	for name, tc := range map[string]struct {
-		gap  string
-		opts alertlife.AcceptOptions
-	}{
-		"limit and margin":        {"-50", alertlife.AcceptOptions{Limit: "-100", MarginBps: 1000}},
-		"limit on the other side": {"-50", alertlife.AcceptOptions{Limit: "100"}},
-		"limit below the gap":     {"-50", alertlife.AcceptOptions{Limit: "-40"}},
-		"limit not an integer":    {"-50", alertlife.AcceptOptions{Limit: "-100.5"}},
-		"margin above 100 %":      {"-50", alertlife.AcceptOptions{MarginBps: 10_001}},
-		"negative margin":         {"-50", alertlife.AcceptOptions{MarginBps: -10}},
-		"no amount to accept":     {"", alertlife.AcceptOptions{MarginBps: 1000}},
+	for name, tc := range map[string]struct{ gap, limit, message string }{
+		"on the other side":   {"-50", "100", "not on the side of the gap"},
+		"below the gap":       {"-50", "-40", "below the gap"},
+		"no amount to accept": {"", "-100", "no amount"},
+		// The gap of an exchange_rate_bounds alert is in basis points, not minor
+		// units: the refusal names the gap's unit, whatever the template.
+		"not an integer": {"-50", "-100.5", `limit "-100.5" is not an integer in the gap's unit`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			f.eval(fail("a", tc.gap))
-			require.ErrorIs(t, accept(t, f, tc.opts), alertlife.ErrBadRequest)
+			err := accept(t, f, tc.limit)
+			require.ErrorIs(t, err, alertlife.ErrBadRequest)
+			assert.Contains(t, err.Error(), tc.message)
 			assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus], "nothing written")
 		})
 	}
-	// The gap of an exchange_rate_bounds alert is in basis points, not minor
-	// units: the refusal names the gap's unit, whatever the template.
-	t.Run("a malformed limit is refused in the gap's unit", func(t *testing.T) {
-		_, err := alertlife.AcceptOptions{Limit: "-100.5"}.Ceiling("-50")
-		require.ErrorIs(t, err, alertlife.ErrBadRequest)
-		assert.Contains(t, err.Error(), `limit "-100.5" is not an integer in the gap's unit`)
-		assert.NotContains(t, err.Error(), "minor units")
-	})
 }
 
 // Race on a scheduled tick: an acknowledgement lands while the tick reads the

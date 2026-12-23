@@ -241,8 +241,8 @@ segment has at least one open item that is late or has no readable entry time.
 
 The acceptance window compares the gap in `excursion`: the late and undated amount in minor units. It is the
 same key `balance_bounds` uses, with the same meaning: what lies beyond the bound, here a bound of
-zero late funds. An `exact` acceptance reopens when the late amount changes. An `up_to` acceptance
-holds while the amount stays on the same side and within its ceiling. One item that leaves and
+zero late funds. An acceptance without a `limit` reopens when the late amount changes. One with a `limit`
+holds while the amount stays on the same side and within it. One item that leaves and
 another that arrives with the same amount keep the total, so an acceptance can hide a new item.
 `itemsOverdue` is in the evidence, but the planner compares amounts only.
 

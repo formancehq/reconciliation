@@ -167,14 +167,9 @@ export interface Resolution<Evidence = Record<string, unknown>> {
   actor?: Actor;
   /** Acceptance terms (accepted_by_business): the gap accepted, in minor units. */
   acceptedAmount?: string;
-  acceptMode?: AcceptMode;
-  /** Ceiling of an up_to acceptance given a limit or a margin, in minor units. */
+  /** The largest gap it covers, in minor units; absent when it covers the exact gap only. */
   acceptLimit?: string;
-  acceptMarginBps?: number;
 }
-
-/** exact: holds for the gap accepted only. up_to: holds while the gap stays on its side, within a ceiling. */
-export type AcceptMode = "exact" | "up_to";
 
 export interface Snooze {
   until: string;
@@ -349,11 +344,8 @@ export interface AcceptAlertRequest {
   note: string;
   /** Required on a continuous rule (90 days at most); refused on a periodic rule. */
   expiresAt?: string;
-  mode?: AcceptMode;
-  /** Ceiling of an up_to acceptance: signed integer in minor units, on the gap's side, not below it. */
+  /** The largest gap it covers: a signed integer in minor units, on the gap's side, not below it. */
   limit?: string;
-  /** Ceiling of an up_to acceptance as the gap plus this margin, in basis points (1000 = 10 %). */
-  marginBps?: number;
 }
 
 /** until must be in the future. */

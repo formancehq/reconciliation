@@ -284,7 +284,7 @@ func scenarioLifecycle(s *seed, r rules) {
 	errCode("accept without a note", call("POST", "/alerts/"+id+"/accept", map[string]any{"expiresAt": time.Now().Add(24 * time.Hour).Format(time.RFC3339)}), 400, "VALIDATION")
 	errCode("accept on a continuous rule without expiresAt", call("POST", "/alerts/"+id+"/accept", map[string]any{"note": "lag"}), 400, "VALIDATION")
 	errCode("accept past 90 days", call("POST", "/alerts/"+id+"/accept", map[string]any{"note": "lag", "expiresAt": time.Now().Add(91 * 24 * time.Hour).Format(time.RFC3339)}), 400, "VALIDATION")
-	errCode("accept with limit and marginBps", call("POST", "/alerts/"+id+"/accept", map[string]any{"note": "lag", "limit": "100", "marginBps": 10, "expiresAt": time.Now().Add(time.Hour).Format(time.RFC3339)}), 400, "VALIDATION")
+	errCode("accept with a limit below the gap", call("POST", "/alerts/"+id+"/accept", map[string]any{"note": "lag", "limit": "1", "expiresAt": time.Now().Add(time.Hour).Format(time.RFC3339)}), 400, "VALIDATION")
 	acc := call("POST", "/alerts/"+id+"/accept", map[string]any{"note": "settlement lag", "expiresAt": time.Now().Add(time.Hour).Format(time.RFC3339)})
 	if status("accept exact", acc, 200) {
 		check("accepted: ACCEPTED accepted_by_business, amount 3000", acc.s("status") == "ACCEPTED" && acc.s("resolution", "kind") == "accepted_by_business" &&
@@ -311,18 +311,18 @@ func scenarioLifecycle(s *seed, r rules) {
 		check("reopen reason amount_changed", get(data(evs)[0], "payload", "reason") == "amount_changed", "%v", data(evs)[0])
 	}
 
-	up := call("POST", "/alerts/"+id+"/accept", map[string]any{"note": "lag", "marginBps": 5000, "expiresAt": time.Now().Add(time.Hour).Format(time.RFC3339)})
-	if status("accept up_to with a margin", up, 200) {
-		check("up_to: mode, margin and amount kept", up.s("resolution", "acceptMode") == "up_to" && up.s("resolution", "acceptMarginBps") == "5000" && up.s("resolution", "acceptedAmount") == "31", "%s", trunc(up.Raw))
+	up := call("POST", "/alerts/"+id+"/accept", map[string]any{"note": "lag", "limit": "46", "expiresAt": time.Now().Add(time.Hour).Format(time.RFC3339)})
+	if status("accept up to a limit", up, 200) {
+		check("the limit and the amount are kept", up.s("resolution", "acceptLimit") == "46" && up.s("resolution", "acceptedAmount") == "31", "%s", trunc(up.Raw))
 	}
-	s.send("held:main", "USD/2", 10, "") // 41 <= 31 * 1.5 = 46.5
-	evaluateUntil("a gap within the ceiling", r.eq, "fail")
+	s.send("held:main", "USD/2", 10, "") // 41 <= 46
+	evaluateUntil("a gap within the limit", r.eq, "fail")
 	g = getAlert(id)
-	check("up_to holds within the ceiling", g.s("resolution", "kind") == "accepted_by_business", "%s", trunc(g.Raw))
+	check("the acceptance holds within the limit", g.s("resolution", "kind") == "accepted_by_business", "%s", trunc(g.Raw))
 	s.send("held:main", "USD/2", 10, "") // 51 > 46
-	evaluateUntil("a gap past the ceiling", r.eq, "fail")
+	evaluateUntil("a gap past the limit", r.eq, "fail")
 	g = getAlert(id)
-	check("up_to reopens past the ceiling", g.s("status") == "OPEN", "%s", trunc(g.Raw))
+	check("the alert reopens past the limit", g.s("status") == "OPEN", "%s", trunc(g.Raw))
 
 	status("accept up to a limit", call("POST", "/alerts/"+id+"/accept", map[string]any{"note": "lag", "limit": "100", "expiresAt": time.Now().Add(time.Hour).Format(time.RFC3339)}), 200)
 	tolerant := maps.Clone(r.eqSpec)

@@ -73,15 +73,13 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 	case alertlife.StatusAccepted:
 		r := &models.Resolution{
 			Kind: models.ResolutionAcceptedByBusiness, By: f["acceptedBy"], At: d.stamp("acceptedAt", f["acceptedAt"]), Note: f["note"],
-			AcceptedAmount: f[alertlife.FieldAcceptedAmount], AcceptMode: f[alertlife.FieldAcceptMode],
-			AcceptLimit: f[alertlife.FieldAcceptLimit], Actor: d.actor(alertResolveActor),
+			AcceptedAmount: f[alertlife.FieldAcceptedAmount], AcceptLimit: f[alertlife.FieldAcceptLimit], Actor: d.actor(alertResolveActor),
 			EvidenceSnapshot: d.raw(alertSnapshot, f[alertSnapshot]),
 		}
 		if exp := f[alertlife.FieldExpiresAt]; exp != "" {
 			t := d.stamp(alertlife.FieldExpiresAt, exp)
 			r.ExpiresAt = &t
 		}
-		r.AcceptMarginBps = d.int(alertlife.FieldAcceptMarginBps)
 		a.Resolution = r
 	case alertlife.StatusResolved:
 		r := &models.Resolution{At: d.stamp(alertlife.FieldResolvedAt, f[alertlife.FieldResolvedAt]), By: "system", Note: f["note"]}
@@ -353,9 +351,6 @@ func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *Accept
 	if err := checkNote("accept", req.Note); err != nil {
 		return nil, err
 	}
-	if req.Mode != "" && req.Mode != alertlife.AcceptExact && req.Mode != alertlife.AcceptUpTo {
-		return nil, fmt.Errorf("%w: accept: mode must be %q or %q", ErrValidation, alertlife.AcceptExact, alertlife.AcceptUpTo)
-	}
 	by, actor, err := resolveActor(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("accept: %w", err)
@@ -385,8 +380,7 @@ func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *Accept
 		a.Extra[alertResolveActor] = encodeJSON(actor)
 	}
 	return s.actOn(alertlife.Accept(ctx, s.cs, a, alertlife.AcceptOptions{
-		Continuous: isContinuous(rule.PeriodType),
-		ExpiresAt:  req.ExpiresAt, UpTo: req.Mode == alertlife.AcceptUpTo, Limit: req.Limit, MarginBps: req.MarginBps,
+		Continuous: isContinuous(rule.PeriodType), ExpiresAt: req.ExpiresAt, Limit: req.Limit,
 	}))
 }
 

@@ -113,7 +113,7 @@ import {
   alertGap as evidenceGap,
   canAccept,
   assetOfFingerprint,
-  ceilingFromMargin,
+  limitFromMargin,
   formatGap,
   gapUnit,
   parseLimit,
@@ -1684,7 +1684,7 @@ const ACTION_META: Record<
 /**
  * An alert an action applies to. periodID tells a continuous alert (which an
  * acceptance must end with expiresAt) from a periodic one; fingerprint and
- * gap let the dialog show and check an acceptance ceiling.
+ * gap let the dialog show and check the limit of an acceptance.
  */
 export type AlertActionTarget = {
   id: string
@@ -1754,7 +1754,9 @@ export function AlertActionDialog({
   const singleGap = single?.gap
   const singleUnit: GapUnit = single?.gapUnit ?? "minor"
   const showGap = (v: string) => formatGap(v, singleUnit, singleAsset, formatAmount)
-  const choices = ACCEPT_CHOICES.filter((c) => c.value !== "limit" || (singleGap !== undefined && singleGap !== "0"))
+  // A limit is typed for one alert; the other terms need each alert's gap.
+  const gapsKnown = targets.every((t) => t.gap !== undefined && t.gap !== "0")
+  const choices = ACCEPT_CHOICES.filter((c) => c.value === "exact" || (gapsKnown && (c.value !== "limit" || n === 1)))
   const limitMinor = acceptChoice === "limit" ? parseLimit(limitText, singleUnit, singleAsset) : undefined
   const limitValid =
     acceptChoice !== "limit" ||
@@ -1763,16 +1765,14 @@ export function AlertActionDialog({
   const marginBps = Math.round(marginPct * 100)
   const marginValid =
     acceptChoice !== "margin" || (Number.isFinite(marginPct) && marginBps >= 1 && marginBps <= 10_000)
-  const ceilingPreview =
-    singleGap === undefined
-      ? undefined
-      : acceptChoice === "margin" && marginValid
-        ? ceilingFromMargin(singleGap, marginBps)
-        : acceptChoice === "limit" && limitValid && limitMinor
-          ? withSignOf(limitMinor, singleGap)
-          : acceptChoice === "up_to"
-            ? singleGap
-            : undefined
+  const limitFor = (gap: string | undefined) => {
+    if (gap === undefined) return undefined
+    if (acceptChoice === "up_to") return gap
+    if (acceptChoice === "margin" && marginValid) return limitFromMargin(gap, marginBps)
+    if (acceptChoice === "limit" && limitValid && limitMinor) return withSignOf(limitMinor, gap)
+    return undefined
+  }
+  const limitPreview = limitFor(singleGap)
   const acceptTermsValid = kind !== "accept" || (limitValid && marginValid)
   const untilFuture = (kind !== "snooze" || withinWindow(until)) && acceptWithinWindow
   const valid = (!noteRequired || !!note.trim()) && untilFuture && acceptTermsValid
@@ -1812,12 +1812,7 @@ export function AlertActionDialog({
           (periodID ?? "continuous") === "continuous"
             ? new Date(acceptUntil).toISOString()
             : undefined,
-        mode: acceptChoice === "exact" ? undefined : ("up_to" as const),
-        limit:
-          acceptChoice === "limit" && limitMinor && gap
-            ? withSignOf(limitMinor, gap)
-            : undefined,
-        marginBps: acceptChoice === "margin" ? marginBps : undefined,
+        limit: limitFor(gap),
       }
       return acceptAlert(id, body, version, key(body))
     }
@@ -1999,9 +1994,9 @@ export function AlertActionDialog({
                   )}
                 </div>
               )}
-              {ceilingPreview !== undefined && (
+              {limitPreview !== undefined && (
                 <p className="text-xs text-muted-foreground">
-                  Stays accepted while the gap is between 0 and {showGap(ceilingPreview)}.
+                  Stays accepted while the gap is between 0 and {showGap(limitPreview)}.
                 </p>
               )}
               {n > 1 && acceptChoice !== "exact" && (
@@ -2135,7 +2130,7 @@ function closedBecause(alert: Alert): string | undefined {
 
 /**
  * What an acceptance covers, as the server applies it: the gap accepted, the
- * ceiling of an up-to acceptance, and when it ends. An acceptance past its
+ * largest gap it covers, and when it ends. An acceptance past its
  * date is shown as expired until the next run of the rule judges the gap.
  */
 function AcceptanceTerms({ alert }: { alert: Alert }) {
@@ -2145,15 +2140,12 @@ function AcceptanceTerms({ alert }: { alert: Alert }) {
   const unit = gapUnit(r.evidenceSnapshot ?? alert.evidence)
   const show = (v: string) => formatGap(v, unit, asset, formatAmount)
   const accepted = r.acceptedAmount ?? evidenceGap(r.evidenceSnapshot)
-  const ceiling = r.acceptLimit ?? accepted
   const expired = acceptanceExpired(r.expiresAt)
   const covers =
     accepted === undefined
       ? "The gap at the time of acceptance"
-      : r.acceptMode === "up_to"
-        ? `Any gap between 0 and ${show(ceiling ?? accepted)}${
-            r.acceptMarginBps ? ` (the gap accepted, ${show(accepted)}, plus ${r.acceptMarginBps / 100} %)` : r.acceptLimit ? " (a limit)" : ""
-          }`
+      : r.acceptLimit
+        ? `Any gap between 0 and ${show(r.acceptLimit)} (${show(accepted)} when accepted)`
         : `Exactly ${show(accepted)}`
   return (
     <Section title="Acceptance">

@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { absAtLeast, alertGap, assetOfFingerprint, canAccept, ceilingFromMargin, majorToMinor, parseLimit, withSignOf } from "./acceptance.ts"
+import { absAtLeast, alertGap, assetOfFingerprint, canAccept, limitFromMargin, majorToMinor, parseLimit, withSignOf } from "./acceptance.ts"
 
 test("majorToMinor scales to the asset precision", () => {
   assert.equal(majorToMinor("100", "JPY/0"), "100")
@@ -29,41 +29,41 @@ test("majorToMinor strips commas and leading zeros, refuses the malformed", () =
   }
 })
 
-// Mirrors the ceilings of TestAcceptCeiling in
+// Mirrors the limits of TestAcceptanceLimit in
 // internal/controlstate/alertlife/alertlife_test.go.
-const ceilingCases: { name: string; gap: string; marginBps: number; ceiling: string }[] = [
-  { name: "margin: 10 % on -50 gives -55", gap: "-50", marginBps: 1000, ceiling: "-55" },
-  { name: "margin: rounded towards the gap", gap: "-5005", marginBps: 1000, ceiling: "-5505" },
-  { name: "margin on a positive gap", gap: "200", marginBps: 2500, ceiling: "250" },
+const limitCases: { name: string; gap: string; marginBps: number; limit: string }[] = [
+  { name: "margin: 10 % on -50 gives -55", gap: "-50", marginBps: 1000, limit: "-55" },
+  { name: "margin: rounded towards the gap", gap: "-5005", marginBps: 1000, limit: "-5505" },
+  { name: "margin on a positive gap", gap: "200", marginBps: 2500, limit: "250" },
 ]
 
-for (const tc of ceilingCases) {
-  test(`ceilingFromMargin: ${tc.name}`, () => {
-    assert.equal(ceilingFromMargin(tc.gap, tc.marginBps), tc.ceiling)
+for (const tc of limitCases) {
+  test(`limitFromMargin: ${tc.name}`, () => {
+    assert.equal(limitFromMargin(tc.gap, tc.marginBps), tc.limit)
   })
 }
 
-test("ceilingFromMargin rounds towards the amount accepted on both sides", () => {
-  assert.equal(ceilingFromMargin("5005", 1000), "5505")
-  assert.equal(ceilingFromMargin("-1", 1), "-1")
-  assert.equal(ceilingFromMargin("0", 1000), "0")
-  assert.equal(ceilingFromMargin("-50", 0), "-50")
+test("limitFromMargin rounds towards the amount accepted on both sides", () => {
+  assert.equal(limitFromMargin("5005", 1000), "5505")
+  assert.equal(limitFromMargin("-1", 1), "-1")
+  assert.equal(limitFromMargin("0", 1000), "0")
+  assert.equal(limitFromMargin("-50", 0), "-50")
 })
 
 // The kept/reopened rows of the same Go table where the next gap is on the
-// gap's side: kept while |next| <= |ceiling|.
-const keptCases: { ceiling: string; next: string; kept: boolean }[] = [
-  { ceiling: "-100", next: "-80", kept: true },
-  { ceiling: "-100", next: "-120", kept: false },
-  { ceiling: "-55", next: "-55", kept: true },
-  { ceiling: "-55", next: "-56", kept: false },
-  { ceiling: "-5505", next: "-5506", kept: false },
-  { ceiling: "250", next: "250", kept: true },
+// gap's side: kept while |next| <= |limit|.
+const keptCases: { limit: string; next: string; kept: boolean }[] = [
+  { limit: "-100", next: "-80", kept: true },
+  { limit: "-100", next: "-120", kept: false },
+  { limit: "-55", next: "-55", kept: true },
+  { limit: "-55", next: "-56", kept: false },
+  { limit: "-5505", next: "-5506", kept: false },
+  { limit: "250", next: "250", kept: true },
 ]
 
 for (const tc of keptCases) {
-  test(`absAtLeast(${tc.ceiling}, ${tc.next}) = ${tc.kept}`, () => {
-    assert.equal(absAtLeast(tc.ceiling, tc.next), tc.kept)
+  test(`absAtLeast(${tc.limit}, ${tc.next}) = ${tc.kept}`, () => {
+    assert.equal(absAtLeast(tc.limit, tc.next), tc.kept)
   })
 }
 

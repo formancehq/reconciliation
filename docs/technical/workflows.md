@@ -247,8 +247,8 @@ flowchart LR
   not evaluable.
 - **Transaction references** are checked against the data ledgers before anything is written (see
   [api.md](./api.md#post-alertsidresolve)).
-- **An acceptance** records the latest amount. In mode `exact` it holds for that amount; in mode
-  `up_to` it holds up to a ceiling (`limit` or `marginBps`), in the gap's unit (see
+- **An acceptance** records the latest amount. It holds for that amount only or, with a `limit`, for
+  every gap on the same side up to it, in the gap's unit (see
   [templates.md](./templates.md#tolerance-and-acceptance)). `expiresAt` is required on a
   continuous rule (90 days at most) and refused on a periodic one. An alert of a deleted rule cannot
   be accepted (`409`): the deletion sweep resolves it. Nor can the alert of an `account_differences` rule with one alert

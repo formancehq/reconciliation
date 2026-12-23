@@ -319,7 +319,7 @@ func TestPortAcceptanceAndExpiry(t *testing.T) {
 	a := f.onlyAlert(r.ID)
 
 	expires := f.clock.Add(time.Hour)
-	_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &expires, Mode: "up_to", MarginBps: 1000})
+	_, err := f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &expires, Limit: "55"})
 	require.NoError(t, err)
 	a = f.onlyAlert(r.ID)
 	require.NotNil(t, a.Resolution)
@@ -328,7 +328,7 @@ func TestPortAcceptanceAndExpiry(t *testing.T) {
 	assert.Equal(t, "55", a.Resolution.AcceptLimit)
 	assert.Contains(t, string(a.Resolution.EvidenceSnapshot), `"residual":"50"`)
 
-	f.l.balances["control"]["USD/2"] = big.NewInt(47) // the gap grows within the margin
+	f.l.balances["control"]["USD/2"] = big.NewInt(47) // the gap grows within the limit
 	f.evaluate(r.ID)
 	assert.Equal(t, models.AlertAccepted, f.onlyAlert(r.ID).Status)
 

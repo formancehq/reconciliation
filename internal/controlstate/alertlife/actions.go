@@ -23,7 +23,7 @@ var (
 	// example acknowledging a resolved alert. The API answers 409.
 	ErrInvalidTransition = errors.New("alertlife: invalid transition")
 	// ErrBadRequest means the person asked the action wrongly, whatever the
-	// alert's state: an acceptance without its expiresAt, or with a ceiling
+	// alert's state: an acceptance without its expiresAt, or with a limit
 	// that does not fit the gap. The API answers 400 with the reason.
 	ErrBadRequest = errors.New("alertlife: bad request")
 )
@@ -226,19 +226,12 @@ type AcceptOptions struct {
 	// MaxAcceptance ahead, and refused on a periodic rule, whose acceptance
 	// ends with the period.
 	ExpiresAt *time.Time
-	// UpTo accepts the gap up to a ceiling: a later failure on the same side
-	// whose amount is no larger in absolute value than the ceiling stays
-	// accepted. Without Limit or MarginBps the ceiling is the amount
-	// accepted. By default the acceptance holds for that exact amount only.
-	UpTo bool
-	// Limit sets the ceiling explicitly, as a signed integer in the gap's
-	// unit (minor units of the asset, or basis points for
-	// exchange_rate_bounds), on the side of the gap and not below it. It
-	// implies UpTo.
+	// Limit accepts more than the exact gap: a later failure on the same side
+	// whose amount is no larger in absolute value stays accepted. It is a
+	// signed integer in the gap's unit (minor units of the asset, or basis
+	// points for exchange_rate_bounds), on the side of the gap and not below
+	// it.
 	Limit string
-	// MarginBps sets the ceiling as the amount accepted plus a margin, in
-	// basis points (1,000 = 10 %), at most MaxMarginBps. It implies UpTo.
-	MarginBps int64
 }
 
 // CheckExpiry checks expiresAt against the rule's period type at the
@@ -256,35 +249,15 @@ func (o AcceptOptions) CheckExpiry(at time.Time) error {
 	return nil
 }
 
-// MaxMarginBps bounds the margin of an acceptance: 100 %.
-const MaxMarginBps = 10_000
-
-// Ceiling returns the ceiling of an up-to acceptance of the amount
-// accepted, from Limit or MarginBps, as a signed integer string. It returns
-// "" when the ceiling is the amount accepted itself. A margin is rounded
-// towards the amount accepted, so the ceiling never exceeds what was asked.
-func (o AcceptOptions) Ceiling(accepted string) (string, error) {
-	if o.Limit == "" && o.MarginBps == 0 {
+// checkLimit checks Limit against the amount accepted and returns it, "" for an
+// acceptance of that exact amount.
+func (o AcceptOptions) checkLimit(accepted string) (string, error) {
+	if o.Limit == "" {
 		return "", nil
-	}
-	if o.Limit != "" && o.MarginBps != 0 {
-		return "", badRequest("give a limit or a margin, not both")
 	}
 	acc, ok := new(big.Int).SetString(accepted, 10)
 	if !ok || acc.Sign() == 0 {
 		return "", badRequest("the alert has no amount to accept up to")
-	}
-	if o.MarginBps != 0 {
-		if o.MarginBps < 0 || o.MarginBps > MaxMarginBps {
-			return "", badRequest("marginBps must be between 1 and %d", MaxMarginBps)
-		}
-		abs := new(big.Int).Abs(acc)
-		abs.Mul(abs, big.NewInt(MaxMarginBps+o.MarginBps))
-		abs.Quo(abs, big.NewInt(MaxMarginBps)) // truncates towards the amount accepted
-		if acc.Sign() < 0 {
-			abs.Neg(abs)
-		}
-		return abs.String(), nil
 	}
 	lim, ok := new(big.Int).SetString(o.Limit, 10)
 	switch {
@@ -297,12 +270,6 @@ func (o AcceptOptions) Ceiling(accepted string) (string, error) {
 	}
 	return lim.String(), nil
 }
-
-// Accept modes, as the field acceptMode records them.
-const (
-	AcceptExact = "exact"
-	AcceptUpTo  = "up_to"
-)
 
 // Accept accepts an open or acknowledged alert as a business decision. The
 // acceptance holds while later failures stay within what was accepted (see
@@ -328,24 +295,15 @@ func Accept(ctx context.Context, cs controlstate.ControlState, a Action, opts Ac
 		f["acceptedBy"], f["acceptedAt"], f["note"] = a.Actor, a.At.UTC().Format(time.RFC3339Nano), a.Note
 		// The amount accepted is the latest one the alert saw.
 		f[FieldAcceptedAmount] = e.Fields[FieldAmount]
-		limit, err := opts.Ceiling(f[FieldAcceptedAmount])
+		limit, err := opts.checkLimit(f[FieldAcceptedAmount])
 		if err != nil {
 			return nil, err
 		}
 		if expiresAt != nil {
 			f[FieldExpiresAt] = expiresAt.UTC().Format(time.RFC3339Nano)
 		}
-		f[FieldAcceptMode] = AcceptExact
-		if opts.UpTo || limit != "" {
-			f[FieldAcceptMode] = AcceptUpTo
-		}
 		if limit != "" {
-			// The request and the ceiling it gives are both kept: an auditor
-			// reads the limit without redoing the arithmetic.
 			f[FieldAcceptLimit] = limit
-		}
-		if opts.MarginBps != 0 {
-			f[FieldAcceptMarginBps] = fmt.Sprint(opts.MarginBps)
 		}
 		return map[string]int64{unit: -1, AssetAccepted: 1}, nil
 	})

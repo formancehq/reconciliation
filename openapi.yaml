@@ -1722,9 +1722,7 @@ components:
             - $ref: '#/components/schemas/EvidenceSummary'
         expiresAt: { type: string, format: date-time }
         acceptedAmount: { type: string, description: "The gap accepted, a signed integer in the gap's unit: minor units of the asset, or basis points for `exchange_rate_bounds`." }
-        acceptMode: { type: string, enum: [exact, up_to] }
-        acceptLimit: { type: string, description: The ceiling of an `up_to` acceptance given a limit or a margin. }
-        acceptMarginBps: { type: integer, format: int64 }
+        acceptLimit: { type: string, description: The largest gap the acceptance covers. Absent when it covers the exact gap only. }
     Snooze:
       type: object
       description: A mute of the alert's notifications. It stays on the alert after `until` passes, until an unsnooze or a transition that closes the alert.
@@ -1878,20 +1876,10 @@ components:
           type: string
           format: date-time
           description: Required on a continuous rule, at most 90 days ahead. The first run after it judges the gap again. Refused on a periodic rule, whose acceptance ends with the period.
-        mode:
-          type: string
-          enum: [exact, up_to]
-          description: "`exact` (default): the acceptance holds while a later failure reports the gap accepted. `up_to`: it holds while the gap stays on the same side and within a ceiling (the gap accepted, `limit` or the gap plus `marginBps`). A different gap reopens the alert, and so does any gap once the rule checks something else."
         limit:
           type: string
-          description: "Ceiling of an `up_to` acceptance, a signed integer in the gap's unit (minor units of the asset, or basis points for `exchange_rate_bounds`), on the side of the gap and not below it. Implies `up_to`."
+          description: "The largest gap the acceptance covers, a signed integer in the gap's unit (minor units of the asset, or basis points for `exchange_rate_bounds`), on the side of the gap and not below it. Without it, the acceptance covers the exact gap only. A gap outside reopens the alert, and so does any gap once the rule checks something else."
           example: "-10000"
-        marginBps:
-          type: integer
-          format: int64
-          minimum: 1
-          maximum: 10000
-          description: "Ceiling of an `up_to` acceptance as the gap accepted plus this margin in basis points of that gap (1000 = 10 %), rounded towards the gap. It is relative to the gap, not to the balances, and ignores the rule's tolerance. Implies `up_to`."
     SnoozeAlertRequest:
       type: object
       required: [until]

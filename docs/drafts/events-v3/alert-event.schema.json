@@ -140,9 +140,7 @@
         "expiresAt": { "type": "string", "format": "date-time" },
         "actor": { "$ref": "#/$defs/Actor" },
         "acceptedAmount": { "type": "string", "description": "The gap accepted, a signed integer in the gap's unit: minor units, or basis points for exchange_rate_bounds." },
-        "acceptMode": { "type": "string", "enum": ["exact", "up_to"] },
-        "acceptLimit": { "type": "string", "description": "The ceiling of an up_to acceptance." },
-        "acceptMarginBps": { "type": "integer" }
+        "acceptLimit": { "type": "string", "description": "The largest gap the acceptance covers. Absent when it covers the exact gap only." }
       }
     },
     "Snooze": {

@@ -114,9 +114,9 @@ func TestAcceptMistakesSayWhatIsWrong(t *testing.T) {
 		"continuous without expiresAt": {false, `{"note":"lag"}`, "expiresAt"},
 		"continuous beyond 90 days":    {false, `{"note":"lag","expiresAt":"` + tooFar + `"}`, "expiresAt"},
 		"periodic with expiresAt":      {true, `{"note":"lag","expiresAt":"` + soon + `"}`, "expiresAt"},
-		"limit and margin":             {false, `{"note":"lag","limit":"-100","marginBps":10,"expiresAt":"` + soon + `"}`, "limit or a margin"},
-		"margin above 100 %":           {false, `{"note":"lag","marginBps":20000,"expiresAt":"` + soon + `"}`, "margin"},
-		"limit on the other side":      {false, `{"note":"lag","limit":"5","expiresAt":"` + soon + `"}`, "limit"},
+		"limit below the gap":          {false, `{"note":"lag","limit":"1","expiresAt":"` + soon + `"}`, "below the gap"},
+		"limit on the other side":      {false, `{"note":"lag","limit":"-100","expiresAt":"` + soon + `"}`, "limit"},
+		"a margin, which has no field": {false, `{"note":"lag","marginBps":1000,"expiresAt":"` + soon + `"}`, "marginBps"},
 		"limit not an integer":         {false, `{"note":"lag","limit":"-1.5","expiresAt":"` + soon + `"}`, "limit"},
 	} {
 		t.Run(name, func(t *testing.T) {

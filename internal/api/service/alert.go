@@ -21,22 +21,17 @@ type ResolveAlertRequest struct {
 	TransactionRefs TransactionRefs `json:"transactionRefs,omitempty"`
 }
 
-// AcceptAlertRequest is the body of POST /alerts/{id}/accept. The note field
-// is required by spec — see PRD §6.4 (Resolution model).
+// AcceptAlertRequest is the body of POST /alerts/{id}/accept.
 //
 // ExpiresAt is required on a continuous rule (90 days at most) and refused on
-// a periodic one, whose acceptance ends with the period. Mode is "exact"
-// (default: the acceptance holds for the gap accepted only) or "up_to" (it
-// holds while the gap stays on the same side and within a ceiling). Limit
-// (a signed integer in the gap's unit: minor units, or basis points for
-// exchange_rate_bounds) or MarginBps (basis points on the gap accepted) set
-// that ceiling, and imply up_to.
+// a periodic one, whose acceptance ends with the period. The acceptance holds
+// for the gap accepted only, or, with Limit, while the gap stays on the same
+// side and within it: a signed integer in the gap's unit (minor units, or
+// basis points for exchange_rate_bounds).
 type AcceptAlertRequest struct {
 	Note      string     `json:"note"`
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
-	Mode      string     `json:"mode,omitempty"`
 	Limit     string     `json:"limit,omitempty"`
-	MarginBps int64      `json:"marginBps,omitempty"`
 }
 
 // SnoozeAlertRequest is the body of POST /alerts/{id}/snooze. `until` is the

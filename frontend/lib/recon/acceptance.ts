@@ -73,15 +73,12 @@ export function withSignOf(magnitude: string, gap: string): string {
   return gap.startsWith("-") && magnitude !== "0" ? `-${magnitude}` : magnitude
 }
 
-/**
- * The ceiling of an up_to acceptance of gap plus marginBps, rounded towards
- * the gap, as the server computes it.
- */
-export function ceilingFromMargin(gap: string, marginBps: number): string {
+/** The limit of an acceptance of the gap plus marginBps, rounded towards the gap. */
+export function limitFromMargin(gap: string, marginBps: number): string {
   const negative = gap.startsWith("-")
   const abs = BigInt(negative ? gap.slice(1) : gap)
-  const ceiling = (abs * BigInt(10_000 + marginBps)) / BigInt(10_000)
-  return negative && ceiling !== BigInt(0) ? `-${ceiling}` : ceiling.toString()
+  const limit = (abs * BigInt(10_000 + marginBps)) / BigInt(10_000)
+  return negative && limit !== BigInt(0) ? `-${limit}` : limit.toString()
 }
 
 /** Whether |a| >= |b|, for signed integer strings. */

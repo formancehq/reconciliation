@@ -67,7 +67,7 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 ### S9, EN-2759, and S10, EN-2760: alert store and captures
 
-- **Take:** `internal/controlstate/alertlife` (`plan.go`: open, occurrence, reopen, auto-resolve, `not_reported`, meta-alerts; `actions.go`: ack, resolve, checked resolve, accept with ceiling, snooze; `evidence.go`: truncation with `evidenceTruncated` and `evidenceDigest`); `api/service/port_alert.go`, `port_refs.go` (checked transaction references).
+- **Take:** `internal/controlstate/alertlife` (`plan.go`: open, occurrence, reopen, auto-resolve, `not_reported`, meta-alerts; `actions.go`: ack, resolve, checked resolve, accept up to a limit, snooze; `evidence.go`: truncation with `evidenceTruncated` and `evidenceDigest`); `api/service/port_alert.go`, `port_refs.go` (checked transaction references).
 - **Tests:** `alertlife_test.go` (the reproduced races and the lifecycle audit), `race_test.go`, `TestIntegration_ReconAlertLifecycle`, `TestIntegration_ReconCheckedResolveAndExpiry`, `TestIntegration_ReconOversizedEvidenceCommits`, `TestPortResolveChecksTransactionRefs`.
 - **Ticket predates the spike:** a reference on `(rule, period, fingerprint, generation)` and closes through `oneof`. Status is an asset on the alert account, moved by each transition; the alert's own version reference guards it.
 

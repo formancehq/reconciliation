@@ -120,13 +120,10 @@ type Resolution struct {
 	EvidenceSnapshot json.RawMessage `json:"evidenceSnapshot,omitempty"`
 	ExpiresAt        *time.Time      `json:"expiresAt,omitempty"`
 	Actor            *Actor          `json:"actor,omitempty"`
-	// Acceptance window (accepted_by_business only): the gap accepted, the
-	// mode (exact or up_to), the ceiling of an up_to acceptance and the
-	// margin it was asked with. A later failure within them stays accepted.
-	AcceptedAmount  string `json:"acceptedAmount,omitempty"`
-	AcceptMode      string `json:"acceptMode,omitempty"`
-	AcceptLimit     string `json:"acceptLimit,omitempty"`
-	AcceptMarginBps int64  `json:"acceptMarginBps,omitempty"`
+	// AcceptedAmount is the gap accepted (accepted_by_business only), and
+	// AcceptLimit the largest one it covers, when it covers more than that gap.
+	AcceptedAmount string `json:"acceptedAmount,omitempty"`
+	AcceptLimit    string `json:"acceptLimit,omitempty"`
 }
 
 // Alert is the stable, dedup'd record of a failing fingerprint within a

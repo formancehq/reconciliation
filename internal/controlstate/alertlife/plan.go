@@ -90,11 +90,9 @@ const (
 	FieldResolvedAt     = "resolvedAt"
 	FieldAcceptedAmount = "acceptedAmount"
 	FieldExpiresAt      = "expiresAt"
-	FieldAcceptMode     = "acceptMode"
-	// FieldAcceptLimit is the ceiling of an up_to acceptance given as a
-	// limit or a margin; without it the ceiling is the amount accepted.
-	FieldAcceptLimit     = "acceptLimit"
-	FieldAcceptMarginBps = "acceptMarginBps"
+	// FieldAcceptLimit is the largest gap an acceptance covers; without it the
+	// acceptance is for the exact amount.
+	FieldAcceptLimit = "acceptLimit"
 	// FieldLastSeenAt is the time of the alert's last occurrence; absent
 	// until the alert has one since it last opened.
 	FieldLastSeenAt = "lastSeenAt"
@@ -746,23 +744,20 @@ func (p *planner) acceptanceEnds(e controlstate.Entry, o Outcome) string {
 		return ReasonRuleChanged
 	}
 	return AcceptanceEnds(Acceptance{
-		Amount: e.Fields[FieldAcceptedAmount], Mode: e.Fields[FieldAcceptMode],
-		Limit: e.Fields[FieldAcceptLimit], ExpiresAt: e.Fields[FieldExpiresAt],
+		Amount: e.Fields[FieldAcceptedAmount], Limit: e.Fields[FieldAcceptLimit], ExpiresAt: e.Fields[FieldExpiresAt],
 	}, p.run.At, o.Amount)
 }
 
 // Acceptance is what an acceptance recorded, as the alert stores it.
 type Acceptance struct {
 	Amount    string // the gap accepted, a signed integer in the gap's unit
-	Mode      string // AcceptExact or AcceptUpTo
-	Limit     string // the ceiling of an up_to acceptance; "" means Amount
+	Limit     string // the largest gap it covers; "" for Amount only
 	ExpiresAt string // RFC 3339; "" on a periodic rule
 }
 
 // AcceptanceEnds returns why an acceptance ends on a failure that reports
 // amount at the given time, or "" while it holds: expiresAt ahead, and the
-// amount equal to the one accepted, or, up to, on the same side and within
-// the ceiling.
+// amount equal to the one accepted, or on the same side and within the limit.
 func AcceptanceEnds(a Acceptance, at time.Time, amount string) string {
 	if a.ExpiresAt != "" {
 		t, err := time.Parse(time.RFC3339Nano, a.ExpiresAt)
@@ -770,21 +765,13 @@ func AcceptanceEnds(a Acceptance, at time.Time, amount string) string {
 			return ReasonAcceptanceExpiry
 		}
 	}
-	accepted, ok1 := new(big.Int).SetString(a.Amount, 10)
-	now, ok2 := new(big.Int).SetString(amount, 10)
-	switch {
-	case ok1 != ok2:
-		return ReasonAmountChanged
-	case !ok1, accepted.Cmp(now) == 0:
+	if amount == a.Amount {
 		return ""
-	case a.Mode == AcceptUpTo:
-		ceiling := accepted
-		if lim, ok := new(big.Int).SetString(a.Limit, 10); ok {
-			ceiling = lim
-		}
-		if ceiling.Sign() == now.Sign() && now.CmpAbs(ceiling) <= 0 {
-			return "" // on the same side, within the ceiling
-		}
+	}
+	limit, ok1 := new(big.Int).SetString(a.Limit, 10)
+	now, ok2 := new(big.Int).SetString(amount, 10)
+	if ok1 && ok2 && limit.Sign() == now.Sign() && now.CmpAbs(limit) <= 0 {
+		return ""
 	}
 	return ReasonAmountChanged
 }
