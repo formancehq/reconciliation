@@ -853,3 +853,27 @@ func TestEveryRunLeavesItsCaptureAndTheAlertMovesWithTheGapOnly(t *testing.T) {
 	_, err = f.svc.AcceptAlert(ifMatchCtx(t.Context(), read.StateVersion), read.ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &until})
 	require.NoError(t, err)
 }
+
+// An alert that reopens keeps when it was first seen, and says since when the
+// gap is back.
+func TestAReopenedAlertSaysSinceWhen(t *testing.T) {
+	f := newPortFixture(t)
+	r := f.rule(true)
+	f.evaluate(r.ID)
+	opened := f.onlyAlert(r.ID)
+	assert.Equal(t, opened.FirstSeenAt, opened.OpenedAt)
+	f.evaluateMoved(r.ID)
+	assert.Equal(t, opened.OpenedAt, f.onlyAlert(r.ID).OpenedAt, "a gap that moves is the same episode")
+
+	balance := f.l.balances["control"]["USD/2"]
+	f.l.balances["control"]["USD/2"] = new(big.Int).Set(f.l.balances["sub"]["USD/2"])
+	f.evaluate(r.ID)
+	f.advance(90 * 24 * time.Hour)
+	f.l.balances["control"]["USD/2"] = balance
+	f.evaluate(r.ID)
+
+	a := f.onlyAlert(r.ID)
+	assert.Equal(t, models.AlertOpen, a.Status)
+	assert.Equal(t, opened.FirstSeenAt, a.FirstSeenAt)
+	assert.GreaterOrEqual(t, a.OpenedAt.Sub(a.FirstSeenAt), 90*24*time.Hour)
+}

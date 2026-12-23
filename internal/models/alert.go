@@ -156,10 +156,13 @@ type Alert struct {
 	// or "continuous" for a live-monitoring rule). The dedup identity is
 	// (rule_id, fingerprint, period_id): a new period opens a fresh case
 	// rather than reopening a prior period's. See models.PeriodType.PeriodID.
-	PeriodID         string          `json:"periodID"`
-	Status           AlertStatus     `json:"status"`
-	Severity         Severity        `json:"severity"`
-	FirstSeenAt      time.Time       `json:"firstSeenAt"`
+	PeriodID    string      `json:"periodID"`
+	Status      AlertStatus `json:"status"`
+	Severity    Severity    `json:"severity"`
+	FirstSeenAt time.Time   `json:"firstSeenAt"`
+	// OpenedAt is when the alert opened, or last reopened: with FirstSeenAt
+	// alone, a gap back since this morning reads as one open for months.
+	OpenedAt         time.Time       `json:"openedAt"`
 	LastSeenAt       time.Time       `json:"lastSeenAt"`
 	OccurrenceCount  int64           `json:"occurrenceCount"`
 	LastEvaluationID uuid.UUID       `json:"lastEvaluationID"`

@@ -1086,9 +1086,17 @@ function AlertDetail({ alertId }: { alertId: string }) {
             {alert.occurrenceCount === 1 ? "" : "s"}
           </span>
           <span>·</span>
-          <span title={formatDateTime(alert.firstSeenAt)}>
-            first {formatRelative(alert.firstSeenAt)}
+          <span title={formatDateTime(alert.openedAt)}>
+            {alert.openedAt === alert.firstSeenAt ? "opened" : "reopened"} {formatRelative(alert.openedAt)}
           </span>
+          {alert.openedAt !== alert.firstSeenAt && (
+            <>
+              <span>·</span>
+              <span title={formatDateTime(alert.firstSeenAt)}>
+                first seen {formatRelative(alert.firstSeenAt)}
+              </span>
+            </>
+          )}
           <span>·</span>
           <span title={formatDateTime(alert.lastSeenAt)}>
             last change {formatRelative(alert.lastSeenAt)}

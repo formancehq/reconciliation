@@ -84,7 +84,7 @@
     },
     "Alert": {
       "type": "object",
-      "required": ["id", "ruleID", "fingerprint", "periodID", "status", "severity", "firstSeenAt", "lastSeenAt", "occurrenceCount", "lastEvaluationID", "updatedAt", "version"],
+      "required": ["id", "ruleID", "fingerprint", "periodID", "status", "severity", "firstSeenAt", "openedAt", "lastSeenAt", "occurrenceCount", "lastEvaluationID", "updatedAt", "version"],
       "properties": {
         "id": { "type": "string", "format": "uuid" },
         "ruleID": { "type": "string", "format": "uuid" },
@@ -93,6 +93,7 @@
         "status": { "$ref": "#/$defs/AlertStatus" },
         "severity": { "$ref": "#/$defs/Severity" },
         "firstSeenAt": { "type": "string", "format": "date-time" },
+        "openedAt": { "type": "string", "format": "date-time", "description": "When the alert opened, or last reopened." },
         "lastSeenAt": { "type": "string", "format": "date-time" },
         "occurrenceCount": { "type": "integer", "minimum": 0 },
         "lastEvaluationID": { "type": "string", "format": "uuid" },

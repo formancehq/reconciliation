@@ -44,6 +44,7 @@ type alertResponse struct {
 	Status           string             `json:"status"`
 	Severity         string             `json:"severity"`
 	FirstSeenAt      time.Time          `json:"firstSeenAt"`
+	OpenedAt         time.Time          `json:"openedAt"`
 	LastSeenAt       time.Time          `json:"lastSeenAt"`
 	OccurrenceCount  int64              `json:"occurrenceCount"`
 	LastEvaluationID string             `json:"lastEvaluationID"`

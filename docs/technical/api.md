@@ -636,6 +636,7 @@ acknowledged.
   "status":           "OPEN" | "ACKNOWLEDGED" | "ACCEPTED" | "RESOLVED",
   "severity":         "high",
   "firstSeenAt":      "…",
+  "openedAt":         "…",
   "lastSeenAt":       "…",
   "occurrenceCount":  4,
   "lastEvaluationID": "0193…",
@@ -651,6 +652,9 @@ acknowledged.
 - `version` is the alert's ETag. Every change takes a new one, an occurrence included.
 - `evidence`, `ack`, `resolution`, `snooze` and `labels` are absent when the alert has none, never
   `null`. A meta-alert has no `evidence`: read the capture its `lastEvaluationID` names.
+- `firstSeenAt` is when the alert first opened, and `openedAt` when it opened or last reopened. On a `continuous`
+  rule the two can be months apart: the age of the current gap counts from `openedAt`. The transactions cited by a
+  resolution must be committed after it too.
 - `occurrenceCount` counts the failures recorded on this alert **within its period** (for a `continuous`
   rule, its whole life): its opening, its reopenings on a failure and its occurrences. A run that finds
   the same gap changes neither it, nor `lastSeenAt`, nor `lastEvaluationID`, even when the balances

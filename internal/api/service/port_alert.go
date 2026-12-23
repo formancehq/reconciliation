@@ -56,9 +56,10 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 		ID: id, RuleID: d.uuid(alertlife.FieldRule, f[alertlife.FieldRule]), Fingerprint: f[alertlife.FieldFingerprint], PeriodID: f[alertlife.FieldPeriod],
 		Severity: models.Severity(f[alertSeverity]), Error: f[alertlife.FieldError], OccurrenceCount: d.int(alertlife.FieldOccurrences),
 		FirstSeenAt:  d.stampOf(alertlife.FieldFirstSeenAt, alertlife.FieldOpenedAt),
+		OpenedAt:     d.stamp(alertlife.FieldOpenedAt, f[alertlife.FieldOpenedAt]),
 		StateVersion: uint64(e.Version),
 	}
-	a.LastSeenAt = d.stamp(alertlife.FieldOpenedAt, f[alertlife.FieldOpenedAt])
+	a.LastSeenAt = a.OpenedAt
 	if seen := d.stamp(alertlife.FieldLastSeenAt, f[alertlife.FieldLastSeenAt]); seen.After(a.LastSeenAt) {
 		a.LastSeenAt = seen
 	}

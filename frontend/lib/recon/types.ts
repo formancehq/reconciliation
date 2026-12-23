@@ -458,6 +458,8 @@ export interface Alert {
   status: AlertStatus
   severity: Severity
   firstSeenAt: string
+  /** When it opened, or last reopened. */
+  openedAt: string
   lastSeenAt: string
   occurrenceCount: number
   lastEvaluationID: string

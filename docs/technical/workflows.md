@@ -214,7 +214,7 @@ it left the result. Alerts of other periods never move.
   the same unit of work, with an event ID (UUIDv7). `GET /alerts/{id}/events` reads them, and the
   relay publishes them (§8).
 - **A reopen** keeps the alert's identity (`id`, rule, period, fingerprint, `firstSeenAt`) and its
-  occurrence count, to which the reopen adds one. It drops the previous acknowledgement, resolution and acceptance, which stay in the records.
+  occurrence count, to which the reopen adds one. Its `openedAt` becomes the time of the reopen. It drops the previous acknowledgement, resolution and acceptance, which stay in the records.
 - **Snooze** is a write with no status move (§5).
 
 ---

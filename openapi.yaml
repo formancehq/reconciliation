@@ -1733,7 +1733,7 @@ components:
         actor: { $ref: '#/components/schemas/Actor' }
     Alert:
       type: object
-      required: [id, ruleID, fingerprint, periodID, status, severity, firstSeenAt, lastSeenAt, occurrenceCount, lastEvaluationID, updatedAt, version]
+      required: [id, ruleID, fingerprint, periodID, status, severity, firstSeenAt, openedAt, lastSeenAt, occurrenceCount, lastEvaluationID, updatedAt, version]
       properties:
         version:
           type: integer
@@ -1748,7 +1748,8 @@ components:
         severity:
           allOf: [{ $ref: '#/components/schemas/Severity' }]
           description: The rule's severity when the alert opened or last reopened. A rule edit reaches the alert when it next opens. A meta-alert is always `high`.
-        firstSeenAt: { type: string, format: date-time }
+        firstSeenAt: { type: string, format: date-time, description: When the alert first opened. A reopening keeps it. }
+        openedAt: { type: string, format: date-time, description: 'When the alert opened, or last reopened. A gap that came back is as old as this, not as `firstSeenAt`.' }
         lastSeenAt: { type: string, format: date-time, description: When the gap last changed. A run that finds the same gap does not change it. }
         occurrenceCount: { type: integer, format: int64, description: 'The failures recorded on the alert: its opening, its reopenings on a failure and its occurrences. A run that finds the same gap does not count.' }
         lastEvaluationID: { type: string, format: uuid, description: The evaluation of the last failure recorded. The ones that found the same gap since are in the captures. }

@@ -63,6 +63,7 @@ Example `RESOLVED_ALERT` payload, after a corrective booking:
     "status": "RESOLVED",
     "severity": "high",
     "firstSeenAt": "2026-12-01T09:00:00Z",
+    "openedAt": "2026-12-01T09:00:00Z",
     "lastSeenAt": "2026-12-01T13:00:00Z",
     "occurrenceCount": 5,
     "lastEvaluationID": "0193a0f2-1b3c-7d4e-8f50-6a7b8c9d0e1f",
