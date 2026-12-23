@@ -52,24 +52,22 @@ Open questions:
 | RFC | Status | Summary |
 |---|---|---|
 | [K/V store for control state](./rfc-kv-store-control-state.md) | Draft | What a planned Ledger 3.1 generic K/V store would change for mutable control state (safe concurrent rule updates for 2.4.1 parity, no more marker accounts). Reviewed 2026-10-07: the store is unspecified and unscheduled (EN-1426), so the defects found are fixed with today's Ledger v3 primitives, and the code hides compare-and-swap behind one storage port so the switch replaces an adapter. |
-| [Reconciliation v3.0.0 API contract](./openapi-v3.yaml) | Draft | The public HTTP contract decided in RFC 0022: 17 operations and `/_info` in v3.0.0, snooze, unsnooze, the rule preview, the rule timeline and the alert events included, five templates plus `stale_holds` marked Phase 4, routes without a version prefix, `ETag` and `If-Match` (409 `CONFLICT` on a stale version), RFC-0016 error codes (no 422), `Idempotency-Key`, `X-Request-ID`, opaque cursors, integer tolerances in minor units (an asset without an entry is exact). The spike branch serves most of it through `openapi.yaml`; see [Where the spike differs](#where-the-spike-differs). S12 (EN-2762) closes the gaps and replaces `openapi.yaml`. |
 | [Reconciliation v3 alert events](./events-v3/README.md) | Draft | The broker events of RFC 0022, as the spike's relay publishes them: the v2.5.0 types kept (snooze included), envelope `version` `v3`, payload `{alert, alertVersion, event}` with a JSON Schema, event ID = a persisted UUIDv7 used as `idempotency_key` and message UUID, at least once, `UPDATED_ALERT` on every occurrence. S13 (EN-2763) brings them to `main`. |
 
-### Where the spike differs
+### What slice S12 changes in the contract
 
-The branch `spike/control-ledger-layout` serves the contract on the control ledger port. These gaps are deliberate: the target contract stays as written, and the slices close them. The code review of 2026-12-01 in [control-ledger-layout-spike.md](../technical/control-ledger-layout-spike.md#code-review-of-2026-12-01) lists those left for the slices.
+`openapi.yaml` is the one contract of the API. Slice S12 (EN-2762) makes these changes in it:
 
-| Target contract | What the spike does |
+| Change | Today |
 |---|---|
-| `X-Request-ID` on every response | Not sent |
-| `Idempotency-Key` with `Idempotent-Replay` | Served on the eight writes since 2026-12-07, with the marker transaction of RFC 0022 `895cd22`. The marker rides on the request's first commit and stores no response: a replay answers the success status with the entity as it is now, and a refusal is not recorded: the same request runs again. See [ledger-v3-storage.md](../technical/ledger-v3-storage.md#idempotency-key-markers). Markers are kept for the life of the control ledger, beyond 24 hours |
-| `version` an integer, `ETag` `"3"` | `version` a string, `ETag` `"3"` |
-| 401 `UNAUTHENTICATED` and 403 `PERMISSION_DENIED`, with the error body | A bare 401 with no body, from the go-libs auth middleware, for a missing or invalid token and for a missing scope alike; no 403 |
-| Query parameters (`status`, `ruleID`, `periodID`, `severity`, `enabled`, `templateKind`, `verdict`) | A `query` filter DSL on the rules and alerts lists. Captures and the timeline take their filters as query parameters, as the contract does |
-| `resolution.transactionRefs` as `{ledger, transactionID \| reference}` | Strings `ledger#id` or `ledger@reference` |
-| Evidence `schemaVersion` `3` | `2` |
-| Six template kinds, `stale_holds` included | `stale_holds` is not served. `account_differences` is, with the accounts it lists in the answers of an evaluation and a preview: the target contract does not have it yet |
-| `POST /rules/preview` answers `verdict` (`pass`, `fail`, `error`), `failedStage`, `startedAt` and `endedAt`, like a capture | Answers `result` (`PASS`, `FAIL`, `ERROR`), `pit`, `startedAt` and `endedAt` |
+| `X-Request-ID` on every request and response | Not sent |
+| `version` is an integer | A string, with the same digits |
+| The rules and alerts lists take their filters as query parameters (`status`, `ruleID`, `periodID`, `severity`, `enabled`, `templateKind`), as the captures and the timeline do | A `query` filter, in JSON |
+| `POST /rules/preview` answers `verdict`, `failedStage`, `startedAt` and `endedAt`, like a capture | `result`, `pit`, `startedAt` and `endedAt` |
+| `resolution.transactionRefs` gives `{ledger, transactionID \| reference}` objects, as the request does | Strings `ledger#id` or `ledger@reference` |
+| Evidence `schemaVersion` `3`, with `readAt` and `readSequence` on each source once the Ledger returns them (EN-2329, EN-1480) | `2`, without them |
+| 401 `UNAUTHENTICATED` and 403 `PERMISSION_DENIED`, with the error body | A bare 401, from the go-libs auth middleware |
+| Each operation lists its error answers by status | One `default` answer |
 
 Archived on 2026-10-08: the [ledger-native storage RFC](../archive/rfc-ledger-native-storage.md) and the [migration dev log](../archive/ledger-v3-migration-log.md). See [archive](../archive/README.md).
 

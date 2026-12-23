@@ -22,16 +22,13 @@ import (
 	sharedapi "github.com/formancehq/go-libs/v5/pkg/transport/api"
 )
 
-// contractPath is the v3 contract, the API the module ships.
-const contractPath = "../../docs/drafts/openapi-v3.yaml"
-
 // TestContractDeclaresTheBadIDAnswer: every contract operation on a rule or
 // an alert answers a path ID that is not a UUID with 400, and the contract
-// declares that 400, so a generated client handles it.
+// declares an error answer, so a generated client handles it.
 func TestContractDeclaresTheBadIDAnswer(t *testing.T) {
 	t.Parallel()
 
-	raw, err := os.ReadFile(contractPath)
+	raw, err := os.ReadFile(shippedContract)
 	require.NoError(t, err)
 	var contract struct {
 		Paths map[string]map[string]any `yaml:"paths"`
@@ -67,7 +64,7 @@ func TestContractDeclaresTheBadIDAnswer(t *testing.T) {
 			}
 			assert.Equal(t, ErrValidation, e.ErrorCode, "%s %s answers VALIDATION", method, path)
 			assert.Equal(t, param, e.Details, "%s %s names the bad parameter", method, path)
-			assert.Contains(t, responses, "400", "%s %s declares its 400", method, path)
+			assert.Contains(t, responses, "default", "%s %s declares its errors", method, path)
 		}
 	}
 	require.Positive(t, checked)
@@ -138,8 +135,7 @@ func TestShippedContractNamesWhatClientsGenerate(t *testing.T) {
 // in a Stack with Auth), a GET needs reconciliation:read or :write and any
 // other method needs reconciliation:write. Every route behind authentication
 // declares that scope, every public route declares none, every mounted route
-// is in the contract and every contract operation is mounted. The v3 draft
-// keeps its global bearer scheme on every route behind authentication.
+// is in the contract and every contract operation is mounted.
 func TestContractScopesMatchTheMethodRule(t *testing.T) {
 	t.Parallel()
 
@@ -168,8 +164,7 @@ func TestContractScopesMatchTheMethodRule(t *testing.T) {
 		}
 		return paths
 	}
-	shipped := load("../../openapi.yaml")
-	draft := load(contractPath)
+	shipped := load(shippedContract)
 
 	svc := newMockService(t)
 	router := newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{}, denyAll{}, AuthConfig{}, health.NewHealthController(), publish.InMemory(), audit.Config{}, discardLogger)
@@ -203,11 +198,6 @@ func TestContractScopesMatchTheMethodRule(t *testing.T) {
 			want = "reconciliation:read"
 		}
 		assert.Equal(t, []map[string][]string{{"Authorization": {want}}}, *op.Security, "%s declares the scope the method needs", key)
-
-		draftOp, ok := draft[route][strings.ToLower(method)]
-		if assert.True(t, ok, "%s is in the v3 draft", key) {
-			assert.Nil(t, draftOp.Security, "%s keeps the draft's global bearer scheme", key)
-		}
 		return nil
 	}))
 
