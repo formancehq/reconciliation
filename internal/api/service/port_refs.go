@@ -16,7 +16,7 @@ import (
 )
 
 // TransactionRef names a ledger transaction, by ID or by reference, as the
-// resolution of an alert cites it (decision of 2026-10-12).
+// resolution of an alert cites it.
 type TransactionRef struct {
 	Ledger        string  `json:"ledger"`
 	TransactionID *uint64 `json:"transactionID,omitempty"`

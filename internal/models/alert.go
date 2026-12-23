@@ -68,7 +68,7 @@ const (
 )
 
 // Actor is who performed a lifecycle transition, carrying its provenance so the
-// signed record is self-describing (EN-1930, P1.2). When Source is
+// signed record is self-describing. When Source is
 // ActorSourceToken, Subject is the authenticated principal and is authoritative;
 // when it is ActorSourceAnonymous, Subject is empty. Requests carry no `by`
 // (RFC 0022), so no actor is self-declared.

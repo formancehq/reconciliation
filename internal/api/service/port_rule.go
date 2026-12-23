@@ -103,8 +103,8 @@ func ruleOf(id uuid.UUID, e, seq controlstate.Entry) (*models.Rule, error) {
 	return r, nil
 }
 
-// loadRule returns the rule, or store.ErrNotFound when it does not exist, is
-// deleted, or belongs to another contract than the request's.
+// loadRule returns the rule, or store.ErrNotFound when it does not exist or is
+// deleted.
 func (s *PortService) loadRule(ctx context.Context, id uuid.UUID) (*models.Rule, error) {
 	r, _, err := s.readRule(ctx, id)
 	return r, err

@@ -1,7 +1,5 @@
 // Package engine holds what every template evaluation shares: the reads of the
-// monitored ledgers and the accounts budget. ADR-006 removed the CEL kernel:
-// templates are typed Go, and nothing parses, stores or evaluates an
-// expression.
+// monitored ledgers and the accounts budget.
 package engine
 
 // MaxAccountsScanned caps how many accounts one evaluation reads account by

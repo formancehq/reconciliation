@@ -94,8 +94,8 @@ func newRouter(
 	r.Group(func(r chi.Router) {
 		r.Use(auth.Middleware(authenticator))
 		// After auth has verified the token, bind its subject onto the context so
-		// lifecycle writes can attribute the action to the authenticated human
-		// (EN-1930, P1.2). Must follow auth.Middleware, and binds only when auth
+		// lifecycle writes can attribute the action to the authenticated human.
+		// Must follow auth.Middleware, and binds only when auth
 		// is actually enforced — see subjectMiddleware.
 		r.Use(subjectMiddleware(authConfig.Enabled))
 		r.Use(httpserver.OTLPMiddleware("reconciliation", serviceInfo.Debug))
@@ -103,8 +103,8 @@ func newRouter(
 		// its trace_id and span_id when traces are on.
 		r.Use(withLogger(logger))
 
-		// The rule/alert surface, unversioned: one contract, no prefix (RFC 0022
-		// M2, decided 2026-12-03).
+		// The rule/alert surface, unversioned: one contract, no prefix (RFC
+		// 0022, M2).
 		mountRuleAndAlertRoutes(r, svc)
 	})
 

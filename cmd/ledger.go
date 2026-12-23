@@ -81,7 +81,7 @@ func ledgerClientModule(cmd *cobra.Command) fx.Option {
 				return nil, err
 			}
 
-			// Audit content-signing (EN-1930) is optional (RFC 0022, M1): with a
+			// Audit content-signing is optional (RFC 0022, M1): with a
 			// seed, every control-ledger write is signed; without one, writes
 			// are unsigned, which a cluster that requires signatures refuses at
 			// startup (CheckSigningPolicy in provisionV3). Registration with the

@@ -20,7 +20,7 @@ type AuthConfig struct {
 
 // subjectMiddleware binds the caller's verified access-token subject onto the
 // request context, so the write path can attribute a lifecycle action to the
-// authenticated human (EN-1930, P1.2). A request body names no actor.
+// authenticated human. A request body names no actor.
 //
 // It MUST be mounted AFTER auth.Middleware, and it decodes the bearer token's
 // payload WITHOUT re-verifying the signature: that middleware has already

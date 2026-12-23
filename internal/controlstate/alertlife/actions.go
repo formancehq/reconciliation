@@ -145,18 +145,18 @@ func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (contr
 }
 
 // ResolveCheckedRun resolves an alert of a continuous rule by hand, after an
-// evaluation run right now (RFC 0022, decision of 2026-10-12). If the
-// evaluation still finds the alert failing, nothing is written and the
-// result is ErrStillFailing, which the API answers with 409. Otherwise the
-// manual resolution lands with the evaluation's capture, or in the first batch of
-// one that needs several, so the resolution holds whatever follows. A rule that is turned
-// off or deleted cannot be evaluated: its alerts, like the meta-alerts, are
-// resolved without the check, and so they are when the rule stops while the
-// check runs (its commit conflicts, and the retry finds it not evaluable).
+// evaluation run right now (RFC 0022). If the evaluation still finds the alert
+// failing, nothing is written and the result is ErrStillFailing, which the API
+// answers with 409. Otherwise the manual resolution lands with the
+// evaluation's capture, or in the first batch of one that needs several, so
+// the resolution holds whatever follows. A rule that is turned off or deleted
+// cannot be evaluated: its alerts, like the meta-alerts, are resolved without
+// the check, and so they are when the rule stops while the check runs (its
+// commit conflicts, and the retry finds it not evaluable).
 //
-// base is the caller's run, a template for
-// the checking evaluation: its evaluation ID, capture and meta-alert fields.
-// The rule, period, time, trigger and resolution are the action's.
+// base is the caller's run, a template for the checking evaluation: its
+// evaluation ID, capture and meta-alert fields. The rule, period, time,
+// trigger and resolution are the action's.
 func ResolveCheckedRun(ctx context.Context, s Store, a Action, eval Evaluator, maxAttempts int, base Run) (Summary, error) {
 	if a.At.IsZero() || a.Actor == "" {
 		return Summary{}, fmt.Errorf("%w: time and actor are required", controlstate.ErrInvalid)

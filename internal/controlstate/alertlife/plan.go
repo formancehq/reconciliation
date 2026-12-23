@@ -24,8 +24,9 @@
 // no longer reports counts as a pass. Alerts of other periods never move.
 //
 // An occurrence replaces the alert's evidence, amount and lastSeenAt, and adds
-// one to its occurrences. A failure that reports the evidence and amount the alert already holds
-// records none: nothing moved, so nothing is written and no event goes out.
+// one to its occurrences. A failure that reports the evidence and amount the
+// alert already holds records none: nothing moved, so nothing is written and
+// no event goes out.
 // Every transition, an occurrence included, expects the alert's version and
 // takes the next one. A concurrent action makes the commit conflict instead
 // of being overwritten, and an action based on the gap read before an
@@ -851,7 +852,7 @@ type Acceptance struct {
 // AcceptanceEnds returns why an acceptance ends on a failure that reports
 // amount at the given time, or "" while it holds: expiresAt ahead, and the
 // amount equal to the one accepted, or, up to, on the same side and within
-// the ceiling. The planner calls it for every failure on an accepted alert.
+// the ceiling.
 func AcceptanceEnds(a Acceptance, at time.Time, amount string) string {
 	if a.ExpiresAt != "" {
 		t, err := time.Parse(time.RFC3339Nano, a.ExpiresAt)

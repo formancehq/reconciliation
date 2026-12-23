@@ -15,16 +15,13 @@ import (
 // or the ledger operator — that a given control-ledger entry was produced by the holder
 // of this private key and has not been altered since.
 //
-// Asymmetric on purpose. This is the external-auditor guarantee at the heart of
-// the audit-chain work (EN-1930): the auditor is handed PublicKeyBase64() out of
+// Asymmetric on purpose: an external auditor is handed PublicKeyBase64() out of
 // band and runs, for any log entry's signature,
 //
 //	ed25519.Verify(pub, sig.Payload, sig.Signature)
 //
 // where sig.Payload is the exact serialized ApplyBatch. That reproduces the
-// batch bytes and checks the signature with nobody from Formance in the loop. It
-// is deliberately not the ledger's former HMAC receipt scheme, which was symmetric
-// and therefore only self-checkable — removed upstream in EN-1952 for that reason.
+// batch bytes and checks the signature with nobody from Formance in the loop.
 //
 // The signature travels natively on the ledger log, so no per-period seal is
 // needed for the guarantee to hold.

@@ -1,12 +1,10 @@
 // Package templates is the versioned public-API surface for rules. Each Evaluator
 // owns a typed spec, a validator and an end-to-end evaluation flow in Go that
-// produces one Outcome per fingerprint axis (typically per-asset). There is no
-// CEL (ADR-006): the Console renders the formula from the spec.
+// produces one Outcome per fingerprint axis (typically per-asset). The console
+// renders the formula from the spec.
 //
 // Every template uses the named-source model (ADR-004): stable source IDs, one
-// declared asset each — or the "*" wildcard to fan out per asset. The positional
-// V1 shapes were retired once balance_bounds gave account_threshold a target;
-// see the ADR-004 amendment.
+// declared asset each, or the "*" wildcard to fan out per asset.
 package templates
 
 import (

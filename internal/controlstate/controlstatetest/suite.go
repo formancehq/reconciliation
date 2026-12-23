@@ -2,8 +2,7 @@
 // must pass: the in-memory reference adapter, the Ledger v3 adapter, and a
 // future Ledger key-value adapter.
 //
-// The suite replays, at the port level, the races reproduced against a live
-// ledger in the 2026-10-07 review:
+// The suite replays, at the port level, the races of the control state:
 //
 //   - a repeat failure that overwrites an acknowledgement (StaleVersion and
 //     OccurrenceTakesAVersion);
@@ -11,9 +10,8 @@
 //     ConcurrentCreates);
 //   - overlapping evaluations of one rule (ConcurrentEvaluationsOfOneRule).
 //
-// The third reproduced defect, an accepted alert that reopens on the next
-// failing run, is planner logic, not storage: the evaluation planner tests
-// cover it.
+// What an accepted alert does on the next failure is planner logic, not
+// storage: the planner's tests cover it.
 package controlstatetest
 
 import (

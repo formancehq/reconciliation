@@ -12,21 +12,21 @@ import (
 type TemplateKind string
 
 const (
-	// TemplateBalanceEquation is the V2 N-source equality primitive. It asserts
+	// TemplateBalanceEquation is the N-source equality primitive. It asserts
 	// that an integer-weighted sum of named balances is zero within tolerance.
 	TemplateBalanceEquation TemplateKind = "balance_equation"
-	// TemplateExchangeRateBounds is the V2 cross-asset rate primitive. It checks
+	// TemplateExchangeRateBounds is the cross-asset rate primitive. It checks
 	// the exact quote-major/base-major ratio against inclusive bounds.
 	TemplateExchangeRateBounds TemplateKind = "exchange_rate_bounds"
-	// TemplateSourceConsensus is the V2 symmetric N-source agreement primitive.
+	// TemplateSourceConsensus is the symmetric N-source agreement primitive.
 	TemplateSourceConsensus TemplateKind = "source_consensus"
 	// TemplateCoverageRatioBounds compares exact signed multi-source portfolios.
 	TemplateCoverageRatioBounds TemplateKind = "coverage_ratio_bounds"
-	// TemplateBalanceBounds is the V2 bounds primitive: one named source's
-	// balance must stay inside inclusive per-asset limits. It is the V2 form of
-	// account_threshold's aggregate mode, and the only template whose asset
-	// universe is declared (the bounds table) rather than discovered from what
-	// its source holds — a floor must keep failing when a set drains to nothing.
+	// TemplateBalanceBounds is the bounds primitive: one named source's balance
+	// must stay inside inclusive per-asset limits. It is the only template whose
+	// asset universe is declared (the bounds table) rather than discovered from
+	// what its source holds: a floor must keep failing when a set drains to
+	// nothing.
 	TemplateBalanceBounds TemplateKind = "balance_bounds"
 	// TemplateAccountDifferences checks each account of one source alone
 	// against a limit, and gives one outcome for the whole set, or one per
@@ -81,7 +81,7 @@ const ContinuousPeriod = "continuous"
 // fingerprint belongs to under this period type. Deterministic: any instant in
 // the same bucket yields the same id, so re-evaluating a period continues its
 // existing case rather than spawning a new one. Bucketing is UTC — the
-// accounting-period timezone is a known V1 simplification (see docs).
+// accounting-period timezone is a known simplification (see docs).
 func (p PeriodType) PeriodID(pit time.Time) string {
 	switch p {
 	case PeriodTypeDaily:
@@ -106,8 +106,7 @@ func (p PeriodType) Valid() bool {
 	}
 }
 
-// ScheduleKind discriminates the Schedule shape. V1 beta ships on_demand only;
-// cron lands at V1 GA. event_driven is V2.
+// ScheduleKind says how a rule runs: on request only, or on a cron as well.
 type ScheduleKind string
 
 const (
@@ -115,10 +114,8 @@ const (
 	ScheduleCron     ScheduleKind = "cron"
 )
 
-// Schedule controls when a rule is evaluated. Cron-specific fields are zero
-// for on_demand schedules; consumers should branch on Kind. It marshals with
-// the default encoder — plain string fields, no custom logic (the former
-// SafetyMargin duration field was removed with the checkpoint flip, step 6b-2b).
+// Schedule controls when a rule is evaluated. Expr and TZ are empty for an
+// on_demand schedule.
 type Schedule struct {
 	Kind ScheduleKind `json:"kind"`
 	Expr string       `json:"expr,omitempty"`

@@ -268,7 +268,8 @@ func (c claiming) claim(ctx context.Context, in *ClaimIntent, uow UnitOfWork) (R
 }
 
 // CommitClaim commits the intent's marker alone, on the first entity the
-// request read: a request that wrote nothing records itself this way. It settles the intent like a claimed commit.
+// request read: a request that wrote nothing records itself this way. It
+// settles the intent like a claimed commit.
 func CommitClaim(ctx context.Context, cs ControlState, in *ClaimIntent) (Receipt, error) {
 	subject, ok := in.Subject()
 	if !ok {

@@ -131,7 +131,6 @@ func handleServiceErrors(w http.ResponseWriter, r *http.Request, err error) {
 		// caller gets what it can act on.
 		v5log.FromContext(r.Context()).Errorf("unavailable: %v", err)
 		api.WriteErrorResponse(w, http.StatusServiceUnavailable, ErrUnavailable, unavailableMessage(err))
-	// V1 error classes
 	case errors.Is(err, templates.ErrInvalidSpec):
 		api.BadRequest(w, ErrValidation, err)
 	case errors.Is(err, templates.ErrUnknownTemplate):

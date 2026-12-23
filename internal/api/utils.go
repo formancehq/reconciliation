@@ -16,7 +16,7 @@ import (
 
 // maxQueryBuilderBodySize bounds the optional request body carrying query
 // filters on list endpoints: without it, io.ReadAll would buffer an
-// arbitrarily large body in memory (main: #78).
+// arbitrarily large body in memory.
 const maxQueryBuilderBodySize = 1 << 20 // 1MiB
 
 // readExpression reads the `query` filter of the rules and alerts lists, from
@@ -179,9 +179,9 @@ func validateRuleActivitiesFilters(f store.RuleActivitiesFilters) error {
 	return nil
 }
 
-// MaxTimelineWindow caps a timeline's time window at one month (owner,
-// 2026-12-08). The Ledger materializes the whole window over the control
-// ledger, every rule's records included, before it keeps the rule's: the cost
-// grows with the window, whatever the rule. Open bounds are materialized too,
-// so a window needs a start, and an open end runs to now.
+// MaxTimelineWindow caps a timeline's time window at one month. The Ledger
+// materializes the whole window over the control ledger, every rule's records
+// included, before it keeps the rule's: the cost grows with the window,
+// whatever the rule. Open bounds are materialized too, so a window needs a
+// start, and an open end runs to now.
 const MaxTimelineWindow = 31 * 24 * time.Hour

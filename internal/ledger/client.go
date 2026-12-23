@@ -72,9 +72,8 @@ type Client struct {
 
 	// signer, when set, makes every write commit as a SignedApplyBatch so the
 	// ledger stores an Ed25519 signature over the batch bytes on each log entry
-	// it produces — the native, externally-verifiable audit chain (EN-1930). Set
-	// once at construction via UseSigningKey, before the client is shared, then
-	// only read; nil preserves the original unsigned behaviour.
+	// it produces. Set once at construction via UseSigningKey, before the client
+	// is shared, then only read; nil writes unsigned.
 	signer *SigningKey
 }
 
@@ -120,7 +119,7 @@ func NewClient(address string, creds credentials.TransportCredentials, dialOpts 
 
 	baseOpts := []grpc.DialOption{
 		grpc.WithTransportCredentials(creds),
-		// Declare the service protocol revision on every RPC (EN-1851). A server
+		// Declare the service protocol revision on every RPC. A server
 		// enforcing the gate rejects an undeclared or mismatched client with
 		// FailedPrecondition before the handler runs — which is what keeps a
 		// stale vendored contract from silently misdecoding on the server.
@@ -199,7 +198,7 @@ func (c *Client) applyIdempotent(ctx context.Context, key string, requests []*se
 	// signed payload. The ledger verifies the signature against the registered
 	// public key, unmarshals the same bytes (it never re-serializes), and records
 	// the signature on every log entry the batch produces — so a third party can
-	// later verify the entry from the public key alone (EN-1930, Phase 1).
+	// later verify the entry from the public key alone.
 	if c.signer != nil && c.signer.CanSign() {
 		payload, err := proto.Marshal(batch)
 		if err != nil {
@@ -304,12 +303,10 @@ func (c *Client) CreateLedgerWithMetadata(ctx context.Context, name string, sche
 }
 
 // AddAccountType adds a single account type to an existing ledger's chart.
-// Ignores AlreadyExists so a re-provision is idempotent — this is the reconcile
-// path that brings a previously-created control ledger up to the current chart
-// (F8), so an *additive* chart change (a new account type) no longer requires
-// recreating the ledger. A conflicting redefinition (same name, different
-// pattern — or a type that already holds accounts) still surfaces
-// its error: changing an existing type is not an additive evolution.
+// It ignores AlreadyExists, so startup brings a control ledger made by an
+// earlier version up to the current chart. A conflicting redefinition (same
+// name and another pattern, or a type that already holds accounts) keeps its
+// error.
 func (c *Client) AddAccountType(ctx context.Context, ledger string, accountType *commonpb.AccountType) error {
 	return c.ensure(ctx, &servicepb.Request{
 		Type: &servicepb.Request_AddAccountType{

@@ -400,8 +400,8 @@ func (s *PortService) AckAlert(ctx context.Context, id uuid.UUID, req *AckAlertR
 }
 
 // ResolveAlert resolves an alert by hand. On a continuous rule that is on, an
-// evaluation checks it first and the resolution lands with its capture
-// (decision of 2026-10-12); a periodic rule, a rule turned off and the
+// evaluation checks it first and the resolution lands with its capture; a
+// periodic rule, a rule turned off and the
 // meta-alerts are resolved without the check. Transaction references are
 // checked against the ledgers before anything is written.
 func (s *PortService) ResolveAlert(ctx context.Context, id uuid.UUID, req *ResolveAlertRequest) (*models.Alert, error) {

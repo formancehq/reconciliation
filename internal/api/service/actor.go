@@ -46,7 +46,7 @@ func authEnforced(ctx context.Context) bool {
 const AnonymousActor = "anonymous"
 
 // resolveActor decides the actor of a lifecycle transition and records its
-// provenance (EN-1930, P1.2). The actor comes from the caller's token, never
+// provenance. The actor comes from the caller's token, never
 // from the request: alert actions carry no `by` (RFC 0022). With auth enforced,
 // a token that names no subject is refused. With auth off, the action is
 // recorded as AnonymousActor, tagged as such.

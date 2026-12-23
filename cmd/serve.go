@@ -31,7 +31,7 @@ func newServeCommand(version string) *cobra.Command {
 	cmd.Flags().String(uiURLFlag, os.Getenv("RECONCILIATION_UI_URL"), "Base URL where this module's business UI is served, advertised at /_info for the console shell to embed; empty advertises none (env RECONCILIATION_UI_URL)")
 	// Opt-in, not opt-out: the audit middleware warns that a client sending the
 	// X-Formance-Audit header can bypass the trail unless a handled-header secret
-	// is configured, so it should not be on by default (main: #96).
+	// is configured, so it should not be on by default.
 	cmd.Flags().Bool(audit.AuditEnabledFlag, false, "Enable HTTP audit")
 
 	// Telemetry is on when an exporter is named: --otel-traces-exporter and

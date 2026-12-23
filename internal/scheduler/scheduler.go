@@ -46,8 +46,9 @@ import (
 // GRACE_PERIOD cuts the drain at the budget (the OnStop hook in module.go).
 //
 // It is a shutdown budget, not a bound derived from how long an evaluation may
-// take, which is service.EvaluationTimeout. Past the grace the work context is cancelled, because the process is
-// going down either way and an unbounded wait would hang shutdown.
+// take, which is service.EvaluationTimeout. Past the grace the work context is
+// cancelled, because the process is going down either way and an unbounded
+// wait would hang shutdown.
 const defaultShutdownGrace = 10 * time.Second
 
 // runTimeout bounds each call the scheduler waits for: the list of rules, and

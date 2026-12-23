@@ -21,15 +21,12 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 )
 
-// Ledger v3 granular scopes, as the ledger names them (ledger main e5484eac3,
+// Ledger v3 granular scopes, as the ledger names them (its
 // internal/adapter/auth/scopes.go). Each RPC, and each request inside an
-// Apply, requires one (internal/adapter/auth/request_scope.go). Since
-// cb000799a (#2680) index RPCs need the index scopes: WriteLedger no longer
-// covers CreateIndex. A ledger older than that ignores the index scopes,
-// which it does not know, so claiming them is safe on both.
+// Apply, requires one (internal/adapter/auth/request_scope.go).
 const (
 	ScopeReadLedger       = "ledger:ReadLedger"       // GetLedger, ListLedgers, ListLogs
-	ScopeWriteLedger      = "ledger:WriteLedger"      // CreateLedger, SaveNumscript (and CreateIndex before cb000799a)
+	ScopeWriteLedger      = "ledger:WriteLedger"      // CreateLedger, SaveNumscript
 	ScopeReadTransaction  = "ledger:ReadTransaction"  // GetTransaction, ListTransactions
 	ScopeWriteTransaction = "ledger:WriteTransaction" // create_transaction, with its account metadata
 	ScopeReadAccount      = "ledger:ReadAccount"      // GetAccount, ListAccounts, AggregateVolumes
@@ -42,8 +39,7 @@ const (
 
 // RuntimeScopes are what the service needs once provisioned: it writes the
 // control ledger only through create_transaction and reads it and the
-// monitored ledgers. It reads no audit entry: the audit API leaves v3.0.0 and
-// comes back with signing (P1, P6), with ledger:ReadAudit.
+// monitored ledgers. It reads no audit entry.
 var RuntimeScopes = []string{ScopeReadLedger, ScopeReadTransaction, ScopeWriteTransaction, ScopeReadAccount, ScopeReadOps}
 
 // ProvisioningScopes are what startup adds: the control ledger, its chart,
@@ -58,9 +54,7 @@ var DefaultScopes = append(append([]string{}, RuntimeScopes...), ProvisioningSco
 //
 // A token claims granular scopes (DefaultScopes unless WithScopes), which the
 // ledger checks against what its key may claim. Superuser mode, which skips
-// every check, is an explicit opt-in (WithSuperuser). The former god=true
-// claim is gone: Ledger v3 ignores it, so a scope-checking ledger refused
-// every call (PermissionDenied).
+// every check, is an explicit opt-in (WithSuperuser).
 type TokenProvider struct {
 	signer    jose.Signer
 	subject   string
