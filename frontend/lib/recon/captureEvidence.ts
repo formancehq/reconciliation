@@ -10,6 +10,8 @@ export interface CaptureEvidenceOutcome {
 export interface AlertCaptureEvidenceSelection {
   capture: Capture | undefined
   outcome: CaptureEvidenceOutcome | undefined
+  /** The alert's runs before that one, newest first. */
+  older: Capture[]
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -55,16 +57,17 @@ export function findCaptureEvidenceOutcome(
 }
 
 /**
- * The run an alert's detail shows, among the captures read, newest first, and
- * its outcome for the alert. The capture can exist without an outcome; callers
- * must treat that as a neutral empty state rather than falling back to the
- * alert's older failure evidence.
+ * The run an alert's detail shows, among the captures read, newest first, its
+ * outcome for the alert, and the runs before it. The capture can exist without
+ * an outcome; callers must treat that as a neutral empty state rather than
+ * falling back to the alert's older failure evidence.
  *
  * A run that finds the same gap again writes nothing on the alert, so an active
  * or accepted alert shows the newest run that failed for its fingerprint. A
- * resolved one keeps the evaluation of its last failure, and shows the first
- * run after it that passed: the resolution check, or the run that resolved it
- * on its own. Without such a run, the one that wrote the alert last.
+ * failure after a resolution reopens the alert, so a resolved one shows the
+ * first run that passed after the newest failure: the resolution check, or the
+ * run that resolved it on its own. The runs after it are not about the alert.
+ * Without an outcome to go by, the run that wrote the alert last.
  */
 export function selectAlertCaptureEvidence(
   captures: Capture[],
@@ -76,13 +79,18 @@ export function selectAlertCaptureEvidence(
 ): AlertCaptureEvidenceSelection {
   const runs = captures.filter((run) => run.ruleID === alert.ruleID && run.periodID === alert.periodID)
   const outcomeOf = (run: Capture) => findCaptureEvidenceOutcome(run, alert.fingerprint)
-  const wrote = runs.findIndex((run) => run.evaluationID === alert.lastEvaluationID)
-  const found =
+  const failed = runs.findIndex((run) => outcomeOf(run)?.passed === false)
+  const passed =
     alert.status === "RESOLVED"
-      ? runs.slice(0, Math.max(wrote, 0)).findLast((run) => outcomeOf(run)?.passed === true)
-      : runs.find((run) => outcomeOf(run)?.passed === false)
-  const capture: Capture | undefined = found ?? runs[wrote]
-  return { capture, outcome: capture && outcomeOf(capture) }
+      ? runs.slice(0, Math.max(failed, 0)).findLastIndex((run) => outcomeOf(run)?.passed === true)
+      : -1
+  const shown = passed >= 0 ? passed : failed
+  const capture = runs[shown] ?? runs.find((run) => run.evaluationID === alert.lastEvaluationID)
+  return {
+    capture,
+    outcome: capture && outcomeOf(capture),
+    older: shown < 0 ? [] : runs.slice(shown + 1).filter(outcomeOf),
+  }
 }
 
 function text(value: unknown): string | undefined {

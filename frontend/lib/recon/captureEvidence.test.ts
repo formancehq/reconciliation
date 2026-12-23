@@ -121,6 +121,7 @@ test("selectAlertCaptureEvidence keeps a capture without the alert's outcome, ne
   assert.deepEqual(selectAlertCaptureEvidence([capture({ evaluationID: "e1" })], alert), {
     capture: undefined,
     outcome: undefined,
+    older: [],
   })
 })
 
@@ -139,6 +140,15 @@ test("selectAlertCaptureEvidence: a resolved alert's latest evaluation is the pa
   assert.equal(picked.outcome?.passed, true)
   assert.equal(selectAlertCaptureEvidence([later, check, failed], { ...alert, status: "OPEN" }).capture, failed, "an active alert keeps its last evaluation")
   assert.equal(selectAlertCaptureEvidence([failed], resolved).capture, failed, "no passing run loaded: the last evaluation")
+  assert.deepEqual(picked.older, [failed], "a run after the resolution is not about the alert")
+  assert.deepEqual(
+    selectAlertCaptureEvidence([later, check], resolved),
+    { capture: undefined, outcome: undefined, older: [] },
+    "resolved before the page read: its runs are all about something else"
+  )
+  // The gap stayed the same for long, then closed: the run that wrote the alert is past the page read.
+  const same = capture({ evaluationID: "e2b", capturedAt: "2026-12-01T10:30:00Z", evidence: [fail] })
+  assert.equal(selectAlertCaptureEvidence([later, check, same], resolved).capture, check)
 })
 
 test("selectAlertCaptureEvidence: the latest run that found the same gap, not the last one that wrote the alert", () => {
@@ -154,6 +164,7 @@ test("selectAlertCaptureEvidence: the latest run that found the same gap, not th
   const picked = selectAlertCaptureEvidence([failedToRun, newest, same, wrote, before], open)
   assert.equal(picked.capture, newest)
   assert.equal(picked.outcome?.passed, false)
+  assert.deepEqual(picked.older, [same, wrote, before])
   // A gap that has not moved for long: the run that wrote the alert is past the page read.
   assert.equal(selectAlertCaptureEvidence([failedToRun, newest, same], open).capture, newest)
   assert.equal(selectAlertCaptureEvidence([failedToRun], open).capture, undefined)

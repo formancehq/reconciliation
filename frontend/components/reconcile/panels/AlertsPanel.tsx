@@ -1120,12 +1120,6 @@ function AlertDetail({ alertId }: { alertId: string }) {
   // and fingerprint. A capture without a matching outcome is intentionally kept
   // as an empty latest evaluation rather than replaced with stale alert evidence.
   const latest = selectAlertCaptureEvidence(captures, alert)
-  const history = captures.filter(
-    (capture) =>
-      capture.ruleID === alert.ruleID &&
-      capture.periodID === alert.periodID &&
-      findCaptureEvidenceOutcome(capture, alert.fingerprint)
-  )
 
   // Inline evidence for the timeline: an alert event carries its evaluation id
   // but not the break evidence; recover it from the captures already loaded above
@@ -1297,7 +1291,6 @@ function AlertDetail({ alertId }: { alertId: string }) {
             <EvaluationHistory
               alert={alert}
               latest={latest}
-              history={history}
               currentEvidence={evidence}
             />
           ) : (
@@ -1407,18 +1400,14 @@ export function EvaluationHistoryUnavailable({
 export function EvaluationHistory({
   alert,
   latest,
-  history,
   currentEvidence,
 }: {
   alert: Alert
   latest: AlertCaptureEvidenceSelection
-  history: Capture[]
   currentEvidence: unknown
 }) {
   const evaluationID = latest.capture?.evaluationID ?? alert.lastEvaluationID
-  const older = history.filter(
-    (capture) => capture.evaluationID !== latest.capture?.evaluationID
-  )
+  const older = latest.older
   const currentTypedEvidence = isEvidence(currentEvidence)
     ? currentEvidence
     : undefined
@@ -1442,19 +1431,14 @@ export function EvaluationHistory({
     : latest.capture
       ? []
       : currentEvidenceEntries
-  const count =
-    older.length +
-    (latest.capture || currentTypedEvidence || currentEvidenceEntries.length > 0
-      ? 1
-      : 0)
 
   return (
-    <Section title={`Evaluation history · ${count}`}>
+    <Section title="Evaluation history">
       <div className="space-y-3">
         <Card className="overflow-hidden border-primary/25">
           <div className="flex flex-wrap items-center gap-2 border-b bg-muted/35 px-3 py-2.5 text-xs text-muted-foreground">
             <span className="rounded-full bg-primary px-2 py-0.5 font-medium text-primary-foreground">
-              {accountAlert && !latest.outcome ? "Last change" : "Latest"}
+              {!latest.capture || (accountAlert && !latest.outcome) ? "Last change" : "Latest"}
             </span>
             {latest.capture ? (
               <>
