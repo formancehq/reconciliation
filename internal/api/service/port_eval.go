@@ -125,9 +125,9 @@ func (s *PortService) run(ruleID uuid.UUID, at time.Time, trigger, tickStamp str
 }
 
 // describeRule writes what a run keeps of the rule it evaluates: the template
-// and the revision on its capture, the labels on its meta-alerts.
+// and the rule's version on its capture, the labels on its meta-alerts.
 func describeRule(run alertlife.Run, rule *models.Rule) {
-	run.Capture[captureTemplateKind], run.Capture[captureRuleRevision] = string(rule.TemplateKind), rule.Revision
+	run.Capture[captureTemplateKind], run.Capture[rulelife.FieldRuleVersion] = string(rule.TemplateKind), fmt.Sprint(rule.StateVersion)
 	delete(run.Meta, alertLabels)
 	if len(rule.Labels) > 0 {
 		run.Meta[alertLabels] = encodeJSON(rule.Labels)
@@ -171,11 +171,8 @@ const (
 // record of either: a models.Actor. A scheduled evaluation has none.
 const recordActor = "actor"
 
-// Capture fields that describe the rule evaluated.
-const (
-	captureTemplateKind = "templateKind"
-	captureRuleRevision = "ruleRevision"
-)
+// captureTemplateKind is the capture field that names the template evaluated.
+const captureTemplateKind = "templateKind"
 
 // readTracker passes the reads through and remembers whether one failed, so
 // an evaluation failure can name its stage: read or evaluate.
@@ -323,7 +320,7 @@ func captureOf(ruleID uuid.UUID, r controlstate.Recorded) (models.Capture, error
 	d := &decoder{f: f}
 	c := models.Capture{
 		TransactionID: r.Seq, RuleID: ruleID, PeriodID: f["period"], TemplateKind: f[captureTemplateKind],
-		Verdict: models.Verdict(f["verdict"]), Trigger: f["trigger"], CapturedAt: d.stampOf(captureReadEndedAt, "at"), RuleRevision: f[captureRuleRevision],
+		Verdict: models.Verdict(f["verdict"]), Trigger: f["trigger"], CapturedAt: d.stampOf(captureReadEndedAt, "at"), RuleVersion: uint64(d.int(rulelife.FieldRuleVersion)),
 		StartedAt: d.stampOf(captureReadStartedAt, "at"), Error: f[alertlife.FieldError], FailedStage: f[alertlife.FieldFailedStage],
 	}
 	c.TransitionCount = int(d.int("transitionCount"))
@@ -465,13 +462,10 @@ func activitiesOf(ruleID uuid.UUID, r controlstate.Recorded) ([]models.RuleActiv
 	if r.Kind != "capture" {
 		a := base
 		a.ID, a.Kind, a.Category = seq+":0", f["action"], "rule"
-		a.RuleRevision = f["revision"]
+		a.RuleVersion = uint64(d.int(rulelife.FieldRuleVersion))
 		payload := map[string]any{}
 		if snap := d.raw("snapshot", f["snapshot"]); snap != nil {
 			payload["snapshot"] = snap
-		}
-		if p := f["previousRevision"]; p != "" {
-			payload["previousRevision"] = p
 		}
 		if actor := d.actor(recordActor); actor != nil {
 			payload["actor"] = actor
@@ -488,7 +482,7 @@ func activitiesOf(ruleID uuid.UUID, r controlstate.Recorded) ([]models.RuleActiv
 	}
 	ev := base
 	ev.ID, ev.Kind, ev.Category = seq+":0", "evaluation.completed", "evaluation"
-	ev.RuleRevision, ev.CorrelationID = c.RuleRevision, c.EvaluationID.String()
+	ev.RuleVersion, ev.CorrelationID = c.RuleVersion, c.EvaluationID.String()
 	ev.Payload = json.RawMessage(encodeJSON(c))
 	out := []models.RuleActivity{ev}
 	var transitions []alertlife.CapturedTransition
@@ -498,7 +492,7 @@ func activitiesOf(ruleID uuid.UUID, r controlstate.Recorded) ([]models.RuleActiv
 	}
 	for i, t := range transitions {
 		a := base
-		a.ID, a.Category, a.CorrelationID, a.RuleRevision = fmt.Sprintf("%s:%d", seq, i+1), "alert", ev.CorrelationID, ev.RuleRevision
+		a.ID, a.Category, a.CorrelationID, a.RuleVersion = fmt.Sprintf("%s:%d", seq, i+1), "alert", ev.CorrelationID, ev.RuleVersion
 		a.Kind = t.Action
 		// The evaluation closed it by itself unless a person's checked
 		// resolution landed with this capture.

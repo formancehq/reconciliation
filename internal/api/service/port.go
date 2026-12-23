@@ -2,8 +2,6 @@ package service
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,7 +13,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/engine"
-	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/formancehq/reconciliation/internal/templates"
 )
@@ -185,25 +182,4 @@ func encodeJSON(v any) string {
 		return ""
 	}
 	return string(b)
-}
-
-// ruleRevision is the content hash of a rule's configuration: a capture names
-// the revision it evaluated.
-func ruleRevision(r *models.Rule) string {
-	spec := r.TemplateSpec
-	if len(spec) == 0 {
-		spec = json.RawMessage(`null`)
-	}
-	b, _ := json.Marshal(struct {
-		Name         string              `json:"name"`
-		TemplateKind models.TemplateKind `json:"templateKind"`
-		TemplateSpec json.RawMessage     `json:"templateSpec"`
-		Enabled      bool                `json:"enabled"`
-		Severity     models.Severity     `json:"severity"`
-		PeriodType   models.PeriodType   `json:"periodType"`
-		Schedule     *models.Schedule    `json:"schedule,omitempty"`
-		Labels       map[string]string   `json:"labels,omitempty"`
-	}{r.Name, r.TemplateKind, spec, r.Enabled, r.Severity, r.PeriodType, r.Schedule, r.Labels})
-	sum := sha256.Sum256(b)
-	return "sha256:" + hex.EncodeToString(sum[:])
 }

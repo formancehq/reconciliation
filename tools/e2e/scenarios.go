@@ -367,7 +367,6 @@ func scenarioRuleEdits(s *seed, r rules) {
 	}
 	g := call("GET", "/rules/"+r.eq, nil)
 	v := g.s("version")
-	rev := g.s("revision")
 	errCode("PATCH with a stale If-Match", call("PATCH", "/rules/"+r.eq, map[string]any{"name": "x"}, "If-Match", `"999"`), 409, "CONFLICT")
 	errCode("PATCH periodType", call("PATCH", "/rules/"+r.eq, map[string]any{"periodType": "daily"}), 400, "VALIDATION")
 	errCode("PATCH an empty name", call("PATCH", "/rules/"+r.eq, map[string]any{"name": ""}), 400, "VALIDATION")
@@ -390,7 +389,7 @@ func scenarioRuleEdits(s *seed, r rules) {
 	p := call("PATCH", "/rules/"+r.eq, map[string]any{"name": "held equals owed, 1 USD tolerance", "templateSpec": spec,
 		"labels": map[string]any{"team": "ops"}, "schedule": map[string]any{"kind": "cron", "expr": "0 6 * * *", "tz": "Europe/Paris"}}, "If-Match", `"`+v+`"`)
 	if status("PATCH name, spec, labels and schedule", p, 200) {
-		check("PATCH: new version, new revision", p.s("version") != v && p.s("revision") != rev, "%s", trunc(p.Raw))
+		check("PATCH: new version", p.s("version") != v, "%s", trunc(p.Raw))
 		check("PATCH: tolerances, labels and schedule kept", get(p.JSON, "templateSpec", "tolerances", "USD/2") == "100" && get(p.JSON, "labels", "team") == "ops" &&
 			get(p.JSON, "schedule", "tz") == "Europe/Paris", "%s", trunc(p.Raw))
 	}

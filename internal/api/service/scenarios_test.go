@@ -300,16 +300,16 @@ func (s *scenario) checkCaptures() {
 	for i, id := range s.rules {
 		_, seq := rulelife.Keys(id.String())
 		var (
-			revision, verdict string
-			on                bool
-			read              time.Time
+			version, verdict string
+			on               bool
+			read             time.Time
 		)
 		for _, r := range s.records(seq) {
 			if r.Kind == "activity" {
-				if r.Fields["revision"] != "" {
+				if r.Fields["snapshot"] != "" {
 					var snapshot struct{ Enabled bool }
 					require.NoError(s.t, json.Unmarshal([]byte(r.Fields["snapshot"]), &snapshot))
-					revision, on = r.Fields["revision"], snapshot.Enabled
+					version, on = r.Fields[rulelife.FieldRuleVersion], snapshot.Enabled
 				}
 				on = on && r.Fields["action"] != "rule.deleted"
 				continue
@@ -317,7 +317,7 @@ func (s *scenario) checkCaptures() {
 			c, err := captureOf(id, r)
 			require.NoError(s.t, err)
 			require.True(s.t, on, "rule %d: a capture while it was off", i)
-			require.Equal(s.t, revision, r.Fields[captureRuleRevision], "rule %d: a capture judged another definition", i)
+			require.Equal(s.t, version, r.Fields[rulelife.FieldRuleVersion], "rule %d: a capture judged another definition", i)
 			readAt, err := time.Parse(time.RFC3339Nano, r.Fields["readEndedAt"])
 			require.NoError(s.t, err)
 			require.False(s.t, readAt.Before(read), "rule %d: a capture on an older reading than the one before", i)

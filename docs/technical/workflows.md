@@ -51,8 +51,7 @@ sequenceDiagram
 
 - The rule ID is a UUIDv7. The rule is the account `rule:{id}`, its configuration in metadata. Its sequence
   `eval:rule:{id}` is created with it, in one unit of work; both start with `state=active`.
-- The `rule.created` record carries the rule's revision (a SHA-256 of its configuration) and a
-  snapshot. It starts the rule's timeline.
+- The `rule.created` record carries the rule's version, 1, and a snapshot. It starts the rule's timeline.
 - Create and `PATCH` share the rule checks: `name` is not empty, `severity` is a known level,
   `labels` holds at most 32 entries and 1,024 bytes of JSON, and `schedule.kind` is `on_demand` or `cron`, with a valid cron expression.
 - The template validates the spec in Go. Nothing parses or stores an expression
@@ -125,7 +124,7 @@ sequenceDiagram
   after it, so a rule changed meanwhile is judged on its new definition, never on the old one. The idempotency key hashes the
   whole commit: the versions read, so a re-plan never reuses a rejected key, and the evaluation ID, time
   and trigger, so two evaluations never share one.
-- **The capture** is a record on the sequence: verdict, trigger, rule revision, PIT, period, and
+- **The capture** is a record on the sequence: verdict, trigger, rule version, time of the reads, period, and
   each outcome's evidence, passes included. A rule with one alert per account keeps the evidence of its
   summary only. It lists up to 50 alert transitions
   (`transitionCount` gives the total). An outcome's evidence above 4 KiB is kept as a summary

@@ -15,7 +15,7 @@ type RuleActivity struct {
 	Kind          string          `json:"kind"`
 	Category      string          `json:"category"`
 	RuleID        uuid.UUID       `json:"ruleID"`
-	RuleRevision  string          `json:"ruleRevision,omitempty"`
+	RuleVersion   uint64          `json:"ruleVersion"`
 	CorrelationID string          `json:"correlationID,omitempty"`
 	OccurredAt    time.Time       `json:"occurredAt"`
 	Payload       json.RawMessage `json:"payload,omitempty"`

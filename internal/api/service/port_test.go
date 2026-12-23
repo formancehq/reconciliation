@@ -164,7 +164,6 @@ func TestPortRuleLifecycle(t *testing.T) {
 
 	got, err := f.svc.GetRule(ctx, r.ID)
 	require.NoError(t, err)
-	assert.Equal(t, r.Revision, got.Revision)
 	assert.Nil(t, got.LastEvaluatedAt, "never evaluated")
 
 	name := "renamed"
@@ -201,6 +200,14 @@ func TestPortRuleLifecycle(t *testing.T) {
 	list, err = f.svc.ListRules(ctx, store.Page[store.RulesFilters]{})
 	require.NoError(t, err)
 	assert.Empty(t, list.Data, "a deleted rule leaves the list")
+
+	acts, err = f.svc.ListRuleActivities(ctx, r.ID, store.Page[store.RuleActivitiesFilters]{})
+	require.NoError(t, err)
+	var versions []uint64
+	for _, a := range acts.Data {
+		versions = append(versions, a.RuleVersion)
+	}
+	assert.Equal(t, []uint64{4, 3, 2, 1}, versions, "each change names the version it made")
 }
 
 func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
@@ -268,7 +275,7 @@ func TestPortEvaluationAndAlertLifecycle(t *testing.T) {
 	assert.Equal(t, "fail", string(caps.Data[1].Verdict))
 	assert.Equal(t, 1, caps.Data[3].OccurrencesUnchanged, "the stored capture keeps the count")
 	assert.Equal(t, ev, &caps.Data[4], "the evaluation answers its capture without a read")
-	assert.Equal(t, r.Revision, caps.Data[4].RuleRevision)
+	assert.Equal(t, r.StateVersion, caps.Data[4].RuleVersion)
 
 	events, err := f.svc.ListAlertEvents(ctx, a.ID, store.Page[store.AlertEventsFilters]{})
 	require.NoError(t, err)

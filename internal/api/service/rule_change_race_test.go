@@ -74,11 +74,11 @@ func TestPortAnEvaluationUsesTheRuleItCommitsAfter(t *testing.T) {
 				captures, err := f.svc.ListCaptures(t.Context(), r.ID, store.Page[store.CapturesFilters]{PageSize: 10})
 				require.NoError(t, err)
 				require.Len(t, captures.Data, 1)
-				assert.Equal(t, changed.Revision, captures.Data[0].RuleRevision)
+				assert.Equal(t, changed.StateVersion, captures.Data[0].RuleVersion)
 				assert.Equal(t, models.Verdict("pass"), captures.Data[0].Verdict)
 				assert.Empty(t, f.everyAlert(), "the new definition finds no gap")
 				if answer != nil {
-					assert.Equal(t, changed.Revision, answer.RuleRevision, "the answer names the same revision")
+					assert.Equal(t, changed.StateVersion, answer.RuleVersion, "the answer names the same version")
 				}
 			})
 		}

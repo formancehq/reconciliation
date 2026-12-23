@@ -225,7 +225,6 @@ export type RuleActivityCategory = "rule" | "evaluation" | "alert";
 
 export interface RuleSnapshotActivityPayload {
   snapshot?: Record<string, unknown>;
-  previousRevision?: string;
   [key: string]: unknown;
 }
 
@@ -242,7 +241,6 @@ export interface EvaluationActivityPayload extends Record<string, unknown> {
   Verdict?: Verdict;
   Trigger?: Trigger;
   Evidence?: unknown;
-  RuleRevision?: string;
   StartedAt?: string;
   Error?: string;
   templateKind?: string;
@@ -252,7 +250,7 @@ export interface EvaluationActivityPayload extends Record<string, unknown> {
   verdict?: Verdict;
   trigger?: Trigger;
   evidence?: unknown;
-  ruleRevision?: string;
+  ruleVersion?: number;
   startedAt?: string;
   error?: string;
   transitionCount?: number;
@@ -282,7 +280,7 @@ interface RuleActivityBase<
   kind: K;
   category: C;
   ruleID: string;
-  ruleRevision?: string;
+  ruleVersion?: number;
   correlationID?: string;
   occurredAt: string;
   payload?: P;

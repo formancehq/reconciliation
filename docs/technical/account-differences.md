@@ -65,10 +65,11 @@ Reconciliation never writes to the monitored ledger. The customer's own system b
 | Work outside the template | none | S3 and Azure storage, settings in the Operator |
 
 **In step 1 the customer can find every account with a direct Ledger query.** The rule at the capture's
-`ruleRevision` gives the query and the asset; the capture holds no filter (owner, 2026-12-21). The
+`ruleVersion` gives the query and the asset; the capture holds no filter (owner, 2026-12-21). The
 Ledger returns each selected account that still holds funds, with its balance and metadata. Two limits:
 
-- the Ledger cannot filter on a balance, so the caller compares each balance with the limit;
+- up to rc.6 the Ledger cannot filter on a balance, so the caller compares each balance with the limit;
+  from RC.7 a ledger with the index `account:balance` can (`balance[EUR/2] != 0`);
 - the answer is the state of now. An account written off since the run is no longer in it.
 
 **The two steps ship in this order (D20).** Step 1 lets the customer try the rule on their own data, and say
@@ -236,7 +237,7 @@ Each run writes one capture, pass or fail. The figures have a fixed size, about 
 
 | Key | Content |
 |---|---|
-| `limit` | the limit in force. No filter: the rule at `ruleRevision` gives it, and a read of it now is not the state of the run (owner, 2026-12-21) |
+| `limit` | the limit in force. No filter: the rule at `ruleVersion` gives it, and a read of it now is not the state of the run (owner, 2026-12-21) |
 | `accountsRead`, `accountsOk`, `accountsWithin`, `accountsAbove`, `accountsUnreadable` | every account read is in exactly one of ok (within its limit, zero included) and above. `accountsWithin` counts the accounts of ok not at zero, those behind `withinPositive` and `withinNegative`; the accounts at zero are `accountsOk` minus `accountsWithin`. `accountsUnreadable` is a subset of above. The file of the run gives the detail (owner, 2026-12-18) |
 | `withinPositive`, `withinNegative`, `abovePositive`, `aboveNegative` | totals by sign, never netted |
 | `entered`, `left`, `changed` | compared with the previous file. **Absent, never zero, when the run could not compare** |

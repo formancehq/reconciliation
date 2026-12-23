@@ -169,7 +169,7 @@ how a period is attested are in
 [workflows.md](./workflows.md#7-read-consistency--live-reads--tolerance).
 
 Every evaluation that commits is recorded as an **immutable capture** on the rule's sequence: verdict, trigger,
-rule revision, PIT and each outcome's evidence, passes included. The evidence holds the source values
+rule version, time of the reads and each outcome's evidence, passes included. The evidence holds the source values
 of the verdict, so the decision can be checked after the ledgers move on. Above the
 [evidence budget](./templates.md#evidence-size), the capture keeps a summary and the digest of the full
 evidence instead. A rule preview, and a manual resolution refused by its check, record nothing.
@@ -228,8 +228,8 @@ The sink remains the right tool to export a ledger's raw history.
 - **Recovery.** After startup `PortService.Recover` finishes, in the background, the rule deletions a
   crash cut short: it closes the alerts of the deleted rules that still have active ones. A failing
   rule does not stop the others. Expired acceptances are reopened by the scheduler only.
-- **Rule configuration identity** is a content-derived SHA-256 revision. Captures keep it, so an
-  observation stays tied to the configuration evaluated.
+- **A capture names the version of the rule it judged.** Each rule change makes a version and records a
+  snapshot of the rule under it, so an observation stays tied to the configuration evaluated.
 
 ---
 

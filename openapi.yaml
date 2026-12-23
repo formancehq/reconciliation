@@ -701,7 +701,7 @@ components:
 
     RuleActivity:
       type: object
-      required: [id, transactionID, kind, category, ruleID, occurredAt]
+      required: [id, transactionID, kind, category, ruleID, ruleVersion, occurredAt]
       properties:
         id: { type: string, example: "8941:0" }
         transactionID: { type: integer, format: int64, description: The control-ledger transaction that recorded it. }
@@ -711,12 +711,12 @@ components:
           description: The alert transitions are those an evaluation committed. `alert.resolved` is a person's checked resolution. The other changes of an alert are on its events.
         category: { type: string, enum: [rule, evaluation, alert] }
         ruleID: { type: string, format: uuid }
-        ruleRevision: { type: string }
+        ruleVersion: { type: integer, format: int64, minimum: 1, description: "The version of the rule: the one a rule change made, or the one the evaluation judged." }
         correlationID: { type: string, description: Evaluation ID for evaluation-driven activity. }
         occurredAt: { type: string, format: date-time }
         payload:
           description: >-
-            For a rule change, the rule's `snapshot`, its `actor`, and `previousRevision` on an update. For
+            For a rule change, the rule's `snapshot` and its `actor`. For
             `evaluation.completed`, the `Capture`. For an alert transition, `alertID`, `prevStatus`,
             `newStatus`, and a nested `payload` with `fingerprint`, `periodID` and `resolution`.
           type: object
@@ -1230,7 +1230,6 @@ components:
           minimum: 1
           readOnly: true
           description: The rule's version on the control ledger, also its `ETag` (quoted). Every edit changes it; an evaluation does not. Send it quoted in `If-Match` on a PATCH or a DELETE.
-        revision: { type: string, description: Content-derived identifier of the effective rule configuration. }
         name: { type: string }
         enabled: { type: boolean }
         severity: { $ref: '#/components/schemas/Severity' }
@@ -1802,7 +1801,7 @@ components:
               items: { $ref: '#/components/schemas/Alert' }
     Capture:
       type: object
-      required: [transactionID, ruleID, periodID, evaluationID, templateKind, verdict, trigger, capturedAt, transitionCount, notable]
+      required: [transactionID, ruleID, ruleVersion, periodID, evaluationID, templateKind, verdict, trigger, capturedAt, transitionCount, notable]
       properties:
         transactionID: { type: integer, format: int64 }
         ruleID: { type: string, format: uuid }
@@ -1812,7 +1811,7 @@ components:
         verdict: { type: string, enum: [pass, fail, error] }
         trigger: { type: string, enum: [scheduled, manual, resolve], description: '`resolve` is the check of a resolution.' }
         capturedAt: { type: string, format: date-time }
-        ruleRevision: { type: string }
+        ruleVersion: { type: integer, format: int64, minimum: 1, description: "The version of the rule the evaluation judged. The rule's timeline holds the settings of each version." }
         startedAt: { type: string, format: date-time }
         error: { type: string }
         failedStage:

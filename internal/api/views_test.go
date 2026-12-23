@@ -21,7 +21,6 @@ type ruleResponse struct {
 	Labels            map[string]string   `json:"labels,omitempty"`
 	CreatedAt         time.Time           `json:"createdAt"`
 	UpdatedAt         time.Time           `json:"updatedAt"`
-	Revision          string              `json:"revision,omitempty"`
 	Version           uint64              `json:"version"`
 	LastEvaluatedAt   *time.Time          `json:"lastEvaluatedAt,omitempty"`
 	LastVerdict       string              `json:"lastVerdict,omitempty"`
@@ -81,7 +80,7 @@ type captureResponse struct {
 	Trigger              string          `json:"trigger"`
 	CapturedAt           time.Time       `json:"capturedAt"`
 	Evidence             json.RawMessage `json:"evidence,omitempty"`
-	RuleRevision         string          `json:"ruleRevision,omitempty"`
+	RuleVersion          uint64          `json:"ruleVersion"`
 	StartedAt            *time.Time      `json:"startedAt,omitempty"`
 	TransitionCount      int             `json:"transitionCount"`
 	Notable              bool            `json:"notable"`

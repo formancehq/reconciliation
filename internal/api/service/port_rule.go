@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"time"
 
@@ -23,26 +24,25 @@ import (
 
 // Rule fields on the port. template, enabled and state are indexed.
 const (
-	ruleName          = "name"
-	ruleTemplate      = "template"
-	ruleSpec          = "spec"
-	ruleSeverity      = "severity"
-	rulePeriodType    = rulelife.FieldPeriodType
-	ruleSchedule      = "schedule"
-	ruleLabels        = "labels"
-	ruleCreatedAt     = "createdAt"
-	ruleUpdatedAt     = "updatedAt"
-	ruleRevisionField = "revision"
+	ruleName       = "name"
+	ruleTemplate   = "template"
+	ruleSpec       = "spec"
+	ruleSeverity   = "severity"
+	rulePeriodType = rulelife.FieldPeriodType
+	ruleSchedule   = "schedule"
+	ruleLabels     = "labels"
+	ruleCreatedAt  = "createdAt"
+	ruleUpdatedAt  = "updatedAt"
 )
 
-// ruleFields encodes a rule as the port's fields.
+// ruleFields encodes a rule as the port's fields. The spec is stored compact,
+// as GET answers it: spaces are not a change.
 func ruleFields(r *models.Rule) map[string]string {
 	f := map[string]string{
-		ruleName: r.Name, ruleTemplate: string(r.TemplateKind), ruleSpec: string(r.TemplateSpec),
+		ruleName: r.Name, ruleTemplate: string(r.TemplateKind), ruleSpec: encodeJSON(r.TemplateSpec),
 		ruleSeverity: string(r.Severity), rulePeriodType: string(r.PeriodType),
 		rulelife.FieldEnabled: strconv.FormatBool(r.Enabled),
 		ruleCreatedAt:         stamp(r.CreatedAt), ruleUpdatedAt: stamp(r.UpdatedAt),
-		ruleRevisionField: r.Revision,
 	}
 	if r.Schedule != nil {
 		f[ruleSchedule] = encodeJSON(r.Schedule)
@@ -62,7 +62,7 @@ func ruleOf(id uuid.UUID, e, seq controlstate.Entry) (*models.Rule, error) {
 		TemplateSpec: json.RawMessage(f[ruleSpec]), Enabled: f[rulelife.FieldEnabled] == "true",
 		Severity: models.Severity(f[ruleSeverity]), PeriodType: models.PeriodType(f[rulePeriodType]),
 		CreatedAt: d.stamp(ruleCreatedAt, f[ruleCreatedAt]), UpdatedAt: d.stamp(ruleUpdatedAt, f[ruleUpdatedAt]),
-		Revision: f[ruleRevisionField], StateVersion: uint64(e.Version),
+		StateVersion: uint64(e.Version),
 	}
 	for field, dst := range map[string]any{ruleSchedule: &r.Schedule, ruleLabels: &r.Labels} {
 		if raw := f[field]; raw != "" {
@@ -165,10 +165,9 @@ func (s *PortService) CreateRule(ctx context.Context, req *CreateRuleRequest) (*
 		Severity: cmp.Or(req.Severity, models.SeverityMedium), PeriodType: cmp.Or(req.PeriodType, models.PeriodTypeContinuous),
 		Schedule: req.Schedule, Labels: req.Labels, CreatedAt: now, UpdatedAt: now,
 	}
-	r.Revision = ruleRevision(r)
 	controlstate.AnnotateClaim(ctx, ClaimRuleField, r.ID.String())
 	versions, err := rulelife.Create(ctx, s.cs, r.ID.String(), ruleFields(r), map[string]string{
-		"at": stamp(now), "revision": r.Revision, "snapshot": ruleSnapshot(r), recordActor: encodeJSON(actor),
+		"at": stamp(now), "snapshot": ruleSnapshot(r), recordActor: encodeJSON(actor),
 	})
 	if err != nil {
 		return nil, portErr(err)
@@ -305,8 +304,7 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 			return nil, err
 		}
 	}
-	next.Revision = ruleRevision(&next)
-	if next.Revision == current.Revision {
+	if maps.Equal(ruleFields(&next), ruleFields(current)) {
 		// Nothing to write, but a stale If-Match still answers 409: the
 		// client's view of the rule is out of date either way.
 		if expected != read.Version {
@@ -317,16 +315,12 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 	now := s.now()
 	next.UpdatedAt = now
 	activity := map[string]string{
-		"revision": next.Revision, "previousRevision": current.Revision, "snapshot": ruleSnapshot(&next),
-		recordActor: encodeJSON(actor),
+		"snapshot": ruleSnapshot(&next), recordActor: encodeJSON(actor),
 	}
 	fields := ruleFields(&next)
 	versions, err := rulelife.Update(ctx, s.cs, snap, id.String(), fields, expected, stamp(now), s.attempts, activity)
 	if err != nil {
 		return nil, portErr(err)
-	}
-	if versions == nil { // the rule already holds this definition
-		return current, nil
 	}
 	// The rule as written, at its new version. Its last evaluation is the one
 	// read before the write: an evaluation that committed in between shows on

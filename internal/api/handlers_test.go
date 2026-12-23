@@ -628,7 +628,7 @@ func TestPatchRule_IfMatchStale(t *testing.T) {
 	id := uuid.New()
 	gomock.InOrder(
 		mockSvc.EXPECT().PatchRule(gomock.Any(), id, gomock.Any()).Return(nil, fmt.Errorf("%w: rule changed", service.ErrConflict)),
-		mockSvc.EXPECT().GetRule(gomock.Any(), id).Return(&models.Rule{ID: id, Name: "r", Revision: "rev-2", StateVersion: 2}, nil),
+		mockSvc.EXPECT().GetRule(gomock.Any(), id).Return(&models.Rule{ID: id, Name: "r", StateVersion: 2}, nil),
 	)
 
 	r := httptest.NewRequest(http.MethodPatch, "/rules/"+id.String(), bytes.NewReader([]byte(`{"name":"mine"}`)))
@@ -648,7 +648,7 @@ func TestPatchRule_IfMatchCurrent(t *testing.T) {
 
 	id := uuid.New()
 	mockSvc.EXPECT().PatchRule(gomock.Any(), id, gomock.Any()).
-		Return(&models.Rule{ID: id, Name: "mine", Revision: "rev-2", StateVersion: 2}, nil)
+		Return(&models.Rule{ID: id, Name: "mine", StateVersion: 2}, nil)
 
 	r := httptest.NewRequest(http.MethodPatch, "/rules/"+id.String(), bytes.NewReader([]byte(`{"name":"mine"}`)))
 	r.Header.Set("If-Match", `"1"`)

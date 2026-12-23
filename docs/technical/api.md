@@ -345,7 +345,7 @@ not JSON, or that names a field the rule does not have, returns `400 VALIDATION`
 `body`.
 
 The rule and its sequence (`eval:rule:{id}`) are created in one unit of work
-(`rulelife.Create`), with a `rule.created` record that carries the revision and a snapshot.
+(`rulelife.Create`), with a `rule.created` record that carries the version, 1, and a snapshot.
 
 `periodType` (`continuous` *(default)* · `daily` · `weekly` · `monthly`) sets **how long a reconciliation period is**: it scopes each failing fingerprint into a period, so a March break and an April break are distinct, independently-closable cases and resolving April never rewrites March. `continuous` keeps a single ongoing case per fingerprint (live monitoring). It is not how often the rule runs — that is `schedule`, and the two are independent: an hourly `schedule` with a `monthly` `periodType` is normal. The period type determines the `periodID` an alert is filed under: `monthly` yields `2026-07`. See [alert-period-model.md](./alert-period-model.md).
 
@@ -437,8 +437,9 @@ new `labels` reach the rule's alerts when they next open, not the alerts already
 [Business acceptance](#post-alertsidaccept--business-acceptance)).
 
 The edit is a rule change (`rulelife.Update`, option B): it writes the rule and claims the next
-version of its sequence, with a `rule.updated` record that carries the new revision, the previous
-one, a snapshot and who made the change. An edit that changes nothing writes nothing. A stale `If-Match` returns
+version of its sequence, with a `rule.updated` record that carries the new version, a snapshot and
+who made the change. An edit that changes nothing writes nothing, and spaces in `templateSpec` are not
+a change. A stale `If-Match` returns
 `409 CONFLICT`. Returns `200` and the rule as written, with the `ETag` of its new version: the
 service reads the rule once, writes from that read, and reads again only when an evaluation moved
 the rule's sequence in between (then the write is retried). The response's last evaluation is the
@@ -488,7 +489,7 @@ work, or in several when it moves hundreds of alerts
   "verdict":         "fail",
   "trigger":         "manual",
   "capturedAt":      "…",
-  "ruleRevision":    "sha256:…",
+  "ruleVersion":     4,
   "startedAt":       "…",
   "transitionCount": 1,
   "notable":         true,
@@ -521,8 +522,8 @@ and the rule's last evaluation has the result.
 #### `GET /rules/{id}/captures` — evaluation history (captures)
 
 The immutable capture each evaluation writes (ADR-003): a record on the rule's sequence, with the
-verdict, the trigger (`scheduled`, `manual`, or `resolve` for the check of a resolution), the rule
-revision, the PIT and each outcome's evidence, passes included (the summary only with one alert per account). Newest first, cursor-paginated on
+verdict, the trigger (`scheduled`, `manual`, or `resolve` for the check of a resolution), the version
+of the rule, the time of the reads and each outcome's evidence, passes included (the summary only with one alert per account). Newest first, cursor-paginated on
 the control ledger. Optional `?periodID=` keeps one reconciliation period and `?verdict=` (`pass`,
 `fail` or `error`) one verdict; both are filtered by the ledger, so every page is full.
 `?afterTransactionID=` and `?beforeTransactionID=` keep the captures recorded strictly between two
@@ -560,7 +561,7 @@ readable.
         "verdict":         "fail",
         "trigger":         "scheduled",
         "capturedAt":      "2026-03-01T00:00:00Z",
-        "ruleRevision":    "sha256:…",
+        "ruleVersion":     4,
         "startedAt":       "2026-03-01T00:00:00Z",
         "transitionCount": 1,
         "notable":         true,
@@ -858,7 +859,7 @@ Every item uses a common envelope:
   "kind": "evaluation.completed",
   "category": "evaluation",
   "ruleID": "…",
-  "ruleRevision": "sha256:…",
+  "ruleVersion": 4,
   "correlationID": "evaluation UUID",
   "occurredAt": "2026-07-18T10:30:00Z",
   "payload": {}
@@ -867,7 +868,7 @@ Every item uses a common envelope:
 
 | `category` | `kind` | `payload` |
 |---|---|---|
-| `rule` | `rule.created`, `rule.updated`, `rule.deleted` | `snapshot` of the rule, `actor` (who made the change), `previousRevision` on an update |
+| `rule` | `rule.created`, `rule.updated`, `rule.deleted` | `snapshot` of the rule, `actor` (who made the change) |
 | `evaluation` | `evaluation.completed` | the capture |
 | `alert` | `alert.opened`, `alert.occurred`, `alert.reopened`, `alert.auto_resolved`, `alert.resolved` | `alertID`, `prevStatus`, `newStatus`, and a nested `payload` with `fingerprint`, `periodID` and `resolution` (empty when the transition is not a resolution) |
 
@@ -875,8 +876,12 @@ Every item uses a common envelope:
 share its `correlationID` and `transactionID`. A resolution that lands with a capture is
 `alert.resolved` when it is a person's checked resolution (`resolution: "manual"`), and
 `alert.auto_resolved` otherwise. A capture lists at most 50 transitions, and `transitionCount` in
-its payload counts them all; the alert's own events list them all. `revision` on the current rule and `ruleRevision` on an evaluation identify
-the configuration it ran.
+its payload counts them all; the alert's own events list them all.
+
+`ruleVersion` is the version a rule change made, or the one an evaluation judged; its alert items carry
+the same. The `snapshot` of the rule change with that `ruleVersion` holds the settings the evaluation
+ran. Each edit makes a new version, so a rule set back to former settings gets a new number: compare the
+two snapshots to see that they are the same.
 
 ### Alert events on the broker
 

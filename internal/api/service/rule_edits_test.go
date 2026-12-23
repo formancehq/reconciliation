@@ -66,7 +66,7 @@ func boundsSpec(t *testing.T, ledgerName, maxAmount string) json.RawMessage {
 }
 
 // TestPatchRuleChangesItsDefinition: a PATCH of the spec, the template, the
-// schedule or the labels changes the rule and its revision, and the next
+// schedule or the labels changes the rule and its version, and the next
 // evaluation reads the new definition. A new spec is validated as a new rule
 // is, its ledgers included: a spec the rule could not be created with is
 // refused, and nothing is written.
@@ -82,7 +82,7 @@ func TestPatchRuleChangesItsDefinition(t *testing.T) {
 	// The spec: a tolerance that covers the gap.
 	patched, err := f.svc.PatchRule(ctx, r.ID, store.RulePatch{TemplateSpec: paritySpec(t, "sub", "control", `{"$match":{"address":"a"}}`, map[string]int64{"USD/2": 50})})
 	require.NoError(t, err)
-	assert.NotEqual(t, r.Revision, patched.Revision)
+	assert.Greater(t, patched.StateVersion, r.StateVersion)
 	assert.JSONEq(t, string(paritySpec(t, "sub", "control", `{"$match":{"address":"a"}}`, map[string]int64{"USD/2": 50})), string(patched.TemplateSpec))
 	assert.Equal(t, models.VerdictPass, f.evaluate(r.ID).Verdict, "the evaluation reads the new spec")
 
@@ -118,7 +118,6 @@ func TestPatchRuleChangesItsDefinition(t *testing.T) {
 		require.ErrorIs(t, err, templates.ErrInvalidSpec, name)
 		after, err := f.svc.GetRule(ctx, r.ID)
 		require.NoError(t, err)
-		assert.Equal(t, read.Revision, after.Revision, "%s: nothing written", name)
 		assert.Equal(t, read.StateVersion, after.StateVersion, "%s: nothing written", name)
 	}
 }

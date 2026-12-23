@@ -176,7 +176,7 @@ The spike also brought the API contract and the UI in line with the design. This
 | Optimistic concurrency on rules | `GET` and `PATCH /rules/{id}` return an `ETag` header. `PATCH` accepts `If-Match`; a stale value answers `409 CONFLICT` with the current `ETag` and writes nothing. `openapi.yaml` documents it. | Every rule patch sends the revision it read as `If-Match`: from the list toggle, the detail page and the edit dialog. On `409`, the UI explains that the rule changed, reloads its latest version, and the next action succeeds. The Next proxy forwards `If-Match` and `ETag`. |
 | Live alert counts on the rules list | Already served (`alerts.open`, `alerts.acknowledged`). | Shown on each rule: "1 open", "2 acknowledged". |
 | Optimistic concurrency on alert actions | Every alert carries `version`, also its `ETag` on `GET /alerts/{id}` and on each action. On the prototype store it hashed the lifecycle state (status, acknowledgement, resolution, snooze); on the port it is the alert's control-ledger version. Either way another occurrence of the same failure keeps it, as `OCC` keeps `V` on the control ledger. `ack`, `resolve`, `accept`, `snooze` and `unsnooze` accept `If-Match`; a stale value answers `409 CONFLICT` with the current `ETag` and applies nothing. | Every action sends the version it read, from the list (bulk) and from the alert page. On `409`, the console says the alert changed (someone acted, or a run changed its status), reloads it and logs a warning. Checked live: a new run took the occurrences from 3 to 4 and kept the version; a snooze behind the console's back made its resolve answer `409`, and the reloaded page showed the snooze. |
-| Rule sequence (option B) | Already served: activity `transactionID` and `ruleRevision`. | Each configuration change in the timeline states that evaluations after it, in the rule's sequence, use its revision. |
+| Rule sequence (option B) | Already served: activity `transactionID` and `ruleVersion`. | Each configuration change in the timeline states that evaluations after it, in the rule's sequence, use its version. |
 
 **CEL removed from the API and the UI (ADR-006).**
 - The rule response and `openapi.yaml` no longer carry `compiledCEL`, and the handler tests assert its absence.
@@ -192,7 +192,7 @@ Checked end to end on Ledger `main` with the spike server (`:18081`) and the UI 
 - see the boundary note on every configuration change.
 
 Limits on the prototype store, at the time (superseded by [The service on the port](#the-service-on-the-port-s12)):
-- The ETag was the rule's revision (content hash), not the `V` balance of the new layout. On the port it is `V`.
+- The ETag was the rule's revision, a content hash, not the `V` balance of the new layout. On the port it is `V`, and the hash is gone since 2026-12-23.
 - The `If-Match` check happened before the write. On the port it is also checked inside the write.
 - The server-side retry of option B needed the new storage; the port has it.
 - An `accepted` count: served since 2026-12-02 from the gauge's accepted units (`models.AlertCounts.Accepted`); the rules list shows "N accepted".
@@ -229,7 +229,7 @@ On 2026-12-01 the spike removed CEL, as ADR-006 decided for S5:
 - Templates lose `Explain` and every expression renderer. Outcome evidence no longer carries `compiledCEL`, and rules no longer store `compiled_cel`. A spec the template accepts is never rejected by a second parser.
 - The tests that compared each template with its CEL form are removed; the direct assertions they held stay.
 - `github.com/google/cel-go` and its indirect dependencies leave `go.mod`.
-- The console hides a `compiledCEL` key in captures recorded before the removal. A rule's revision hash no longer includes the formula, so a rule saved before the removal shows a new revision on its next change.
+- The console hides a `compiledCEL` key in captures recorded before the removal. A rule's revision hash no longer included the formula; the hash itself was removed on 2026-12-23, and a capture names the rule's version.
 
 ## UX pass (P1 and P2 of the UI review)
 
@@ -290,7 +290,7 @@ On 2026-12-01 the service and the console moved to the port. `internal/api/servi
 
 | API | On the port |
 |---|---|
-| `POST /rules` | `rulelife.Create`: the rule and its sequence, one unit of work; `rule.created` carries the revision and a snapshot. |
+| `POST /rules` | `rulelife.Create`: the rule and its sequence, one unit of work; `rule.created` carries the version and a snapshot. |
 | `PATCH /rules/{id}` | `rulelife.Update`, a rule change (option B) with `If-Match` checked in the write. An edit that changes nothing writes nothing. Turning a rule on or off is an edit like the others. |
 | `DELETE /rules/{id}` | `rulelife.Delete`, then the `CloseAlerts` sweep. |
 | `GET /rules` | One page of the list on `state=active`, newest first, then the page's sequences (last evaluation) and alert counts in one `Load`. |

@@ -10,7 +10,6 @@ import {
   ChevronDown,
   CircleAlert,
   Clock3,
-  Copy,
   FileClock,
   History,
   Loader2,
@@ -57,12 +56,12 @@ import {
 } from "@/lib/recon"
 import { ResultBadge } from "./ui"
 import { EvidenceView, isEvidence } from "./EvidenceView"
-import { RevisionSnapshot } from "./RevisionSnapshot"
+import { RuleSnapshot } from "./RuleSnapshot"
 import { RuleTimelineFilterBar } from "./RuleTimelineFilterBar"
 
 export function RuleTimeline({
   activities,
-  currentRevision,
+  currentVersion,
   hasMore,
   loading,
   loadingEarlier,
@@ -77,7 +76,7 @@ export function RuleTimeline({
   onOpenRuleAlerts,
 }: {
   activities: RuleActivity[]
-  currentRevision?: string
+  currentVersion?: number
   hasMore: boolean
   loading: boolean
   loadingEarlier: boolean
@@ -160,7 +159,7 @@ export function RuleTimeline({
                   key={`run:${item.correlationID}`}
                   correlationID={item.correlationID}
                   activities={item.activities}
-                  currentRevision={currentRevision}
+                  currentVersion={currentVersion}
                   onOpenAlert={onOpenAlert}
                   onOpenRuleAlerts={onOpenRuleAlerts}
                   dense={dense}
@@ -210,14 +209,14 @@ export function RuleTimeline({
 function RunGroupCard({
   correlationID,
   activities,
-  currentRevision,
+  currentVersion,
   onOpenAlert,
   onOpenRuleAlerts,
   dense = false,
 }: {
   correlationID: string
   activities: RuleActivity[]
-  currentRevision?: string
+  currentVersion?: number
   onOpenAlert?: (alertID: string) => void
   onOpenRuleAlerts?: () => void
   dense?: boolean
@@ -232,10 +231,10 @@ function RunGroupCard({
   const duration = details
     ? activityDurationMs(details.startedAt, details.capturedAt)
     : undefined
-  const revisionMismatch = Boolean(
-    currentRevision &&
-      details?.ruleRevision &&
-      currentRevision !== details.ruleRevision
+  const versionMismatch = Boolean(
+    currentVersion &&
+      details?.ruleVersion &&
+      currentVersion !== details.ruleVersion
   )
 
   const tone =
@@ -262,14 +261,14 @@ function RunGroupCard({
       />
       <RunFact label="Duration" value={formatDuration(duration)} />
       <div className="min-w-0">
-        <div className="text-[10px] tracking-wide text-muted-foreground uppercase">Rule revision</div>
-        <RevisionValue revision={details?.ruleRevision} />
+        <div className="text-[10px] tracking-wide text-muted-foreground uppercase">Rule version</div>
+        <span className="text-xs">{details?.ruleVersion ?? "—"}</span>
       </div>
     </div>
   )
-  const mismatchBanner = revisionMismatch ? (
+  const mismatchBanner = versionMismatch ? (
     <div className="border-b border-amber-foreground/30 bg-warning px-3 py-2 text-xs text-warning-foreground">
-      This evaluation used a different rule revision from the current configuration.
+      This evaluation used version {details?.ruleVersion} of the rule; it is now at version {currentVersion}.
     </div>
   ) : null
   const activityList = (
@@ -519,21 +518,21 @@ function StandaloneActivityCard({
 
         {ruleEvent && snapshot && (
           <div className="mt-3 space-y-2">
-            <RevisionValue revision={activity.ruleRevision} />
+            <span className="text-xs">Version {activity.ruleVersion ?? "—"}</span>
             {activity.kind !== "rule.deleted" && (
               <p
                 data-testid="rule-change-boundary"
                 className="text-xs text-muted-foreground"
               >
                 Evaluations after this point in the rule&apos;s sequence use this
-                revision.
+                version.
               </p>
             )}
             <details className="rounded-md border bg-muted/20 text-xs">
               <summary className="cursor-pointer px-3 py-2 font-medium select-none">
-                Revision snapshot
+                The rule at this version
               </summary>
-              <RevisionSnapshot
+              <RuleSnapshot
                 snapshot={snapshot}
               />
             </details>
@@ -632,24 +631,6 @@ function AlertActivityBody({
   )
 }
 
-export function RevisionValue({ revision }: { revision?: string }) {
-  if (!revision) return <span className="text-xs text-muted-foreground">—</span>
-  return (
-    <span className="inline-flex min-w-0 items-center gap-1.5">
-      <code className="truncate text-xs" title={revision}>{shortRevision(revision)}</code>
-      <button
-        type="button"
-        aria-label={`Copy full revision ${revision}`}
-        title="Copy full revision"
-        className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-        onClick={() => void navigator.clipboard?.writeText(revision)}
-      >
-        <Copy className="h-3 w-3" />
-      </button>
-    </span>
-  )
-}
-
 function ActivityTime({
   value,
   relative = true,
@@ -712,14 +693,6 @@ function activityIcon(kind: RuleActivity["kind"]): React.ReactNode {
   if (kind === "alert.acknowledged" || kind === "alert.accepted") return <CheckCircle2 />
   if (kind.startsWith("alert.")) return <CircleAlert />
   return <Clock3 />
-}
-
-function shortRevision(revision: string): string {
-  const [prefix, value] = revision.includes(":")
-    ? revision.split(":", 2)
-    : [undefined, revision]
-  const short = value.slice(0, 12)
-  return prefix ? `${prefix}:${short}` : short
 }
 
 /** The last 8 characters: evaluation IDs are UUIDv7, whose first ones are a timestamp shared by every run of a day. */

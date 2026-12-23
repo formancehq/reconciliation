@@ -151,9 +151,8 @@ func Evaluable(seq controlstate.Entry) error {
 
 // Create creates a rule and its sequence, both active. A rule is on
 // unless fields set enabled to "false"; the sequence carries the same flag.
-// activity adds fields
-// to the rule.created record, such as the rule's revision and a snapshot of
-// it; nil adds none.
+// activity adds fields to the rule.created record, such as a snapshot of the
+// rule; nil adds none.
 func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fields map[string]string, activity map[string]string) (controlstate.Versions, error) {
 	rule, seq := Keys(ruleID)
 	f := maps.Clone(fields)
@@ -169,7 +168,7 @@ func Create(ctx context.Context, cs controlstate.ControlState, ruleID string, fi
 		{
 			Key:    seq,
 			Fields: map[string]string{FieldState: StateActive, FieldEnabled: f[FieldEnabled]},
-			Record: &controlstate.Record{Kind: "activity", Fields: activityFields(activity, map[string]string{"action": "rule.created"})},
+			Record: &controlstate.Record{Kind: "activity", Fields: activityFields(activity, map[string]string{"action": "rule.created", FieldRuleVersion: "1"})},
 		},
 	}})
 	return receipt.Versions, err
@@ -198,9 +197,8 @@ func Delete(ctx context.Context, cs controlstate.ControlState, read controlstate
 // Update replaces a rule's definition with fields, with the same If-Match and
 // retry rules as Delete, and the same read. The state and deletedAt fields are this package's and
 // stay as they are; enabled is taken from fields when set, so one write can
-// edit a rule and turn it on or off. activity is added to the activity record,
-// for example the new revision. A definition equal to the current one writes
-// nothing and returns no versions.
+// edit a rule and turn it on or off. activity is added to the activity record.
+// A definition equal to the current one writes nothing and returns no versions.
 func Update(ctx context.Context, cs controlstate.ControlState, read controlstate.Snapshot, ruleID string, fields map[string]string, ifMatch controlstate.Version, at string, maxAttempts int, activity map[string]string) (controlstate.Versions, error) {
 	return changeWith(ctx, cs, read, ruleID, ifMatch, at, maxAttempts, "rule.updated", activity, func(rule, seq map[string]string) bool {
 		next := maps.Clone(fields)
@@ -265,7 +263,7 @@ func changeWith(ctx context.Context, cs controlstate.ControlState, read controls
 		ClearRunning(seqFields)
 		claim := seq.Write(seqFields)
 		claim.Record = &controlstate.Record{Kind: "activity", Fields: activityFields(activity, map[string]string{
-			"action": action, "at": at, "ruleVersion": fmt.Sprint(rule.Version),
+			"action": action, "at": at, FieldRuleVersion: fmt.Sprint(rule.Version + 1),
 		})}
 		receipt, err := cs.Commit(ctx, controlstate.UnitOfWork{Put: []controlstate.Write{rule.Write(ruleFields), claim}})
 		if errors.Is(err, controlstate.ErrConflict) {
@@ -275,6 +273,10 @@ func changeWith(ctx context.Context, cs controlstate.ControlState, read controls
 	}
 	return nil, ErrExhausted
 }
+
+// FieldRuleVersion is the version of the rule on a record of its sequence: the
+// one a rule change made, or the one an evaluation judged.
+const FieldRuleVersion = "ruleVersion"
 
 // FieldNotable marks the records on a rule's sequence that its timeline
 // keeps when routine successes are hidden: every rule change, and the

@@ -1,7 +1,9 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -141,4 +143,20 @@ func TestPortNoOpPatchChecksIfMatch(t *testing.T) {
 	require.NoError(t, patchErr(f.svc.PatchRule(t.Context(), r.ID, same)), "no If-Match")
 	_, err := f.svc.PatchRule(ifMatchCtx(t.Context(), r.StateVersion+1), r.ID, same)
 	require.ErrorIs(t, err, ErrConflict)
+}
+
+// The spacing of a spec is not a change: a client sends back what GET answered,
+// which is compact.
+func TestPortASpecWrittenWithOtherSpacesIsTheSame(t *testing.T) {
+	f := newPortFixture(t)
+	compact := paritySpec(t, "sub", "control", `{"$match":{"address":"a"}}`, nil)
+	var indented bytes.Buffer
+	require.NoError(t, json.Indent(&indented, compact, "", "  "))
+	r, err := f.svc.CreateRule(t.Context(), &CreateRuleRequest{Name: "parity", TemplateKind: models.TemplateBalanceEquation, TemplateSpec: indented.Bytes()})
+	require.NoError(t, err)
+	for name, spec := range map[string]json.RawMessage{"as GET answers it": compact, "as created": indented.Bytes()} {
+		after, err := f.svc.PatchRule(t.Context(), r.ID, store.RulePatch{TemplateSpec: spec})
+		require.NoError(t, err)
+		require.Equal(t, r.StateVersion, after.StateVersion, "%s: nothing written", name)
+	}
 }

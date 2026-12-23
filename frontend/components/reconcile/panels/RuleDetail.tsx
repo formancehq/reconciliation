@@ -66,7 +66,7 @@ import {
 } from "../ui"
 import { RulePresentation } from "../RulePresentation"
 import { CreateRuleDialog } from "./CreateRuleDialog"
-import { RevisionValue, RuleTimeline } from "../RuleTimeline"
+import { RuleTimeline } from "../RuleTimeline"
 import createLogger from "@/lib/logger"
 
 const log = createLogger("Recon")
@@ -353,7 +353,7 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
 
           <RuleTimeline
             activities={activities}
-            currentRevision={ruleRes.data?.revision}
+            currentVersion={ruleRes.data?.version}
             hasMore={hasMore}
             loading={timelineRes.loading}
             loadingEarlier={loadingEarlier}
@@ -516,10 +516,10 @@ export function CurrentRuleConfiguration({
         </div>
         <div className="min-w-0 sm:col-span-2">
           <dt className="text-[10px] tracking-wide text-muted-foreground uppercase">
-            Revision
+            Version
           </dt>
           <dd className="mt-1">
-            <RevisionValue revision={rule.revision} />
+            {rule.version}
           </dd>
         </div>
       </dl>

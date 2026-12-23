@@ -706,7 +706,7 @@ carries an address or a context value:
 ```
 
 **No answer lists the accounts.** Neither an evaluation nor a preview names an account with
-`alertPer: rule`, and the evidence holds no filter: the rule at the capture's `ruleRevision` gives the
+`alertPer: rule`, and the evidence holds no filter: the rule at the capture's `ruleVersion` gives the
 query and the asset. A read of those accounts on the Ledger gives them as they are now, not as the run
 saw them. The file of a run will list them
 ([account-differences.md](./account-differences.md#the-file-of-a-run)).

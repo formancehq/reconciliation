@@ -28,7 +28,7 @@ func TestRenderersAlwaysExposeAuditFields(t *testing.T) {
 
 	now := time.Now().UTC()
 	ruleJSON, err := json.Marshal(&models.Rule{
-		ID: uuid.New(), Revision: "sha256:revision",
+		ID:   uuid.New(),
 		Name: "v1", TemplateKind: models.TemplateBalanceEquation, TemplateSpec: json.RawMessage(`{}`),
 		Enabled: true, Severity: models.SeverityMedium, PeriodType: models.PeriodTypeContinuous,
 		CreatedAt: now, UpdatedAt: now,
@@ -39,19 +39,18 @@ func TestRenderersAlwaysExposeAuditFields(t *testing.T) {
 	// These were V2-only while two contracts coexisted. With one contract they
 	// are unconditional, and this is the pin that keeps them from silently going
 	// missing again.
-	require.Contains(t, rule, "revision")
 	require.NotContains(t, rule, "contractVersion", "one contract: no stamp")
 
 	captureJSON, err := json.Marshal(&models.Capture{
 		TransactionID: 1, RuleID: uuid.New(),
 		EvaluationID: uuid.New(), PeriodID: "continuous", TemplateKind: string(models.TemplateBalanceEquation),
-		Verdict: "pass", Trigger: "manual", CapturedAt: now, RuleRevision: "sha256:revision",
+		Verdict: "pass", Trigger: "manual", CapturedAt: now, RuleVersion: 3,
 		StartedAt: now, TransitionCount: 3, OccurrencesUnchanged: 2,
 	})
 	require.NoError(t, err)
 	var capture map[string]any
 	require.NoError(t, json.Unmarshal(captureJSON, &capture))
-	for _, field := range []string{"ruleRevision", "startedAt", "transitionCount", "notable", "occurrencesUnchanged"} {
+	for _, field := range []string{"ruleVersion", "startedAt", "transitionCount", "notable", "occurrencesUnchanged"} {
 		require.Contains(t, capture, field)
 	}
 	require.NotContains(t, capture, "result", "the contract names the outcome verdict only")

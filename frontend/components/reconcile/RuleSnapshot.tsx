@@ -7,7 +7,7 @@ import {
 } from "@/lib/recon"
 import { RulePresentation } from "./RulePresentation"
 
-export function RevisionSnapshot({
+export function RuleSnapshot({
   snapshot,
 }: {
   snapshot: Record<string, unknown>
@@ -38,7 +38,7 @@ export function RevisionSnapshot({
             </span>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            Complete configuration captured with this revision.
+            Complete configuration at this version.
           </p>
         </div>
       </div>

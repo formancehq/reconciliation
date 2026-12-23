@@ -124,8 +124,7 @@ type Schedule struct {
 
 // Rule is the customer-facing entity: a template + spec + schedule + delivery.
 type Rule struct {
-	ID       uuid.UUID `json:"id"`
-	Revision string    `json:"revision,omitempty"`
+	ID uuid.UUID `json:"id"`
 	// StateVersion is the rule's version on the control ledger (its V
 	// balance, RFC 0022) and its ETag: send it back quoted in If-Match.
 	StateVersion uint64            `json:"version"`

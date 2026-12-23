@@ -151,7 +151,6 @@ export type TemplateSpec =
 
 interface RuleCommon {
   id: string
-  revision: string
   /** The rule's version on the control ledger: its ETag, sent back as If-Match. */
   version: number
   name: string
@@ -434,7 +433,7 @@ export interface Capture {
   verdict: Verdict
   trigger: Trigger
   capturedAt: string
-  ruleRevision?: string
+  ruleVersion?: number
   startedAt?: string
   error?: string
   /** How many alert transitions the evaluation made. */

@@ -261,7 +261,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 				id="activity"
 				eyebrow="Reconciliation"
 				title="Rule activity"
-				intro="Open a rule to see its current applied configuration followed by one durable activity timeline: configuration revisions, evaluation receipts, and the alert lifecycle they caused."
+				intro="Open a rule to see its current applied configuration followed by one durable activity timeline: configuration changes, evaluation receipts, and the alert lifecycle they caused."
 			>
 				<SubHeading id="v3-rec-rule-detail">Use rule details as the control record</SubHeading>
 				<P>
@@ -280,7 +280,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 				<P>
 					Activity is listed newest first. Each evaluation shows its result (<em>pass</em>, <em>fail</em>, or
 					<em> error</em>) and its gap, whether it was triggered manually or on schedule, its period,
-					duration, and the rule revision it used. A failing evaluation receipt carries the{' '}
+					duration, and the version of the rule it used. A failing evaluation receipt carries the{' '}
 					<strong>evidence</strong>{' '}behind the verdict, in major units: for an equation, each source&apos;s
 					balance and contribution, how far off it is, and the tolerance; for bounds, the balance and the
 					limit it crossed. Start and end times and the control-ledger transaction ID
@@ -292,12 +292,12 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					remain standalone entries, making the distinction between automated consequences and operator work clear.
 				</P>
 
-				<SubHeading id="v3-rec-captures-vs">Revisions and history coverage</SubHeading>
+				<SubHeading id="v3-rec-captures-vs">Versions and history coverage</SubHeading>
 				<P>
-					Every saved configuration has a revision. Past evaluations stay tied to the revision actually used,
-					and a warning appears when it differs from the current revision. A configuration change takes its
+					Every change of a rule gives it a new version. Past evaluations stay tied to the version they used,
+					and a warning appears when it differs from the current version. A configuration change takes its
 					place in the rule&apos;s sequence, between two evaluations: every evaluation after it uses the new
-					revision. The sequence is the rule&apos;s ordered audit trail. Creation, update, and deletion
+					version. The sequence is the rule&apos;s ordered audit trail. Creation, update, and deletion
 					entries can expose their complete snapshots; field differences are shown only when both adjacent
 					snapshots have been loaded.
 				</P>
