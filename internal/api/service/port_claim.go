@@ -7,7 +7,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
-	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/models"
 	"github.com/formancehq/reconciliation/internal/store"
 )
@@ -29,64 +28,17 @@ func (s *PortService) LookupClaim(ctx context.Context, ref string) (controlstate
 	return s.cs.LookupClaim(ctx, ref)
 }
 
-// ReadClaim returns the marker at seq.
-func (s *PortService) ReadClaim(ctx context.Context, seq uint64) (controlstate.Claimed, error) {
-	return s.cs.ReadClaim(ctx, seq)
-}
-
-// CommitClaim records a request that succeeded and wrote nothing, such as a
-// PATCH equal to the rule, on a marker of its own.
-func (s *PortService) CommitClaim(ctx context.Context, in *controlstate.ClaimIntent) error {
-	_, err := controlstate.CommitClaim(ctx, s.cs, in)
-	return err
-}
-
-// GetCapture returns the capture of one evaluation of the rule, or
-// store.ErrNotFound. marker is the position of the claim marker committed with
-// the evaluation, zero when unknown: the marker is first in the evaluation's
-// batch and the batch claims the rule's sequence, so the capture is the
-// rule's first capture after it, one record read alongside the rule check.
-// Without a marker, or when that record is another evaluation, it reads the
-// rule's captures newest first.
+// GetCapture returns the capture of one evaluation of the rule. marker is the
+// position of the claim marker committed with it: the marker comes first in the
+// batch of the capture, so the capture is the rule's first one after it.
 func (s *PortService) GetCapture(ctx context.Context, ruleID, evaluationID uuid.UUID, marker uint64) (*models.Capture, error) {
-	want := evaluationID.String()
-	if marker > 0 {
-		page, _, err := s.visibleRecords(ctx, ruleID, controlstate.RecordQuery{Kind: "capture", After: marker, OldestFirst: true}, "", 1)
-		if err != nil {
-			return nil, err
-		}
-		if c, ok, err := captureNamed(ruleID, page, want); err != nil || ok {
-			return c, err
-		}
-	} else if err := s.ruleHistoryVisible(ctx, ruleID); err != nil {
+	page, _, err := s.visibleRecords(ctx, ruleID, controlstate.RecordQuery{Kind: "capture", After: marker, OldestFirst: true}, "", 1)
+	if err != nil {
 		return nil, err
 	}
-	_, seqKey := rulelife.Keys(ruleID.String())
-	for cursor := ""; ; {
-		page, next, err := s.cs.Records(ctx, seqKey, controlstate.RecordQuery{Kind: "capture"}, cursor, 0)
-		if err != nil {
-			return nil, portErr(err)
-		}
-		if c, ok, err := captureNamed(ruleID, page, want); err != nil || ok {
-			return c, err
-		}
-		if next == "" {
-			return nil, fmt.Errorf("evaluation %s of rule %s: %w", evaluationID, ruleID, store.ErrNotFound)
-		}
-		cursor = next
+	if len(page) == 0 || page[0].Fields["evaluation"] != evaluationID.String() {
+		return nil, fmt.Errorf("evaluation %s of rule %s: %w", evaluationID, ruleID, store.ErrNotFound)
 	}
-}
-
-// captureNamed returns the capture record of evaluation want in page.
-func captureNamed(ruleID uuid.UUID, page []controlstate.Recorded, want string) (*models.Capture, bool, error) {
-	for _, r := range page {
-		if r.Fields["evaluation"] == want { // the capture record's field, as captureOf reads it
-			c, err := captureOf(ruleID, r)
-			if err != nil {
-				return nil, false, err
-			}
-			return &c, true, nil
-		}
-	}
-	return nil, false, nil
+	c, err := captureOf(ruleID, page[0])
+	return &c, err
 }

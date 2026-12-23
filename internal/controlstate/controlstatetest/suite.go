@@ -21,7 +21,6 @@ import (
 	"maps"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -92,11 +91,9 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"ClaimLandsWithTheWrite", testClaimLandsWithTheWrite},
 		{"HeldClaimRefusesTheUnit", testHeldClaimRefusesTheUnit},
 		{"RefusedUnitFreesItsClaim", testRefusedUnitFreesItsClaim},
-		{"ClaimOnlyUnit", testClaimOnlyUnit},
 		{"ConcurrentClaimsOneWinner", testConcurrentClaimsOneWinner},
 		{"ClaimingRidesOnTheFirstCommit", testClaimingRidesOnTheFirstCommit},
 		{"HeldClaimWinsOverAStaleVersion", testHeldClaimWinsOverAStaleVersion},
-		{"ClaimFieldsAreBounded", testClaimFieldsAreBounded},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t, newStore(t)) })
 	}
@@ -768,10 +765,7 @@ func testDeleteClosesTheRuleAlerts(t *testing.T, s Store) {
 	fields["occurrences"] = "3"
 	require.NoError(t, commitErr(t.Context(), s, replace(counted, fields)))
 
-	_, err := rulelife.CloseAlerts(t.Context(), s, id, deletedAt, 3)
-	require.ErrorIs(t, err, controlstate.ErrInvalid, "a live rule's alerts are not swept")
-
-	_, err = rulelife.Delete(t.Context(), s, nil, id, controlstate.Absent, deletedAt, 3, nil)
+	_, err := rulelife.Delete(t.Context(), s, nil, id, controlstate.Absent, deletedAt, 3, nil)
 	require.NoError(t, err)
 	n, err := rulelife.CloseAlerts(t.Context(), s, id, deletedAt, 3)
 	require.NoError(t, err)
@@ -1281,21 +1275,18 @@ func testClaimLandsWithTheWrite(t *testing.T, s Store) {
 	ref := newClaimRef()
 	uow := controlstate.UnitOfWork{
 		Put:   []controlstate.Write{{Key: rule, Fields: map[string]string{"n": "1"}, Record: &controlstate.Record{Kind: "activity", Fields: map[string]string{"on": "create"}}}},
-		Claim: &controlstate.Claim{Ref: ref, Subject: rule, Fields: map[string]string{"fp": "abc"}},
+		Claim: &controlstate.Claim{Ref: ref, Fields: map[string]string{"fp": "abc"}},
 	}
 	r, err := s.Commit(ctx, uow)
 	require.NoError(t, err)
-	require.NotZero(t, r.Claim)
 	require.Len(t, r.Records, 1)
-	assert.NotEqual(t, r.Claim, r.Records[rule])
 
 	got, found, err := s.LookupClaim(ctx, ref)
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, controlstate.Claimed{Ref: ref, Seq: r.Claim, Fields: map[string]string{"fp": "abc"}}, got)
-	bySeq, err := s.ReadClaim(ctx, r.Claim)
-	require.NoError(t, err)
-	assert.Equal(t, got, bySeq)
+	assert.Equal(t, *uow.Claim, got.Claim)
+	assert.NotZero(t, got.Seq)
+	assert.Less(t, got.Seq, r.Records[rule], "the marker comes before the records of its unit")
 
 	_, found, err = s.LookupClaim(ctx, newClaimRef())
 	require.NoError(t, err)
@@ -1304,40 +1295,35 @@ func testClaimLandsWithTheWrite(t *testing.T, s Store) {
 	again, err := s.Commit(ctx, uow)
 	require.NoError(t, err)
 	assert.True(t, again.Replayed)
-	assert.Equal(t, r.Claim, again.Claim)
 
 	assert.Len(t, records(t, s, rule), 1, "the marker is not a record")
 	for _, kind := range []string{"activity", "capture"} {
-		feed, err := s.Feed(ctx, kind, r.Claim-1, 10)
+		feed, err := s.Feed(ctx, kind, got.Seq-1, 10)
 		require.NoError(t, err)
 		for _, rec := range feed {
-			assert.NotEqual(t, r.Claim, rec.Seq, "the feed skips the marker")
+			assert.NotEqual(t, got.Seq, rec.Seq, "the feed skips the marker")
 		}
 	}
 }
 
 // testHeldClaimRefusesTheUnit: a second unit of work with the same Ref,
-// under another key and on another entity, is refused as a whole, and the
-// refusal names the marker that holds the Ref.
+// under another key and on another entity, is refused as a whole.
 func testHeldClaimRefusesTheUnit(t *testing.T, s Store) {
 	ctx := t.Context()
 	first, other := newKey("rule"), newKey("rule")
 	ref := newClaimRef()
-	r, err := s.Commit(ctx, controlstate.UnitOfWork{
+	_, err := s.Commit(ctx, controlstate.UnitOfWork{
 		Put:   []controlstate.Write{{Key: first, Fields: map[string]string{"n": "1"}}},
-		Claim: &controlstate.Claim{Ref: ref, Subject: first},
+		Claim: &controlstate.Claim{Ref: ref},
 	})
 	require.NoError(t, err)
 
 	_, err = s.Commit(ctx, controlstate.UnitOfWork{
 		Put:   []controlstate.Write{{Key: other, Fields: map[string]string{"n": "1"}}},
-		Claim: &controlstate.Claim{Ref: ref, Subject: other},
+		Claim: &controlstate.Claim{Ref: ref},
 	})
 	require.ErrorIs(t, err, controlstate.ErrClaimed)
 	assert.NotErrorIs(t, err, controlstate.ErrConflict, "a held claim is no conflict to re-plan")
-	var ce *controlstate.ClaimedError
-	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, r.Claim, ce.Seq)
 	assert.False(t, load(t, s, other).Exists(), "nothing of the refused unit landed")
 }
 
@@ -1350,45 +1336,18 @@ func testRefusedUnitFreesItsClaim(t *testing.T, s Store) {
 	require.NoError(t, commitErr(ctx, s, replace(e, map[string]string{"n": "2"})))
 	ref := newClaimRef()
 	stale := replace(e, map[string]string{"n": "3"}) // expects version 1, the entity is at 2
-	stale.Claim = &controlstate.Claim{Ref: ref, Subject: rule}
+	stale.Claim = &controlstate.Claim{Ref: ref}
 	require.ErrorIs(t, commitErr(ctx, s, stale), controlstate.ErrConflict)
 	_, found, err := s.LookupClaim(ctx, ref)
 	require.NoError(t, err)
 	assert.False(t, found)
 
 	ok := replace(load(t, s, rule), map[string]string{"n": "3"})
-	ok.Claim = &controlstate.Claim{Ref: ref, Subject: rule}
-	r, err := s.Commit(ctx, ok)
+	ok.Claim = &controlstate.Claim{Ref: ref}
+	require.NoError(t, commitErr(ctx, s, ok))
+	_, found, err = s.LookupClaim(ctx, ref)
 	require.NoError(t, err)
-	assert.NotZero(t, r.Claim)
-}
-
-// testClaimOnlyUnit: a unit of work may hold a claim alone; it writes no
-// version, and its fields read back by reference and by position.
-func testClaimOnlyUnit(t *testing.T, s Store) {
-	ctx := t.Context()
-	rule := newKey("rule")
-	create(t, s, rule, map[string]string{"n": "1"})
-	ref := newClaimRef()
-	fields := map[string]string{"fp": "f1", "status": "409", "body": `{"errorCode":"CONFLICT","errorMessage":"réconciliation €"}`}
-	r, err := s.Commit(ctx, controlstate.UnitOfWork{
-		Claim: &controlstate.Claim{Ref: ref, Subject: rule, Fields: fields},
-	})
-	require.NoError(t, err)
-	require.NotZero(t, r.Claim)
-	assert.Equal(t, controlstate.Version(1), load(t, s, rule).Version, "a marker writes no version")
-
-	got, found, err := s.LookupClaim(ctx, ref)
-	require.NoError(t, err)
-	require.True(t, found)
-	assert.Equal(t, r.Claim, got.Seq)
-	assert.Equal(t, fields, got.Fields)
-	byPos, err := s.ReadClaim(ctx, r.Claim)
-	require.NoError(t, err)
-	assert.Equal(t, got, byPos)
-
-	_, err = s.ReadClaim(ctx, r.Claim+1_000_000)
-	assert.Error(t, err, "no marker there")
+	assert.True(t, found)
 }
 
 // testConcurrentClaimsOneWinner: requests racing on one Ref, each on its own
@@ -1404,7 +1363,7 @@ func testConcurrentClaimsOneWinner(t *testing.T, s Store) {
 			k := newKey("rule")
 			_, errs[i] = s.Commit(ctx, controlstate.UnitOfWork{
 				Put:   []controlstate.Write{{Key: k, Fields: map[string]string{"i": strconv.Itoa(i)}}},
-				Claim: &controlstate.Claim{Ref: ref, Subject: k},
+				Claim: &controlstate.Claim{Ref: ref},
 			})
 		})
 	}
@@ -1435,36 +1394,26 @@ func testClaimingRidesOnTheFirstCommit(t *testing.T, s Store) {
 	require.NoError(t, err)
 	_, err = cs.Commit(ctx, controlstate.UnitOfWork{Put: []controlstate.Write{{Key: rule, Fields: map[string]string{"n": "1"}}}})
 	require.NoError(t, err)
-	seq := in.Committed()
-	require.NotZero(t, seq)
-	subject, ok := in.Subject()
-	require.True(t, ok)
-	assert.Equal(t, rule, subject)
+	require.True(t, in.Committed())
 	_, err = cs.Commit(ctx, replace(load(t, s, rule), map[string]string{"n": "2"}))
 	require.NoError(t, err, "a later commit carries no marker")
-	assert.Equal(t, seq, in.Committed())
 
 	again := controlstate.NewClaimIntent(ref, map[string]string{"fp": "f"})
 	actx := controlstate.WithClaimIntent(t.Context(), again)
 	other := newKey("rule")
 	err = commitErr(actx, cs, controlstate.UnitOfWork{Put: []controlstate.Write{{Key: other, Fields: map[string]string{"n": "1"}}}})
 	require.ErrorIs(t, err, controlstate.ErrClaimed)
-	by, claimed := again.ClaimedBy()
-	require.True(t, claimed)
-	assert.Equal(t, seq, by)
-	assert.Zero(t, again.Committed())
+	assert.False(t, again.Committed())
 
-	// A request that wrote nothing records itself on a claim-only marker.
-	noop := controlstate.NewClaimIntent(newClaimRef(), map[string]string{"fp": "g"})
-	rctx := controlstate.WithClaimIntent(t.Context(), noop)
-	_, err = cs.Load(rctx, rule)
-	require.NoError(t, err)
-	r, err := controlstate.CommitClaim(rctx, cs, noop)
-	require.NoError(t, err)
-	assert.Equal(t, r.Claim, noop.Committed())
-	got, err := s.ReadClaim(t.Context(), r.Claim)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"fp": "g"}, got.Fields)
+	// A unit that the request completes later carries none either.
+	late := controlstate.NewClaimIntent(newClaimRef(), map[string]string{"fp": "g"})
+	lctx := controlstate.WithClaimIntent(t.Context(), late)
+	partial := replace(load(t, s, rule), map[string]string{"n": "3"})
+	partial.Partial = true
+	require.NoError(t, commitErr(lctx, cs, partial))
+	assert.False(t, late.Committed())
+	require.NoError(t, commitErr(lctx, cs, replace(load(t, s, rule), map[string]string{"n": "4"})))
+	assert.True(t, late.Committed())
 }
 
 // testHeldClaimWinsOverAStaleVersion: the replay of a request that already
@@ -1476,10 +1425,10 @@ func testHeldClaimWinsOverAStaleVersion(t *testing.T, s Store) {
 	e := create(t, s, rule, map[string]string{"n": "1"})
 	ref := newClaimRef()
 	first := replace(e, map[string]string{"n": "2"})
-	first.Claim = &controlstate.Claim{Ref: ref, Subject: rule}
+	first.Claim = &controlstate.Claim{Ref: ref}
 	require.NoError(t, commitErr(ctx, s, first))
 	again := replace(e, map[string]string{"n": "2", "at": "later"})
-	again.Claim = &controlstate.Claim{Ref: ref, Subject: rule}
+	again.Claim = &controlstate.Claim{Ref: ref}
 	require.ErrorIs(t, commitErr(ctx, s, again), controlstate.ErrClaimed)
 }
 
@@ -1491,32 +1440,4 @@ func testRecordsRefuseABadCursor(t *testing.T, s Store) {
 	_, _, err := s.Records(t.Context(), rule, controlstate.RecordQuery{}, "not a cursor", 1)
 	require.ErrorIs(t, err, controlstate.ErrInvalidCursor)
 	assert.NotErrorIs(t, err, controlstate.ErrInvalid)
-}
-
-// testClaimFieldsAreBounded: a claim whose fields would not fit a marker is
-// refused before anything is written, and its Ref stays free. Fields each
-// within their bound can still be too long together: sixteen of them would
-// fill the Ledger's 64 KiB per entity with no room for their names.
-func testClaimFieldsAreBounded(t *testing.T, s Store) {
-	ctx := t.Context()
-	rule := newKey("rule")
-	create(t, s, rule, map[string]string{"n": "1"})
-	ref := newClaimRef()
-	together := map[string]string{}
-	for i := range controlstate.MaxClaimBytes/controlstate.MaxClaimFieldBytes + 1 {
-		together[fmt.Sprintf("f%d", i)] = strings.Repeat("x", controlstate.MaxClaimFieldBytes)
-	}
-	for name, fields := range map[string]map[string]string{
-		"value too long":           {"body": strings.Repeat("x", controlstate.MaxClaimFieldBytes+1)},
-		"bad name":                 {"Body#1": "x"},
-		"values too long together": together,
-	} {
-		_, err := s.Commit(ctx, controlstate.UnitOfWork{
-			Claim: &controlstate.Claim{Ref: ref, Subject: rule, Fields: fields},
-		})
-		require.ErrorIs(t, err, controlstate.ErrInvalid, name)
-	}
-	_, found, err := s.LookupClaim(ctx, ref)
-	require.NoError(t, err)
-	assert.False(t, found)
 }

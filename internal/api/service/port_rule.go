@@ -376,76 +376,41 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 }
 
 // DeleteRule deletes the rule (a rule change), then resolves its open and
-// acknowledged alerts with the sweep. Deleting a rule that is already deleted
-// only runs the sweep again and succeeds, so a client that retries after a
-// sweep cut short finishes it; the startup recovery finishes it too.
+// acknowledged alerts. Deleting a rule that is already deleted only resolves
+// what is left and succeeds, so a client that retries after a sweep cut short
+// finishes it; the startup recovery finishes it too.
 func (s *PortService) DeleteRule(ctx context.Context, id uuid.UUID) error {
-	deletedNow, err := s.deleteRule(ctx, id)
-	if err != nil {
+	if err := s.deleteRule(ctx, id); err != nil {
 		return err
 	}
-	if err := s.sweepDeleted(ctx, id, deletedNow); err != nil {
+	if _, err := rulelife.CloseAlerts(ctx, s.cs, id.String(), stamp(s.now()), s.attempts); err != nil {
 		return fmt.Errorf("%w: %w: rule %s: %w", ErrUnavailable, ErrSweepPending, id, err)
 	}
 	s.committed()
 	return nil
 }
 
-// deleteRule commits the deletion from the rule as read. It reports false,
-// with no error, when the rule was deleted already. It reads the rule once: a
-// second read that failed would have turned a deleted rule into one never
-// created, and a replayed DELETE, which finishes the sweep, into a 404.
-func (s *PortService) deleteRule(ctx context.Context, id uuid.UUID) (bool, error) {
+// deleteRule commits the deletion from the rule as read, unless the rule was
+// deleted already. It reads the rule once: a second read that failed would have
+// turned a deleted rule into one never created, and a replayed DELETE, which
+// finishes the sweep, into a 404.
+func (s *PortService) deleteRule(ctx context.Context, id uuid.UUID) error {
 	_, actor, err := resolveActor(ctx)
 	if err != nil {
-		return false, fmt.Errorf("delete: %w", err)
+		return fmt.Errorf("delete: %w", err)
 	}
 	_, snap, err := s.readRule(ctx, id)
 	if errors.Is(err, store.ErrNotFound) && snap != nil {
 		ruleKey, _ := rulelife.Keys(id.String())
 		if e := snap.Get(ruleKey); e.Exists() && rulelife.Deleted(e) {
-			return false, nil // deleted already: its sweep may remain
+			return nil
 		}
 	}
 	if err != nil {
-		return false, err
-	}
-	if _, err := rulelife.Delete(ctx, s.cs, snap, id.String(), ifMatch(ctx), stamp(s.now()), s.attempts, map[string]string{recordActor: encodeJSON(actor)}); err != nil {
-		return false, portErr(err)
-	}
-	return true, nil
-}
-
-// sweepDeleted resolves the deleted rule's active alerts, when it
-// counts any. deletedNow says this request deleted it, so the sweep need not
-// read the rule again.
-func (s *PortService) sweepDeleted(ctx context.Context, id uuid.UUID, deletedNow bool) error {
-	pending, err := s.sweepPending(ctx, id)
-	if err != nil || !pending {
 		return err
 	}
-	closeAlerts := rulelife.CloseAlerts
-	if deletedNow {
-		closeAlerts = rulelife.CloseDeletedAlerts
-	}
-	_, err = closeAlerts(ctx, s.cs, id.String(), stamp(s.now()), s.attempts)
-	return err
-}
-
-// sweepPending reports whether the deleted rule still holds open or
-// acknowledged alerts. The rule's counts tell in one read, so a DELETE
-// repeated after a finished sweep reads no alert.
-func (s *PortService) sweepPending(ctx context.Context, id uuid.UUID) (bool, error) {
-	ruleKey, _ := rulelife.Keys(id.String())
-	k := controlstate.CountsOf(ruleKey)
-	snap, err := s.cs.Load(ctx, k)
-	return sweepable(snap.Get(k)), err
-}
-
-// sweepable reports whether a rule's counts leave alerts for the sweep of a
-// deletion to resolve.
-func sweepable(counts controlstate.Entry) bool {
-	return counts.Balances[alertlife.AssetOpen]+counts.Balances[alertlife.AssetAck] != 0
+	_, err = rulelife.Delete(ctx, s.cs, snap, id.String(), ifMatch(ctx), stamp(s.now()), s.attempts, map[string]string{recordActor: encodeJSON(actor)})
+	return portErr(err)
 }
 
 // maxFilterDepth bounds the $and inside one another in a list filter. A list

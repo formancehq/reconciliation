@@ -44,7 +44,7 @@ func (s *PortService) Recover(ctx context.Context) (Recovery, error) {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if !sweepable(counts.Get(controlstate.CountsOf(e.Key))) {
+			if c := counts.Get(controlstate.CountsOf(e.Key)).Balances; c[rulelife.AssetOpen]+c[rulelife.AssetAck] == 0 {
 				continue
 			}
 			n, err := rulelife.CloseAlerts(ctx, s.cs, e.Key.ID, at, s.attempts)

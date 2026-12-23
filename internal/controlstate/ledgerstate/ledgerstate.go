@@ -343,7 +343,7 @@ func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (contro
 		return controlstate.Receipt{}, err
 	}
 	if uow.Claim != nil {
-		marker, err := s.claimRequest(uow.Claim)
+		marker, err := s.claimRequest(uow)
 		if err != nil {
 			return controlstate.Receipt{}, err
 		}
@@ -360,7 +360,7 @@ func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (contro
 	}
 	if logs := resp.GetLogs(); len(logs) == len(requests) {
 		if uow.Claim != nil {
-			r.Claim, logs = txID(logs[0]), logs[1:]
+			logs = logs[1:]
 		}
 		r.Records = map[controlstate.Key]uint64{}
 		for i, w := range uow.Sorted() {
@@ -451,8 +451,8 @@ func mapError(err error) error {
 	if !ok || err == nil {
 		return err
 	}
-	if ce, ok := claimedError(st); ok {
-		return ce
+	if claimHeld(st) {
+		return fmt.Errorf("%w: %s", controlstate.ErrClaimed, st.Message())
 	}
 	// Classified by reason only, never by message text (AGENTS.md, invariant
 	// 3). Checked live on Ledger e5484eac3: a reused key carries

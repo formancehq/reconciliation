@@ -31,7 +31,7 @@ func evaluationUOW() controlstate.UnitOfWork {
 func TestRequestsNameStoredPrograms(t *testing.T) {
 	s := &Store{ledger: "c", layout: Recon{}}
 	u := evaluationUOW()
-	u.Claim = &controlstate.Claim{Ref: "r", Subject: u.Put[0].Key}
+	u.Claim = &controlstate.Claim{Ref: "r"}
 	reqs := batchOf(t, s, u)
 	names := map[string]int{}
 	for i, r := range reqs {

@@ -308,21 +308,6 @@ type Store interface {
 // an alert already resolved is skipped, and an alert that moved meanwhile is
 // re-read on the next attempt.
 func CloseAlerts(ctx context.Context, s Store, ruleID, at string, maxAttempts int) (int, error) {
-	ruleKey, _ := Keys(ruleID)
-	snap, err := s.Load(ctx, ruleKey)
-	if err != nil {
-		return 0, err
-	}
-	if !Deleted(snap.Get(ruleKey)) {
-		return 0, fmt.Errorf("%w: rule %s is not deleted", controlstate.ErrInvalid, ruleID)
-	}
-	return CloseDeletedAlerts(ctx, s, ruleID, at, maxAttempts)
-}
-
-// CloseDeletedAlerts is CloseAlerts for a caller that knows the rule is
-// deleted, because it just committed the deletion: it skips the read of the
-// rule.
-func CloseDeletedAlerts(ctx context.Context, s Store, ruleID, at string, maxAttempts int) (int, error) {
 	closed := 0
 	for range maxAttempts {
 		conflict := false

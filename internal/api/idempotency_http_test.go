@@ -6,10 +6,12 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -252,6 +254,58 @@ func TestIdempotencyKeyResolveRefusedByItsOwnTwinReplays(t *testing.T) {
 	requireReplay(t, first, do(t, h, http.MethodPost, resolve, `{"note":"booked"}`, headerIdempotencyKey, "twin"))
 }
 
+// A PATCH whose own twin wrote first finds nothing to change: it answers the
+// twin's response, and says it is a replay.
+func TestIdempotencyKeyTwinWithNothingLeftToWriteReplays(t *testing.T) {
+	t.Parallel()
+	miss := new(atomic.Int32)
+	h, _ := routerWith(t, func(s *service.PortService) backend.Service {
+		return failingClaims{PortService: s, miss: miss}
+	})
+	path := "/rules/" + createRule(t, h)
+	first := do(t, h, http.MethodPatch, path, `{"name":"renamed"}`, headerIdempotencyKey, "twin")
+	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+	miss.Store(1)
+	requireReplay(t, first, do(t, h, http.MethodPatch, path, `{"name":"renamed"}`, headerIdempotencyKey, "twin"))
+}
+
+// meetingStore holds each commit until as many as meet counts have arrived.
+type meetingStore struct {
+	controlstate.Store
+	meet *sync.WaitGroup
+}
+
+func (s *meetingStore) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
+	if s.meet != nil {
+		s.meet.Done()
+		s.meet.Wait()
+	}
+	return s.Store.Commit(ctx, uow)
+}
+
+// Two sends of one request read the same rule at the same instant, so they
+// write the same content. One of them wrote; the other must say it replays.
+func TestIdempotencyKeyTwinsWithTheSameContent(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) { // the clock stands still
+		cs := &meetingStore{Store: memstate.New()}
+		h := routerOn(service.NewPortService(cs, templates.DefaultRegistry(), nil))
+		path := "/rules/" + createRule(t, h)
+		cs.meet = new(sync.WaitGroup)
+		cs.meet.Add(2)
+		recs := make([]*httptest.ResponseRecorder, 2)
+		var wg sync.WaitGroup
+		for i := range recs {
+			wg.Go(func() { recs[i] = do(t, h, http.MethodPatch, path, `{"name":"renamed"}`, headerIdempotencyKey, "twin") })
+		}
+		wg.Wait()
+		if recs[0].Header().Get(headerIdempotentReplay) != "" {
+			slices.Reverse(recs)
+		}
+		requireReplay(t, recs[0], recs[1])
+	})
+}
+
 func TestIdempotencyKeyConcurrentRequestsRunOnce(t *testing.T) {
 	t.Parallel()
 	h, _ := memstateRouter(t)
@@ -323,7 +377,7 @@ func TestIdempotencyKeyReplayOfADeletedRule(t *testing.T) {
 func TestReplayWithoutWhatItNeeds(t *testing.T) {
 	t.Parallel()
 	b := service.NewPortService(memstate.New(), templates.DefaultRegistry(), nil)
-	held := controlstate.Claimed{Seq: 7, Fields: map[string]string{claimFingerprint: "fp"}}
+	held := controlstate.Claimed{Claim: controlstate.Claim{Fields: map[string]string{claimFingerprint: "fp"}}, Seq: 7}
 	for name, replay := range map[string]replayFunc{"create": replayCreatedRule(b), "evaluate": replayEvaluation(b)} {
 		t.Run(name, func(t *testing.T) {
 			rctx := chi.NewRouteContext()
@@ -345,37 +399,31 @@ func TestClaimRefScopesCallerOperationAndKey(t *testing.T) {
 	assert.NotEqual(t, base, claimRef("alice", "PATCH /rules/{ruleID}", "k"))
 	assert.NotEqual(t, base, claimRef("alice", "POST /rules", "k2"))
 	assert.NotEqual(t, claimRef("a", "b:c", "k"), claimRef("a:b", "c", "k"), "parts cannot shift")
-	assert.LessOrEqual(t, len(base), controlstate.MaxClaimRef)
 }
 
-func TestIdempotencyKeyRecordsANoOpSuccess(t *testing.T) {
+// A request with nothing to write records nothing: its retry runs again, on the
+// state it finds.
+func TestIdempotencyKeyRecordsNoSuccessWithoutAWrite(t *testing.T) {
 	t.Parallel()
 	h, _ := memstateRouter(t)
-	created := do(t, h, http.MethodPost, "/rules", parityRule)
-	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
-	var rule sharedapi.BaseResponse[ruleResponse]
-	sharedapi.Decode(t, created.Body, &rule)
-	path := "/rules/" + rule.Data.ID
+	path := "/rules/" + createRule(t, h)
 
 	// The rule is already named parity: the PATCH writes nothing.
 	noop := do(t, h, http.MethodPatch, path, `{"name":"parity"}`, headerIdempotencyKey, "noop")
 	require.Equal(t, http.StatusOK, noop.Code, noop.Body.String())
 	require.Equal(t, http.StatusOK, do(t, h, http.MethodPatch, path, `{"name":"renamed"}`).Code)
 
-	// The retry must not run again and undo the rename: it answers the rule
-	// as it is now.
 	again := do(t, h, http.MethodPatch, path, `{"name":"parity"}`, headerIdempotencyKey, "noop")
 	require.Equal(t, http.StatusOK, again.Code, again.Body.String())
-	assert.Equal(t, "true", again.Header().Get(headerIdempotentReplay))
-	assert.Contains(t, again.Body.String(), `"renamed"`)
-	got := do(t, h, http.MethodGet, path, "")
-	assert.Contains(t, got.Body.String(), `"renamed"`)
+	assert.Empty(t, again.Header().Get(headerIdempotentReplay), "it ran")
+	assert.Contains(t, again.Body.String(), `"parity"`)
+	requireReplay(t, again, do(t, h, http.MethodPatch, path, `{"name":"parity"}`, headerIdempotencyKey, "noop"))
 }
 
 // failingClaims is the service with a claim store that fails on demand.
 type failingClaims struct {
 	*service.PortService
-	lookup, commit error
+	lookup error
 	// miss makes that many lookups find nothing.
 	miss *atomic.Int32
 }
@@ -390,37 +438,25 @@ func (f failingClaims) LookupClaim(ctx context.Context, ref string) (controlstat
 	return f.PortService.LookupClaim(ctx, ref)
 }
 
-func (f failingClaims) CommitClaim(ctx context.Context, in *controlstate.ClaimIntent) error {
-	if f.commit != nil {
-		return f.commit
-	}
-	return f.PortService.CommitClaim(ctx, in)
-}
-
 func routerWith(t *testing.T, wrap func(*service.PortService) backend.Service) (http.Handler, *balances) {
 	t.Helper()
 	l := &balances{by: map[string]*big.Int{"sub": big.NewInt(100), "control": big.NewInt(50)}}
-	svc := service.NewPortService(memstate.New(), templates.DefaultRegistry(), l)
-	return newRouter(wrap(svc), sharedapi.ServiceInfo{}, ModuleInfo{},
-		auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger), l
+	return routerOn(wrap(service.NewPortService(memstate.New(), templates.DefaultRegistry(), l))), l
 }
 
-// A success with nothing to write that cannot be recorded still reaches the
-// client; the key stays free, so a retry runs again.
-func TestIdempotencyKeyUnrecordedNoOpRunsAgain(t *testing.T) {
-	t.Parallel()
-	h, _ := routerWith(t, func(s *service.PortService) backend.Service {
-		return failingClaims{PortService: s, commit: errors.New("down")}
-	})
+func routerOn(svc backend.Service) http.Handler {
+	return newRouter(svc, sharedapi.ServiceInfo{}, ModuleInfo{},
+		auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
+}
+
+// createRule creates the parity rule and returns its ID.
+func createRule(t *testing.T, h http.Handler) string {
+	t.Helper()
 	created := do(t, h, http.MethodPost, "/rules", parityRule)
 	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
 	var rule sharedapi.BaseResponse[ruleResponse]
 	sharedapi.Decode(t, created.Body, &rule)
-	for range 2 {
-		noop := do(t, h, http.MethodPatch, "/rules/"+rule.Data.ID, `{"name":"parity"}`, headerIdempotencyKey, "k")
-		require.Equal(t, http.StatusOK, noop.Code, noop.Body.String())
-		assert.Empty(t, noop.Header().Get(headerIdempotentReplay), "it ran")
-	}
+	return rule.Data.ID
 }
 
 func TestIdempotencyKeyLookupFailureRunsNothing(t *testing.T) {
@@ -440,11 +476,4 @@ func TestCanonicalJSON(t *testing.T) {
 	assert.Equal(t, []byte(`not json`), canonicalJSON([]byte(`not json`)), "a body that is not JSON counts as it is")
 	assert.Equal(t, []byte(`{} {}`), canonicalJSON([]byte(`{} {}`)), "two values are not one")
 	assert.Nil(t, canonicalJSON([]byte("  \n")))
-}
-
-func TestReadHeldWithoutAPosition(t *testing.T) {
-	t.Parallel()
-	s := failingClaims{PortService: service.NewPortService(memstate.New(), nil, nil)}
-	_, err := readHeld(t.Context(), s, "missing", 0)
-	assert.Error(t, err, "a refusal on a marker nobody can read is an error")
 }

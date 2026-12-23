@@ -27,7 +27,6 @@ type entity struct {
 type outcome struct {
 	versions controlstate.Versions
 	records  map[controlstate.Key]uint64
-	claim    uint64
 	err      error
 }
 
@@ -39,7 +38,6 @@ type Store struct {
 	records  map[controlstate.Key][]controlstate.Recorded
 	outcomes map[string]outcome // by content key
 	claims   map[string]controlstate.Claimed
-	bySeq    map[uint64]string // claim marker position to its Ref
 	seq      uint64
 }
 
@@ -55,7 +53,6 @@ func New() *Store {
 		records:  map[controlstate.Key][]controlstate.Recorded{},
 		outcomes: map[string]outcome{},
 		claims:   map[string]controlstate.Claimed{},
-		bySeq:    map[uint64]string{},
 	}
 }
 
@@ -106,20 +103,16 @@ func (s *Store) Commit(ctx context.Context, uow controlstate.UnitOfWork) (contro
 	defer s.mu.Unlock()
 
 	if prev, seen := s.outcomes[key]; seen {
-		return controlstate.Receipt{Versions: maps.Clone(prev.versions), Records: maps.Clone(prev.records), Claim: prev.claim, Replayed: true}, prev.err
+		return controlstate.Receipt{Versions: maps.Clone(prev.versions), Records: maps.Clone(prev.records), Replayed: true}, prev.err
 	}
 
 	var versions controlstate.Versions
-	var claim uint64
 	records, err := s.apply(uow)
 	if err == nil {
 		versions = uow.Versions()
-		if uow.Claim != nil {
-			claim = s.claims[uow.Claim.Ref].Seq
-		}
 	}
-	s.outcomes[key] = outcome{versions: versions, records: records, claim: claim, err: err}
-	return controlstate.Receipt{Versions: maps.Clone(versions), Records: maps.Clone(records), Claim: claim}, err
+	s.outcomes[key] = outcome{versions: versions, records: records, err: err}
+	return controlstate.Receipt{Versions: maps.Clone(versions), Records: maps.Clone(records)}, err
 }
 
 // LookupClaim implements controlstate.ClaimStore.
@@ -134,28 +127,12 @@ func (s *Store) LookupClaim(ctx context.Context, ref string) (controlstate.Claim
 	return c, ok, nil
 }
 
-// ReadClaim implements controlstate.ClaimStore.
-func (s *Store) ReadClaim(ctx context.Context, seq uint64) (controlstate.Claimed, error) {
-	if err := ctx.Err(); err != nil {
-		return controlstate.Claimed{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ref, ok := s.bySeq[seq]
-	if !ok {
-		return controlstate.Claimed{}, fmt.Errorf("%w: no claim marker %d", controlstate.ErrInvalid, seq)
-	}
-	c := s.claims[ref]
-	c.Fields = maps.Clone(c.Fields)
-	return c, nil
-}
-
 // apply checks every write, then writes, and returns the position of each
 // record. The caller holds s.mu.
 func (s *Store) apply(uow controlstate.UnitOfWork) (map[controlstate.Key]uint64, error) {
 	if uow.Claim != nil {
 		if held, ok := s.claims[uow.Claim.Ref]; ok {
-			return nil, &controlstate.ClaimedError{Ref: uow.Claim.Ref, Seq: held.Seq}
+			return nil, fmt.Errorf("%w: %s by marker %d", controlstate.ErrClaimed, held.Ref, held.Seq)
 		}
 	}
 	// Check everything before writing anything.
@@ -172,8 +149,7 @@ func (s *Store) apply(uow controlstate.UnitOfWork) (map[controlstate.Key]uint64,
 	// In the order of a ledger batch: the marker, then the writes by key.
 	if c := uow.Claim; c != nil {
 		s.seq++
-		s.claims[c.Ref] = controlstate.Claimed{Ref: c.Ref, Seq: s.seq, Fields: maps.Clone(c.Fields)}
-		s.bySeq[s.seq] = c.Ref
+		s.claims[c.Ref] = controlstate.Claimed{Claim: controlstate.Claim{Ref: c.Ref, Fields: maps.Clone(c.Fields)}, Seq: s.seq}
 	}
 	now := time.Now()
 	records := map[controlstate.Key]uint64{}

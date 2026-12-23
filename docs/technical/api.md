@@ -273,14 +273,12 @@ scoped by caller (the token subject) and operation; the request it guards is its
   with its `ETag`, the alert with its `ETag`, or the capture of that evaluation. If the entity
   changed since, the replay shows the change; if it is gone, the replay answers `404`. The same
   key with another request answers `409 IDEMPOTENCY_KEY_REUSED`.
-- A success with nothing to change (a `PATCH` equal to the rule, an unsnooze of an alert not
-  snoozed) is replayed like a write.
-- A refusal or an error keeps nothing: the same request with the same key runs again, on the state
-  it finds. A resolution refused because the gap is still there succeeds once the correction is
-  booked. A client that must act only on the version it read sends `If-Match`: a stale one is
-  refused again.
-- Two requests with one key at once run once: the second writes nothing and answers as a
-  replay of the first.
+- A request that wrote nothing keeps nothing: a refusal, an error, or a success with nothing to
+  change (a `PATCH` equal to the rule, an unsnooze of an alert not snoozed). The same request with
+  the same key runs again, on the state it finds. A resolution refused because the gap is still
+  there succeeds once the correction is booked. A client that must act only on the version it read
+  sends `If-Match`: a stale one is refused.
+- Two requests with one key at once write once: the other one answers as a replay of the first.
 - Keys are kept as long as the control ledger, at least the 24 hours the contract promises.
 
 How it is stored is in [ledger-v3-storage.md](./ledger-v3-storage.md#idempotency-key-markers).
@@ -487,11 +485,9 @@ they are. A sweep cut short answers `503`, with a message that says the rule is 
 `DELETE` takes `If-Match`. Deleting an unknown rule returns `404`. Deleting a rule that is already
 deleted returns `204` and finishes a sweep left pending. The sweep lists only the rule's open and
 acknowledged alerts (a `status` filter on the Ledger), so the rule's resolved and accepted alerts
-are never read. Before it, the rule's gauge (`pool:rule:{id}`) tells in one read whether any alert
-is still active: a `DELETE` repeated after a finished sweep lists no alert. A `DELETE` that deletes
-the rule reads it once: the deletion starts from that read and the sweep does not read it again. After the deletion,
-`GET /rules/{id}` returns `404` and the list leaves the rule out, but its captures, its timeline and
-its alerts stay readable.
+are never read. A `DELETE` repeated after a finished sweep finds none and writes nothing. After the
+deletion, `GET /rules/{id}` returns `404` and the list leaves the rule out, but its captures, its
+timeline and its alerts stay readable.
 
 ### Evaluations
 

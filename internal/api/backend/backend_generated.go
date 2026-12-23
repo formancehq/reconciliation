@@ -76,20 +76,6 @@ func (mr *MockServiceMockRecorder) AckAlert(ctx, id, req any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AckAlert", reflect.TypeOf((*MockService)(nil).AckAlert), ctx, id, req)
 }
 
-// CommitClaim mocks base method.
-func (m *MockService) CommitClaim(ctx context.Context, in *controlstate.ClaimIntent) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CommitClaim", ctx, in)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// CommitClaim indicates an expected call of CommitClaim.
-func (mr *MockServiceMockRecorder) CommitClaim(ctx, in any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CommitClaim", reflect.TypeOf((*MockService)(nil).CommitClaim), ctx, in)
-}
-
 // CreateRule mocks base method.
 func (m *MockService) CreateRule(ctx context.Context, req *service.CreateRuleRequest) (*models.Rule, error) {
 	m.ctrl.T.Helper()
@@ -298,21 +284,6 @@ func (m *MockService) PreviewRule(ctx context.Context, req *service.PreviewRuleR
 func (mr *MockServiceMockRecorder) PreviewRule(ctx, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PreviewRule", reflect.TypeOf((*MockService)(nil).PreviewRule), ctx, req)
-}
-
-// ReadClaim mocks base method.
-func (m *MockService) ReadClaim(ctx context.Context, seq uint64) (controlstate.Claimed, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ReadClaim", ctx, seq)
-	ret0, _ := ret[0].(controlstate.Claimed)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// ReadClaim indicates an expected call of ReadClaim.
-func (mr *MockServiceMockRecorder) ReadClaim(ctx, seq any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadClaim", reflect.TypeOf((*MockService)(nil).ReadClaim), ctx, seq)
 }
 
 // ResolveAlert mocks base method.

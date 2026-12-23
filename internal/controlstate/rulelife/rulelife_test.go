@@ -141,13 +141,6 @@ func TestAChangeRetriesWhenOnlyTheSequenceMoved(t *testing.T) {
 	assert.True(t, rulelife.Deleted(load(t, s, seqKey)))
 }
 
-func TestCloseAlertsNeedsADeletedRule(t *testing.T) {
-	s := memstate.New()
-	id := newRule(t, s)
-	_, err := rulelife.CloseAlerts(t.Context(), s, id, at, 3)
-	assert.ErrorIs(t, err, controlstate.ErrInvalid)
-}
-
 // The deletion sweep resolves open and acknowledged alerts, gives back their
 // units and clears their snooze. Accepted alerts and other rules' alerts stay.
 func TestCloseAlertsResolvesOpenAndAcknowledgedOnly(t *testing.T) {

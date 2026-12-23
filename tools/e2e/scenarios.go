@@ -542,17 +542,29 @@ func scenarioIdempotency(s *seed) {
 	e2 := call("POST", "/rules/"+id+"/evaluate", nil, "Idempotency-Key", k2)
 	check("evaluate replay returns the same capture", e1.Status == 200 && e2.Status == 200 && e1.s("evaluationID") == e2.s("evaluationID") && e2.Header.Get("Idempotent-Replay") == "true", "%s / %s", trunc(e1.Raw), trunc(e2.Raw))
 
-	// Two at once: one runs, the other answers as its replay.
-	k3 := key + "-race"
-	var wg sync.WaitGroup
-	var r1, r2 resp
-	wg.Go(func() { r1 = call("PATCH", "/rules/"+id, map[string]any{"name": "raced"}, "Idempotency-Key", k3) })
-	wg.Go(func() { r2 = call("PATCH", "/rules/"+id, map[string]any{"name": "raced"}, "Idempotency-Key", k3) })
-	wg.Wait()
-	check("concurrent same-key PATCH: both 200, one replay", r1.Status == 200 && r2.Status == 200 && (r1.Header.Get("Idempotent-Replay") == "true") != (r2.Header.Get("Idempotent-Replay") == "true"),
-		"%d %q / %d %q: %s", r1.Status, r1.Header.Get("Idempotent-Replay"), r2.Status, r2.Header.Get("Idempotent-Replay"), trunc(r2.Raw))
+	// Two at once: one writes, the other answers as its replay.
+	const races = 20
+	replayed := func(r resp) bool { return r.Header.Get("Idempotent-Replay") == "true" }
+	for i := range races {
+		name, k := fmt.Sprintf("raced %d", i), fmt.Sprintf("%s-race-%d", key, i)
+		var wg sync.WaitGroup
+		var r1, r2 resp
+		wg.Go(func() { r1 = call("PATCH", "/rules/"+id, map[string]any{"name": name}, "Idempotency-Key", k) })
+		wg.Go(func() { r2 = call("PATCH", "/rules/"+id, map[string]any{"name": name}, "Idempotency-Key", k) })
+		wg.Wait()
+		if r1.Status != 200 || r2.Status != 200 || replayed(r1) == replayed(r2) {
+			check("concurrent same-key PATCH: both 200, one replay", false, "race %d: %d %v / %d %v: %s", i, r1.Status, replayed(r1), r2.Status, replayed(r2), trunc(r2.Raw))
+		}
+	}
 	tl := call("GET", "/rules/"+id+"/timeline?category=rule&pageSize=100", nil)
-	check("the raced PATCH wrote once", len(data(tl)) == 2, "%d rule records", len(data(tl)))
+	check("each pair of raced PATCHes wrote once", len(data(tl)) == 1+races, "%d rule records", len(data(tl)))
+
+	// Nothing to change: the key is kept by no one, so its retry runs.
+	last := map[string]any{"name": fmt.Sprintf("raced %d", races-1)}
+	n1 := call("PATCH", "/rules/"+id, last, "Idempotency-Key", key+"-noop")
+	status("rename again", call("PATCH", "/rules/"+id, map[string]any{"name": "renamed"}), 200)
+	n2 := call("PATCH", "/rules/"+id, last, "Idempotency-Key", key+"-noop")
+	check("a PATCH with nothing to change keeps no key", n1.Status == 200 && !replayed(n1) && n2.Status == 200 && !replayed(n2) && n2.s("name") == last["name"], "%s / %s", trunc(n1.Raw), trunc(n2.Raw))
 
 	d := call("DELETE", "/rules/"+id, nil, "Idempotency-Key", "x")
 	check("DELETE ignores or refuses Idempotency-Key", d.Status == 204 || d.Status == 400, "%d %s", d.Status, trunc(d.Raw))

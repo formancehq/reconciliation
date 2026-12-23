@@ -42,7 +42,7 @@ func batchOf(t *testing.T, s *Store, uow controlstate.UnitOfWork) []*servicepb.R
 	requests, err := s.requests(uow)
 	require.NoError(t, err)
 	if uow.Claim != nil {
-		marker, err := s.claimRequest(uow.Claim)
+		marker, err := s.claimRequest(uow)
 		require.NoError(t, err)
 		requests = append([]*servicepb.Request{marker}, requests...)
 	}
@@ -158,7 +158,7 @@ func TestUnitBytesBoundTheLedgerBatch(t *testing.T) {
 	rule := controlstate.Key{Kind: KindRule, ID: "0193c5a2-7f2b-7c3e-9f00-2a6b4c8d1e7f"}
 	units["a rule write with a claim"] = []controlstate.UnitOfWork{{
 		Put:   []controlstate.Write{{Key: rule, Fields: map[string]string{"template": "balance_bounds", "enabled": "true", "state": "active", "spec": `{"a":"<b>"}`}, Record: &controlstate.Record{Kind: "rule.created", Fields: map[string]string{"by": "x", "notable": "true"}}}},
-		Claim: &controlstate.Claim{Ref: "idem:" + strings.Repeat("a", 64), Subject: rule, Fields: map[string]string{"fingerprint": strings.Repeat("f", 64)}},
+		Claim: &controlstate.Claim{Ref: "idem:" + strings.Repeat("a", 64), Fields: map[string]string{"fingerprint": strings.Repeat("f", 64)}},
 	}}
 	for name, batches := range units {
 		for _, uow := range batches {

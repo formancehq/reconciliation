@@ -18,7 +18,7 @@ func TestContentKey(t *testing.T) {
 				{Key: a, Version: 1, Fields: map[string]string{"x": "1", "y": "2"}, Move: map[string]int64{"OPEN": 1}, Record: &controlstate.Record{Kind: "activity", Fields: map[string]string{"event": "e"}}},
 				{Key: b, Version: 2, Record: &controlstate.Record{Kind: "activity"}},
 			},
-			Claim: &controlstate.Claim{Ref: "r", Subject: a, Fields: map[string]string{"fp": "f"}},
+			Claim: &controlstate.Claim{Ref: "r", Fields: map[string]string{"fp": "f"}},
 		}
 		change(&u)
 		return u.ContentKey()

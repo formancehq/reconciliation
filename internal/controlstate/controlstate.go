@@ -185,8 +185,7 @@ type UnitOfWork struct {
 	Put []Write
 	// Claim, when set, commits an idempotency marker with the unit of work:
 	// the unit lands with its marker, or neither does. A marker whose Ref
-	// another commit holds refuses the whole unit with a *ClaimedError. A
-	// unit of work may hold a claim and nothing else.
+	// another commit holds refuses the whole unit with ErrClaimed.
 	Claim *Claim
 	// Partial says that the request writes more after this unit of work: the
 	// claim of the request waits for the one that completes it (Claiming).
@@ -196,13 +195,8 @@ type UnitOfWork struct {
 // Validate checks the rules every adapter enforces before it accepts a unit
 // of work. It returns an error wrapping ErrInvalid.
 func (u UnitOfWork) Validate() error {
-	if len(u.Put) == 0 && u.Claim == nil {
+	if len(u.Put) == 0 {
 		return fmt.Errorf("%w: nothing to commit", ErrInvalid)
-	}
-	if u.Claim != nil {
-		if err := u.Claim.validate(); err != nil {
-			return err
-		}
 	}
 	written := make(map[Key]bool, len(u.Put))
 	for _, w := range u.Put {
@@ -322,9 +316,6 @@ type Receipt struct {
 	// Replayed is true when the store returned the outcome of an earlier
 	// commit of the same content instead of applying the unit of work again.
 	Replayed bool
-	// Claim is the position of the unit of work's claim marker, zero when it
-	// has none; on a ledger, its transaction ID.
-	Claim uint64
 }
 
 // Match selects entities by field: each field must equal one of its values,

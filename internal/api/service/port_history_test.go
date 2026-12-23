@@ -94,7 +94,7 @@ func (s *countingStore) Records(ctx context.Context, subject controlstate.Key, q
 
 // TestReplayedEvaluationReadsOneRecord: the replay of an evaluation reads the
 // capture right after its claim marker, one record however long the rule's
-// history, and still finds it without the marker or past a wrong one.
+// history.
 func TestReplayedEvaluationReadsOneRecord(t *testing.T) {
 	f := newPortFixture(t)
 	r := f.rule(true)
@@ -103,8 +103,9 @@ func TestReplayedEvaluationReadsOneRecord(t *testing.T) {
 	in := controlstate.NewClaimIntent("eval-1", map[string]string{"operation": "evaluate"})
 	first, err := f.svc.EvaluateRule(controlstate.WithClaimIntent(t.Context(), in), r.ID)
 	require.NoError(t, err)
-	marker := in.Committed()
-	require.NotZero(t, marker, "the evaluation committed its claim marker")
+	require.True(t, in.Committed(), "the evaluation committed its claim marker")
+	held, _, err := f.svc.LookupClaim(t.Context(), "eval-1")
+	require.NoError(t, err)
 	for range 150 { // more than one page of captures after it
 		f.evaluate(r.ID)
 	}
@@ -113,44 +114,20 @@ func TestReplayedEvaluationReadsOneRecord(t *testing.T) {
 	svc := f.serviceOn(cs)
 	want := first.EvaluationID
 
-	got, err := svc.GetCapture(t.Context(), r.ID, want, marker)
+	got, err := svc.GetCapture(t.Context(), r.ID, want, held.Seq)
 	require.NoError(t, err)
 	require.Equal(t, first.TransactionID, got.TransactionID)
 	require.EqualValues(t, 1, cs.reads.Load(), "one record read past the marker")
 
-	cs.reads.Store(0)
-	got, err = svc.GetCapture(t.Context(), r.ID, want, 0)
-	require.NoError(t, err)
-	require.Equal(t, first.TransactionID, got.TransactionID)
-	require.Greater(t, cs.reads.Load(), int32(1), "without the marker the replay walks the pages")
-
-	got, err = svc.GetCapture(t.Context(), r.ID, want, 1)
-	require.NoError(t, err, "a marker that names another capture falls back to the walk")
-	require.Equal(t, first.TransactionID, got.TransactionID)
-
-	_, err = svc.GetCapture(t.Context(), uuid.New(), want, marker)
+	_, err = svc.GetCapture(t.Context(), uuid.New(), want, held.Seq)
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
 
-// alertPageStore counts the alert pages read.
-type alertPageStore struct {
-	*memstate.Store
-	alertPages atomic.Int32
-}
-
-func (s *alertPageStore) ListPage(ctx context.Context, kind string, match controlstate.Match, page controlstate.Page) ([]controlstate.Entry, string, error) {
-	if kind == rulelife.KindAlert {
-		s.alertPages.Add(1)
-	}
-	return s.Store.ListPage(ctx, kind, match, page)
-}
-
-// TestRepeatedDeleteReadsNoAlert: a DELETE sweeps the rule's open alerts; a
-// DELETE repeated after the sweep reads the rule's counts, finds no active
-// alert, and lists none.
-func TestRepeatedDeleteReadsNoAlert(t *testing.T) {
+// TestRepeatedDeleteWritesNothing: a DELETE resolves the rule's open alerts; a
+// DELETE repeated after it finds none left and writes nothing.
+func TestRepeatedDeleteWritesNothing(t *testing.T) {
 	f := newPortFixture(t)
-	cs := &alertPageStore{Store: f.cs}
+	cs := &loadCounter{Store: f.cs}
 	svc := f.serviceOn(cs)
 
 	r := f.rule(true)
@@ -159,11 +136,10 @@ func TestRepeatedDeleteReadsNoAlert(t *testing.T) {
 
 	require.NoError(t, svc.DeleteRule(t.Context(), r.ID))
 	require.Equal(t, models.AlertResolved, f.onlyAlert(r.ID).Status, "the first DELETE sweeps")
-	require.Positive(t, cs.alertPages.Load())
 
-	cs.alertPages.Store(0)
+	cs.commits.Store(0)
 	require.NoError(t, svc.DeleteRule(t.Context(), r.ID), "a repeated DELETE still answers 204")
-	require.Zero(t, cs.alertPages.Load(), "the counts show no active alert: no alert is listed")
+	require.Zero(t, cs.commits.Load())
 }
 
 // TestCaptureSaysWhetherTheRunIsNotable: the evaluation's response and its
@@ -205,7 +181,7 @@ func (s *loadCounter) Commit(ctx context.Context, uow controlstate.UnitOfWork) (
 
 // TestRuleWritesReadTheRuleOnce: a PATCH reads the rule once and commits once,
 // and answers the rule a GET then reads; a DELETE reads it once, commits, and
-// reads its counts.
+// sweeps.
 func TestRuleWritesReadTheRuleOnce(t *testing.T) {
 	f := newPortFixture(t)
 	cs := &loadCounter{Store: f.cs}
@@ -226,7 +202,7 @@ func TestRuleWritesReadTheRuleOnce(t *testing.T) {
 	cs.loads.Store(0)
 	cs.commits.Store(0)
 	require.NoError(t, svc.DeleteRule(t.Context(), r.ID))
-	require.EqualValues(t, 2, cs.loads.Load(), "the rule, then its counts; the sweep does not read the rule again")
+	require.EqualValues(t, 1, cs.loads.Load(), "one read of the rule")
 	require.EqualValues(t, 2, cs.commits.Load(), "the deletion, then the sweep of its open alert")
 }
 
@@ -379,7 +355,7 @@ func (r *racingStore) Commit(ctx context.Context, uow controlstate.UnitOfWork) (
 // TestDeleteRetriesWhenAnEvaluationMovesTheSequence: an evaluation that
 // commits between the DELETE's read and its write moves the sequence and
 // opens an alert; the deletion reads again and lands, and the sweep, which
-// reads the counts after it, resolves that alert.
+// comes after it, resolves that alert.
 func TestDeleteRetriesWhenAnEvaluationMovesTheSequence(t *testing.T) {
 	f := newPortFixture(t)
 	r := f.rule(true)
@@ -392,36 +368,21 @@ func TestDeleteRetriesWhenAnEvaluationMovesTheSequence(t *testing.T) {
 	require.Equal(t, models.AlertResolved, f.onlyAlert(r.ID).Status, "the alert the racing evaluation opened is swept")
 }
 
-// TestDeleteOfARuleThatNeverAlertedReadsNoAlert: a rule that counts no
-// alert opened none, so the DELETE sweeps nothing.
-func TestDeleteOfARuleThatNeverAlertedReadsNoAlert(t *testing.T) {
-	f := newPortFixture(t)
-	cs := &alertPageStore{Store: f.cs}
-	svc := f.serviceOn(cs)
-	r := f.rule(true)
+// failingAlerts is a store whose alerts cannot be listed.
+type failingAlerts struct{ *memstate.Store }
 
-	require.NoError(t, svc.DeleteRule(t.Context(), r.ID))
-	require.Zero(t, cs.alertPages.Load(), "nothing counted: no alert listed")
-}
-
-// failingCounts is a store whose counts cannot be read.
-type failingCounts struct{ *memstate.Store }
-
-func (s failingCounts) Load(ctx context.Context, keys ...controlstate.Key) (controlstate.Snapshot, error) {
-	for _, k := range keys {
-		if k.Kind == controlstate.KindCounts {
-			return nil, errors.New("ledger unreachable")
-		}
+func (s failingAlerts) ListPage(ctx context.Context, kind string, match controlstate.Match, page controlstate.Page) ([]controlstate.Entry, string, error) {
+	if kind == rulelife.KindAlert {
+		return nil, "", errors.New("ledger unreachable")
 	}
-	return s.Store.Load(ctx, keys...)
+	return s.Store.ListPage(ctx, kind, match, page)
 }
 
-// TestDeleteFailsWhenTheCountsCannotBeRead: counts that cannot be read are
-// never taken for zero: the DELETE answers 503 with the sweep pending, and a
-// retry finishes it.
-func TestDeleteFailsWhenTheCountsCannotBeRead(t *testing.T) {
+// TestDeleteFailsWhenTheAlertsCannotBeListed: the DELETE answers 503 with the
+// sweep pending, and a retry finishes it.
+func TestDeleteFailsWhenTheAlertsCannotBeListed(t *testing.T) {
 	f := newPortFixture(t)
-	svc := f.serviceOn(failingCounts{f.cs})
+	svc := f.serviceOn(failingAlerts{f.cs})
 	r := f.rule(true)
 	f.evaluate(r.ID)
 

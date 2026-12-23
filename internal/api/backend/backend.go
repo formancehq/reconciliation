@@ -42,9 +42,6 @@ type Service interface {
 	SnoozeAlert(ctx context.Context, id uuid.UUID, req *service.SnoozeAlertRequest) (*models.Alert, error)
 	UnsnoozeAlert(ctx context.Context, id uuid.UUID, req *service.UnsnoozeAlertRequest) (*models.Alert, error)
 
-	// LookupClaim reads the marker of an Idempotency-Key, if any; ReadClaim
-	// reads one by its position, and CommitClaim writes one on its own.
+	// LookupClaim reads the marker of an Idempotency-Key, if any.
 	LookupClaim(ctx context.Context, ref string) (controlstate.Claimed, bool, error)
-	ReadClaim(ctx context.Context, seq uint64) (controlstate.Claimed, error)
-	CommitClaim(ctx context.Context, in *controlstate.ClaimIntent) error
 }

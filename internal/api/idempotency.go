@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -38,13 +37,13 @@ import (
 //     GET, and Idempotent-Replay: true. Nothing executes again. The marker
 //     stores no response, so there is nothing to lose between the commit and
 //     the answer.
-//   - Two concurrent requests both run, but the loser is refused at its
-//     first commit, on the marker, having written nothing; it then answers
-//     like a replay.
-//   - A success that wrote nothing records a marker of its own, and replays
-//     like a write: a retry must not run again on a state that moved since.
-//   - A refusal records nothing: a retry runs again, on the state it finds.
-//     A caller who fixes what refused the request sends the same one again.
+//   - Two concurrent requests both run, and one of them writes: the other is
+//     refused on the marker, or finds nothing left to do. A request that
+//     wrote nothing therefore looks for the marker again, and answers like a
+//     replay when it is there.
+//   - A request that wrote nothing, refused or not, records nothing: a retry
+//     runs again, on the state it finds. A caller who fixes what refused the
+//     request sends the same one again.
 const (
 	headerIdempotencyKey   = "Idempotency-Key"
 	headerIdempotentReplay = "Idempotent-Replay"
@@ -52,6 +51,10 @@ const (
 
 	claimFingerprint = "fp"
 	claimOperation   = "op"
+	// claimRequest tells two sends of the same request apart. With the same
+	// content, the control ledger would take one for a retry of the other and
+	// tell both that they wrote.
+	claimRequest = "request"
 )
 
 // replayFunc answers the replay of a request that was carried out: it reads
@@ -88,52 +91,26 @@ func idempotent(svc backend.Service, op string, replay replayFunc, next http.Han
 		ref := claimRef(subject, op, key)
 		fp := fingerprint(r, op, body)
 		ctx := r.Context()
-		log := v5log.FromContext(ctx)
-		serve := func(held controlstate.Claimed) { serveClaim(w, r, replay, held, fp) }
-
-		held, found, err := svc.LookupClaim(ctx, ref)
-		if err != nil {
-			claimUnavailable(w, log, "lookup of "+op, err)
+		// replayed answers from the marker of the key, if any.
+		replayed := func() bool {
+			held, found, err := svc.LookupClaim(ctx, ref)
+			switch {
+			case err != nil:
+				v5log.FromContext(ctx).Errorf("idempotency: lookup for %s: %v", op, err)
+				api.WriteErrorResponse(w, http.StatusServiceUnavailable, ErrUnavailable, errors.New("the control ledger is unavailable; retry the request with the same key"))
+			case found:
+				serveClaim(w, r, replay, held, fp)
+			}
+			return err != nil || found
+		}
+		if replayed() {
 			return
 		}
-		if found {
-			serve(held)
-			return
-		}
-
-		in := controlstate.NewClaimIntent(ref, map[string]string{claimFingerprint: fp, claimOperation: op})
+		in := controlstate.NewClaimIntent(ref, map[string]string{claimFingerprint: fp, claimOperation: op, claimRequest: uuid.NewString()})
 		rec := newRecorder()
 		next(rec, r.WithContext(controlstate.WithClaimIntent(ctx, in)))
-
-		_, lost := in.ClaimedBy()
-		switch wroteNothing := in.Committed() == 0 && !lost; {
-		case wroteNothing && rec.succeeded():
-			if err := svc.CommitClaim(ctx, in); err != nil && !errors.Is(err, controlstate.ErrClaimed) {
-				// The client still gets its answer; a retry runs again.
-				log.Errorf("idempotency: recording the outcome of %s: %v", op, err)
-			}
-		case wroteNothing && rec.status == http.StatusConflict:
-			// The state that refused this request may be what another one with
-			// this key wrote since the first lookup: answer as its replay.
-			held, found, err := svc.LookupClaim(ctx, ref)
-			if err != nil {
-				claimUnavailable(w, log, "second lookup of "+op, err)
-				return
-			}
-			if found {
-				serve(held)
-				return
-			}
-		}
-		if by, lost := in.ClaimedBy(); lost {
-			// Another request with this key committed first; this one wrote
-			// nothing. Answer as its replay.
-			held, err := readHeld(ctx, svc, ref, by)
-			if err != nil {
-				claimUnavailable(w, log, "read of the marker for "+op, err)
-				return
-			}
-			serve(held)
+		// Another send of this request may have written in between.
+		if !in.Committed() && replayed() {
 			return
 		}
 		rec.flush(w)
@@ -208,24 +185,6 @@ func canonicalJSON(body []byte) []byte {
 	return out
 }
 
-// readHeld reads the marker that refused this request's commit: by its
-// position when the store named it, else by its reference.
-func readHeld(ctx context.Context, svc backend.Service, ref string, seq uint64) (controlstate.Claimed, error) {
-	if seq != 0 {
-		return svc.ReadClaim(ctx, seq)
-	}
-	held, found, err := svc.LookupClaim(ctx, ref)
-	if err == nil && !found {
-		err = fmt.Errorf("marker %s refused the commit but cannot be read", ref)
-	}
-	return held, err
-}
-
-func claimUnavailable(w http.ResponseWriter, log v5log.Logger, what string, err error) {
-	log.Errorf("idempotency: %s: %v", what, err)
-	api.WriteErrorResponse(w, http.StatusServiceUnavailable, ErrUnavailable, errors.New("the control ledger is unavailable; retry the request with the same key"))
-}
-
 // serveClaim answers from a marker: the replay of the request it carried out,
 // or 409 when that was another request.
 func serveClaim(w http.ResponseWriter, r *http.Request, replay replayFunc, held controlstate.Claimed, fp string) {
@@ -296,11 +255,6 @@ func (r *recorder) Write(b []byte) (int, error) {
 		r.status = http.StatusOK
 	}
 	return r.body.Write(b)
-}
-
-// succeeded reports whether the handler answered 2xx.
-func (r *recorder) succeeded() bool {
-	return r.status >= http.StatusOK && r.status < http.StatusMultipleChoices
 }
 
 func (r *recorder) flush(w http.ResponseWriter) {

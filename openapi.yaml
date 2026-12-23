@@ -501,8 +501,8 @@ components:
         answers the operation's success status with what the request acted on as it is now (the
         rule, the alert or the capture of that evaluation, read like a GET; 404 if deleted since),
         with `Idempotent-Replay: true`. With another request, `409 IDEMPOTENCY_KEY_REUSED`. A
-        success that had nothing to write is replayed like a write. A refusal or an error is not
-        recorded: the same request with the same key runs again.
+        request that wrote nothing (a refusal, an error, or nothing to change) is not recorded: the
+        same request with the same key runs again.
       schema: { type: string, minLength: 1, maxLength: 256, pattern: '^[\x21-\x7E]+$' }
     IfMatch:
       name: If-Match
