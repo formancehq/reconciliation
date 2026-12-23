@@ -108,6 +108,7 @@ type Snooze struct {
 // record (the *current* resolution). Earlier resolutions across reopen cycles
 // live as AlertEvent entries of type resolve or accept.
 // Some fields apply to only certain kinds:
+//   - Note:             fixed_by_booking and accepted only
 //   - TransactionRefs:  fixed_by_booking only
 //   - EvidenceSnapshot: accepted only (frozen at decision time)
 //   - ExpiresAt:        accepted only, optional

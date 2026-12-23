@@ -1186,6 +1186,7 @@ function AlertDetail({ alertId }: { alertId: string }) {
             onLoadMore={onLoadMoreEvents}
             view={eventsView}
             onViewChange={setEventsView}
+            formatGap={(v) => formatGap(v, gapUnit(alert.evidence), assetOfFingerprint(alert.fingerprint), formatAmount)}
             hasEvidence={hasEventEvidence}
             renderEvidence={renderEventEvidence}
           />

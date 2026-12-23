@@ -314,6 +314,8 @@ func scenarioLifecycle(s *seed, r rules) {
 	up := call("POST", "/alerts/"+id+"/accept", map[string]any{"note": "lag", "limit": "46", "expiresAt": time.Now().Add(time.Hour).Format(time.RFC3339)})
 	if status("accept up to a limit", up, 200) {
 		check("the limit and the amount are kept", up.s("resolution", "acceptLimit") == "46" && up.s("resolution", "acceptedAmount") == "31", "%s", trunc(up.Raw))
+		evs = call("GET", "/alerts/"+id+"/events?pageSize=1", nil)
+		check("the history keeps the terms", len(data(evs)) == 1 && get(data(evs)[0], "payload", "acceptLimit") == "46" && get(data(evs)[0], "payload", "acceptedAmount") == "31" && get(data(evs)[0], "payload", "expiresAt") == up.s("resolution", "expiresAt"), "%s", trunc(evs.Raw))
 	}
 	s.send("held:main", "USD/2", 10, "") // 41 <= 46
 	evaluateUntil("a gap within the limit", r.eq, "fail")

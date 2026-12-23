@@ -51,6 +51,22 @@ test("the narrative reads the control ledger's flat payload", () => {
   assert.equal(eventNarrative(resolve), "by ops · booking refs main#42, psp@ref-7 · booked")
 })
 
+test("the narrative gives the terms of an acceptance and of a snooze", () => {
+  const format = { gap: (v: string) => `<${v}>`, time: (v: string) => `<${v}>` }
+  const accept = (payload: Record<string, unknown>) =>
+    eventNarrative(ev({ type: "accept", payload: { by: "ops", note: "known", ...payload } }), format)
+  assert.equal(
+    accept({ acceptedAmount: "-50", acceptLimit: "-55", expiresAt: "2026-12-01T11:00:00Z" }),
+    "by ops · up to <-55> · until <2026-12-01T11:00:00Z> · known"
+  )
+  assert.equal(accept({ acceptedAmount: "-50" }), "by ops · exactly <-50> · known", "a periodic acceptance has no date")
+  assert.equal(accept({}), "by ops · known", "an acceptance recorded without its terms")
+  assert.equal(
+    eventNarrative(ev({ type: "snooze", payload: { snoozedUntil: "2026-12-01T10:30:00Z" } }), format),
+    "until <2026-12-01T10:30:00Z>"
+  )
+})
+
 test("the narrative says why the system closed or reopened the alert", () => {
   assert.equal(eventNarrative(ev({ type: "pass", payload: { resolution: "auto" } })), "the rule passed")
   assert.equal(eventNarrative(ev({ type: "pass", payload: { resolution: "not_reported" } })), "no longer reported by the rule")

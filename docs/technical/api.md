@@ -662,7 +662,8 @@ acknowledged.
   carries the terms of the acceptance in `resolution`, whose `kind` is `accepted_by_business`.
 - `resolution.kind` is one of `auto` (a run passed), `not_reported` (a run no longer reports the
   fingerprint, for example after a rule change renamed a source), `fixed_by_booking` (a person
-  resolved it), `accepted_by_business`, or `rule_deleted`.
+  resolved it), `accepted_by_business`, or `rule_deleted`. `resolution.note` is a person's, so only
+  `fixed_by_booking` and `accepted_by_business` have one.
 - `snooze` stays on the alert after `until` passes, until an unsnooze or a transition that closes the
   alert: compare `until` with the current time to know whether the alert is muted.
 
@@ -680,7 +681,7 @@ fields as `payload` (for example `reason` on a reopen, `resolution` when an eval
 | `fail` | the alert opened, reopened (`isReopen: true`, `payload.reason`), or took an occurrence (`payload.action = "alert.occurred"`). An occurrence on an accepted alert goes from `ACCEPTED` to `ACCEPTED`, with `isReopen: false` |
 | `pass` | an evaluation or a rule deletion resolved it (`payload.resolution`: `auto`, `not_reported`, `rule_deleted`) |
 | `resolve` | a person resolved it |
-| `ack`, `accept`, `snooze`, `unsnooze` | the action of that name |
+| `ack`, `accept`, `snooze`, `unsnooze` | the action of that name. An `accept` keeps its terms (`payload.acceptedAmount`, `payload.acceptLimit`, `payload.expiresAt`), and a `snooze` its `payload.snoozedUntil`: the alert loses them when it reopens or closes |
 
 Each event also carries the `transactionID` of the control-ledger write behind it, an integer like
 every transaction ID the API returns.

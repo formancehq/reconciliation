@@ -648,6 +648,8 @@ components:
             `fromStatus` and `toStatus` as the control ledger stores them (`open`, `ack`,
             `accepted`, `resolved`), and, when they apply, `reason` on a reopen, `resolution` on a
             resolution by an evaluation or a rule deletion, and `actor`, `by` and `note` on a person's action.
+            An acceptance also has its terms, `acceptedAmount`, `acceptLimit` and `expiresAt`, as the alert's
+            `resolution` shows them, and a snooze its `snoozedUntil`.
           type: object
           additionalProperties: true
         at: { type: string, format: date-time }
@@ -1695,7 +1697,7 @@ components:
           description: "`not_reported` closes an alert the evaluation no longer reports (for example after a rule change): the gap left the result, it did not pass. `rule_deleted` closes an open or acknowledged alert of a deleted rule."
         by: { type: string }
         at: { type: string, format: date-time }
-        note: { type: string }
+        note: { type: string, description: "The person's note, on `fixed_by_booking` and `accepted_by_business` only." }
         actor: { $ref: '#/components/schemas/Actor' }
         transactionRefs:
           type: array

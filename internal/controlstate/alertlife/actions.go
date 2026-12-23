@@ -306,7 +306,7 @@ func Accept(ctx context.Context, cs controlstate.ControlState, a Action, opts Ac
 			f[FieldAcceptLimit] = limit
 		}
 		return map[string]int64{unit: -1, AssetAccepted: 1}, nil
-	})
+	}, FieldAcceptedAmount, FieldAcceptLimit, FieldExpiresAt)
 }
 
 func liveUnit(e controlstate.Entry, to string) (string, error) {
@@ -324,7 +324,10 @@ func liveUnit(e controlstate.Entry, to string) (string, error) {
 // transition makes it fail with ErrConflict, which the API answers with 409.
 // It returns the alert as committed: the unit of work holds every field, and
 // the receipt gives the version, so nothing is read back.
-func act(ctx context.Context, cs controlstate.ControlState, a Action, transition string, apply func(controlstate.Entry, map[string]string) (map[string]int64, error)) (controlstate.Entry, error) {
+//
+// terms names the fields apply sets that the activity record takes too: a later
+// transition clears them from the alert, and the record keeps them.
+func act(ctx context.Context, cs controlstate.ControlState, a Action, transition string, apply func(controlstate.Entry, map[string]string) (map[string]int64, error), terms ...string) (controlstate.Entry, error) {
 	if a.At.IsZero() || a.Actor == "" {
 		return controlstate.Entry{}, fmt.Errorf("%w: time and actor are required", controlstate.ErrInvalid)
 	}
@@ -353,6 +356,11 @@ func act(ctx context.Context, cs controlstate.ControlState, a Action, transition
 	})
 	if a.Note != "" {
 		activity["note"] = a.Note
+	}
+	for _, k := range terms {
+		if v, ok := f[k]; ok {
+			activity[k] = v
+		}
 	}
 	w := e.Write(f)
 	w.Move, w.Record = move, &controlstate.Record{Kind: "activity", Fields: activity}
@@ -401,7 +409,7 @@ func Snooze(ctx context.Context, cs controlstate.ControlState, a Action, until t
 		f[FieldSnoozedUntil] = until.UTC().Format(time.RFC3339Nano)
 		f["snoozedBy"], f["snoozedAt"], f["snoozeNote"] = a.Actor, a.At.UTC().Format(time.RFC3339Nano), a.Note
 		return nil, nil
-	})
+	}, FieldSnoozedUntil)
 }
 
 // Unsnooze lifts a snooze. An alert that is not snoozed is returned as it is,

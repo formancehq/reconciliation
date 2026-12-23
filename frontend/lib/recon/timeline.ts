@@ -28,19 +28,32 @@ export function groupRepeats(events: AlertEvent[]): AlertEvent[][] {
   return items
 }
 
+/** How the caller shows a gap, in its unit, and a date. */
+export interface TermFormat {
+  gap: (value: string) => string
+  time: (value: string) => string
+}
+
 // eventNarrative pulls the human-readable detail out of the transition payload:
 // why the system closed or reopened the alert, the actor and note of a manual
-// action, and the booking refs of a resolution.
-export function eventNarrative(event: AlertEvent): string | undefined {
+// action, what an acceptance covered, when it or a snooze ends, and the booking
+// refs of a resolution.
+export function eventNarrative(event: AlertEvent, format?: TermFormat): string | undefined {
   const payload = event.payload
   if (!payload) return undefined
   const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : undefined)
   const actor = str(payload.by)
   const refs = stringList(payload.transactionRefs)
+  const limit = str(payload.acceptLimit)
+  const accepted = str(payload.acceptedAmount)
+  const until = str(payload.expiresAt) ?? str(payload.snoozedUntil)
   return (
     [
       closingReason(eventResolution(event)) ?? reopenReason(str(payload.reason)),
       actor ? `by ${actor}` : undefined,
+      format && limit ? `up to ${format.gap(limit)}` : undefined,
+      format && accepted && !limit ? `exactly ${format.gap(accepted)}` : undefined,
+      format && until ? `until ${format.time(until)}` : undefined,
       refs.length > 0 ? `booking refs ${refs.join(", ")}` : undefined,
       str(payload.note),
     ]

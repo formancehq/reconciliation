@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/big"
 	"slices"
 	"strconv"
@@ -475,6 +476,81 @@ func TestAReopenKeepsWhatTheResolutionCited(t *testing.T) {
 			assert.Equal(t, "booked", resolution["note"])
 			assert.JSONEq(t, `["control#42"]`, resolution["transactionRefs"])
 			assert.JSONEq(t, `{"subject":"ops@acme","source":"token"}`, resolution["resolveActor"])
+		})
+	}
+}
+
+// An acceptance and a snooze leave the alert when it moves on. Their events
+// keep the terms the person gave, as the alert showed them.
+func TestTheEventsKeepTheTermsOfAnAcceptanceAndOfASnooze(t *testing.T) {
+	f := newPortFixture(t)
+	r := f.rule(true)
+	f.evaluate(r.ID)
+	a := f.onlyAlert(r.ID)
+	until, expires := f.clock.Add(30*time.Minute), f.clock.Add(time.Hour)
+	_, err := f.svc.SnoozeAlert(t.Context(), a.ID, &SnoozeAlertRequest{Until: until, Note: "bank holiday"})
+	require.NoError(t, err)
+	_, err = f.svc.AckAlert(t.Context(), a.ID, &AckAlertRequest{})
+	require.NoError(t, err)
+	_, err = f.svc.AcceptAlert(t.Context(), a.ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &expires, Limit: "55"})
+	require.NoError(t, err)
+	f.advance(2 * time.Hour)
+	f.evaluate(r.ID)
+	reopened := f.onlyAlert(r.ID)
+	require.Equal(t, models.AlertOpen, reopened.Status)
+	require.Nil(t, reopened.Resolution)
+	require.Nil(t, reopened.Snooze)
+
+	f.accept(r) // the exact gap: no limit to keep
+	events, err := f.svc.ListAlertEvents(t.Context(), a.ID, store.Page[store.AlertEventsFilters]{})
+	require.NoError(t, err)
+	terms := func(e models.AlertEvent) map[string]string {
+		var payload map[string]string
+		require.NoError(t, json.Unmarshal(e.Payload, &payload))
+		maps.DeleteFunc(payload, func(k, _ string) bool {
+			return !slices.Contains([]string{"acceptedAmount", "acceptLimit", "expiresAt", "snoozedUntil"}, k)
+		})
+		return payload
+	}
+	require.Len(t, events.Data, 6)
+	accepted := f.onlyAlert(r.ID).Resolution
+	assert.Equal(t, map[string]string{"acceptedAmount": "50", "expiresAt": accepted.ExpiresAt.Format(time.RFC3339Nano)}, terms(events.Data[0]))
+	assert.Equal(t, map[string]string{"acceptedAmount": "50", "acceptLimit": "55", "expiresAt": expires.Format(time.RFC3339Nano)}, terms(events.Data[2]))
+	assert.Equal(t, map[string]string{"snoozedUntil": until.Format(time.RFC3339Nano)}, terms(events.Data[4]))
+	for _, i := range []int{1, 3, 5} {
+		assert.Empty(t, terms(events.Data[i]), "%s gives no term", events.Data[i].Type)
+	}
+}
+
+// A run that closes an accepted alert decided on its own: its resolution does
+// not show the note of the acceptance, which stays in the history.
+func TestARunThatClosesAnAcceptedAlertShowsNoNote(t *testing.T) {
+	for name, tc := range map[string]struct {
+		balances map[string]*big.Int // of both sides, when the run closes the alert
+		kind     models.ResolutionKind
+	}{
+		"the check passes":             {map[string]*big.Int{"USD/2": big.NewInt(100)}, models.ResolutionAuto},
+		"the run no longer reports it": {map[string]*big.Int{"EUR/2": big.NewInt(100)}, models.ResolutionNotReported},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPortFixture(t)
+			r := f.rule(true)
+			f.evaluate(r.ID)
+			a := f.onlyAlert(r.ID)
+			f.accept(r)
+			require.Equal(t, "known", f.onlyAlert(r.ID).Resolution.Note)
+
+			f.l.balances["sub"], f.l.balances["control"] = tc.balances, tc.balances
+			f.evaluate(r.ID)
+			closed, err := f.svc.GetAlert(t.Context(), a.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.AlertResolved, closed.Status)
+			assert.Equal(t, &models.Resolution{Kind: tc.kind, By: "system", At: closed.Resolution.At}, closed.Resolution)
+
+			events, err := f.svc.ListAlertEvents(t.Context(), a.ID, store.Page[store.AlertEventsFilters]{})
+			require.NoError(t, err)
+			assert.NotContains(t, string(events.Data[0].Payload), "known")
+			assert.Contains(t, string(events.Data[1].Payload), `"note":"known"`)
 		})
 	}
 }

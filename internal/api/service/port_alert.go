@@ -82,10 +82,12 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 		}
 		a.Resolution = r
 	case alertlife.StatusResolved:
-		r := &models.Resolution{At: d.stamp(alertlife.FieldResolvedAt, f[alertlife.FieldResolvedAt]), By: "system", Note: f["note"]}
+		r := &models.Resolution{At: d.stamp(alertlife.FieldResolvedAt, f[alertlife.FieldResolvedAt]), By: "system"}
 		switch f[alertlife.FieldResolution] {
 		case alertlife.ResolutionManual:
-			r.Kind, r.By, r.Actor = models.ResolutionFixedByBooking, f["resolvedBy"], d.actor(alertResolveActor)
+			// Only a person's resolution has a note: on any other, the field
+			// holds the note of the acceptance that the run ended.
+			r.Kind, r.By, r.Actor, r.Note = models.ResolutionFixedByBooking, f["resolvedBy"], d.actor(alertResolveActor), f["note"]
 		case alertlife.ResolutionNotReported:
 			r.Kind = models.ResolutionNotReported
 		case alertlife.ResolutionAuto:

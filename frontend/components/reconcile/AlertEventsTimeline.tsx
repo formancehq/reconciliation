@@ -42,6 +42,7 @@ export function AlertEventsTimeline({
   heading = "Timeline",
   view,
   onViewChange,
+  formatGap,
   hasEvidence,
   renderEvidence,
 }: {
@@ -56,6 +57,8 @@ export function AlertEventsTimeline({
   /** The events shown: every one, or the transitions without the occurrences. */
   view?: AlertEventsView
   onViewChange?: (view: AlertEventsView) => void
+  /** Shows a gap of this alert in its unit, for what an acceptance covered. */
+  formatGap: (value: string) => string
   /** True when the event's evaluation has retained evidence to expand. */
   hasEvidence?: (evaluationID?: string) => boolean
   /** The evaluation's evidence for this alert, rendered lazily on expand. */
@@ -146,6 +149,7 @@ export function AlertEventsTimeline({
                 <AlertEventRow
                   key={item[0].id}
                   event={item[0]}
+                  formatGap={formatGap}
                   hasEvidence={hasEvidence}
                   renderEvidence={renderEvidence}
                 />
@@ -255,16 +259,19 @@ function RepeatGroup({
 
 function AlertEventRow({
   event,
+  formatGap,
   hasEvidence,
   renderEvidence,
 }: {
   event: AlertEvent
+  /** Absent on an occurrence, which carries no term. */
+  formatGap?: (value: string) => string
   hasEvidence?: (evaluationID?: string) => boolean
   renderEvidence?: (evaluationID?: string) => React.ReactNode
 }) {
   const [open, setOpen] = useState(false)
   const { label, tone, icon } = describeEvent(event)
-  const narrative = eventNarrative(event)
+  const narrative = eventNarrative(event, formatGap && { gap: formatGap, time: formatDateTime })
   const evaluationID = event.evaluationID ?? undefined
   const showEvidence = !!evaluationID && (hasEvidence?.(evaluationID) ?? false)
   const header = (
