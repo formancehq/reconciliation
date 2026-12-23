@@ -129,7 +129,8 @@ sequenceDiagram
   summary only. It lists up to 50 alert transitions
   (`transitionCount` gives the total). An outcome's evidence above 4 KiB is kept as a summary
   (`evidenceTruncated`, `evidenceDigest`, `evidenceBytes`). The capture's
-  evidence above 12 KiB becomes a summary, and transitions above 12 KiB are cut from its list
+  evidence above 12 KiB becomes a summary that keeps the result and the gap of each outcome
+  ([templates.md](./templates.md#evidence-size)), and transitions above 12 KiB are cut from its list
   (`transitionsListed`).
 - **Scheduled runs.** `alertlife.EvaluateTick` runs the same steps as an evaluation on
   demand and commits the capture of a cron instant at most once, whatever
@@ -176,15 +177,18 @@ the terms of its acceptance.
 
 | Result \ alert | None | Open or acknowledged | Resolved | Accepted |
 |---|---|---|---|---|
-| Fail | Open (`OPEN +1`), `occurrences` = 1 | Occurrence: `occurrences` +1, `lastSeenAt`, latest evidence and amount. Nothing when unchanged | Reopen, reason `failed_again`, `occurrences` +1 | Occurrence while the rule checks the same thing, the amount stays within what was accepted and `expiresAt` is ahead, nothing when unchanged; otherwise reopen, `rule_changed`, `amount_changed` or `acceptance_expired` |
+| Fail | Open (`OPEN +1`), `occurrences` = 1 | Occurrence: `occurrences` +1, `lastSeenAt`, latest evidence and amount. Nothing when the gap is the same | Reopen, reason `failed_again`, `occurrences` +1 | Occurrence while the rule checks the same thing, the amount stays within what was accepted and `expiresAt` is ahead, nothing when the gap is the same; otherwise reopen, `rule_changed`, `amount_changed` or `acceptance_expired` |
 | Pass | Nothing | Resolve `auto`, the unit goes back | Nothing | Resolve `auto` |
 
-**An unchanged failure writes nothing.** A failure whose evidence, amount and check (`templates.CheckID`) equal the ones the
-alert holds records no occurrence, no version, no activity record and no event
-(`alertlife.Unchanged`). The capture counts it in `occurrencesUnchanged`. `lastSeenAt` and `occurrenceCount` then say when the failure last changed,
-and the captures say that it is still there. A template whose evidence moves on every run, a read
-time for instance, still records an occurrence each time. A meta-alert carries no evidence to compare,
-so every run that fails the same way records an occurrence on it.
+**An unchanged failure writes nothing on the alert.** A failure that finds the gap the alert holds, for the same
+check (`templates.CheckID`), records no occurrence, no version, no activity record and no event
+(`alertlife.Unchanged`). The balances behind the gap do not count: on an active ledger they move at every run. A
+failure without a gap gives a finding instead (`templates.Outcome.Finding`): why a ratio is undefined, or how
+many accounts are above their limit and for how much. `evaluation.failed` compares its error and `failedStage`.
+
+Every run still leaves its capture, with its time, its verdict and what it found, even when nothing changed: it proves
+that the rule ran and what the result was. The capture counts these failures in `occurrencesUnchanged`. On the
+alert, `lastSeenAt`, `occurrenceCount`, `lastEvaluationID` and `evidence` are those of the last change of the gap.
 
 Since an unchanged failure writes nothing, a resolution or an acceptance written while the evaluation reads the
 sources does not conflict with it: it lands, and the next failing run reopens a resolved alert.
@@ -287,7 +291,7 @@ consumer concern (the Webhooks module, a future digest).
 
 | | What Reconciliation records | Who suppresses |
 |---|---|---|
-| **Repeat** (a failure on an alert that is open, acknowledged or accepted) | when the evidence or the amount changed, an occurrence with the latest evidence, and an `alert.occurred` record → `UPDATED_ALERT`; nothing when unchanged (§3) | Reconciliation for an unchanged repeat; the consumer for the others |
+| **Repeat** (a failure on an alert that is open, acknowledged or accepted) | when the gap changed, an occurrence with the latest evidence, and an `alert.occurred` record → `UPDATED_ALERT`; nothing when it is the same (§3) | Reconciliation for an unchanged repeat; the consumer for the others |
 | **Snooze** | `snooze` fields (until, by, at, note) on the alert, and an `alert.snoozed` / `alert.unsnoozed` record | the consumer (honor `snooze.until`) |
 
 ```mermaid
@@ -329,7 +333,7 @@ period `meta`, severity `high`, and in its fields the error, cut to 1 KiB (`aler
 and `failedStage`: `read` when a ledger read failed, `commit` when the evaluation found too many alerts
 to open (§6b) or the control ledger refused the plan for good, `evaluate` otherwise. The API returns the
 error on the alert. A transport error is recorded as a sentence, such as `the Ledger is unavailable`
-(`ledger.PublicError`): its text names internal addresses, and goes to the logs only. A repeat failure is an occurrence. The evaluation returns the
+(`ledger.PublicError`): its text names internal addresses, and goes to the logs only. The same error on the next run changes nothing on the alert; another one is an occurrence. The evaluation returns the
 verdict `error` and its capture records the error, in the same unit of work. The next run that
 completes, whatever its verdict, resolves the meta-alert (`auto`).
 

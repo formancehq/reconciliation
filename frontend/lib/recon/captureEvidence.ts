@@ -21,10 +21,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * Parse the fingerprint-scoped outcomes retained on a capture. Invalid entries
  * are ignored so a malformed payload cannot be mistaken for alert evidence.
+ *
+ * A capture on many assets keeps the result and the gap of each outcome in
+ * place of its balances: the evidence is then those two facts.
  */
 export function captureEvidenceOutcomes(
   evidence: unknown
 ): CaptureEvidenceOutcome[] {
+  if (isRecord(evidence) && Array.isArray(evidence.outcomes)) {
+    return captureEvidenceOutcomes(
+      evidence.outcomes.map((entry) =>
+        isRecord(entry)
+          ? { ...entry, evidence: { evidenceTruncated: true, ...keptGap(entry.fingerprint, entry.amount) } }
+          : entry
+      )
+    )
+  }
   if (!Array.isArray(evidence)) return []
 
   return evidence.flatMap((entry) => {
@@ -45,6 +57,13 @@ export function captureEvidenceOutcomes(
       },
     ]
   })
+}
+
+/** The asset is the one the fingerprint names, such as `asset:USD/2`. */
+function keptGap(fingerprint: unknown, amount: unknown): Record<string, string> {
+  if (typeof amount !== "string") return {}
+  const asset = typeof fingerprint === "string" ? /^asset:(.+)$/.exec(fingerprint)?.[1] : undefined
+  return { ...(asset ? { asset } : {}), gap: amount }
 }
 
 export function findCaptureEvidenceOutcome(
@@ -109,6 +128,8 @@ export function formatBps(value: string): string {
  */
 export function outcomeGap(evidence: Record<string, unknown>): string | undefined {
   const asset = text(evidence.asset)
+  const kept = evidence.evidenceTruncated === true ? text(evidence.gap) : undefined
+  if (kept !== undefined) return `Gap ${formatAmount(kept, asset)}`
   switch (evidence.operation) {
     case "balance_equation": {
       const off = text(evidence.absoluteResidual)

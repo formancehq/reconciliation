@@ -106,8 +106,11 @@ verdict.
 
 A capture has two more bounds, of 12 KiB each (`alertlife.CaptureFieldBytes`):
 
-- **Its evidence** becomes a summary above it. It is a list with one entry per outcome, so this
-  summary keeps only the digest and the size.
+- **Its evidence** is a list with one entry per outcome. Above the bound, which a rule on two sources reaches at
+  about 28 assets, it becomes a summary: the digest and the size, and in `outcomes` the
+  `fingerprint`, the result (`passed`) and the gap (`amount`) of each outcome, the failures first. The balances
+  are left out. About 180 outcomes fit; `outcomesOmitted` counts the rest. So a
+  capture always proves what its run found.
 - **Its transitions**, at most 50 (`alertlife.MaxCapturedTransitions`), are cut from the end above it.
   `transitionCount` still counts them all, and each transition is also an activity record of its
   alert.
@@ -136,7 +139,7 @@ versioned with the spec and applies to every evaluation, and a gap within it pas
 ([api.md](./api.md#post-alertsidaccept--business-acceptance)) is a person's decision on one failing
 alert: it carries a note, ends with `expiresAt`, with the period or when the rule checks something else
 (a new tolerance is one), and never changes the verdict. A
-failing run on an accepted alert still records an occurrence when its evidence or amount changed.
+failing run on an accepted alert still records an occurrence when its gap changed.
 
 An acceptance compares the gap that the template reports (`templates.Outcome.Gap`). It never reads the
 rule's tolerance:

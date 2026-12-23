@@ -154,11 +154,11 @@ func TestAcceptanceWindow(t *testing.T) {
 		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: expires(f, 24*time.Hour)})
 		require.NoError(t, err)
 		sum := f.eval(fail("a", "-50"))
-		assert.Equal(t, 1, sum.Kept)
+		assert.Equal(t, 1, sum.Unchanged)
 		a := f.alert("a")
 		assert.Equal(t, alertlife.StatusAccepted, a.Fields[alertlife.FieldStatus])
 		assert.Equal(t, map[string]int64{"ACCEPTED": 1}, a.Balances)
-		assert.Equal(t, int64(2), occurrences(a))
+		assert.Equal(t, int64(1), occurrences(a))
 	})
 	t.Run("another amount reopens", func(t *testing.T) {
 		f := newFixture(t)
@@ -195,7 +195,7 @@ func TestAcceptanceWindow(t *testing.T) {
 		_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: expires(f, 24*time.Hour)})
 		require.NoError(t, err)
 		assert.Equal(t, "-60", f.alert("a").Fields[alertlife.FieldAcceptedAmount])
-		assert.Equal(t, 1, f.eval(fail("a", "-60")).Kept)
+		assert.Equal(t, 1, f.eval(fail("a", "-60")).Unchanged)
 	})
 	t.Run("a pass resolves an accepted alert", func(t *testing.T) {
 		f := newFixture(t)
@@ -297,7 +297,7 @@ func TestAckDuringAnEvaluationKeepsBoth(t *testing.T) {
 			_, ackErr := alertlife.Ack(t.Context(), f.s, f.action("a"))
 			require.NoError(t, ackErr)
 		}
-		return []alertlife.Outcome{fail("a", "-1")}, nil
+		return []alertlife.Outcome{fail("a", "-2")}, nil
 	}, 3)
 	require.NoError(t, err)
 	assert.Equal(t, 1, f.reads, "the action on the alert does not make it read again")
@@ -308,9 +308,8 @@ func TestAckDuringAnEvaluationKeepsBoth(t *testing.T) {
 }
 
 // Race: a person resolves an alert, without the check, while an evaluation
-// that still finds it failing reads the sources. The
-// occurrence expects the version it read, so the commit conflicts and the
-// re-plan reopens the alert now.
+// that finds another gap reads the sources. The occurrence expects the version
+// it read, so the commit conflicts and the re-plan reopens the alert now.
 func TestResolveDuringAFailingEvaluationReopens(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
@@ -321,7 +320,7 @@ func TestResolveDuringAFailingEvaluationReopens(t *testing.T) {
 			_, resErr := alertlife.Resolve(t.Context(), f.s, f.action("a"))
 			require.NoError(t, resErr)
 		}
-		return []alertlife.Outcome{fail("a", "-1")}, nil
+		return []alertlife.Outcome{fail("a", "-2")}, nil
 	}, 3)
 	require.NoError(t, err)
 	assert.Equal(t, 1, sum.Reopened)
@@ -332,12 +331,28 @@ func TestResolveDuringAFailingEvaluationReopens(t *testing.T) {
 	assert.Equal(t, int64(2), occurrences(a))
 }
 
+// The same race with the same gap: the evaluation writes nothing on the alert,
+// so nothing conflicts and the resolution stands until the next run.
+func TestResolveDuringAnUnchangedEvaluationStandsUntilTheNextRun(t *testing.T) {
+	f := newFixture(t)
+	f.eval(fail("a", "-1"))
+	_, err := controlstatetest.Evaluate(t.Context(), f.s, f.run(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
+		_, resErr := alertlife.Resolve(t.Context(), f.s, f.action("a"))
+		require.NoError(t, resErr)
+		return []alertlife.Outcome{fail("a", "-1")}, nil
+	}, 3)
+	require.NoError(t, err)
+	assert.Equal(t, alertlife.StatusResolved, f.alert("a").Fields[alertlife.FieldStatus])
+	assert.Equal(t, 1, f.eval(fail("a", "-1")).Reopened)
+	assert.Equal(t, alertlife.ReasonFailedAgain, f.alert("a").Fields[alertlife.FieldReopenReason])
+}
+
 // An occurrence carries its own event ID, and the capture lists it under the
 // ID its activity has.
 func TestOccurrenceCarriesAnEventID(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
-	f.eval(fail("a", "-1"))
+	f.eval(fail("a", "-2"))
 	page, _, err := f.s.Records(t.Context(), f.alert("a").Key, controlstate.RecordQuery{Kind: "activity"}, "", 1)
 	require.NoError(t, err)
 	event := page[0].Fields["event"]
@@ -675,7 +690,7 @@ func TestAcceptanceLimit(t *testing.T) {
 			assert.Equal(t, tc.limit, f.alert("a").Fields[alertlife.FieldAcceptLimit])
 			sum := f.eval(fail("a", tc.next))
 			if tc.kept {
-				assert.Equal(t, 1, sum.Kept)
+				assert.Equal(t, 1, sum.Kept+sum.Unchanged)
 				assert.Equal(t, alertlife.StatusAccepted, f.alert("a").Fields[alertlife.FieldStatus])
 				return
 			}
@@ -716,7 +731,7 @@ func TestAckDuringAScheduledTick(t *testing.T) {
 			_, ackErr := alertlife.Ack(t.Context(), f.s, f.action("a"))
 			require.NoError(t, ackErr)
 		}
-		return []alertlife.Outcome{fail("a", "-1")}, nil
+		return []alertlife.Outcome{fail("a", "-2")}, nil
 	}, 3)
 	require.NoError(t, err)
 	assert.Equal(t, alertlife.TickCommitted, out)
@@ -754,6 +769,58 @@ func TestOversizedEvidenceIsTruncatedDeterministically(t *testing.T) {
 	assert.Equal(t, ev, again, "the same evidence truncates to the same bytes")
 	small := `{"residual":"1"}`
 	assert.Equal(t, small, alertlife.TruncateEvidence(small, alertlife.OutcomeEvidenceBytes), "evidence within budget is untouched")
+}
+
+// A capture proves what each run found, even when nothing moved. When the
+// evidence of every outcome does not fit, the summary keeps the result and the
+// gap of each one, the failures first: what does not fit is a pass.
+func TestACaptureKeepsTheResultOfEveryOutcome(t *testing.T) {
+	type result struct {
+		Fingerprint string
+		Passed      bool
+		Amount      string
+		Evidence    json.RawMessage
+	}
+	run := func(n int) (raw string, summary struct {
+		EvidenceTruncated bool
+		EvidenceDigest    string
+		EvidenceBytes     int
+		Outcomes          []result
+		OutcomesOmitted   int
+	}) {
+		f := newFixture(t)
+		var outcomes []alertlife.Outcome
+		for i := range n {
+			o := seen(fmt.Sprintf("asset:A%04d/2", i), "7", fmt.Sprintf(`{"n":%d,"rows":%q}`, i, strings.Repeat("x", 400)))
+			o.Passed = i != n-1
+			outcomes = append(outcomes, o)
+		}
+		f.eval(outcomes...)
+		raw = captures(t, f)[0][alertlife.FieldEvidence]
+		if strings.HasPrefix(raw, "{") {
+			require.NoError(t, json.Unmarshal([]byte(raw), &summary))
+		}
+		return raw, summary
+	}
+
+	raw, _ := run(20)
+	assert.True(t, strings.HasPrefix(raw, "["), "within the budget, the evidence of every outcome")
+
+	raw, kept := run(100)
+	assert.LessOrEqual(t, len(raw), alertlife.CaptureFieldBytes)
+	assert.True(t, kept.EvidenceTruncated)
+	assert.Regexp(t, "^sha256:[0-9a-f]{64}$", kept.EvidenceDigest)
+	assert.Greater(t, kept.EvidenceBytes, alertlife.CaptureFieldBytes)
+	require.Len(t, kept.Outcomes, 100, "every outcome")
+	assert.Equal(t, result{Fingerprint: "asset:A0099/2", Amount: "7"}, kept.Outcomes[0], "the failure first")
+	assert.Equal(t, result{Fingerprint: "asset:A0000/2", Passed: true, Amount: "7"}, kept.Outcomes[1])
+	assert.NotContains(t, raw, "outcomesOmitted")
+
+	raw, kept = run(1000)
+	assert.LessOrEqual(t, len(raw), alertlife.CaptureFieldBytes)
+	assert.Greater(t, len(kept.Outcomes), 150)
+	assert.Equal(t, 1000, len(kept.Outcomes)+kept.OutcomesOmitted, "it says how many are left out")
+	assert.False(t, kept.Outcomes[0].Passed)
 }
 
 // A reopened alert was last seen when it opened again: the occurrences of its

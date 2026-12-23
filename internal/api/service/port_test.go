@@ -821,3 +821,35 @@ func TestPortRuleTimelineFilters(t *testing.T) {
 	}
 	assert.Positive(t, quiet, "one of the evaluations moved no alert")
 }
+
+// Every run proves what it found at its time, also when nothing changed: its
+// capture has the balances of the moment. The alert moves with the gap only, so
+// a person who read it can act on it between two runs.
+func TestEveryRunLeavesItsCaptureAndTheAlertMovesWithTheGapOnly(t *testing.T) {
+	f := newPortFixture(t)
+	r := f.rule(true)
+	f.evaluate(r.ID)
+	read := f.onlyAlert(r.ID)
+	for range 3 {
+		for _, l := range []string{"sub", "control"} {
+			f.l.balances[l]["USD/2"] = new(big.Int).Add(f.l.balances[l]["USD/2"], big.NewInt(1000))
+		}
+		f.evaluate(r.ID)
+	}
+	assert.Equal(t, read, f.onlyAlert(r.ID), "the gap is still 50")
+
+	captures, err := f.svc.ListCaptures(t.Context(), r.ID, store.Page[store.CapturesFilters]{})
+	require.NoError(t, err)
+	require.Len(t, captures.Data, 4)
+	for i, balance := range []string{"3100", "2100", "1100", "100"} {
+		c := captures.Data[i]
+		assert.Equal(t, models.VerdictFail, c.Verdict)
+		assert.Contains(t, string(c.Evidence), `"balance":"`+balance+`"`)
+		assert.Contains(t, string(c.Evidence), `"residual":"50"`)
+	}
+	assert.True(t, captures.Data[0].CapturedAt.After(captures.Data[1].CapturedAt))
+
+	until := f.clock.Add(time.Hour)
+	_, err = f.svc.AcceptAlert(ifMatchCtx(t.Context(), read.StateVersion), read.ID, &AcceptAlertRequest{Note: "known", ExpiresAt: &until})
+	require.NoError(t, err)
+}

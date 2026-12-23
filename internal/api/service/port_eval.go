@@ -93,6 +93,9 @@ func (s *PortService) evaluator(run alertlife.Run) alertlife.Evaluator {
 			extra := map[string]string{alertlife.FieldEvidence: encodeJSON(o.Evidence), alertEvaluation: run.EvaluationID}
 			if !o.Passed {
 				extra[alertlife.FieldCheck], extra[alertSeverity] = check, string(rule.Severity)
+				if o.Finding != "" {
+					extra[alertlife.FieldFinding] = o.Finding
+				}
 				if len(rule.Labels) > 0 {
 					extra[alertLabels] = encodeJSON(rule.Labels)
 				}

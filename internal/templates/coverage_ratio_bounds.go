@@ -85,13 +85,13 @@ func coverageRatioOutcome(spec *CoverageRatioBoundsSpec, asset string, readings 
 	switch {
 	case len(missing) > 0:
 		outcome.Evidence["missingSources"] = missing
-		outcome.Evidence["undefinedReason"] = "source_missing"
+		outcome.undefined("source_missing", missing...)
 		return outcome
 	case denominator.Sign() == 0:
-		outcome.Evidence["undefinedReason"] = "denominator_total_zero"
+		outcome.undefined("denominator_total_zero")
 		return outcome
 	case denominator.Sign() < 0:
-		outcome.Evidence["undefinedReason"] = "denominator_total_negative"
+		outcome.undefined("denominator_total_negative")
 		return outcome
 	}
 	observed := new(big.Rat).SetFrac(numerator, denominator)

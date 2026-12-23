@@ -254,10 +254,10 @@ Send it back in `If-Match` on `PATCH /rules/{id}`, `DELETE /rules/{id}` and the 
   included, sends the version it read in `If-Match`.
 - A tag that is not a version never matches.
 - An evaluation that finds the same gap again writes nothing on the alert, so its version stays. One
-  that finds another gap (the evidence or the amount changed) is an occurrence and takes a new
+  that finds another gap is an occurrence and takes a new
   version: an action based on the previous read answers `409`, so nobody accepts an amount they did
-  not see. The client reads the alert again and decides on the current gap. A meta-alert has no gap to
-  compare: every run that fails the same way takes a new version of it.
+  not see. The client reads the alert again and decides on the current gap. A meta-alert keeps its version while
+  the runs fail with the same error.
 
 ### Idempotency-Key
 
@@ -511,8 +511,9 @@ duration. A failure to read or evaluate the sources is not an HTTP error: the ve
 the capture records `error` and `failedStage`, and the `evaluation.failed` meta-alert opens. An
 evaluation that does not read its sources and compute within five minutes fails the same way
 (`failedStage` is `read`). `transitionCount` is how many alert transitions the evaluation made, `0`
-when it moved none. `occurrencesUnchanged` counts the failing alerts whose evidence did not change,
-which record no occurrence and send no event; it is absent when zero. `actor` is who asked for the
+when it moved none. `occurrencesUnchanged` counts the failures that found the gap their alert already holds,
+which record no occurrence and send no event; it is absent when zero. The capture keeps what the run found all the
+same. `actor` is who asked for the
 evaluation, absent on a scheduled one. `notable` is true when the evaluation changed the verdict, or
 opened, reopened or resolved an alert: the evaluations the timeline keeps on `view=changes`. A
 client knows from the response whether that view shows the run, with no read of the timeline.
@@ -652,8 +653,10 @@ acknowledged.
   `null`. A meta-alert has no `evidence`: read the capture its `lastEvaluationID` names.
 - `occurrenceCount` counts the failures recorded on this alert **within its period** (for a `continuous`
   rule, its whole life): its opening, its reopenings on a failure and its occurrences. A run that finds
-  the same evidence and amount changes neither it, nor `lastSeenAt`, nor `lastEvaluationID`.
-- `evidence` is the latest recorded failure's, or its summary above 4 KiB.
+  the same gap changes neither it, nor `lastSeenAt`, nor `lastEvaluationID`, even when the balances
+  behind the gap moved.
+- `evidence` is the one of the last change of the gap, or its summary above 4 KiB. The balances of a later run are in
+  its capture.
 - `severity` and `labels` are the rule's when the alert opened, or last reopened. A `PATCH` of the
   rule's severity or labels reaches an alert when it next opens: an alert that stays open keeps
   them, and the `severity` filter of `GET /alerts` reads them too. A meta-alert is
@@ -792,7 +795,7 @@ latest amount is kept as `resolution.acceptedAmount`, and the evidence as
 Each of these mistakes answers `400 VALIDATION`, with a message that names it (for example
 `limit -40 is below the gap -50: the next run would reopen the alert`), and nothing is written.
 
-While the acceptance holds, the alert stays accepted. A failing run whose evidence or amount changed adds an
+While the acceptance holds, the alert stays accepted. A failing run whose gap changed adds an
 occurrence; one that finds the same gap writes nothing on the alert. A run
 whose amount is outside it reopens the alert (reason `amount_changed`). So does a failing run once the
 rule checks something else than when the gap accepted was found, whatever its amount (reason
@@ -899,7 +902,7 @@ use the Ledger events sink, for the reasons in
 | Type | Fires when |
 |---|---|
 | `OPENED_ALERT` | The first failure of a fingerprint in a period. |
-| `UPDATED_ALERT` | An occurrence: a repeat failure on an open, acknowledged or accepted alert, whose evidence, amount or check changed. A meta-alert has no evidence, so each repeat counts. |
+| `UPDATED_ALERT` | An occurrence: a repeat failure on an open, acknowledged or accepted alert, whose gap changed, or whose rule checks something else. On `evaluation.failed`, another error. |
 | `REOPENED_ALERT` | A resolved or accepted alert fails again (`reason`: `failed_again`, `amount_changed`, `rule_changed`, `acceptance_expired`). |
 | `ACKNOWLEDGED_ALERT` | A person acknowledged it. |
 | `RESOLVED_ALERT` | A run passed, a run no longer reports it, a person resolved it, or the rule was deleted. |

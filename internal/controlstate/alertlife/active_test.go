@@ -2,8 +2,7 @@ package alertlife_test
 
 import (
 	"context"
-	"fmt"
-	"strings"
+	"errors"
 	"testing"
 	"time"
 
@@ -22,44 +21,79 @@ func seen(fp, amount, evidence string) alertlife.Outcome {
 	return o
 }
 
-// A failure that reports what the last occurrence did records nothing: no
-// occurrence, so no event. Any change of evidence or amount records one.
+// A failure that finds the gap the alert holds records nothing on it: no
+// occurrence, so no event, even when the balances behind the gap moved. The
+// capture keeps what each run found.
 func TestAnUnchangedFailureRecordsNothing(t *testing.T) {
 	f := newFixture(t)
-	f.eval(seen("a", "-50", `{"balance":"-50"}`))
+	f.eval(seen("a", "-50", `{"left":"100","right":"150"}`))
 
-	sum := f.eval(seen("a", "-50", `{"balance":"-50"}`))
+	sum := f.eval(seen("a", "-50", `{"left":"1100","right":"1150"}`))
 	assert.Equal(t, 1, sum.Unchanged)
 	assert.Zero(t, sum.Occurred)
 	assert.Zero(t, sum.Transitions, "no occurrence, so no event")
 	assert.Equal(t, int64(1), occurrences(f.alert("a")))
-	assert.Equal(t, "1", captures(t, f)[1]["occurrencesUnchanged"])
+	last := captures(t, f)[1]
+	assert.Equal(t, "1", last["occurrencesUnchanged"])
+	assert.Contains(t, last[alertlife.FieldEvidence], `"left":"1100"`, "the capture has the balances of its run")
 
-	sum = f.eval(seen("a", "-50", `{"balance":"-50","network":"visa"}`))
-	assert.Equal(t, 1, sum.Occurred, "the evidence moved")
-	sum = f.eval(seen("a", "-60", `{"balance":"-50","network":"visa"}`))
-	assert.Equal(t, 1, sum.Occurred, "the amount moved")
-	sum = f.eval(seen("a", "-60", `{"balance":"-50","network":"visa"}`))
+	sum = f.eval(seen("a", "-60", `{"left":"1100","right":"1160"}`))
+	assert.Equal(t, 1, sum.Occurred, "the gap moved")
+	sum = f.eval(seen("a", "-60", `{"left":"1200","right":"1260"}`))
 	assert.Equal(t, 1, sum.Unchanged, "compared with the last occurrence, not the opening")
-	assert.Equal(t, int64(3), occurrences(f.alert("a")))
+	assert.Equal(t, int64(2), occurrences(f.alert("a")))
 
-	// A failure with no evidence cannot be compared: it records an occurrence.
-	f.eval(fail("b", "-1"))
-	assert.Equal(t, 1, f.eval(fail("b", "-1")).Occurred)
+	other := seen("a", "-60", `{"left":"1200","right":"1260"}`)
+	other.Extra[alertlife.FieldCheck] = "another rule"
+	assert.Equal(t, 1, f.eval(other).Occurred, "the rule checks something else")
 }
 
-// Evidence above its budget is kept as a summary with the digest of the whole.
-// The same failure again is still recognized, and records nothing.
-func TestAnUnchangedFailureOnSummarizedEvidence(t *testing.T) {
+// A failure without a gap says what it found in its place: a repeat is a
+// change when that changed, whatever its evidence.
+func TestAFailureWithoutAGapComparesItsFinding(t *testing.T) {
 	f := newFixture(t)
-	big := func(n int) alertlife.Outcome {
-		return seen("a", "-50", fmt.Sprintf(`{"n":%d,"rows":%q}`, n, strings.Repeat("x", alertlife.OutcomeEvidenceBytes)))
+	found := func(finding, evidence string) alertlife.Outcome {
+		o := seen("a", "", evidence)
+		o.Extra[alertlife.FieldFinding] = finding
+		return o
 	}
-	f.eval(big(1))
-	require.Contains(t, f.alert("a").Fields[alertlife.FieldEvidence], "evidenceDigest")
-	assert.Equal(t, 1, f.eval(big(1)).Unchanged)
-	assert.Equal(t, 1, f.eval(big(2)).Occurred, "the digest tells two summaries apart")
-	assert.Equal(t, 1, f.eval(big(2)).Unchanged)
+	f.eval(found("2 accounts above", `{"accountsRead":10}`))
+	assert.Equal(t, 1, f.eval(found("2 accounts above", `{"accountsRead":11}`)).Unchanged)
+	assert.Equal(t, 1, f.eval(found("3 accounts above", `{"accountsRead":11}`)).Occurred)
+	assert.Equal(t, 1, f.eval(seen("a", "-5", `{}`)).Occurred, "a gap in place of a finding")
+	assert.NotContains(t, f.alert("a").Fields, alertlife.FieldFinding, "the finding of a former failure is gone")
+	assert.Equal(t, 1, f.eval(seen("a", "-5", `{}`)).Unchanged)
+}
+
+// The same failure to evaluate, run after run, is one alert that opened once.
+// Every run still leaves its capture, with the error.
+func TestTheSameEvaluationFailureRecordsNothing(t *testing.T) {
+	f := newFixture(t)
+	down := func(reason, stage string) controlstatetest.Summary {
+		sum, err := controlstatetest.Evaluate(t.Context(), f.s, f.run(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
+			return nil, &alertlife.StageError{Stage: stage, Err: errors.New(reason)}
+		}, 3)
+		require.NoError(t, err)
+		return sum
+	}
+	meta := func() controlstate.Entry { return f.metaAlert(alertlife.MetaEvaluationFailed) }
+
+	down("the ledger is unavailable", alertlife.StageRead)
+	opened := meta().Version
+	for range 3 {
+		sum := down("the ledger is unavailable", alertlife.StageRead)
+		assert.Zero(t, sum.Transitions)
+		assert.Equal(t, 1, sum.Unchanged)
+	}
+	assert.Equal(t, opened, meta().Version)
+	assert.Equal(t, int64(1), occurrences(meta()))
+	runs := captures(t, f)
+	require.Len(t, runs, 4, "every run has its capture")
+	assert.Equal(t, "the ledger is unavailable", runs[3][alertlife.FieldError])
+
+	assert.Equal(t, 1, down("the query is refused", alertlife.StageRead).Transitions, "another error")
+	assert.Equal(t, 1, down("the query is refused", alertlife.StageEvaluate).Transitions, "another stage")
+	assert.Equal(t, int64(3), occurrences(meta()))
 }
 
 // An acknowledged and an accepted alert follow the same rule; the acceptance

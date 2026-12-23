@@ -47,9 +47,9 @@ type Capture struct {
 	// rule's timeline lists the first 50 at most; the rule's alerts hold
 	// them all.
 	TransitionCount int `json:"transitionCount"`
-	// OccurrencesUnchanged counts the failures that reported what their
-	// alert's last occurrence did: nothing moved, so no occurrence and no
-	// event were recorded for them.
+	// OccurrencesUnchanged counts the failures that found the gap their alert
+	// already holds, evaluation.failed included when the error is the same: no
+	// occurrence and no event were recorded for them.
 	OccurrencesUnchanged int `json:"occurrencesUnchanged,omitempty"`
 	// Actor is who asked for the evaluation; nil on a scheduled one.
 	Actor *Actor `json:"actor,omitempty"`

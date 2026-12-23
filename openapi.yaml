@@ -1590,13 +1590,24 @@ components:
       description: >-
         What is kept of an evidence above its budget: 4 KiB per outcome, 12 KiB per capture. Besides
         the fields below, it carries the top-level strings, booleans and numbers of the full evidence
-        that fit, such as `operation` and `asset`. A preview, which stores nothing, carries the full
-        evidence.
+        that fit, such as `operation` and `asset`. On a capture it carries `outcomes` instead. A preview,
+        which stores nothing, carries the full evidence.
       required: [evidenceTruncated, evidenceDigest, evidenceBytes]
       properties:
         evidenceTruncated: { type: boolean, enum: [true] }
         evidenceDigest: { type: string, pattern: '^sha256:[0-9a-f]{64}$', description: SHA-256 of the full evidence. }
         evidenceBytes: { type: integer, format: int64, description: 'Size of the full evidence, in bytes.' }
+        outcomes:
+          description: 'On a capture only: the result of each outcome, the failures first, without the balances it was decided on.'
+          type: array
+          items:
+            type: object
+            required: [fingerprint, passed]
+            properties:
+              fingerprint: { type: string }
+              passed: { type: boolean }
+              amount: { type: string, description: "The gap, a signed integer in the gap's unit. Absent when the outcome has none." }
+        outcomesOmitted: { type: integer, description: The outcomes that did not fit in `outcomes`. Absent when all do. }
       additionalProperties: true
     Evidence:
       oneOf:
@@ -1728,7 +1739,7 @@ components:
           type: integer
           format: int64
           minimum: 1
-          description: The alert's version, also its `ETag` (quoted). A status change, a snooze and an evaluation that finds another gap each take a new one. An evaluation that finds the same gap again keeps it; a meta-alert takes one on every run that fails the same way. Send it quoted in `If-Match` on an alert action.
+          description: The alert's version, also its `ETag` (quoted). A status change, a snooze and an evaluation that finds another gap each take a new one. An evaluation that finds the same gap again keeps it, and so does a meta-alert while the runs fail with the same error. Send it quoted in `If-Match` on an alert action.
         id: { type: string, format: uuid }
         ruleID: { type: string, format: uuid }
         fingerprint: { type: string }
@@ -1738,11 +1749,11 @@ components:
           allOf: [{ $ref: '#/components/schemas/Severity' }]
           description: The rule's severity when the alert opened or last reopened. A rule edit reaches the alert when it next opens. A meta-alert is always `high`.
         firstSeenAt: { type: string, format: date-time }
-        lastSeenAt: { type: string, format: date-time, description: The last failure recorded. A run that finds the same evidence and amount does not change it. }
-        occurrenceCount: { type: integer, format: int64, description: 'The failures recorded on the alert: its opening, its reopenings on a failure and its occurrences. A run that finds the same evidence and amount does not count.' }
-        lastEvaluationID: { type: string, format: uuid, description: The evaluation of the last failure recorded. }
+        lastSeenAt: { type: string, format: date-time, description: When the gap last changed. A run that finds the same gap does not change it. }
+        occurrenceCount: { type: integer, format: int64, description: 'The failures recorded on the alert: its opening, its reopenings on a failure and its occurrences. A run that finds the same gap does not count.' }
+        lastEvaluationID: { type: string, format: uuid, description: The evaluation of the last failure recorded. The ones that found the same gap since are in the captures. }
         evidence:
-          description: The latest recorded failure's. Absent on the meta-alert `evaluation.failed`.
+          description: The one of the last change of the gap. The balances of a later run are in its capture. Absent on the meta-alert `evaluation.failed`.
           oneOf:
             - $ref: '#/components/schemas/Evidence'
             - $ref: '#/components/schemas/EvidenceSummary'
@@ -1799,9 +1810,9 @@ components:
         occurrencesUnchanged:
           type: integer
           description: >-
-            The failures that reported the same evidence and gap as their alert's last occurrence.
-            Nothing moved, so the evaluation recorded no occurrence and sent no event for them. Absent
-            when there are none.
+            The failures that found the gap their alert already holds, `evaluation.failed` with the
+            same error included. The evaluation recorded no occurrence and sent no event for them; what it
+            found is in `evidence`. Absent when there are none.
         actor:
           allOf: [{ $ref: '#/components/schemas/Actor' }]
           description: Who asked for the evaluation. Absent on a scheduled one.

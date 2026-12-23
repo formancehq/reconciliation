@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/formancehq/reconciliation/internal/engine"
 	"github.com/formancehq/reconciliation/internal/models"
@@ -40,6 +41,11 @@ type Outcome struct {
 	// of an alert compares gaps of one rule, so of one unit.
 	Gap string
 
+	// Finding says what a failure without a gap found, in a few words. Two
+	// failures of one alert with the same gap, or the same finding, are the same
+	// problem, whatever the balances in their evidence.
+	Finding string
+
 	// Evidence is what the outcome shows: the balances, the limits and the
 	// difference it was decided on.
 	Evidence map[string]any
@@ -48,6 +54,13 @@ type Outcome struct {
 	// one per account: it opens no alert, and its evidence is the capture's.
 	// Only account_differences sets it, with one alert per account.
 	Summary bool
+}
+
+// undefined marks a ratio or a rate that has no value, so no gap: why, and the
+// sources that report nothing, when that is the reason.
+func (o *Outcome) undefined(reason string, missing ...string) {
+	o.Evidence["undefinedReason"] = reason
+	o.Finding = strings.Join(append([]string{reason}, missing...), " ")
 }
 
 // Evaluator is the per-template contract.

@@ -137,7 +137,7 @@ external and read-only to it. The layout is one account per entity (RFC 0022):
   evaluation, adds one transaction to each evaluation.
 - **Status.** An alert holds one unit of `OPEN`, `ACK` or `ACCEPTED`; a transition moves it. A
   resolved alert holds none. Giving back a unit the alert does not hold fails the whole batch.
-- **Occurrences.** An occurrence is a repeat failure whose evidence or amount changed. It is a write
+- **Occurrences.** An occurrence is a repeat failure whose gap changed. It is a write
   like the others: a new version, one more in `occurrences`, and the new evidence, amount and `lastSeenAt` among
   the alert's fields. If a person's action lands first, the evaluation conflicts and re-plans. If the
   occurrence lands first, an action based on the previous gap conflicts.

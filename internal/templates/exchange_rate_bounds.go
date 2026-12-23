@@ -104,7 +104,7 @@ func exchangeRateOutcome(base, quote reading, band ratioBand) Outcome {
 		undefined = "base_balance_zero"
 	}
 	if undefined != "" {
-		outcome.Evidence["undefinedReason"] = undefined
+		outcome.undefined(undefined)
 		return outcome
 	}
 	observed := observedRate(base, quote)

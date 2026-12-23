@@ -37,12 +37,7 @@ func TruncateEvidence(raw string, budget int) string {
 	if len(raw) <= budget {
 		return raw
 	}
-	sum := sha256.Sum256([]byte(raw))
-	out := map[string]any{
-		"evidenceTruncated": true,
-		"evidenceDigest":    "sha256:" + hex.EncodeToString(sum[:]),
-		"evidenceBytes":     len(raw),
-	}
+	out := truncated(raw)
 	encode := func() string {
 		b, _ := json.Marshal(out) // a map of scalars always encodes
 		return string(b)
@@ -72,6 +67,17 @@ func TruncateEvidence(raw string, budget int) string {
 	return encode()
 }
 
+// truncated starts the summary of an evidence: what says that it is one, and
+// proves the full evidence to whoever holds a copy.
+func truncated(raw string) map[string]any {
+	sum := sha256.Sum256([]byte(raw))
+	return map[string]any{
+		"evidenceTruncated": true,
+		"evidenceDigest":    "sha256:" + hex.EncodeToString(sum[:]),
+		"evidenceBytes":     len(raw),
+	}
+}
+
 // boundOutcomes caps the evidence each outcome carries. The amount was read
 // from the full evidence before, so nothing the verdict uses changes.
 func boundOutcomes(outcomes []Outcome) []Outcome {
@@ -94,9 +100,73 @@ func boundOutcomes(outcomes []Outcome) []Outcome {
 	return out
 }
 
+// capturedOutcome is one outcome in a capture's evidence. A summary of the
+// whole keeps Amount, the gap, in place of Evidence.
+type capturedOutcome struct {
+	Fingerprint string          `json:"fingerprint"`
+	Passed      bool            `json:"passed"`
+	Amount      string          `json:"amount,omitempty"`
+	Evidence    json.RawMessage `json:"evidence,omitempty"`
+}
+
+// capturedEvidence encodes the evidence of every outcome that carries one, in
+// the order given, as the capture's evidence. Above CaptureFieldBytes it
+// returns the summary of TruncateEvidence with the result and the gap of each
+// outcome, the failures first, so a capture still proves what its run found.
+// Those that do not fit are left out from the end, and outcomesOmitted counts
+// them.
+func capturedEvidence(outcomes []Outcome) (string, bool) {
+	var items, failures, passes []capturedOutcome
+	for _, o := range outcomes {
+		ev, ok := o.Extra[FieldEvidence]
+		if !ok {
+			continue
+		}
+		it := capturedOutcome{Fingerprint: o.Fingerprint, Passed: o.Passed, Amount: o.Amount}
+		if o.Passed {
+			passes = append(passes, it)
+		} else {
+			failures = append(failures, it)
+		}
+		it.Amount = "" // the evidence has it
+		if json.Valid([]byte(ev)) {
+			it.Evidence = json.RawMessage(ev)
+		}
+		items = append(items, it)
+	}
+	if items == nil {
+		return "", false
+	}
+	full, err := json.Marshal(items)
+	if err != nil {
+		return "", false
+	}
+	if len(full) <= CaptureFieldBytes {
+		return string(full), true
+	}
+	results := slices.Concat(failures, passes)
+	out := truncated(string(full))
+	out["outcomes"], out["outcomesOmitted"] = []capturedOutcome{}, len(results)
+	head, _ := json.Marshal(out) // scalars always encode
+	kept, size := 0, len(head)
+	for _, r := range results {
+		b, _ := json.Marshal(r) // plain strings always encode
+		if size += len(b) + 1; size > CaptureFieldBytes {
+			break
+		}
+		kept++
+	}
+	out["outcomes"], out["outcomesOmitted"] = results[:kept], len(results)-kept
+	if kept == len(results) {
+		delete(out, "outcomesOmitted")
+	}
+	b, err := json.Marshal(out)
+	return string(b), err == nil
+}
+
 // boundCapture keeps the two capture fields that grow with the data within
-// CaptureFieldBytes: its evidence becomes a summary, and the transitions it
-// lists are cut from the end. transitionCount still counts them all, and every
+// CaptureFieldBytes: an evidence the run gave becomes a summary, and the
+// transitions it lists are cut from the end. transitionCount still counts them all, and every
 // transition is also an activity record of its alert.
 func boundCapture(capture map[string]string) {
 	if ev, ok := capture[FieldEvidence]; ok {

@@ -278,6 +278,36 @@ func TestAnswersMatchTheShippedContract(t *testing.T) {
 	}
 }
 
+// TestACaptureOnManyAssetsMatchesTheShippedContract: a rule on more assets than
+// a capture holds in full answers the result and the gap of each one.
+func TestACaptureOnManyAssetsMatchesTheShippedContract(t *testing.T) {
+	t.Parallel()
+	c := loadSchemas(t)
+	h, l := memstateRouter(t)
+	assets := []string{"USD/2"}
+	for i := range 60 {
+		assets = append(assets, fmt.Sprintf("A%c%c/2", 'A'+i/26, 'A'+i%26))
+	}
+	l.setAssets(assets)
+	created := do(t, h, http.MethodPost, "/rules", `{"name":"all","templateKind":"balance_equation","templateSpec":{
+		"sources":[{"id":"sub","ledger":"sub","query":{"$match":{"address":"a"}},"asset":"*"},{"id":"control","ledger":"control","query":{"$match":{"address":"a"}},"asset":"*"}],
+		"terms":[{"source":"sub","coefficient":1},{"source":"control","coefficient":-1}]}}`)
+	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+	var rule sharedapi.BaseResponse[ruleResponse]
+	sharedapi.Decode(t, created.Body, &rule)
+
+	rec := do(t, h, http.MethodPost, "/rules/"+rule.Data.ID+"/evaluate", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var out map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	c.check(t, "CaptureResponse", map[string]any{"$ref": "#/components/schemas/CaptureResponse"}, out)
+	evidence, _ := out["data"].(map[string]any)["evidence"].(map[string]any)
+	require.Equal(t, true, evidence["evidenceTruncated"])
+	outcomes, _ := evidence["outcomes"].([]any)
+	require.Len(t, outcomes, 61)
+	require.Equal(t, map[string]any{"fingerprint": "asset:AAA/2", "passed": false, "amount": "50"}, outcomes[0])
+}
+
 // TestErrorCapturesMatchTheShippedContract: an evaluation that cannot read
 // answers the error alone, and one that finds more alerts than the rule allows
 // answers the error and what it found, as the captures list does.

@@ -173,9 +173,8 @@ type Alert struct {
 	UpdatedAt  time.Time         `json:"updatedAt"`
 	// StateVersion is the alert's version on the control ledger (its V
 	// balance, RFC 0022) and its ETag. Every change takes a new one: a
-	// transition, a snooze, and an occurrence, whose evidence or amount
-	// differs from the last one. A failure that reports the same gap again
-	// keeps it.
+	// transition, a snooze, and an occurrence, whose gap differs from the
+	// last one. A failure that finds the same gap again keeps it.
 	StateVersion uint64 `json:"version"`
 }
 

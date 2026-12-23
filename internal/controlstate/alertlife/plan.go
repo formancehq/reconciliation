@@ -24,17 +24,18 @@
 // no longer reports counts as a pass. Alerts of other periods never move.
 //
 // An occurrence replaces the alert's evidence, amount and lastSeenAt, and adds
-// one to its occurrences. A failure that reports the evidence and amount the
-// alert already holds records none: nothing moved, so nothing is written and
-// no event goes out.
+// one to its occurrences. A failure that finds the gap the alert already holds
+// records none: nothing is written on the alert and no event goes out, even
+// when the balances behind the gap moved. The capture keeps what every run
+// found.
 // Every transition, an occurrence included, expects the alert's version and
 // takes the next one. A concurrent action makes the commit conflict instead
 // of being overwritten, and an action based on the gap read before an
 // occurrence conflicts too.
 //
 // A failed read or evaluation moves no data alert: the capture records the
-// error and the meta-alert evaluation.failed opens, or takes an occurrence.
-// The next successful run resolves it. An evaluation with more alerts to open
+// error and the meta-alert evaluation.failed opens, or takes an occurrence when
+// the error is another one. The next successful run resolves it. An evaluation with more alerts to open
 // or reopen than the rule allows is a failed evaluation too.
 package alertlife
 
@@ -107,6 +108,10 @@ const (
 	// the failure (templates.CheckID). An acceptance holds for that check
 	// only.
 	FieldCheck = "check"
+	// FieldFinding is what a failure without a gap found, such as how many
+	// accounts are above their limit: Unchanged compares it in place of the
+	// amount.
+	FieldFinding = "finding"
 )
 
 // Resolutions and reopen reasons the planner writes.
@@ -137,7 +142,7 @@ const (
 const FieldError = "error"
 
 // The actions of the transitions an evaluation makes. An occurrence is a
-// repeat failure whose evidence or amount changed.
+// repeat failure whose gap changed.
 const (
 	actionOpened   = "alert.opened"
 	actionReopened = "alert.reopened"
@@ -545,33 +550,6 @@ func (p *planner) checkOpened(rule controlstate.Entry) error {
 	return nil
 }
 
-// capturedEvidence encodes the evidence of every outcome that carries one,
-// in the order given, as the capture's evidence.
-func capturedEvidence(outcomes []Outcome) (string, bool) {
-	type item struct {
-		Fingerprint string          `json:"fingerprint"`
-		Passed      bool            `json:"passed"`
-		Evidence    json.RawMessage `json:"evidence,omitempty"`
-	}
-	var items []item
-	for _, o := range outcomes {
-		ev, ok := o.Extra[FieldEvidence]
-		if !ok {
-			continue
-		}
-		it := item{Fingerprint: o.Fingerprint, Passed: o.Passed}
-		if json.Valid([]byte(ev)) {
-			it.Evidence = json.RawMessage(ev)
-		}
-		items = append(items, it)
-	}
-	if items == nil {
-		return "", false
-	}
-	b, err := json.Marshal(items)
-	return string(b), err == nil
-}
-
 func status(e controlstate.Entry) string {
 	if !e.Exists() {
 		return ""
@@ -624,20 +602,21 @@ func (p *planner) write(e controlstate.Entry, fields map[string]string, move map
 	p.transitions = append(p.transitions, ct)
 }
 
-// occur records a repeat failure whose evidence or amount changed. It is a
+// occur records a repeat failure whose gap changed. It is a
 // write like the others: the alert takes a new version, so an action based on
 // the gap read before conflicts, and an action that lands while the evaluation
 // reads the sources makes it re-plan. The alert keeps its status and what
 // people wrote on it.
 func (p *planner) occur(e controlstate.Entry, o Outcome) {
 	f := maps.Clone(e.Fields)
+	delete(f, FieldAmount) // the gap of this failure, or its finding
+	delete(f, FieldFinding)
 	for k, v := range o.Extra {
 		if k != FieldSeverity && k != FieldLabels {
 			f[k] = v
 		}
 	}
 	f[FieldLastSeenAt] = p.at
-	delete(f, FieldAmount) // the amount of this failure, or none
 	if o.Amount != "" {
 		f[FieldAmount] = o.Amount
 	}
@@ -725,16 +704,18 @@ func (p *planner) fail(e controlstate.Entry, period string, o Outcome) {
 	}
 }
 
-// Unchanged reports whether a failure reports the check, the evidence and the
-// amount of the alert's last occurrence in its current episode, or of its
-// opening: then nothing moved, and the planner records no occurrence. A failure
-// with no evidence always counts as a change.
+// Unchanged reports whether a failure finds what the alert's last occurrence
+// did in its current episode, or its opening: the same check, and the same gap,
+// finding or error. Then the planner records no occurrence. The evidence does
+// not count: the balances of an active ledger move at every run while the gap
+// stays.
 func Unchanged(e controlstate.Entry, o Outcome) bool {
-	evidence, ok := o.Extra[FieldEvidence]
-	if !ok {
-		return false
+	for _, k := range []string{FieldCheck, FieldFinding, FieldError, FieldFailedStage} {
+		if o.Extra[k] != e.Fields[k] {
+			return false
+		}
 	}
-	return evidence == e.Fields[FieldEvidence] && o.Amount == e.Fields[FieldAmount] && o.Extra[FieldCheck] == e.Fields[FieldCheck]
+	return o.Amount == e.Fields[FieldAmount]
 }
 
 // acceptanceEnds returns why an accepted alert reopens on this failure, or

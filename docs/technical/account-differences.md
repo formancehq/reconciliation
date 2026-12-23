@@ -806,7 +806,7 @@ All taken on 2026-12-16, except D25 to D30 (2026-12-17) and D13, D14 and D17 (20
 | D14 | What happens past 200 alerts, in `account` mode | Opens and reopens all or nothing, past a limit the rule sets (`maxAlerts`); resolutions have no limit, and a large evaluation is written in several batches (2026-12-18, revised 2026-12-22) |
 | D15 | How fixed bounds and basis points combine | They do not: a rule has one or the other |
 | D16 | Periodic rules | Allowed, at the customer's choice |
-| D17 | Events when nothing changed | None, for every template and both modes: an unchanged failure records no occurrence and sends no event (2026-12-18) |
+| D17 | Events when nothing changed | None, for every template and both modes: an unchanged failure records no occurrence and sends no event (2026-12-18). Unchanged means the same gap, or, with one alert for the rule, the same accounts above their limit in number and total: the accounts within it do not count (2026-12-23) |
 | D18 | Evaluate one account only after its booking | Open. Proposal: later, if the full read becomes slow |
 | D19 | The accounts within the limit | Listed in the file, marked `within`, as an option of the rule. Not built: out of scope until the file (2026-12-18) |
 | D20 | Delivery | Two steps: no storage first, then the files. `open_items` is next, after `account_differences` (owner, 2026-12-17) |

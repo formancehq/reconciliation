@@ -360,8 +360,9 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					Within the active alert period, another failure with the same fingerprint returns to the same
 					alert. When the gap changed, the alert&apos;s <strong>occurrence count</strong>{' '}increases and its
 					evidence is updated. When the gap is the same, the alert does not change at all: neither the
-					count nor the <strong>last change</strong>{' '}date moves, and the run is in the rule&apos;s timeline. An
-					alert about the check, described above, counts every run.
+					count nor the <strong>last change</strong>{' '}date moves, even if the balances moved, and the run
+					is in the rule&apos;s timeline with what it found. An alert about the check, described above, changes when
+					the error is another one.
 					The alert may be resolved and later reopened while that period is active. When a daily, weekly,
 					or monthly period rolls over, the next matching failure starts a new alert thread. Continuous
 					rules have no rollover and keep one ongoing thread.
@@ -408,8 +409,8 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					applied on top: the page says so and loads the latest state, and you apply your action again.
 					So you never accept an amount you did not see. A failing run that finds the same gap does not
 					count as a change. The other way round also holds: a run that was reading the ledgers while you
-					resolved or accepted the alert does not write on top of your action. It reads again, and reopens
-					the alert if the gap is still there and is not accepted.
+					resolved or accepted the alert does not write on top of your action. If the gap is still there and is not
+					accepted, that run or the next one reopens the alert.
 				</P>
 
 				<SubHeading id="v3-rec-accept">What stays accepted</SubHeading>

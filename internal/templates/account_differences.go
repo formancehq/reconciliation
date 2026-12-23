@@ -353,7 +353,7 @@ func (t *AccountDifferences) Evaluate(ctx context.Context, raw json.RawMessage, 
 	if spec.perAccount() {
 		evidence["alertPer"] = AlertPerAccount
 	}
-	outcomes[0].Passed, outcomes[0].Evidence = tally.above == 0, evidence
+	outcomes[0].Passed, outcomes[0].Evidence, outcomes[0].Finding = tally.above == 0, evidence, tally.finding()
 	return outcomes, nil
 }
 
@@ -416,6 +416,12 @@ func (t *accountTally) evidence() map[string]any {
 		"abovePositive":      t.abovePositive.String(),
 		"aboveNegative":      t.aboveNegative.String(),
 	}
+}
+
+// finding tells the accounts above their limit from those of another run. The
+// accounts within it are left out: they move all the time.
+func (t *accountTally) finding() string {
+	return fmt.Sprintf("%d above, %d unreadable, %s %s", t.above, t.unreadable, t.abovePositive, t.aboveNegative)
 }
 
 // AccountAlert reports whether a fingerprint is the one of an account's alert

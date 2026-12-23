@@ -111,7 +111,7 @@ func TestConcurrentEvaluationsReplan(t *testing.T) {
 	run := f.run()
 	run.EvaluationID = "eval-second"
 	sum, err := controlstatetest.Evaluate(t.Context(), rs, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
-		return []alertlife.Outcome{fail("a", "-1")}, nil
+		return []alertlife.Outcome{fail("a", "-2")}, nil
 	}, 3)
 	require.NoError(t, err)
 	assert.Equal(t, 0, sum.Opened, "the first evaluation opened it; the re-plan counts an occurrence")

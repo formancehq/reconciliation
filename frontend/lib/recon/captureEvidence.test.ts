@@ -234,3 +234,21 @@ test("alertEvidenceGap: the gap of the alert's latest evidence", () => {
   assert.equal(alertEvidenceGap({ evidence: undefined } as unknown as Alert), undefined)
   assert.equal(alertEvidenceGap({ evidence: [1] } as unknown as Alert), undefined)
 })
+
+test("an alert finds its run in a capture that kept results only", () => {
+  const kept = (evaluationID: string, passed: boolean, amount: string) =>
+    capture({
+      evaluationID,
+      evidence: { evidenceTruncated: true, outcomes: [{ fingerprint: "asset:USD/2", passed, amount }] },
+    })
+  const runs = [kept("e3", false, "-4000"), kept("e2", false, "-4000"), kept("e1", true, "0")]
+  const { capture: shown, outcome, older } = selectAlertCaptureEvidence(runs, alert)
+  assert.equal(shown?.evaluationID, "e3")
+  assert.deepEqual(outcome, {
+    fingerprint: "asset:USD/2",
+    passed: false,
+    evidence: { evidenceTruncated: true, asset: "USD/2", gap: "-4000" },
+  })
+  assert.equal(older.length, 2)
+  assert.equal(evidenceGap(runs[0].evidence), "Gap −40.00 USD")
+})

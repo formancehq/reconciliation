@@ -1293,10 +1293,14 @@ export function EvaluationHistory({
   const currentEvidenceEntries = currentTypedEvidence
     ? []
     : evidenceEntries(currentEvidence)
+  // A capture on many assets keeps each result and its gap. The balances of the
+  // run that last changed the gap are on the alert.
+  const heldOnAlert =
+    !!latest.outcome && !latest.outcome.passed && latest.capture?.evaluationID === alert.lastEvaluationID
   const latestTypedEvidence =
     latest.outcome && isEvidence(latest.outcome.evidence)
       ? latest.outcome.evidence
-      : !latest.capture || accountAlert
+      : !latest.capture || accountAlert || heldOnAlert
         ? currentTypedEvidence
         : undefined
   const latestEvidence = latest.outcome

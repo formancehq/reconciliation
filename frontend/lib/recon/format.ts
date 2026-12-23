@@ -11,6 +11,7 @@ import type {
   Severity,
   Verdict,
 } from "./common"
+import { captureEvidenceOutcomes, outcomeGap } from "./captureEvidence.ts"
 import { formatAmount } from "./display.ts"
 
 /** Any valid `@workspace/ui` Badge variant we use. */
@@ -152,16 +153,19 @@ const EVIDENCE_SKIP = new Set([
 const EVIDENCE_LABELS: Record<string, string> = {
   // A summary the server keeps instead of evidence larger than the ledger
   // stores in one value (4 KiB per outcome): the scalars of the evidence, with
-  // the digest and size of the full one.
+  // the digest and size of the full one. A capture's (12 KiB) has the result of
+  // each outcome instead.
   evidenceTruncated: "Evidence summarised",
   evidenceDigest: "Full evidence digest",
   evidenceBytes: "Full evidence size",
+  outcomesOmitted: "Other outcomes, not listed",
 }
 
 /** Convert wire-level evidence keys into the reconciliation vocabulary shown to users. */
 export function evidenceLabel(key: string): string {
   const known = EVIDENCE_LABELS[key]
   if (known) return known
+  if (key.includes(":")) return key // a fingerprint
   const words = key
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/[_-]+/g, " ")
@@ -178,11 +182,19 @@ export function evidenceEntries(
   const amounts = summarisedAmountKeys(record)
   return Object.entries(record)
     .filter(([key]) => !EVIDENCE_SKIP.has(key))
+    .flatMap(([key, value]): Array<[string, unknown]> =>
+      key === "outcomes" && record.evidenceTruncated === true
+        ? captureEvidenceOutcomes(record).map((o) => [
+            o.fingerprint,
+            [o.passed ? "Passed" : "Failed", outcomeGap(o.evidence)].filter(Boolean).join(" · "),
+          ])
+        : [[key, value]]
+    )
     .map(([key, value]) => ({
       key,
       value:
         key === "evidenceTruncated"
-          ? "Yes: too large to keep in full, top-level values shown"
+          ? `Yes: too large to keep in full, ${Array.isArray(record.outcomes) ? "each result and its gap" : "gap" in record ? "the gap" : "top-level values"} shown`
           : key === "evidenceBytes"
             ? `${String(value)} bytes`
             : amounts.has(key) && typeof value === "string"
@@ -209,7 +221,7 @@ const SUMMARY_AMOUNT_KEYS: Record<string, string[]> = {
 
 function summarisedAmountKeys(record: Record<string, unknown>): Set<string> {
   if (record.evidenceTruncated !== true || typeof record.asset !== "string") return new Set()
-  return new Set(SUMMARY_AMOUNT_KEYS[String(record.operation)] ?? [])
+  return new Set(["gap", ...(SUMMARY_AMOUNT_KEYS[String(record.operation)] ?? [])])
 }
 
 /** Puts the truncation notice first, so a cut list never drops it. */
