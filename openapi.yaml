@@ -263,7 +263,7 @@ paths:
         - name: status
           in: query
           required: false
-          description: Only this status. `ACCEPTED` lists the alerts whose acceptance still holds. Absent, the active view, open and acknowledged.
+          description: Only this status. `ACCEPTED` includes an alert past its `expiresAt`, until a run judges it. Absent, the active view, open and acknowledged.
           schema: { type: string, enum: [OPEN, ACKNOWLEDGED, ACCEPTED, RESOLVED] }
         - name: ruleID
           in: query
@@ -691,9 +691,9 @@ components:
         occurredAt: { type: string, format: date-time }
         payload:
           description: >-
-            For a rule change, the rule's `snapshot` and its `actor`. For
-            `evaluation.completed`, the `Capture`. For an alert transition, `alertID`, `prevStatus`,
-            `newStatus`, and a nested `payload` with `fingerprint`, `periodID` and `resolution`.
+            For a rule change, its `actor` and the rule's `snapshot`; a deletion has no `snapshot`, the
+            change before it holds the last one. For `evaluation.completed`, the `Capture`. For an alert
+            transition, `alertID`, `prevStatus`, `newStatus`, and a nested `payload` with `fingerprint`, `periodID` and `resolution`.
           type: object
           additionalProperties: true
     RuleActivitiesCursorResponse:
@@ -962,8 +962,8 @@ components:
 
         Its asset universe is **declared, not discovered**: the keys of `bounds`
         are exactly the assets checked. This is the one template that works
-        that way, and it is deliberate — every other template builds its universe
-        from the assets its sources actually hold, so an asset that drains to
+        that way, and it is deliberate: with `asset: "*"`, the others check
+        the assets their sources actually hold, so an asset that drains to
         nothing leaves the universe and its outcome disappears. For a floor that
         is precisely backwards: a minimum on a set that has drained to zero is
         the alert that matters most, so it must keep failing rather than vanish.
@@ -1280,8 +1280,8 @@ components:
           type: integer
           format: int64
           description: >-
-            Alerts whose acceptance still holds, across every period. They can reopen, so they stay
-            counted.
+            Alerts currently ACCEPTED for this rule, across every period. One past its `expiresAt` counts
+            until a run judges it.
     BalanceEquationRule:
       allOf:
         - $ref: '#/components/schemas/RuleCommon'
@@ -1807,7 +1807,7 @@ components:
           type: boolean
           description: True when the evaluation changed the rule's verdict, or opened, reopened or resolved an alert, the evaluations the timeline's `view=changes` keeps.
         evidence:
-          description: 'One outcome per fingerprint, passes included. With `alertPer: account`, a stored capture holds the summary only. Absent when `verdict` is `error`, except when the evaluation found more alerts than `maxAlerts`: it keeps what it found.'
+          description: 'One outcome per fingerprint, passes included. With `alertPer: account`, a stored capture holds the summary only. Absent when `verdict` is `error`, except when the evaluation found more alerts than `maxAlerts`, or, with `alertPer: account`, when the control ledger refused the result: it keeps what it found.'
           oneOf:
             - type: array
               items: { $ref: '#/components/schemas/Outcome' }

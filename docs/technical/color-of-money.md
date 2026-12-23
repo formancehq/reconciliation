@@ -35,7 +35,7 @@ It removes the dimension at the wire, deliberately:
 |---|---|---|
 | `AggregateVolumes` | [client.go](../../internal/ledger/client.go) | sends `CollapseColors: true`; the result loop then keys by `GetAsset()` and adds, so buckets fold twice over |
 | `GetAccount`, in tests only | [ledgertest.go](../../internal/ledger/ledgertest/ledgertest.go) | sends `CollapseColors: true` — a point read returns one entry per asset with `color = ""` |
-| `ListAccounts` (streamed) | [resolver.go](../../internal/ledger/resolver.go) | **no collapse flag exists** on `ListAccountsRequest`, so rows arrive per `(asset, color)`. The `account_metadata` source reads addresses and metadata only, and `ledger.Account` carries no balance. `account_differences` reads the volumes: `holdingOf` ([holdings.go](../../internal/ledger/holdings.go)) adds every row of the asset, whatever its color (`TestListHoldings`) |
+| `ListAccounts` (streamed) | [resolver.go](../../internal/ledger/resolver.go) | **no collapse flag exists** on `ListAccountsRequest`, so rows arrive per `(asset, color)`. The `account_metadata` source reads addresses and metadata only, and `engine.Account` carries no balance. `account_differences` reads the volumes: `holdingOf` ([holdings.go](../../internal/ledger/holdings.go)) adds every row of the asset, whatever its color (`TestListHoldings`) |
 | Control ledger (`Load`) | [ledgerstate.go](../../internal/controlstate/ledgerstate/ledgerstate.go) | not summed: `entryOf` and `countsOf` read only the uncolored bucket and skip any colored row (§4) |
 
 The two server flags are locked by

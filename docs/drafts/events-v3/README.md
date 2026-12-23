@@ -30,7 +30,7 @@ The types are the v2.5.0 ones, so existing webhook subscriptions keep matching.
 
 | Type | Record action | Published when | `event.type` |
 |---|---|---|---|
-| `OPENED_ALERT` | `alert.opened` | An evaluation fails a check that has no live alert | `fail` |
+| `OPENED_ALERT` | `alert.opened` | An evaluation fails a check that has no alert yet in the period | `fail` |
 | `UPDATED_ALERT` | `alert.occurred` | A later evaluation finds another gap or another evidence on an open, acknowledged or accepted alert: an occurrence | `fail` |
 | `ACKNOWLEDGED_ALERT` | `alert.acknowledged` | A person acknowledges an `OPEN` alert | `ack` |
 | `RESOLVED_ALERT` | `alert.resolved` | A passing evaluation (`auto`), a person (`fixed_by_booking`), an evaluation that no longer reports the fingerprint (`not_reported`) or a rule deletion (`rule_deleted`) closes the alert | `pass`, or `resolve` for a person |
@@ -42,14 +42,14 @@ The types are the v2.5.0 ones, so existing webhook subscriptions keep matching.
 - **Every occurrence publishes `UPDATED_ALERT`** and takes the alert's next version. An evaluation that finds the same gap and the same evidence writes nothing on the alert and publishes nothing. A meta-alert has no evidence to compare: every evaluation that fails the same way is an occurrence.
 - **A snoozed alert still publishes.** The consumer holds the notifications of an alert whose `snooze.until` is ahead. Every transition that closes an alert clears its snooze.
 - **An acceptance past its `expiresAt` ends at the next evaluation.** It publishes `REOPENED_ALERT` with `acceptance_expired` when the gap is still there, `RESOLVED_ALERT` when it is gone. Nothing is published at the date itself.
-- **Meta-alerts** use the same types. Their `alert.fingerprint` is `evaluation.failed` (an evaluation could not read, evaluate or write, or found more alerts to open than one run writes; `alert.error` says why), and their `periodID` is `meta`. A consumer that only wants business discrepancies filters them out by fingerprint.
+- **Meta-alerts** use the same types. Their `alert.fingerprint` is `evaluation.failed` (an evaluation could not read, evaluate or write, or found more alerts to open than the rule allows; `alert.error` says why), and their `periodID` is `meta`. A consumer that only wants business discrepancies filters them out by fingerprint.
 
 ## Payload
 
 The payload carries the alert and the event as the API answers them, so a consumer reads one shape and can act without an API call:
 
 - `alert`: the alert as it stands **when the event is published**, in the shape of `GET /alerts/{alertID}`. The relay reads it at publish time, so it can already show a later transition. `alert.version` is the alert's version at that time.
-- `event`: the transition, as `GET /alerts/{alertID}/events` returns it. `event.id` is the event ID. `event.payload` holds the fields of the transition's record: `action`, `at`, `event`, `fromVersion`, `fromStatus`, `toStatus`, and, depending on the transition, `evaluation`, `reason`, `resolution`, `amount`, `actor`, `by` and `note`.
+- `event`: the transition, as `GET /alerts/{alertID}/events` returns it. `event.id` is the event ID. `event.payload` holds the fields of the transition's record: `action`, `at`, `event`, `fromVersion`, `fromStatus`, `toStatus`, and, depending on the transition, `evaluation`, `reason`, `resolution`, `amount`, `notable`, `actor`, `by` and `note`. A person's action also carries the fields it writes on the alert, such as `transactionRefs`. A field may be added: read those you need and ignore the others.
 
 Example `RESOLVED_ALERT` payload, after a corrective booking:
 
@@ -91,6 +91,9 @@ Example `RESOLVED_ALERT` payload, after a corrective booking:
       "fromVersion": "6",
       "fromStatus": "ack",
       "toStatus": "resolved",
+      "resolution": "manual",
+      "notable": "true",
+      "transactionRefs": "[\"client-funds#4182\"]",
       "actor": "ops@example.com",
       "by": "ops@example.com",
       "note": "Booked the missing transfer"
@@ -104,7 +107,7 @@ Example `RESOLVED_ALERT` payload, after a corrective booking:
 
 ## Delivery
 
-- **After the commit, through one relay.** No request publishes. `EventRelay` reads the control ledger's record feed after a cursor, publishes each alert transition in commit order, then moves the cursor. An evaluation or an action nudges it, and it also polls every 2 seconds. For an evaluation, the transitions commit in the same atomic batch as the capture.
+- **After the commit, through one relay.** No request publishes. `EventRelay` reads the control ledger's record feed after a cursor, publishes each alert transition in commit order, then moves the cursor. An evaluation or an action nudges it, and it also polls every 2 seconds. For an evaluation, the transitions commit in the same atomic batch as the capture, or, when hundreds of alerts move, in batches before it.
 - **At least once.** The cursor is an entity of the control ledger (`relay:events`), moved with compare-and-swap. A broker failure, or a crash between publish and cursor, publishes the same events again with the same IDs. A restore rewinds the cursor with the records, so the relay never republishes what the restore removed.
 - **No duplicate webhook deliveries.** Webhooks deduplicates on the broker message UUID, which is the event ID.
 - **One relay per Stack.** The relay runs on the replica that runs the scheduler, and only with a broker configured. Without a broker, the events wait in the control ledger and go out, from the first one, once a broker is configured.

@@ -72,8 +72,9 @@ the period and stamps the capture. A caller cannot choose it:
 `POST /rules/{id}/evaluate` has no `at` parameter (RFC 0022). A scheduled run keeps the
 cron instant it came due at only as the tick's name (`lastTick`); its capture
 belongs to the period of its read time, even when a late tick runs after a
-cut-off. A re-plan after a conflict reads the rule and the sources again and keeps `at`, so the
-period is the same unless the rule's period type changed; the capture's `readStartedAt` and `readEndedAt` give the actual read.
+cut-off. A re-plan after a conflict keeps the reading and `at` when only an alert moved.
+When the rule changed or another evaluation came in between, it reads the sources again at a new `at`,
+which can fall in the next period. The capture's `readStartedAt` and `readEndedAt` give the actual read.
 
 `alertlife.Load` reads the rule's active alerts **of that period** only (open, acknowledged or accepted), and
 none when the rule's gauge counts none. `alertlife.LoadFailing` adds the resolved alerts that fail again, and
@@ -99,8 +100,8 @@ The meta-alert `evaluation.failed` is operational — "the check gave no verdict
 reconcile" — so it is filed in the reserved period `meta`, whatever the rule's
 period type. It opens when the sources could not be read or evaluated (resolver
 timeout, budget exceeded, unknown template kind), the planner cannot use the outcomes (a fingerprint
-reported twice, an amount that is not an integer), the evaluation found more alerts to open than one
-run writes, or the control ledger refused the result for good.
+reported twice, an amount that is not an integer), the evaluation found more alerts to open than the
+rule allows (`maxAlerts`), or the control ledger refused the result for good.
 
 The next run that completes resolves it, whatever its verdict. Outside every reconciliation period,
 it never counts against a period's status. No evaluation can use the period
@@ -109,7 +110,7 @@ it never counts against a period's status. No evaluation can use the period
 ### 4. Period reconciliation status
 
 A period is **green** when it has no active alert, open or acknowledged. Read it with one
-`GET /alerts` filtered on `periodID`: without a `status` key, the list is the active view (the filter
+`GET /alerts` filtered on `periodID`: without the `status` parameter, the list is the active view (the filter
 is in [api.md](./api.md#get-alerts--list)). Add `ruleID` for one rule. The rules list's `alerts` tally does not answer the
 question, since it counts every period of the rule.
 

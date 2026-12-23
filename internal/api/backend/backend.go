@@ -13,7 +13,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/store"
 )
 
-// Service is what the HTTP handlers and the scheduler need from the service.
+// Service is what the HTTP handlers need from the service.
 //
 //go:generate mockgen -source backend.go -destination backend_generated.go -package backend . Service
 type Service interface {

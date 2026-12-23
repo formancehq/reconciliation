@@ -25,7 +25,7 @@ import (
 
 const (
 	// ErrValidation answers a request the service cannot take as sent: a
-	// malformed path ID, a body that is missing, not JSON, names an unknown
+	// malformed path ID, a body that is not JSON, names an unknown
 	// field or is too large, or a value the rule or the action refuses.
 	// details names what to fix when one field is at fault (RFC-0016).
 	ErrValidation = "VALIDATION"
@@ -87,8 +87,8 @@ func badPathID(w http.ResponseWriter, param string, err error) {
 	api.BadRequestWithDetails(w, ErrValidation, err, param)
 }
 
-// badBody answers a request body that is missing, is not valid JSON, names an
-// unknown field or is above the size limit: 400 VALIDATION, details "body".
+// badBody answers a request body that is not valid JSON, names an unknown
+// field or is above the size limit: 400 VALIDATION, details "body".
 func badBody(w http.ResponseWriter, err error) {
 	api.BadRequestWithDetails(w, ErrValidation, err, "body")
 }

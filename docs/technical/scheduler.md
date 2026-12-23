@@ -44,8 +44,8 @@ rule that is not still running from an earlier one:
    logs on every wake and is not evaluated: a start read as year 1 would be a window of two thousand
    years.
 3. It checks whether the rule's cron expression came due in the
-   window (`latestFiring`). A stored cron that never fires is never due. The window starts at the rule's last captured tick, else
-   at its creation, when that is earlier than the previous tick. So a scheduler
+   window (`latestFiring`). A stored cron that never fires is never due. The window runs from the rule's last captured tick, else
+   from its creation, to now. So a scheduler
    that was down runs the latest missed firing once (RFC 0022, Failover).
    Missed firings collapse into the latest, which it finds by
    searching back from now, in a few dozen cron lookups whatever the gap: a
@@ -177,7 +177,7 @@ the scheduler keeps ticking through it. So `GRACE_PERIOD`, the 10 s drain and
 the other `OnStop` hooks share the 25 s: a five-second routing grace and the
 drain fit (`TestShutdownGraceFitsTheStopBudget`), and a longer `GRACE_PERIOD`
 cuts the drain when the budget runs out; the hook logs it. An evaluation killed
-past that runs late, after the restart, and leaves no partial state: its commit is all or nothing.
+past that runs late, after the restart. If it was writing several batches, the alerts already written stay.
 
 The grace is a *shutdown* budget, not a bound on how long an evaluation may run.
 That bound is `EvaluationTimeout`.

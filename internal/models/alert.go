@@ -179,8 +179,8 @@ type Alert struct {
 }
 
 // AlertEventType discriminates the trigger of an event. Reopen is not a
-// distinct type: a fail event that takes the alert from RESOLVED to OPEN is one
-// (IsReopen).
+// distinct type: a fail event that takes the alert from RESOLVED or ACCEPTED to
+// OPEN is one (IsReopen).
 type AlertEventType string
 
 const (
@@ -220,14 +220,12 @@ type AlertEvent struct {
 	Payload      json.RawMessage `json:"payload,omitempty"`
 	At           time.Time       `json:"at"`
 	// IsReopen is true on a failure that opened a resolved or accepted alert
-	// again. An accepted alert reads as RESOLVED, so the previous status alone
-	// does not tell: a failure its acceptance covers leaves it RESOLVED, and is
+	// again. A failure on any other alert, or one that an acceptance covers, is
 	// an occurrence.
 	IsReopen bool `json:"isReopen"`
 	// TransactionID is the control-ledger transaction id of the write that
 	// recorded this event — the identifier of the exact ledger write behind the
-	// transition. That write is covered by the ledger's signed audit chain (every
-	// control-ledger write is audited), so an auditor with the ledger can locate
+	// transition. The Ledger audits every write, so an auditor with the ledger can locate
 	// and verify it; note this is the transaction id, NOT the bucket-wide audit
 	// sequence that indexes the Ledger audit API. Projection-only: set by the
 	// ledger-backed reader, never persisted.

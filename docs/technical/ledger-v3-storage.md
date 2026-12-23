@@ -124,9 +124,11 @@ Ledger's idempotency window (24 hours by default) returns the first outcome. Aft
 references of the writes make the replay fail with `ErrConflict` instead of counting twice.
 
 **Errors.** `mapError` classifies a refused batch by its Ledger `ErrorInfo` reason:
-`ErrConflict` (re-load and re-plan), `ErrUnavailable` (retry the same unit of work), or
-`ErrRejected` (never retried). A refusal with the gRPC code `Unavailable` is `ErrUnavailable`
-whatever its reason, since the Ledger sends every reason of its unavailable kind with that code. A gRPC `Internal` or `Unknown` with no reason, such as a stream
+`ErrConflict` (re-load and re-plan), `ErrUnavailable` (the same unit of work can be sent again),
+`ErrClaimed` (the marker of the request's `Idempotency-Key` exists), `ErrInvalid`
+(`METADATA_LIMIT_EXCEEDED`), or `ErrRejected`. The last two are never retried. A refusal with the gRPC
+code `Unavailable`, `DeadlineExceeded`, `ResourceExhausted`, `Aborted` or `Canceled` is
+`ErrUnavailable` whatever its reason. A gRPC `Internal` or `Unknown` with no reason, such as a stream
 reset, may have landed: it is `ErrUnavailable`, and a retry of the same unit of work replays a landed
 batch. A read (`mapReadError`) classifies the same transport failure as `ErrUnavailable`, so the
 API answers `503` for it whether it cuts a read or a commit; an `Internal` that carries a reason is the
@@ -138,8 +140,10 @@ Ledger's own error and stays `500`, except the reasons listed in `transientReaso
 The API's `Idempotency-Key` header ([api.md](./api.md#idempotency-key)) is stored as a claim marker on
 the control ledger (`controlstate/claim.go`, `ledgerstate/claim.go`).
 
-- **The marker rides on the first commit.** `controlstate.Claiming` wraps the service's store, and the
-  first unit of work a request commits carries the marker (`UnitOfWork.Claim`). It is the first
+- **The marker rides on a commit of the request.** `controlstate.Claiming` wraps the service's store, and the
+  first unit of work a request commits, unless it is marked `Partial`, carries the marker
+  (`UnitOfWork.Claim`). An evaluation written in several batches carries it on the last one, with its
+  capture, and a checked resolution on the batch that closes the alert. It is the first
   transaction of the batch: reference `idem:{h}`, one unit of `CSR` from the gauge of the first
   entity the unit writes back to itself, with the request's fingerprint and operation in its metadata. The marker exists if and only
   if the write landed, and it never changes afterwards. It carries no record kind, so `Records` and
@@ -265,8 +269,8 @@ The rules list reads its alert counts from the gauges: `−balance(pool:rule:{id
 rule's open alerts, and the same for `ACK` and `ACCEPTED`. A page of rules costs two `ListAccounts`
 calls, the rules, then their sequences and gauges, with no scan of alerts. Startup recovery reads the gauges the same way, to find the deleted
 rules whose alerts are not closed yet.
-An evaluation reads its rule's gauge with the rule and lists no alert when it counts none, and a repeated `DELETE` reads it
-to know whether its sweep is finished.
+An evaluation reads its rule's gauge with the rule and lists no alert when it counts none. A `DELETE`
+reads no gauge: it lists the open and acknowledged alerts, and closes them.
 
 Do not count alerts with `AggregateVolumes` over alert accounts without a `status` filter: it sums
 every asset of every account, resolved history included.

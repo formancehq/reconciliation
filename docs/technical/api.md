@@ -293,7 +293,7 @@ curl "${RECON_URL:-http://localhost:8081}/alerts?status=OPEN&severity=high"
 ```
 
 Every match is exact, on an indexed metadata field of the control ledger: there is no prefix, no
-"one of several values", no exclusion and no date filter. An empty value (`status=`) is no filter.
+"one of several values" and no exclusion. Only a rule's timeline has a date filter. An empty value (`status=`) is no filter.
 
 These return `400 VALIDATION`, so that a typo never looks like a filtered answer: a parameter the
 endpoint does not read, the same parameter twice, and a value the parameter does not take.
@@ -399,7 +399,7 @@ the absence as green reports a dead scheduler as a clean book.
 They exist so a caller can answer "did this rule actually run, and what did it say?" from the rules
 list alone, instead of one [`GET /rules/{id}/captures`](#get-rulesidcaptures--evaluation-history-captures)
 call per rule. A stack whose scheduler is down raises no alerts and otherwise looks reconciled.
-`lastEvaluatedAt` is not a filter key: to find the rules that have not run since a cutoff, read
+`lastEvaluatedAt` is not a filter: to find the rules that have not run since a cutoff, read
 the list and compare on the client.
 
 ##### Live alert tally: `alerts`
@@ -492,6 +492,7 @@ work, or in several when it moves hundreds of alerts
   "ruleVersion":     4,
   "startedAt":       "…",
   "transitionCount": 1,
+  "actor":           { "source": "token", "subject": "…" },
   "notable":         true,
   "evidence":        [ { "fingerprint": "asset:USD/2", "passed": false, "evidence": {…} }, … ]
 }
@@ -500,7 +501,8 @@ work, or in several when it moves hundreds of alerts
 The response is the capture as stored, so a later read and a replay under the same `Idempotency-Key`
 give the same one. `evidence` lists every passing and failing fingerprint with the values used for
 its verdict; a large one is kept as a summary ([templates.md](./templates.md#evidence-size)), and an
-error has none, unless it found more alerts than the rule allows. On an `account_differences` rule
+error has none, unless it found more alerts than the rule allows or, with one alert per account, the
+control ledger refused the result. On an `account_differences` rule
 it holds the figures of the run and names no account
 ([templates.md](./templates.md#6-account_differences)). `transactionID` is the control-ledger
 transaction of the capture. `startedAt` and `capturedAt` are when the read of the sources started
@@ -561,7 +563,7 @@ has. To read the runs of a past date, use the timeline's `startTime` and `endTim
 
 An outcome's evidence above 4 KiB, and the evidence of a capture above 12 KiB, is a summary (see
 [templates.md](./templates.md#evidence-size)). A capture of an `ERROR` evaluation carries
-`error`, cut to 1 KiB (`alertlife.ErrorBytes`; whole in the response of the evaluation), and `failedStage`: `read` when a ledger read
+`error`, cut to 1 KiB (`alertlife.ErrorBytes`), in the response of the evaluation too, and `failedStage`: `read` when a ledger read
 failed, `commit` when the evaluation found too many alerts to open, or the control ledger refused the
 result for good (for example past its metadata limits; the result is then replaced by the capture of the
 refusal), `evaluate` otherwise, including outcomes the planner cannot use. The `evaluation.failed`
@@ -610,7 +612,7 @@ field. A page is one read on the control ledger. The list takes these [filters](
 | Parameter | Value |
 |---|---|
 | `ruleID` | A rule id. The name is `ruleID`, as in the response: `ruleId` returns `400 VALIDATION`. |
-| `status` | `OPEN`, `ACKNOWLEDGED`, `ACCEPTED`, or `RESOLVED`. Values are case-sensitive. `ACCEPTED` returns the alerts whose acceptance still holds. Absent, the open and the acknowledged ones. |
+| `status` | `OPEN`, `ACKNOWLEDGED`, `ACCEPTED`, or `RESOLVED`. Values are case-sensitive. `ACCEPTED` includes an alert past its `expiresAt`, until a run judges it. Absent, the open and the acknowledged ones. |
 | `fingerprint` | A fingerprint, for example `asset:USD/2`. |
 | `periodID` | A period, for example `2026-03`, `continuous` or `meta`. |
 | `severity` | `info`, `low`, `medium`, `high`, or `critical`. Another value returns `400 VALIDATION`. |
@@ -641,7 +643,7 @@ acknowledged.
   "snooze":           { "until": "…", "by": "…", "at": "…", "note": "…", "actor": { … } },
   "labels":           { "team": "treasury" },
   "updatedAt":        "…",
-  "version":          "3"
+  "version":          3
 }
 ```
 
@@ -728,7 +730,8 @@ like any other, with the trigger `resolve`, whatever it finds:
 - the gap is still there: the alert stays open and the answer is `409 INVALID_TRANSITION`;
 - the evaluation failed: the alert stays as it was and the answer is `503`. The `evaluation.failed`
   meta-alert opens, as after any failed run;
-- someone else changed or closed the alert meanwhile: the answer is `409 CONFLICT`.
+- someone else closed or accepted the alert meanwhile, or changed it since the version in `If-Match`: the
+  answer is `409 CONFLICT`.
 
 A refused request can be sent again under the same `Idempotency-Key`: it runs the check again. A
 periodic rule, a rule that is turned off, a deleted rule and the meta-alerts are resolved without the
@@ -851,7 +854,7 @@ Every item uses a common envelope:
 
 | `category` | `kind` | `payload` |
 |---|---|---|
-| `rule` | `rule.created`, `rule.updated`, `rule.deleted` | `snapshot` of the rule, `actor` (who made the change) |
+| `rule` | `rule.created`, `rule.updated`, `rule.deleted` | `actor` (who made the change) and `snapshot`, the rule as the change left it. A deletion has no `snapshot`: the change before it holds the last one |
 | `evaluation` | `evaluation.completed` | the capture |
 | `alert` | `alert.opened`, `alert.occurred`, `alert.reopened`, `alert.auto_resolved`, `alert.resolved` | `alertID`, `prevStatus`, `newStatus`, and a nested `payload` with `fingerprint`, `periodID` and `resolution` (empty when the transition is not a resolution) |
 
@@ -943,7 +946,7 @@ All endpoints share the `ErrorResponse` shape. The mapping is in
 
 | HTTP | `errorCode` | When |
 |---|---|---|
-| 400 | `VALIDATION`                | Unknown templateKind, invalid spec, invalid list filter, unknown query parameter, a missing note on an acceptance, a token that names no subject, an invalid `expiresAt`, `until` or transaction reference, or a value past its bound (below). Also a path ID that is not a UUID (`details` names the parameter, `ruleID` or `alertID`) and a body that is missing, is not valid JSON, names an unknown field, or is above 1 MiB (`details` is `body`) |
+| 400 | `VALIDATION`                | Unknown templateKind, invalid spec, invalid list filter, unknown query parameter, a missing note on an acceptance, a token that names no subject, an invalid `expiresAt`, `until` or transaction reference, or a value past its bound (below). Also a path ID that is not a UUID (`details` names the parameter, `ruleID` or `alertID`) and a body that is not valid JSON, names an unknown field, or is above 1 MiB (`details` is `body`) |
 | 401 | none                        | Missing or invalid token, or a token without the `reconciliation:read` or `reconciliation:write` scope the method needs. The go-libs auth middleware answers before the service, with no body: there is no 403 |
 | 404 | `NOT_FOUND`                 | Resource doesn't exist, or the rule is deleted. Also a path no route serves (`no route GET /path`), answered before auth |
 | 405 | `VALIDATION`                | A method the path does not take (`method PUT is not allowed on /rules`), answered before auth. The `Allow` header lists the methods it takes. The enum has no code of its own for it |

@@ -116,7 +116,7 @@ sequenceDiagram
   which claims the next version of the sequence. Almost every evaluation is one unit of work. One that
   moves hundreds of alerts is several, and its capture comes with the last (§6b).
 - **Conflicts re-plan.** Every transition, an occurrence included, expects the alert's version. When a
-  person acted on an alert, or its acceptance expired, the evaluation loads the state and plans again
+  person acted on an alert, the evaluation loads the state and plans again
   from the same reading: the sources did not change their answer. When the rule changed or another
   evaluation committed, it reads the sources again (5 attempts). The run then takes the time of the new
   reading (`Run.Now`), and the period of that time: with the time it started, an alert that the other evaluation
@@ -210,7 +210,7 @@ it left the result. Alerts of other periods never move.
   the same unit of work, with an event ID (UUIDv7). `GET /alerts/{id}/events` reads them, and the
   relay publishes them (§8).
 - **A reopen** keeps the alert's identity (`id`, rule, period, fingerprint, `firstSeenAt`) and its
-  occurrence count, to which a failure adds one and an expiry nothing. It drops the previous acknowledgement, resolution and acceptance, which stay in the records.
+  occurrence count, to which the reopen adds one. It drops the previous acknowledgement, resolution and acceptance, which stay in the records.
 - **Snooze** is a write with no status move (§5).
 
 ---
@@ -268,12 +268,10 @@ flowchart LR
 - **A rule deletion** is a rule change, then a sweep (`rulelife.CloseAlerts`) that resolves the
   rule's open and acknowledged alerts in batches of 100. The sweep lists the rule's `open` and
   `ack` alerts through the `status` and `rule` indexes, so it never reads a resolved or
-  accepted alert. Accepted alerts stay accepted. Before the sweep, the `DELETE` reads the rule's
-  gauge `pool:rule:{id}`: when it counts no open and no acknowledged alert, there is nothing to sweep,
-  so a repeated `DELETE` reads no alert. A rule whose gauge was never
-  written has no active alert. The rule is already deleted when the sweep starts, so a gauge that
-  cannot be read and a sweep cut short both answer `503`; a second `DELETE` finishes the sweep, and so does the next startup (`PortService.Recover`), which finds the rule
-  through its gauge.
+  accepted alert. Accepted alerts stay accepted. A `DELETE` repeated after the sweep finds none and
+  writes nothing. The rule is already deleted when the sweep starts, so a sweep cut short answers
+  `503`; a second `DELETE` finishes it, and so does the next startup (`PortService.Recover`), which
+  finds the rule through its gauge `pool:rule:{id}`.
 
 The *current* closure is on the alert's account; every earlier closure across reopens is in the
 alert's activity records.
@@ -294,7 +292,7 @@ consumer concern (the Webhooks module, a future digest).
 
 ```mermaid
 flowchart LR
-    S[POST /alerts/id/snooze<br/>until = T, by, note] --> M(snooze fields set<br/>+ alert.snoozed)
+    S[POST /alerts/id/snooze<br/>until = T, note] --> M(snooze fields set<br/>+ alert.snoozed)
     M -- POST /alerts/id/unsnooze --> Lift[snooze cleared<br/>+ alert.unsnoozed]
     M -.resolve / auto / accept / deletion.-> Clr[snooze cleared in the closing write]
 ```
@@ -336,8 +334,8 @@ verdict `error` and its capture records the error, in the same unit of work. The
 completes, whatever its verdict, resolves the meta-alert (`auto`).
 
 `evaluation.failed` is the only meta-alert, one per rule. Outside any reconciliation period, it never
-counts against a period's status, and the evaluation's summary (opened, occurred) counts data alerts
-only. It is resolved by hand without the check.
+counts against a period's status, but the capture's `transitionCount` counts its transitions. It is
+resolved by hand without the check.
 
 ---
 
@@ -364,17 +362,17 @@ an event. Opening the first 200 would look like the whole. Resolutions and occur
 
 **The Ledger limits a batch, and the evaluation hides it.** The Ledger refuses a batch above 1 MiB of metadata,
 or above 4,096 entries in its execution plan (Ledger `main` `33b01bc66`, `--metadata-max-command-bytes` and
-`--max-execution-plan-size`, checked before the write enters Raft). An alert that opens takes 16 entries, and an
-accepted alert that reopens 26, one per metadata field. `alertlife.Plan` cuts the transitions into batches under
+`--max-execution-plan-size`, checked before the write enters Raft). An alert that opens takes 17 or 18 entries, and an
+accepted alert that reopens about 25: one per metadata field written or removed, and four more. `alertlife.Plan` cuts the transitions into batches under
 `controlstate.MaxUnitBytes` (768 KiB) and `controlstate.MaxUnitEntries` (3,072), as `UnitOfWork.Bytes` and
-`WriteEntries` measure them. About 190 alerts open in one batch.
+`WriteEntries` measure them. About 170 alerts open in one batch.
 
 - **One reading.** Every batch writes what one reading of the sources found. The sources are never read between
   two batches: the alerts would then come from two different instants.
 - **The capture comes last**, with `transitionCount` for the whole evaluation. An evaluation that has a capture is
   complete. An evaluation that was cut short has none.
 - **Each batch claims the next version of the rule's sequence.** When a person acts on an alert between two
-  batches, or an acceptance expires, the rest is planned again from the same reading; the alerts already written
+  batches, the rest is planned again from the same reading; the alerts already written
   stay as they are. A rule change makes the evaluation read the sources again, at a new time. When another evaluation of the
   rule starts to write, this one stops (`ErrSuperseded`, `409 CONFLICT` on demand): the newer reading judges
   every alert, those already written included.

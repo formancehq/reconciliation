@@ -18,11 +18,11 @@ The prototype store, its adapter, the Ledger events sink, the prototype chart, p
 
 ### S0, EN-2750: delete the legacy product and Postgres
 
-Nothing to take from the spike: it starts from the prototype branch, which had already removed Postgres. Apply the ticket on `main` as written. It is done when the branch builds without Postgres, bun or the payments SDK; `internal/models` still carries `bun.BaseModel` tags on the spike, which S4 removes.
+Nothing to take from the spike: it starts from the prototype branch, which had already removed Postgres. Apply the ticket on `main` as written. It is done when the branch builds without Postgres, bun or the payments SDK.
 
 ### S1, EN-2751: Ledger v3 transport and client core
 
-- **Take:** `internal/ledger/client.go` (Apply, `ApplyIdempotentReplay` with the `ledger-apply-replayed` trailer, signing hooks), `signing.go`, `pages.go` (paged accounts and transactions, oldest first), `transaction.go` (lookup by ID or reference); `internal/ledgerauth` (granular scopes, `RuntimeScopes`, `ProvisioningScopes`, no `god` claim); `internal/controlstate/ledgerstate/discovery.go` (protocol and limits at startup).
+- **Take:** `internal/ledger/client.go` (Apply, `ApplyIdempotentReplay` with the `ledger-apply-replayed` trailer, signing hooks), `signing.go`, `pages.go` (paged accounts and transactions, oldest first), `transaction.go` (lookup by ID or reference); `internal/ledgerauth` (granular scopes, `RuntimeScopes`, `ProvisioningScopes`, no `god` claim); `internal/controlstate/ledgerstate/discovery.go` (protocol at startup).
 - **Tests:** `client_retry_test.go`, `client_protocol_test.go`, `bufconn_test.go`, `signing_test.go`, `ledgerauth/token_test.go`, `transaction_it_test.go`, `TestIntegration_LeastPrivilegeScopes` (needs a Ledger with auth and TLS), `TestIntegration_CheckProtocol`.
 - **Ticket predates the spike:** the scope list. The runtime needs `ReadLedger`, `ReadAccount`, `ReadTransaction`, `WriteTransaction` and `ReadOps`, and no `ReadQuery` or `ReadAudit` (`ReadAudit` left with the audit API on 2026-12-04) (checked on Ledger `main` `d1f02f137`, RFC 0022 `e2fe0f8`). No `Barrier` before reads: they are linearizable.
 - **Not in the spike:** the runtime holding only the runtime scopes by default (today it also claims the provisioning ones); dropping the `--ledger-auth-superuser` opt-in.
@@ -42,7 +42,7 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 ### S4, EN-2754: domain contract and ControlState port
 
-- **Take:** `internal/controlstate/controlstate.go` (`Load`, `Commit(UnitOfWork)`, `Receipt`, `Lister.ListPage`, `RecordReader`, `Feeder`, errors `ErrConflict`, `ErrInvalid`, `ErrInvalidCursor`, `ErrUnavailable`, `ErrRejected`); `memstate` (the reference adapter); `controlstatetest/suite.go` (43 scenarios); `internal/models`; `internal/engine` (resolvers and limits, no CEL since `897bed30`).
+- **Take:** `internal/controlstate/controlstate.go` (`Load`, `Commit(UnitOfWork)`, `Receipt`, `Lister.ListPage`, `RecordReader`, `Feeder`, errors `ErrConflict`, `ErrInvalid`, `ErrInvalidCursor`, `ErrUnavailable`, `ErrRejected`); `memstate` (the reference adapter); `controlstatetest/suite.go` (the contract suite); `internal/models`; `internal/engine` (resolvers and limits, no CEL since `897bed30`).
 - **Tests:** the contract suite on memory (`memstate`) and on Ledger `main` (`TestIntegration_ControlStateContract`), `TestIntegration_RejectedBatchFreesItsReferences`.
 - **Ticket predates the spike:** `ErrBusinessRule` (422). RFC 0022 has no 422: a business-rule breach is `VALIDATION`, a forbidden action `INVALID_TRANSITION` (409).
 
@@ -54,14 +54,14 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 ### S7, EN-2757: live data-ledger reads
 
-- **Take:** `internal/ledger/resolver.go` (grouped aggregates, collapsed colors, an amount that is not a canonical integer fails the read).
-- **Tests:** `client_color_test.go`, `client_grouped_test.go`, `volume_balance_test.go`, `translate_query_test.go`, `resolver_it_test.go`, `templates_it_test.go`.
+- **Take:** `internal/ledger/resolver.go` (aggregates per asset, collapsed colors, an amount that is not a canonical integer fails the read).
+- **Tests:** `client_color_test.go`, `volume_balance_test.go`, `translate_query_test.go`, `resolver_it_test.go`, `templates_it_test.go`.
 - **Not in the spike:** per-RPC deadlines, the read time per source in the capture. An evaluation as a whole has five minutes to read its sources (`22a1703a`).
 - **Not planned:** parallel source reads (decided 2026-12-04). With EN-1480, a rule's ledger sources are read in one call at one cut, so a parallel loop would only read values already in memory. It would still help `account_metadata` sources and a Ledger without the batched read, which does not justify the goroutines, cancellation and bursts of reads it adds. Sources stay read one by one as the fallback. Reopen only if EN-1480 misses Ledger 3.0.
 
 ### S8, EN-2758: rule store with versions
 
-- **Take:** the `ledgerstate` adapter core (`Load` in one `ListAccounts`, `Commit` to one `Apply`, `List`, `ListPage`, `Records`, `Feed`, error classification); `internal/controlstate/rulelife` (create, update, enable, delete with option B: a rule change claims the rule's sequence; paged sweep); `api/service/port_rule.go`.
+- **Take:** the `ledgerstate` adapter core (`Load` in one `ListAccounts` per 1,000 entities, `Commit` to one `Apply`, `List`, `ListPage`, `Records`, `Feed`, error classification); `internal/controlstate/rulelife` (create, update, enable, delete with option B: a rule change claims the rule's sequence; paged sweep); `api/service/port_rule.go`.
 - **Tests:** the contract scenarios on rule changes, deletion and on/off; `TestIntegration_ReconRuleDeletion`; `TestPortRuleLifecycle`, `TestPortPatchWithoutIfMatchDoesNotLoseAConcurrentChange`.
 - **Ticket predates the spike:** "a guarded token move". The version is the `V` balance, claimed by transaction reference; a `PATCH` without `If-Match` expects the version it read.
 
@@ -79,7 +79,7 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 ### S12, EN-2762: HTTP API and boot
 
-- **Take:** `internal/api` (router, `If-Match`, `ETag` from the version, error mapping), `PortService` wiring and startup in `cmd/ledger.go` (Discovery, signing key, `Claim`, `Provision`, `Recover`), `openapi.yaml`; `POST /rules/preview` (`api/service/preview.go`, `api/evaluation.go`), in `v3.0.0` since 2026-12-04, with the capture's `verdict` and `failedStage` instead of `result` and `pit`.
+- **Take:** `internal/api` (router, `If-Match`, `ETag` from the version, error mapping), `PortService` wiring and startup in `cmd/ledger.go` (Discovery, signing key, `Claim`, `Provision`, `Recover`), `openapi.yaml`; `POST /rules/preview` (`api/service/preview.go`, `api/handlers.go`), in `v3.0.0` since 2026-12-04, with the capture's `verdict` and `failedStage` instead of `result` and `pit`.
 - **Tests:** `handlers_test.go`, `preview_test.go`, `TestPortErrMapsLostRacesToConflict`, `TestPortRecoverFinishesCutDeletions`.
 - **Ticket predates the spike:** the 422 row (no 422, see S4).
 - **Not in the spike:** `VERSION_MISMATCH` instead of `CONFLICT`; `Retry-After` on 503. Both left `v3.0.0` (decided 2026-12-03). The `Idempotency-Key` header is in the spike since 2026-12-07: take `internal/api/idempotency.go`, `controlstate.Claiming` and the claim marker of the Ledger adapter (see `control-ledger-layout-spike.md`, Idempotency-Key).
@@ -95,7 +95,7 @@ Nothing to take from the spike: it starts from the prototype branch, which had a
 
 Each slice updates the documents that own what it changes, as listed in [AGENTS.md](../../AGENTS.md#docs).
 
-- **Kept, and updated with their slice:** the PRD, ADR-003, ADR-004 and ADR-006, and the pages under "Current behavior" in [README.md](./README.md). The drafts of the v3.0.0 contract and events, and the K/V RFC, which describes the storage port.
+- **Kept, and updated with their slice:** the PRD, ADR-003, ADR-004 and ADR-006, and the pages under "Current behavior" in [README.md](./README.md). The draft of the v3.0.0 events (the contract is `openapi.yaml`), and the K/V RFC, which describes the storage port.
 - **Back with a later slice:** [audit-chain-v3.md](./audit-chain-v3.md) and [audit-verification.md](./audit-verification.md) with signing and the audit API (P1, P6). The `stale_holds` template (P7): its [design](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/docs/technical/stale-holds.md) and its [code](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/internal/templates/stale_holds.go) are kept at `f2456dc4`.
 - **Outside this epic:** the lettering documents, which follow ADR-005.
 - **Archived:** see [archive](../archive/README.md).

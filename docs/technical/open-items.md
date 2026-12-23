@@ -158,7 +158,7 @@ still tells open from closed, but only for the item as a whole.
 
 For each segment, in the order the spec lists them:
 
-1. Compute the cutoff from the evaluation instant `in.PIT`, the segment's limit and the calendar.
+1. Compute the cutoff from the evaluation's time, which `Evaluator` does not pass today, the segment's limit and the calendar.
    The cutoff is the first entry instant that is still on time. It is a pure function, with no read
    (see [Calendar and business days](#calendar-and-business-days)).
 2. Build the query:
@@ -166,7 +166,7 @@ For each segment, in the order the spec lists them:
    With `meaning: entered`, the range is `metadata[key] < cutoff`. With `meaning: due`, it is
    `metadata[key] <= now - grace`. The cutoff is an integer in the key's encoding: epoch
    microseconds for `datetime`.
-3. List the matched accounts with `ListAccounts`, under the budget that remains for the run. Over
+3. List the matched accounts with `ListHoldings`, under the budget that remains for the run. Over
    the budget, the read stops and the evaluation fails. It never truncates.
 4. For each account, read its balance in the asset, summed across colors, and its clock value.
    - A zero balance counts in `itemsZero` and is dropped. On an EPHEMERAL book this does not happen,
@@ -183,12 +183,10 @@ For each segment, in the order the spec lists them:
 
 The new reads, compared with today's templates:
 
-- `engine.Account` carries no balance today, and `accountFromProto` keeps only the address and the
-  metadata. `open_items` needs the per-account balance, so the account view gains its volumes. The
-  Ledger already returns them on `ListAccounts` (`Account.volumes`).
-- Recon's query dialect has no `has asset` leaf. The template adds the condition through the
-  translation path itself (`ledgerschema`), not through the public query dialect, so a rule's own
-  `query` keeps today's grammar. Whether the dialect should accept it too is an open decision.
+- `open_items` needs the per-account balance. `LedgerResolver.ListHoldings`, built since for
+  `account_differences`, lists the accounts that hold an asset, with their volumes and metadata.
+- Recon's query dialect has no `has asset` leaf. `ListHoldings` adds the condition to the translated
+  query itself, not through the public query dialect, so a rule's own `query` keeps today's grammar. Whether the dialect should accept it too is an open decision.
 
 ### Items with no entry time
 
@@ -239,9 +237,8 @@ segment has at least one open item that is late or has no readable entry time.
   feed breaks, every live item becomes late at once, and an inbox gets one alert per item. The
   segment aggregate names the problem once, and the evidence names the items.
 
-The acceptance window compares the gap in `excursion`: the late and undated amount in minor units. It is the
-same key `balance_bounds` uses, with the same meaning: what lies beyond the bound, here a bound of
-zero late funds. An acceptance without a `limit` reopens when the late amount changes. One with a `limit`
+The acceptance compares the outcome's `Gap`: the late and undated amount in minor units. The evidence shows
+it as `excursion`, as `balance_bounds` does: what lies beyond the bound, here a bound of zero late funds. An acceptance without a `limit` reopens when the late amount changes. One with a `limit`
 holds while the amount stays on the same side and within it. One item that leaves and
 another that arrives with the same amount keep the total, so an acceptance can hide a new item.
 `itemsOverdue` is in the evidence, but the planner compares amounts only.
@@ -323,8 +320,8 @@ recorded in the evidence as `cutoff`.
 
 | Option | For | Against |
 |---|---|---|
-| **A. Inline in the spec** (recommended for the first version) | The rule revision carries the calendar, so the audit trail shows which holidays a verdict used. No new entity, API or lifecycle. One rule per book with a limit table needs one calendar. | Each rule repeats its holidays, and each needs an edit once a year. |
-| B. A named calendar, stored on the control ledger | Edited once, shared by rules. | A new entity with its own API, versions and events. A calendar edit changes verdicts of rules that did not change, so the rule's own revision no longer explains its verdict. |
+| **A. Inline in the spec** (recommended for the first version) | The rule version carries the calendar, so the audit trail shows which holidays a verdict used. No new entity, API or lifecycle. One rule per book with a limit table needs one calendar. | Each rule repeats its holidays, and each needs an edit once a year. |
+| B. A named calendar, stored on the control ledger | Edited once, shared by rules. | A new entity with its own API, versions and events. A calendar edit changes verdicts of rules that did not change, so the rule's own version no longer explains its verdict. |
 | C. Calendars built into the binary (TARGET2, UK bank holidays) | No input from the customer. | Holiday data ships with releases, and a customer's own closing days are not covered. |
 
 Out of scope, with calendar days only, is not an option for these books (see above).
@@ -340,7 +337,7 @@ Rules for option A, all checked at rule creation:
   defined reads as "no holidays", which is a silent zero (invariant 2). Failing makes someone update
   it.
 - `calendarDigest` in the evidence is the SHA-256 of the canonical calendar, so two alerts can be
-  compared without reading the rule revisions.
+  compared without reading the rule versions.
 
 A `duration` limit ignores the calendar. A `calendarDays` limit uses the calendar's time zone for
 the day boundary, and the spec must carry `timeZone` for it.
@@ -356,7 +353,7 @@ A limit table in one rule, with one outcome per segment, is the recommendation.
   that shows the whole pipeline. One place to change when the customer adds a state.
 - **What one rule costs.** Severity is a rule property. Every alert of a rule takes `rule.Severity`.
   If `suspended` must page and `pending` must not, they need two rules. A rule edit, such as a new
-  limit for one state, is a new revision of the rule for every state, so the timeline shows one edit
+  limit for one state, is a new version of the rule for every state, so the timeline shows one edit
   where per-state rules would show it on the one state.
 
 Severity per segment would need `Outcome.Severity` through `alertlife`, which `stale_holds` already
@@ -645,7 +642,7 @@ Asks that would make the template simpler or cheaper, none blocking:
 | D3 | Per-state limits: one rule with a segment table, or one rule per state. | One rule per severity level, each with its table. Per-segment severity is later work. |
 | D4 | Groups as evidence only, or as fingerprints with a group cap. | Evidence only. A per-group alert is a declared segment. |
 | D5 | Push `has asset` always (the customer builds the index), or make it optional for ledgers without it. | Always. Rule creation names the missing index, as it does for a metadata key. #2779 does not change this: rc.6 needs it to drop released items, and after #2779 it still drops accounts that hold another asset only. It becomes redundant only for EPHEMERAL accounts with one asset, and the template cannot know that from the query. |
-| D6 | The read path: plumb account volumes into `engine.Account` for this template, and add `has asset` to the query translation only, not to the public query dialect. | Yes to both. The public dialect can follow if a rule needs `has asset` in its own query. |
+| D6 | The read path: plumb account volumes into `engine.Account` for this template, and add `has asset` to the query translation only, not to the public query dialect. | Yes to both, built since as `ListHoldings` for `account_differences`. The public dialect can follow if a rule needs `has asset` in its own query. |
 | D7 | Grace on a `due` key: the segment limit applies to the fallback only, or a separate `grace` field. | A separate optional `clock.grace`, so `limit` always means "time allowed after entry". |
 | D8 | `ledgerFilter` in the Ledger's text form (a formatter in reconciliation) or its JSON form. | Text form. It is what an operator pastes into the Ledger console. |
 | D9 | When `open_items` ships: phase 4 with `stale_holds` (P7), or earlier for the customer behind PROD-17. | Phase 4, replacing `stale_holds` rather than adding beside it. Ledger rc.6 is enough. |

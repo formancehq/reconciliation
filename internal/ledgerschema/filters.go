@@ -12,7 +12,7 @@ import (
 // QueryFilter builders. The ledger's list and aggregate RPCs take a
 // commonpb.QueryFilter proto (the ledger's filterexpr text parser is server-side
 // only), so the client constructs the proto directly. Every read is ad hoc: the
-// control ledger registers no prepared queries (see schema.go).
+// control ledger registers no prepared queries.
 
 // FilterAddressPrefix matches accounts whose address starts with prefix
 // (filterexpr: `address == "<prefix>*"`).

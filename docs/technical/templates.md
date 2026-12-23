@@ -85,7 +85,8 @@ A `metadata[<key>]` filter needs the target ledger to have declared that key's t
 ## Too many alerts
 
 An evaluation that finds more than 200 alerts to open or reopen fails: no data alert moves, and
-`evaluation.failed` says how many there were. A rule that fans out over many assets, or with one alert per
+`evaluation.failed` says how many there were. An alert that reopens because its acceptance ends does not
+count. A rule that fans out over many assets, or with one alert per
 account, can reach it. A rule with one alert per account can set another limit, `maxAlerts`. The reasons are in
 [workflows.md §6b](./workflows.md#6b-what-one-evaluation-writes).
 
@@ -196,7 +197,7 @@ Every template uses the shared named-source shape below.
 | `label` | Optional operator-facing name. It does not replace `id` in machine references. |
 | `kind` | Optional; defaults to `ledger`. Supported values are `ledger` and `account_metadata`. |
 | `ledger` | Required ledger name. |
-| `query` | Required, with at least one predicate; validated against the ledger before persistence. An empty query (`{}`, `""`) is refused as missing: it would read the whole ledger, whose balances sum to zero in double entry, so the rule would pass without checking anything. |
+| `query` | Required, with at least one predicate; validated against the ledger before persistence. An empty query (`{}` or `null`) is refused as missing: it would read the whole ledger, whose balances sum to zero in double entry, so the rule would pass without checking anything. |
 | `asset` | Required: a valid asset code, or `*` on a `ledger` source. With a code, one source produces one declared asset amount, summed across every Ledger color bucket (see below). |
 | `metadataKey` | Required for `account_metadata`, refused on a `ledger` source; the matched accounts' integer values are summed. |
 

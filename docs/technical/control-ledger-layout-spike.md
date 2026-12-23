@@ -83,7 +83,7 @@ The new layout keeps one gauge, one rule, one counter and one alert account per 
 
 Reading the numbers:
 
-- **About 10 ms is the floor of any read on this node.** It is the linearizable read barrier, so a single call costs the same whatever it reads. That is why one `ListAccounts` on 3 addresses is three times faster than 3 `GetAccount`.
+- **About 10 ms is the floor of any read on this node.** It is the linearizable read barrier, so a single call costs the same whatever it reads. The Ledger no longer waits there since `05498a0ba` (formancehq/ledger#2860, 2026-12-23): the barrier now costs well under 1 ms, and the times of this table are higher than what that Ledger answers. That is why one `ListAccounts` on 3 addresses is three times faster than 3 `GetAccount`.
 - **The aggregation rule is confirmed.** Without a `status` filter, `AggregateVolumes` visits every alert account, resolved history included, and doubles its cost at 2,000 alerts. That cost grows with the history. With the filter, or with the gauges, the cost stays at the floor.
 - The gauge read is one point read per rule, and needs neither a scan nor the read index.
 

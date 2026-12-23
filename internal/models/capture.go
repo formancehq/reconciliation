@@ -23,15 +23,9 @@ func (v Verdict) Valid() bool {
 }
 
 // Capture is one immutable evaluation record read back from the control ledger
-// (ADR-003). Every rule evaluation mints a capture transaction in the
-// `capture:rule:{ruleID}:per:{period}` bucket carrying this self-describing
-// snapshot. Its evidence contains every outcome and the exact values used by
-// that evaluation. It is reconstructed from the capture
-// transaction's metadata plus its ledger id.
-//
-// Unlike an AlertEvent (the alert transition timeline, sink-gated), a Capture is
-// a first-class ledger transaction, so a rule's capture history is queryable live
-// via ListTransactions on the bucket address.
+// (ADR-003): the record of kind `capture` that every evaluation writes on its
+// rule's sequence. Its evidence contains every outcome and the exact values used
+// by that evaluation, or a summary above the evidence budget.
 type Capture struct {
 	// TransactionID is the ledger-local id of the capture transaction — a stable
 	// handle for the record within the control ledger.

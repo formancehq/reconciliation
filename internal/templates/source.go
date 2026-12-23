@@ -94,7 +94,7 @@ func (s Source) validate(path string) error {
 	case s.Ledger == "":
 		return refuse("ledger", "is missing a ledger")
 	case ledgerschema.IsEmptyQuery(s.Query):
-		// A query with no predicate ({}, "") would read the whole ledger, whose
+		// A query with no predicate ({}, null) would read the whole ledger, whose
 		// balances sum to zero: it counts as missing.
 		return refuse("query", "is missing a query")
 	}

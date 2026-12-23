@@ -264,7 +264,8 @@ equals the alert's latest records no occurrence and sends no event. In `rule` mo
 totals, so a change on any account sends one. In step 2 the event also carries `entered`, `left` and
 `changed`, as numbers.
 
-`POST /rules/{id}/evaluate` and `POST /rules/preview` return the figures and name no account. They listed 50 accounts
+`POST /rules/{id}/evaluate` returns the figures and names no account. `POST /rules/preview` does the same, except with
+`alertPer: account`, where it also returns one outcome per account above its limit. They listed 50 accounts
 until 2026-12-21; the owner removed that list, which the file replaces, to keep this release simple.
 
 ### What each action means
@@ -790,12 +791,12 @@ rule cannot be an aggregate. Writing off `under` removes it from the next read.
 On 2026-12-16 the test passes three times in a row on a native build of Ledger main `5df003428`, on the
 `v3.0.0-rc.6` binary, and on a native build of #2779 at `c106548ca`. After the merge, it passes three times
 in a row on a native build of main `78fa59de3`, with the results of the #2779 column. It
-proves the Ledger read only. No template code exists.
+proves the Ledger read only: the template, written since, has its own live test,
+`TestIntegration_AccountDifferences`.
 
 ## Decisions for the owner
 
-All taken on 2026-12-16, except D25 to D30 (2026-12-17), and D13, D14, D17 and D18, which are open in whole or in
-part.
+All taken on 2026-12-16, except D25 to D30 (2026-12-17) and D13, D14 and D17 (2026-12-18). D18 is open.
 
 | # | Question | Decision |
 |---|---|---|

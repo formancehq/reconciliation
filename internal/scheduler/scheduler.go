@@ -31,9 +31,9 @@ import (
 // defaultShutdownGrace bounds how long a stopping scheduler waits for the
 // evaluations already in flight.
 //
-// An evaluation commits its capture and every alert transition in one unit of
-// work, so cancelling it leaves no partial state. It still loses the reads
-// and delays the tick to the next start, where only the latest firing due runs.
+// Cancelling an evaluation loses its reads and delays the tick to the next
+// start, where only the latest firing due runs. One that moves hundreds of
+// alerts can also stop between two batches, with no capture.
 //
 // It sits inside the process's stop budget: go-libs bounds every OnStop hook
 // together by --total-stop-timeout (25s by default, since v5.9.0), and

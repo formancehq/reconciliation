@@ -18,11 +18,11 @@ the control ledger are in [ledger-v3-storage.md](./ledger-v3-storage.md).
 
 ```text
 internal/
-├── models/           Go types: Rule, EvaluationResult, Capture, Alert, AlertEvent, Resolution, RuleActivity
+├── models/           Go types: Rule, Capture, Alert, AlertEvent, Resolution, RuleActivity
 ├── store/            Contract types, list queries and sentinel errors shared by the service and the API
 ├── controlstate/     The port: Load, Commit (one unit of work), List, ListPage, Records, Feed
 │   ├── ledgerstate/       Ledger v3 adapter: one account per entity, the reconciliation chart,
-│   │                      stored Numscript programs, ownership marker, Discovery checks
+│   │                      stored Numscript programs, ownership marker, protocol check
 │   ├── memstate/          In-memory adapter, the reference behavior for the contract suite
 │   ├── controlstatetest/  The contract suite every adapter passes
 │   ├── rulelife/          Rule creation, change, on/off, deletion and the sweep of a deleted rule's alerts
@@ -35,15 +35,16 @@ internal/
 │                     aggregates; live Reader
 │   └── ledgertest/        The Ledger calls only tests make (scratch ledgers, seeded metadata)
 ├── ledgerauth/       Ed25519 request signing and TLS; refuses an insecure transport by default
-├── ledgerschema/     The record metadata keys, the query filter builders and the query translator
+├── ledgerschema/     The query filter builders and the query translator
 ├── engine/           What a template reads through (LedgerResolver), the accounts budget, asset helpers
 ├── templates/        The template catalog, evaluated in Go
 ├── scheduler/        The in-process cron scheduler
 └── api/
     ├── service/      PortService: rules, evaluations, alerts, captures, timeline, transaction
     │                 references, startup recovery and the alert event relay
-    ├── backend/      Service, what the handlers and the scheduler call, and its generated mock
-    ├── rule.go / evaluation.go / alert.go / capture.go / activity.go   HTTP handlers
+    ├── backend/      Service, what the handlers call, and its generated mock
+    ├── handlers.go   HTTP handlers
+    ├── query.go, utils.go  List parameters and cursors
     ├── idempotency.go  Idempotency-Key replay
     └── router.go
 ```
@@ -71,7 +72,7 @@ flowchart TB
 | **HTTP** | Typed surface, auth scopes, cursor pagination, `If-Match` | handlers in [`internal/api/`](../../internal/api/), routes in [`router.go`](../../internal/api/router.go) |
 | **Service** | Validation, evaluation orchestration, transaction-reference checks, recovery, events | `PortService` ([`port*.go`](../../internal/api/service/)) |
 | **Lifecycle** | Plans every write as units of work: every alert transition of an evaluation, then its capture; or one action | `rulelife`, `alertlife` |
-| **Port** | Versioned entities, status moves, counters, records; conflicts as `ErrConflict` | `controlstate.Store`, `ledgerstate.Store` |
+| **Port** | Versioned entities, status moves and their counts, records; conflicts as `ErrConflict` | `controlstate.Store`, `ledgerstate.Store` |
 | **Templates** | Typed specs; per-fingerprint outcomes; exact integer and rational arithmetic | `Evaluator`, `Outcome`, `Registry` |
 | **Reads** | Ledger reads, live, strictly ledger to ledger, and their accounts budget | `engine.LedgerResolver`, `engine.MaxAccountsScanned`, `ledger.Reader` |
 
@@ -131,7 +132,7 @@ external and read-only to it. The layout is one account per entity (RFC 0022):
   reference `<kind>:<id>:v<n+1>` (for example `rule:<id>:v3`). A writer that read an outdated version gets a reference conflict,
   returned as `ErrConflict`, and re-plans.
 - **Rule changes.** A rule change writes the rule and claims the next version of its sequence in one
-  transaction (option B of RFC 0022). An evaluation therefore needs no guard on the rule, and every
+  batch (option B of RFC 0022). An evaluation therefore needs no guard on the rule, and every
   capture sits after the configuration it used. The alternative, a guard on the rule in every
   evaluation, adds one transaction to each evaluation.
 - **Status.** An alert holds one unit of `OPEN`, `ACK` or `ACCEPTED`; a transition moves it. A
@@ -169,7 +170,7 @@ how a period is attested are in
 [workflows.md](./workflows.md#7-read-consistency--live-reads--tolerance).
 
 Every evaluation that commits is recorded as an **immutable capture** on the rule's sequence: verdict, trigger,
-rule version, time of the reads and each outcome's evidence, passes included. The evidence holds the source values
+rule version, time of the reads and each outcome's evidence, passes included (with one alert per account, the summary's evidence only). The evidence holds the source values
 of the verdict, so the decision can be checked after the ledgers move on. Above the
 [evidence budget](./templates.md#evidence-size), the capture keeps a summary and the digest of the full
 evidence instead. The check of a resolution is recorded too, even when it refuses the resolution. A rule preview records nothing.
@@ -221,8 +222,8 @@ The sink remains the right tool to export a ledger's raw history.
   action or a rule edit answers `409 CONFLICT` with the current `ETag`, with or without `If-Match`. Only the service checks `If-Match`,
   inside the write.
 - **Ledger errors.** A gRPC `Internal` or `Unknown` with no `ErrorInfo` reason, such as a stream
-  reset, may have landed: it is `ErrUnavailable`, retried with the same idempotency key (a landed
-  batch replays), never a rejection. The gauges are read with the entities, in the same `Load`.
+  reset, may have landed: it is `ErrUnavailable`, a `503`, never a rejection. The same write sent again has the same
+  idempotency key, so a landed batch replays. The gauges are read with the entities, in the same `Load`.
 - **Replicas** share the control ledger and hold no local state. Several schedulers are safe:
   `alertlife.EvaluateTick` lands one capture per scheduled tick (see [scheduler.md](./scheduler.md)).
 - **Recovery.** After startup `PortService.Recover` finishes, in the background, the rule deletions a
