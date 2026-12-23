@@ -5,6 +5,11 @@
 > read budget and the two purge behaviors below assume the opposite: **revise this design before building it.**
 > `TestIntegration_OpenItemsQuery` shows what the read returns now.
 >
+> **2026-12-23: a filter on the balance gives that behavior back.** formancehq/ledger#2846 (`main` `1f5bdeca1`,
+> for RC.7) lists accounts with `balance[EUR/2] != 0`, once the ledger has the index `account:balance`. A released
+> item, at zero, is then left out of the read with no write at release. Base the revision on it. The filter reads
+> one color at a time, and it finds every matching account before it returns the first page.
+>
 > Status: ⏳ design, not built. Proposed on 2026-12-15 against spike `d8ce1348` and Ledger main
 > `22c7a2047`. It replaces `stale_holds` (last at
 > [`f2456dc4`](https://github.com/formancehq/reconciliation/blob/f2456dc41401f195666a2729378ee86072e0a01e/docs/technical/stale-holds.md))

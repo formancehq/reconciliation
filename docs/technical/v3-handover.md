@@ -7,7 +7,7 @@ Audit of 2026-12-03. This document is the source of truth for what the v3 code c
 | Code | `spike/control-ledger-layout`, the commits after `44a539e7`. What each earlier commit changed: `git log` |
 | UI handover | [Reconciliation UI Handover](https://claude.ai/artifact/TtcHe7Kbzygx11Qwh92pa3), for the platform front team: screens, API calls, actions, error states, dashboard vs Console widgets |
 | Ledger version | `main` `33b01bc66` (image `nightly-33b01bc66`), the RC.7 line, since 2026-12-22. See "Ledger `main` after rc.6" |
-| Last integration run | The commits after `44a539e7`, which simplify the code: `just tests` and `golangci-lint` pass; on native builds of Ledger `main` `33b01bc66`, plain, auth-enabled and signing, under `-race`: 91 `TestIntegration_` tests and subtests passed, 3 benchmarks skipped, no data race; `tools/e2e` passed its 302 checks; `TestRandomScenarios` passed 4,000 scenarios. |
+| Last integration run | The commits after `44a539e7`, which simplify the code: `just tests` and `golangci-lint` pass; on native builds of Ledger `main` `33b01bc66`, plain, auth-enabled and signing, under `-race`: 91 `TestIntegration_` tests and subtests passed, 3 benchmarks skipped, no data race; `tools/e2e` passed its 302 checks; `TestRandomScenarios` passed 4,000 scenarios. On a plain build of `1f5bdeca1` (2026-12-23), the same integration tests and end-to-end checks pass. |
 | Ledger before 2026-12-22 | `v3.0.0-rc.6` (`adae7b5d0`, 2026-12-08, protocol 40), the code of `main` `f75d690cf`: the CI pin and the vendored protos from 2026-12-09 to 2026-12-22. Before: `main` `e5484eac3` (2026-12-02), protos of `60ea68347` |
 | RFC | 0022, internal-rfcs#37 at `243f525` (2026-12-23, OPEN, CHANGES_REQUESTED) |
 | EN-1480 POC | `poc/en-1480-batch-aggregate` at `8c146a688`, not on main. Results: [EN-1480 BatchAggregateVolumes](https://claude.ai/artifact/1AEVWdvSyELx8sLohKy7q8) |
@@ -283,7 +283,7 @@ Ledger asks:
 | Per-ledger authorization | EN-2771 | absent | no (mitigated) |
 | Published protos / Go client | EN-2813, EN-2476 (#2149) | absent | no |
 | K/V in the same batch | EN-2772 (#2487 draft) | absent | no |
-| EPHEMERAL full purge | EN-2036 | withdrawn on 2026-12-22: formancehq/ledger#2842 removed EPHEMERAL accounts, and with them the purge that `main` carried since `6ac1a6178` (#2779, 2026-12-16) | no: `stale_holds` (phase 4) needs a write when a hold is released |
+| EPHEMERAL full purge | EN-2036 | withdrawn on 2026-12-22: formancehq/ledger#2842 removed EPHEMERAL accounts, and with them the purge that `main` carried since `6ac1a6178` (#2779, 2026-12-16) | no: `stale_holds` (phase 4) needs a write when a hold is released, or the balance filter of formancehq/ledger#2846 |
 | Monthly query checkpoint | none | `SetQueryCheckpointScheduleRequest` exists | phase 4 |
 | Sink filter by ledger | EN-2724 | absent | **no longer needed**: remove from the RFC |
 | List ordering | EN-1351 | absent | no |
@@ -308,7 +308,8 @@ Ported on 2026-12-22: protos synced from `33b01bc66`, `ledger_it_image` on `nigh
 | Protobuf fields and enum values renumbered, protocol still 40, fresh storage required | RC.7 cutover, among them #2734, #2763, #2842 | the build speaks to this line only. The protocol number does not tell rc.6 from RC.7: the startup check refuses the other one because its version reads empty |
 | EPHEMERAL and TRANSIENT account types removed: every account keeps its volumes, metadata and dates at zero | #2842 (`aab8ac072`, 2026-12-22) | `Persistence` gone from `ledgerstate/layout.go`. The control ledger only used NORMAL accounts |
 | `has asset` therefore returns settled accounts too | same | `account_differences` gives the same verdicts and alerts, but reads every settled account its query selects on each run, up to its budget of 50,000 accounts, past which the run fails. A query on a tag of open accounts keeps the list short (`templates.md`) |
-| No purge of drained accounts | same, after #2779 | the `open_items` design counts on released items leaving the read: revise it before building. `stale_holds` (phase 4) needs its teardown write |
+| No purge of drained accounts | same, after #2779 | the `open_items` design counts on released items leaving the read: revise it before building. `stale_holds` (phase 4) needs its teardown write, or the balance filter below |
+| An account list can filter on a balance, with the new index `account:balance`: `balance[EUR/2] != 0` leaves the settled accounts out | #2846 (`1f5bdeca1`, 2026-12-23) | it makes up for the accounts that no longer disappear at zero. Not used yet: it is additive, the protos vendored here do not have it, and a rule's `query` refuses `balance[…]`. Run on `1f5bdeca1`: a settled account is left out, an account below zero is kept, and a query without the index answers `INDEX_NOT_FOUND`. A filter reads one color at a time, while Reconciliation sums the colors of an account |
 
 ## 8. Order of work proposed to Engineering
 

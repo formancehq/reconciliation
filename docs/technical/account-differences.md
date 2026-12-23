@@ -5,6 +5,12 @@
 > grows with every settled account unless the query selects on a tag of open accounts. What this page says about
 > EPHEMERAL accounts is history; templates.md is up to date.
 >
+> **2026-12-23: the Ledger can now leave settled accounts out of a list.** formancehq/ledger#2846 (`main`
+> `1f5bdeca1`, for RC.7) filters accounts on a balance, `balance[EUR/2] != 0`, with the index `account:balance`.
+> The template does not use it yet: a rule's query refuses it. Two points to settle first. The filter reads one
+> color, and the template sums the colors of an account. An account at zero that should hold an amount would be
+> left out, as an EPHEMERAL one was.
+>
 > Status: step 1 is built (2026-12-17); [templates.md](./templates.md#6-account_differences) describes what the
 > code does. Step 2, the file, is not built, and its [open points](#open-points-of-step-2) are not settled.
 > Every decision needed to start step 1 was taken by the owner on 2026-12-16

@@ -654,9 +654,9 @@ balance included, and needs the account-asset index of the ledger. Amounts are s
 large list takes several pages, each from its own snapshot: the figures of one account agree with each
 other, and since no two accounts are compared, the skew between pages moves no verdict.
 
-- More accounts than the budget fail the run (`evaluation.failed`). The list is never cut. The Ledger
-  has no filter on a balance, so the run reads every selected account that still holds the asset, within
-  its limit or not.
+- More accounts than the budget fail the run (`evaluation.failed`). The list is never cut. A rule's
+  query cannot filter on a balance, so the run reads every selected account that still holds the asset,
+  within its limit or not.
 - A query that matches no account passes, with `accountsRead: 0`. A wrong query looks the same: check that
   number in a preview.
 - An account settled to zero stays in the Ledger and is read on every run. On a book with one account per
