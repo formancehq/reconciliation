@@ -828,6 +828,9 @@ func scenarioDeleteSweep(s *seed, sk *sink) {
 	check("two pages list the 150 active alerts once", len(data(first)) == 100 && len(data(last)) == 50 && len(seen) == 150 && get(last.JSON, "cursor", "hasMore") == false,
 		"%d + %d, %d distinct", len(data(first)), len(data(last)), len(seen))
 	check("an acknowledged alert keeps its place in the list", len(data(first)) > 0 && data(first)[0]["id"] == one && data(first)[0]["status"] == "ACKNOWLEDGED", "%s", trunc(first.Raw))
+	if len(data(last)) > 0 {
+		status("accept another one", call("POST", "/alerts/"+data(last)[0]["id"].(string)+"/accept", map[string]any{"note": "known", "expiresAt": time.Now().Add(time.Hour).Format(time.RFC3339)}), 200)
+	}
 
 	done := make(chan int, 1)
 	go func() {
@@ -874,7 +877,7 @@ func scenarioDeleteSweep(s *seed, sk *sink) {
 	for _, a := range res {
 		allDel = allDel && get(a, "resolution", "kind") == "rule_deleted" && get(a, "snooze") == nil
 	}
-	check("150 alerts resolved rule_deleted", allDel, "%d resolved", len(res))
+	check("150 alerts resolved rule_deleted, the accepted one included", allDel, "%d resolved", len(res))
 	errCode("accept an alert of a deleted rule", call("POST", "/alerts/"+one+"/accept", map[string]any{"note": "x", "expiresAt": time.Now().Add(time.Hour).Format(time.RFC3339)}), 409, "INVALID_TRANSITION")
 	status("captures of a deleted rule stay readable", call("GET", "/rules/"+id+"/captures", nil), 200)
 	tl := call("GET", "/rules/"+id+"/timeline?pageSize=1", nil)

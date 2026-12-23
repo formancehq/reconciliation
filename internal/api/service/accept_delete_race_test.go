@@ -12,6 +12,8 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
+	"github.com/formancehq/reconciliation/internal/models"
+	"github.com/formancehq/reconciliation/internal/store"
 	"github.com/formancehq/reconciliation/internal/templates"
 )
 
@@ -35,10 +37,10 @@ func (d *deleteBeforeAccept) Commit(ctx context.Context, uow controlstate.UnitOf
 }
 
 // An acceptance that crosses the deletion of its rule lands, and ends as one
-// given just before the deletion: the deletion leaves accepted alerts as they
-// are. The same request a moment later answers 409
+// given just before the deletion: the deletion closes the alert, and its history
+// keeps the acceptance. The same request a moment later answers 409
 // (TestAcceptingAnAlertOfADeletedRuleIsAnInvalidTransition).
-func TestAnAcceptanceThatCrossesItsRuleDeletionStaysAccepted(t *testing.T) {
+func TestAnAcceptanceThatCrossesItsRuleDeletionIsClosedWithIt(t *testing.T) {
 	f := newPortFixture(t)
 	ctx := t.Context()
 	r := f.rule(true)
@@ -59,5 +61,14 @@ func TestAnAcceptanceThatCrossesItsRuleDeletionStaysAccepted(t *testing.T) {
 	require.NoError(t, f.svc.DeleteRule(ctx, r.ID))
 	e, _, err := f.svc.loadAlert(ctx, a.ID)
 	require.NoError(t, err)
-	require.Equal(t, alertlife.StatusAccepted, e.Fields[alertlife.FieldStatus])
+	require.Equal(t, alertlife.StatusResolved, e.Fields[alertlife.FieldStatus])
+	require.Equal(t, rulelife.ResolutionRuleDeleted, e.Fields[alertlife.FieldResolution])
+	accepted, err := f.svc.ListAlerts(ctx, store.Page[store.AlertsFilters]{Filters: store.AlertsFilters{Status: string(models.AlertAccepted)}})
+	require.NoError(t, err)
+	require.Empty(t, accepted.Data)
+
+	events, err := f.svc.ListAlertEvents(ctx, a.ID, store.Page[store.AlertEventsFilters]{})
+	require.NoError(t, err)
+	require.Equal(t, models.AlertEventAccept, events.Data[1].Type)
+	require.Contains(t, string(events.Data[1].Payload), "known")
 }

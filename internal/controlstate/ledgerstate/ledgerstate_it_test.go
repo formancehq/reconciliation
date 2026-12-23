@@ -208,10 +208,12 @@ func TestIntegration_ReconRuleDeletion(t *testing.T) {
 	require.NoError(t, err)
 	alert := controlstate.Key{Kind: ledgerstate.KindAlert, ID: alertID(rid, "2026-11", "9c4e1a7b3f20d5e8")}
 	acked := controlstate.Key{Kind: ledgerstate.KindAlert, ID: alertID(rid, "2026-11", "5d2f8e0a6b4c1973")}
+	accepted := controlstate.Key{Kind: ledgerstate.KindAlert, ID: alertID(rid, "2026-11", "71c0b9d3e8a25f46")}
 	_, err = store.Commit(ctx, controlstate.UnitOfWork{Put: []controlstate.Write{
 		{Key: seq, Version: snap.Get(seq).Version, Old: snap.Get(seq).Fields, Fields: map[string]string{"state": "active", "lastVerdict": "fail"}},
 		{Key: alert, Fields: map[string]string{"status": "open", "rule": rid, "period": "2026-11"}, Move: map[string]int64{"OPEN": 1}},
 		{Key: acked, Fields: map[string]string{"status": "ack", "rule": rid, "period": "2026-11"}, Move: map[string]int64{"ACK": 1}},
+		{Key: accepted, Fields: map[string]string{"status": "accepted", "rule": rid, "period": "2026-11"}, Move: map[string]int64{"ACCEPTED": 1}},
 	}})
 	require.NoError(t, err)
 
@@ -219,7 +221,7 @@ func TestIntegration_ReconRuleDeletion(t *testing.T) {
 	require.NoError(t, err)
 	n, err := rulelife.CloseAlerts(ctx, store, rid, "2026-11-30T10:00:00Z", 3)
 	require.NoError(t, err)
-	assert.Equal(t, 2, n, "the sweep lists the open and the acknowledged alerts, on the ledger")
+	assert.Equal(t, 3, n, "the sweep lists the alerts that are not resolved, on the ledger")
 	n, err = rulelife.CloseAlerts(ctx, store, rid, "2026-11-30T10:00:00Z", 3)
 	require.NoError(t, err)
 	assert.Zero(t, n, "a second sweep finds nothing")

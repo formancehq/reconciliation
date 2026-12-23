@@ -227,7 +227,7 @@ The sink remains the right tool to export a ledger's raw history.
 - **Replicas** share the control ledger and hold no local state. Several schedulers are safe:
   `alertlife.EvaluateTick` lands one capture per scheduled tick (see [scheduler.md](./scheduler.md)).
 - **Recovery.** After startup `PortService.Recover` finishes, in the background, the rule deletions a
-  crash cut short: it closes the alerts of the deleted rules that still have active ones. A failing
+  crash cut short: it closes the alerts of the deleted rules that still have some to resolve. A failing
   rule does not stop the others.
 - **A capture names the version of the rule it judged.** Each rule change makes a version and records a
   snapshot of the rule under it, so an observation stays tied to the configuration evaluated.

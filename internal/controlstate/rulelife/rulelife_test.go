@@ -141,33 +141,32 @@ func TestAChangeRetriesWhenOnlyTheSequenceMoved(t *testing.T) {
 	assert.True(t, rulelife.Deleted(load(t, s, seqKey)))
 }
 
-// The deletion sweep resolves open and acknowledged alerts, gives back their
-// units and clears their snooze. Accepted alerts and other rules' alerts stay.
-func TestCloseAlertsResolvesOpenAndAcknowledgedOnly(t *testing.T) {
+// The deletion sweep resolves the open, acknowledged and accepted alerts, gives
+// back their units and clears their snooze. Other rules' alerts stay.
+func TestCloseAlertsLeavesNoUnresolvedAlert(t *testing.T) {
 	s := memstate.New()
 	id, other := newRule(t, s), newRule(t, s)
 	open := putAlert(t, s, id, "a1", rulelife.StatusOpen, rulelife.AssetOpen)
 	ack := putAlert(t, s, id, "a2", rulelife.StatusAck, rulelife.AssetAck)
-	accepted := putAlert(t, s, id, "a3", "accepted", "ACCEPTED")
+	accepted := putAlert(t, s, id, "a3", rulelife.StatusAccepted, rulelife.AssetAccepted)
 	foreign := putAlert(t, s, other, "b1", "open", rulelife.AssetOpen)
 	_, err := rulelife.Delete(t.Context(), s, nil, id, controlstate.Absent, at, 3, nil)
 	require.NoError(t, err)
 
 	n, err := rulelife.CloseAlerts(t.Context(), s, id, at, 3)
 	require.NoError(t, err)
-	assert.Equal(t, 2, n)
-	for _, k := range []controlstate.Key{open, ack} {
+	assert.Equal(t, 3, n)
+	for _, k := range []controlstate.Key{open, ack, accepted} {
 		e := load(t, s, k)
 		assert.Equal(t, rulelife.StatusResolved, e.Fields[rulelife.FieldStatus])
 		assert.Equal(t, rulelife.ResolutionRuleDeleted, e.Fields["resolution"])
 		assert.Empty(t, e.Fields["snoozedUntil"])
-		assert.Zero(t, e.Balances[rulelife.AssetOpen]+e.Balances[rulelife.AssetAck])
+		assert.Zero(t, rulelife.Unresolved(e.Balances))
 		rs, _, err := s.Records(t.Context(), k, controlstate.RecordQuery{Kind: "activity", Match: map[string]string{rulelife.FieldNotable: "true"}}, "", 5)
 		require.NoError(t, err)
 		require.Len(t, rs, 1, "the closing is a change of the alert")
 		assert.Equal(t, "alert.resolved", rs[0].Fields["action"])
 	}
-	assert.Equal(t, "accepted", load(t, s, accepted).Fields[rulelife.FieldStatus])
 	assert.Equal(t, "open", load(t, s, foreign).Fields[rulelife.FieldStatus])
 
 	n, err = rulelife.CloseAlerts(t.Context(), s, id, at, 3)
@@ -223,16 +222,15 @@ func (s *listSpy) ListPage(ctx context.Context, kind string, match controlstate.
 	return entries, next, err
 }
 
-// TestCloseAlertsReadsOnlyActiveAlerts: the sweep filters on status in the
-// list, so a rule's resolved and accepted alerts, which only accumulate, are
-// never read.
-func TestCloseAlertsReadsOnlyActiveAlerts(t *testing.T) {
+// TestCloseAlertsReadsNoResolvedAlert: the sweep filters on status in the list,
+// so a rule's resolved alerts, which only accumulate, are never read.
+func TestCloseAlertsReadsNoResolvedAlert(t *testing.T) {
 	spy := &listSpy{Store: memstate.New()}
 	id := newRule(t, spy.Store)
 	for i := range 3 * rulelife.BatchSize {
 		putAlert(t, spy.Store, id, fmt.Sprintf("r%d", i), rulelife.StatusResolved, "RESOLVED")
 	}
-	putAlert(t, spy.Store, id, "x1", "accepted", "ACCEPTED")
+	accepted := putAlert(t, spy.Store, id, "x1", rulelife.StatusAccepted, rulelife.AssetAccepted)
 	open := putAlert(t, spy.Store, id, "o1", rulelife.StatusOpen, rulelife.AssetOpen)
 	ack := putAlert(t, spy.Store, id, "k1", rulelife.StatusAck, rulelife.AssetAck)
 	_, err := rulelife.Delete(t.Context(), spy.Store, nil, id, controlstate.Absent, at, 3, nil)
@@ -240,12 +238,12 @@ func TestCloseAlertsReadsOnlyActiveAlerts(t *testing.T) {
 
 	n, err := rulelife.CloseAlerts(t.Context(), spy, id, at, 3)
 	require.NoError(t, err)
-	assert.Equal(t, 2, n)
+	assert.Equal(t, 3, n)
 	keys := make([]controlstate.Key, 0, len(spy.seen))
 	for _, e := range spy.seen {
 		keys = append(keys, e.Key)
 	}
-	assert.ElementsMatch(t, []controlstate.Key{open, ack}, keys, "only the active alerts are read")
+	assert.ElementsMatch(t, []controlstate.Key{open, ack, accepted}, keys, "no resolved alert is read")
 
 	spy.seen = nil
 	n, err = rulelife.CloseAlerts(t.Context(), spy, id, at, 3)

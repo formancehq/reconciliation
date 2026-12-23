@@ -275,8 +275,7 @@ func (o AcceptOptions) checkLimit(accepted string) (string, error) {
 // acceptance holds while later failures stay within what was accepted (see
 // AcceptOptions), until expiresAt. It does not look at the alert's rule: the
 // caller refuses it on a deleted one. An acceptance that crosses the deletion
-// ends as one given just before it, since the deletion leaves accepted alerts
-// as they are.
+// ends as one given just before it: the deletion closes the alert.
 func Accept(ctx context.Context, cs controlstate.ControlState, a Action, opts AcceptOptions) (controlstate.Entry, error) {
 	expiresAt := opts.ExpiresAt
 	if a.Note == "" {

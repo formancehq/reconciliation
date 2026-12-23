@@ -257,8 +257,8 @@ flowchart LR
   continuous rule (90 days at most) and refused on a periodic one. An alert of a deleted rule cannot
   be accepted (`409`): the deletion sweep resolves it. Nor can the alert of an `account_differences` rule with one alert
   per rule, which has no list of accounts to accept ([templates.md](./templates.md#tolerance-and-acceptance)). The service reads the rule
-  before it accepts and takes no lock on it: an acceptance that crosses a deletion lands, and the alert
-  stays accepted, as if the acceptance had come just before the deletion.
+  before it accepts and takes no lock on it: an acceptance that crosses a deletion lands, and the sweep
+  closes the alert, as if the acceptance had come just before the deletion.
 - **A rule edit ends the acceptance** when the rule then checks something else: nobody accepted the gap it
   finds. Each failure keeps on its alert which check found it (the field `check`), and the planner reopens
   an accepted alert whose failure comes from another one, reason `rule_changed`. The edit itself moves no
@@ -270,9 +270,9 @@ flowchart LR
   has no schedule, or cannot read its sources. In the last case the `evaluation.failed` alert says so. A
   client compares `expiresAt` with the time to show an acceptance as expired.
 - **A rule deletion** is a rule change, then a sweep (`rulelife.CloseAlerts`) that resolves the
-  rule's open and acknowledged alerts in batches of 100. The sweep lists the rule's `open` and
-  `ack` alerts through the `status` and `rule` indexes, so it never reads a resolved or
-  accepted alert. Accepted alerts stay accepted. A `DELETE` repeated after the sweep finds none and
+  rule's open, acknowledged and accepted alerts in batches of 100. No run is left to end an acceptance:
+  its terms stay in the alert's records. The sweep lists them through the `status` and `rule` indexes,
+  so it never reads a resolved alert. A `DELETE` repeated after the sweep finds none and
   writes nothing. The rule is already deleted when the sweep starts, so a sweep cut short answers
   `503`; a second `DELETE` finishes it, and so does the next startup (`PortService.Recover`), which
   finds the rule through its gauge `pool:rule:{id}`.

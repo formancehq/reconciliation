@@ -118,7 +118,7 @@ paths:
         - Authorization: [reconciliation:write]
     delete:
       summary: Delete a rule definition while preserving its audit history
-      description: Deletes the rule, then resolves its open and acknowledged alerts (`rule_deleted`). Deleting a rule already deleted answers `204` and finishes a sweep left pending. An unknown rule answers `404`.
+      description: Deletes the rule, then resolves its open, acknowledged and accepted alerts (`rule_deleted`). Deleting a rule already deleted answers `204` and finishes a sweep left pending. An unknown rule answers `404`.
       operationId: deleteRule
       tags: [reconciliation.v3]
       parameters: [{ $ref: '#/components/parameters/IfMatch' }]
@@ -1705,7 +1705,7 @@ components:
         kind:
           type: string
           enum: [auto, fixed_by_booking, accepted_by_business, not_reported, rule_deleted]
-          description: "`not_reported` closes an alert the evaluation no longer reports (for example after a rule change): the gap left the result, it did not pass. `rule_deleted` closes an open or acknowledged alert of a deleted rule."
+          description: "`not_reported` closes an alert the evaluation no longer reports (for example after a rule change): the gap left the result, it did not pass. `rule_deleted` closes an open, acknowledged or accepted alert of a deleted rule; the terms of its acceptance stay in its events."
         by: { type: string }
         at: { type: string, format: date-time }
         note: { type: string, description: "The person's note, on `fixed_by_booking` and `accepted_by_business` only." }

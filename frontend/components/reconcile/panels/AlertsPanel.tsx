@@ -158,7 +158,7 @@ const ALERTS_PAGE_SIZE = 20
 /**
  * goneRuleName names an alert's rule when the rules list no longer has it: the
  * list holds active rules only, so the rule was deleted (its alerts stay, closed
- * as rule_deleted when they were still open).
+ * as rule_deleted when they were not resolved).
  */
 export function goneRuleName(ruleID: string): string {
   return `Deleted rule · ${ruleID.slice(0, 8)}`

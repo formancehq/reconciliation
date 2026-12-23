@@ -65,14 +65,14 @@ const (
 	StatusOpen     = rulelife.StatusOpen
 	StatusAck      = rulelife.StatusAck
 	StatusResolved = rulelife.StatusResolved
-	StatusAccepted = "accepted"
+	StatusAccepted = rulelife.StatusAccepted
 )
 
 // Status units.
 const (
 	AssetOpen     = rulelife.AssetOpen
 	AssetAck      = rulelife.AssetAck
-	AssetAccepted = "ACCEPTED"
+	AssetAccepted = rulelife.AssetAccepted
 )
 
 // Alert fields. id, status, rule, period and fingerprint are indexed.
@@ -792,14 +792,11 @@ func (p *planner) pass(e controlstate.Entry, resolution string) {
 // the alerts it can resolve.
 type Evaluator func(ctx context.Context, rule controlstate.Entry, active []string) ([]Outcome, error)
 
-// activeStatuses are the statuses of an alert that an evaluation can move.
-var activeStatuses = []string{StatusOpen, StatusAck, StatusAccepted}
-
 // Active returns the sorted fingerprints of the alerts of st.
 func (st State) Active() []string {
 	out := make([]string, 0, len(st.Alerts))
 	for _, a := range st.Alerts {
-		if slices.Contains(activeStatuses, status(a)) {
+		if slices.Contains(rulelife.UnresolvedStatuses, status(a)) {
 			out = append(out, a.Fields[FieldFingerprint])
 		}
 	}
@@ -865,8 +862,8 @@ func Load(ctx context.Context, s rulelife.Store, run Run) (State, error) {
 	if st.Period == "" {
 		st.Period = models.PeriodType(st.Rule.Fields[rulelife.FieldPeriodType]).PeriodID(run.At)
 	}
-	if c := snap.Get(countsKey).Balances; c[AssetOpen]+c[AssetAck]+c[AssetAccepted] != 0 {
-		st.Alerts, err = s.List(ctx, rulelife.KindAlert, controlstate.Match{FieldRule: {run.RuleID}, FieldPeriod: {st.Period}, FieldStatus: activeStatuses})
+	if rulelife.Unresolved(snap.Get(countsKey).Balances) != 0 {
+		st.Alerts, err = s.List(ctx, rulelife.KindAlert, controlstate.Match{FieldRule: {run.RuleID}, FieldPeriod: {st.Period}, FieldStatus: rulelife.UnresolvedStatuses})
 	}
 	return st, err
 }

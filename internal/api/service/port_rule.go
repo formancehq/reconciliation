@@ -331,8 +331,8 @@ func (s *PortService) PatchRule(ctx context.Context, id uuid.UUID, patch store.R
 	return ruleOf(id, controlstate.Entry{Key: ruleKey, Version: versions[ruleKey], Fields: fields}, seq)
 }
 
-// DeleteRule deletes the rule (a rule change), then resolves its open and
-// acknowledged alerts. Deleting a rule that is already deleted only resolves
+// DeleteRule deletes the rule (a rule change), then resolves its open,
+// acknowledged and accepted alerts. Deleting a rule that is already deleted only resolves
 // what is left and succeeds, so a client that retries after a sweep cut short
 // finishes it; the startup recovery finishes it too.
 func (s *PortService) DeleteRule(ctx context.Context, id uuid.UUID) error {

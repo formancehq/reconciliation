@@ -750,10 +750,10 @@ func openAlert(t *testing.T, s Store, ruleID string, status string, move map[str
 	return k
 }
 
-// A deleted rule's open and acknowledged alerts are resolved with the
-// resolution rule_deleted: they leave the default alert list and the rule's
-// counts, and stay in its history. Accepted alerts and other rules' alerts
-// are left alone. The sweep can run again.
+// A deleted rule's open, acknowledged and accepted alerts are resolved with the
+// resolution rule_deleted: they leave the alert lists and the rule's counts,
+// and stay in its history. Other rules' alerts are left alone. The sweep can
+// run again.
 func testDeleteClosesTheRuleAlerts(t *testing.T, s Store) {
 	id, other := newRule(t, s), newRule(t, s)
 	open := openAlert(t, s, id, "open", map[string]int64{"OPEN": 1})
@@ -769,21 +769,20 @@ func testDeleteClosesTheRuleAlerts(t *testing.T, s Store) {
 	require.NoError(t, err)
 	n, err := rulelife.CloseAlerts(t.Context(), s, id, deletedAt, 3)
 	require.NoError(t, err)
-	assert.Equal(t, 2, n)
+	assert.Equal(t, 3, n)
 
 	stillOpen, err := s.List(t.Context(), rulelife.KindAlert, controlstate.Match{rulelife.FieldRule: {id}, rulelife.FieldStatus: {"open"}})
 	require.NoError(t, err)
 	assert.Empty(t, stillOpen, "the deleted rule's alerts leave the open list")
 
-	for _, k := range []controlstate.Key{open, acked} {
+	for _, k := range []controlstate.Key{open, acked, accepted} {
 		e := load(t, s, k)
 		assert.Equal(t, rulelife.StatusResolved, e.Fields[rulelife.FieldStatus])
 		assert.Equal(t, rulelife.ResolutionRuleDeleted, e.Fields["resolution"])
-		assert.Zero(t, e.Balances["OPEN"]+e.Balances["ACK"], "the status unit went back to the gauge")
+		assert.Zero(t, rulelife.Unresolved(e.Balances), "the status unit went back to the gauge")
 		assert.Len(t, records(t, s, k), 1, "the resolution is in the alert's history")
 	}
 	assert.Equal(t, "3", load(t, s, open).Fields["occurrences"], "occurrences stay")
-	assert.Equal(t, "accepted", load(t, s, accepted).Fields[rulelife.FieldStatus])
 	assert.Equal(t, "open", load(t, s, otherOpen).Fields[rulelife.FieldStatus], "another rule's alert is untouched")
 
 	n, err = rulelife.CloseAlerts(t.Context(), s, id, deletedAt, 3)

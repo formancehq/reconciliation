@@ -452,14 +452,13 @@ counting.
 
 Returns `204`. The deletion is a rule change (`rulelife.Delete`): the rule and its sequence get
 `state=deleted` and a `rule.deleted` record, and evaluations stop. Then a sweep
-(`rulelife.CloseAlerts`) resolves the rule's open and acknowledged alerts with the resolution
-`rule_deleted`, in batches of 100, and clears their snooze. Accepted and resolved alerts stay as
-they are. A sweep cut short answers `503`, with a message that says the rule is deleted: send the
+(`rulelife.CloseAlerts`) resolves the rule's open, acknowledged and accepted alerts with the resolution
+`rule_deleted`, in batches of 100, and clears their snooze. No run is left to end an acceptance; its
+note, its terms and who gave it stay in the alert's events. A sweep cut short answers `503`, with a message that says the rule is deleted: send the
 `DELETE` again to finish the sweep. The next startup finishes it too (`PortService.Recover`).
 
 `DELETE` takes `If-Match`. Deleting an unknown rule returns `404`. Deleting a rule that is already
-deleted returns `204` and finishes a sweep left pending. The sweep lists only the rule's open and
-acknowledged alerts (a `status` filter on the Ledger), so the rule's resolved and accepted alerts
+deleted returns `204` and finishes a sweep left pending. The sweep filters on `status` on the Ledger, so the rule's resolved alerts
 are never read. A `DELETE` repeated after a finished sweep finds none and writes nothing. After the
 deletion, `GET /rules/{id}` returns `404` and the list leaves the rule out, but its captures, its
 timeline and its alerts stay readable.
@@ -773,10 +772,9 @@ reference; when several fail, the answer names the first in the request's order.
 
 `note` is required, and the alert must be open or acknowledged (`409 INVALID_TRANSITION`
 otherwise). An alert whose rule is deleted, before the deletion sweep resolves it, cannot be accepted
-either (`409 INVALID_TRANSITION`, not `404`): no evaluation of the rule would ever end the
-acceptance. An acceptance that crosses
-the deletion counts as given just before it: it lands, and the alert stays accepted, as every accepted
-alert of a deleted rule does. Nor can the
+either (`409 INVALID_TRANSITION`, not `404`). An acceptance that crosses
+the deletion counts as given just before it: it lands, and the sweep closes the alert with the others.
+Nor can the
 alert of an `account_differences` rule with one alert per rule be accepted (`409 INVALID_TRANSITION`):
 no list of accounts is stored, so nothing says what the acceptance covers. Its `evaluation.failed`
 alert can, and so can each alert of a rule with one alert per account, which covers that account's
@@ -810,7 +808,7 @@ acceptance. A passing run resolves it
 (reason `acceptance_expired`), and resolves it when it passes. Until that run the alert reads as accepted, for
 as long as the rule is off, has no schedule or cannot read its sources: compare `expiresAt` with the time to show
 that the acceptance has expired. An alert whose acceptance ends does not count towards `maxAlerts`: the rule
-opened it within its limit. Deleting the rule leaves an accepted alert as it is (see [`DELETE /rules/{id}`](#delete-rulesid)).
+opened it within its limit. Deleting the rule closes an accepted alert with `rule_deleted` (see [`DELETE /rules/{id}`](#delete-rulesid)).
 
 #### `POST /alerts/{id}/snooze` — mute notifications until a future instant
 

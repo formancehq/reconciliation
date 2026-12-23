@@ -365,8 +365,7 @@ func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *Accept
 	rule, err := s.loadRule(ctx, current.RuleID)
 	if errors.Is(err, store.ErrNotFound) {
 		// The alert exists: its rule is deleted, and the deletion sweep
-		// resolves it. An acceptance would never end, since a deleted rule has
-		// no evaluation.
+		// resolves it.
 		return nil, acceptOnDeletedRule(current.RuleID)
 	}
 	if err != nil {

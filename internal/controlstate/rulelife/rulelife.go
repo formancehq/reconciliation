@@ -17,7 +17,7 @@
 // exact match (state=active) instead of loading them. Delete also sets
 // enabled=false, so a scheduler that lists enabled rules never sees them.
 //
-// The rule's open and acknowledged alerts are resolved afterwards by
+// The rule's open, acknowledged and accepted alerts are resolved afterwards by
 // CloseAlerts, in batches: their number has no bound, so they cannot ride on
 // the deletion itself. Until it ends, the rule still counts them,
 // which is how a sweep that stopped half-way is found again.
@@ -67,10 +67,9 @@ const (
 	StateDeleted = "deleted"
 
 	StatusResolved = "resolved"
-	// StatusOpen and StatusAck are the statuses of an active alert, the ones
-	// CloseAlerts resolves.
-	StatusOpen = "open"
-	StatusAck  = "ack"
+	StatusOpen     = "open"
+	StatusAck      = "ack"
+	StatusAccepted = "accepted"
 	// ResolutionRuleDeleted is the resolution of the alerts a deletion closes.
 	ResolutionRuleDeleted = "rule_deleted"
 )
@@ -108,9 +107,20 @@ func ClearRunning(fields map[string]string) {
 
 // Status units an alert can hold, as the evaluation planner moves them.
 const (
-	AssetOpen = "OPEN"
-	AssetAck  = "ACK"
+	AssetOpen     = "OPEN"
+	AssetAck      = "ACK"
+	AssetAccepted = "ACCEPTED"
 )
+
+// UnresolvedStatuses are the statuses of an alert that is not resolved: an
+// evaluation can move it, and the deletion of its rule closes it.
+var UnresolvedStatuses = []string{StatusOpen, StatusAck, StatusAccepted}
+
+// Unresolved counts the status units of balances: of a rule's gauge, its
+// alerts that are not resolved; of an alert, one unless it is resolved.
+func Unresolved(balances map[string]int64) int64 {
+	return balances[AssetOpen] + balances[AssetAck] + balances[AssetAccepted]
+}
 
 var (
 	// ErrNotFound means the rule does not exist or is already deleted.
@@ -303,9 +313,10 @@ type Store interface {
 	controlstate.Lister
 }
 
-// CloseAlerts resolves the open and acknowledged alerts of a deleted rule,
-// with the resolution rule_deleted, and gives back their status units, so the
-// rule counts none. Accepted and resolved alerts stay as they are.
+// CloseAlerts resolves the open, acknowledged and accepted alerts of a deleted
+// rule, with the resolution rule_deleted, and gives back their status units, so
+// the rule counts none. No run is left to end an acceptance; its terms stay in
+// the alert's history.
 // It returns the number of alerts it resolved. It can run again at any time:
 // an alert already resolved is skipped, and an alert that moved meanwhile is
 // re-read on the next attempt.
@@ -313,8 +324,8 @@ func CloseAlerts(ctx context.Context, s Store, ruleID, at string, maxAttempts in
 	closed := 0
 	for range maxAttempts {
 		conflict := false
-		err := sweepActive(ctx, s, ruleID, func(page []controlstate.Entry) error {
-			live := slices.DeleteFunc(page, func(e controlstate.Entry) bool { return e.Balances[AssetOpen] == 0 && e.Balances[AssetAck] == 0 })
+		err := sweepUnresolved(ctx, s, ruleID, func(page []controlstate.Entry) error {
+			live := slices.DeleteFunc(page, func(e controlstate.Entry) bool { return Unresolved(e.Balances) == 0 })
 			if len(live) == 0 {
 				return nil
 			}
@@ -340,11 +351,11 @@ func CloseAlerts(ctx context.Context, s Store, ruleID, at string, maxAttempts in
 	return closed, ErrExhausted
 }
 
-// sweepActive walks the rule's open and acknowledged alerts: the status filter
-// runs on the ledger, so the rule's resolved and accepted alerts, which only
-// accumulate, are never read.
-func sweepActive(ctx context.Context, s controlstate.Lister, ruleID string, fn func(page []controlstate.Entry) error) error {
-	return Sweep(ctx, s, KindAlert, controlstate.Match{FieldRule: {ruleID}, FieldStatus: {StatusOpen, StatusAck}}, fn)
+// sweepUnresolved walks the rule's alerts that are not resolved: the status
+// filter runs on the ledger, so the resolved ones, which only accumulate, are
+// never read.
+func sweepUnresolved(ctx context.Context, s controlstate.Lister, ruleID string, fn func(page []controlstate.Entry) error) error {
+	return Sweep(ctx, s, KindAlert, controlstate.Match{FieldRule: {ruleID}, FieldStatus: UnresolvedStatuses}, fn)
 }
 
 // Sweep walks a list one page of BatchSize entries at a time, so a sweep
@@ -380,7 +391,7 @@ func resolveBatch(at string, batch []controlstate.Entry) controlstate.UnitOfWork
 		fields["resolution"] = ResolutionRuleDeleted
 		fields["resolvedAt"] = at
 		move := map[string]int64{}
-		for _, asset := range []string{AssetOpen, AssetAck} {
+		for _, asset := range []string{AssetOpen, AssetAck, AssetAccepted} {
 			if n := a.Balances[asset]; n > 0 {
 				move[asset] = -n
 			}

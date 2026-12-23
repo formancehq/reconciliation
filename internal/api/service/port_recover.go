@@ -20,7 +20,7 @@ type Recovery struct {
 }
 
 // Recover finishes, at startup, the rule deletions a crash or a restart cut
-// short: a deleted rule that still counts open or acknowledged alerts
+// short: a deleted rule that still counts alerts that are not resolved
 // has an unfinished sweep. The scheduler lists no deleted rule, so nothing else
 // finishes one but a second DELETE.
 //
@@ -44,7 +44,7 @@ func (s *PortService) Recover(ctx context.Context) (Recovery, error) {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if c := counts.Get(controlstate.CountsOf(e.Key)).Balances; c[rulelife.AssetOpen]+c[rulelife.AssetAck] == 0 {
+			if rulelife.Unresolved(counts.Get(controlstate.CountsOf(e.Key)).Balances) == 0 {
 				continue
 			}
 			n, err := rulelife.CloseAlerts(ctx, s.cs, e.Key.ID, at, s.attempts)

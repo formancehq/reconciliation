@@ -443,7 +443,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 				<ul className="list-disc space-y-1 pl-5 text-sm">
 					<li><strong>The rule passes:</strong>{' '}the alert is resolved automatically, and its history says the rule passed.</li>
 					<li><strong>The rule no longer reports it:</strong>{' '}for example after a change to the rule&apos;s sources, a fingerprint can disappear from the result. Its alert is resolved as <em>no longer reported</em>, not as a pass, so nobody reads it as a fixed break.</li>
-					<li><strong>The rule is deleted:</strong>{' '}its open and acknowledged alerts are resolved as <em>rule deleted</em>, and an accepted one stays accepted. They stay in the list under <em>Deleted rule</em> with the start of the rule&apos;s ID, with their history.</li>
+					<li><strong>The rule is deleted:</strong>{' '}its open, acknowledged and accepted alerts are resolved as <em>rule deleted</em>. They stay in the list under <em>Deleted rule</em> with the start of the rule&apos;s ID, with their history.</li>
 					<li><strong>The rule is turned off:</strong>{' '}nothing closes. Turning a rule off stops new evidence; it does not settle what was found. Run now is refused until the rule is on again.</li>
 				</ul>
 
