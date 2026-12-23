@@ -286,7 +286,9 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 		return []alertlife.Outcome{{Fingerprint: "usd", Amount: amount}}
 	}
 
-	assert.Equal(t, 1, evaluate(usd("-50"), nil).Opened)
+	assert.Equal(t, 1, evaluate(usd("-40"), nil).Opened)
+	assert.Equal(t, 1, evaluate(usd("-40"), nil).Unchanged, "the same gap writes nothing on the alert")
+	assert.Equal(t, controlstate.Version(1), alert().Version)
 	assert.Equal(t, 1, evaluate(usd("-50"), nil).Occurred)
 	assert.Equal(t, map[string]int64{"OPEN": 1}, alert().Balances)
 	assert.Equal(t, int64(2), occurrences(alert()))
@@ -296,9 +298,10 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, alert(), acked, "the action returns the alert as the ledger stores it")
 	exp := clock.Add(24 * time.Hour)
-	_, err = alertlife.Accept(ctx, store, action(), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &exp})
+	_, err = alertlife.Accept(ctx, store, action(), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &exp, Limit: "-60"})
 	require.NoError(t, err)
 	assert.Zero(t, evaluate(usd("-50"), nil).Reopened, "the acceptance absorbs the same amount")
+	assert.Equal(t, 1, evaluate(usd("-55"), nil).Kept, "and another one within its limit")
 	assert.Equal(t, alertlife.StatusAccepted, alert().Fields[alertlife.FieldStatus])
 	assert.Equal(t, 1, evaluate(usd("-90"), nil).Reopened, "a new amount reopens")
 	assert.Equal(t, alertlife.ReasonAmountChanged, alert().Fields[alertlife.FieldReopenReason])
@@ -323,7 +326,7 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 	}
 	a := alert()
 	assert.Equal(t, alertlife.StatusResolved, a.Fields[alertlife.FieldStatus])
-	assert.Equal(t, int64(4), occurrences(a), "occurrences: two runs, one kept, one reopen")
+	assert.Equal(t, int64(4), occurrences(a), "occurrences: the opening, a gap that moved twice, one of them within the acceptance, and the reopening")
 }
 
 // TestIntegration_ReconCheckedResolveAndExpiry checks, on the STRICT chart,
@@ -374,7 +377,7 @@ func TestIntegration_ReconCheckedResolveAndExpiry(t *testing.T) {
 	b := load("b")
 	assert.Equal(t, alertlife.StatusOpen, b.Fields[alertlife.FieldStatus])
 	assert.Equal(t, map[string]int64{"OPEN": 1}, b.Balances, "the checked resolution was a real evaluation: b failed once more")
-	assert.Equal(t, int64(4), occurrences(b), "both checks counted, and the run that ended the acceptance")
+	assert.Equal(t, int64(2), occurrences(b), "its opening and the run that ended the acceptance: both checks found the same gap")
 }
 
 // TestIntegration_CheckProtocol: this build speaks the protocol of the ledger
@@ -427,11 +430,12 @@ func TestIntegration_ALargeEvaluationIsWrittenInBatches(t *testing.T) {
 	}
 	lb, err := json.Marshal(labels)
 	require.NoError(t, err)
+	amount := "-50"
 	outcomes := func(n, evidence int) []alertlife.Outcome {
 		ev := `{"residual":"-50","rows":"` + strings.Repeat("x", evidence) + `"}`
 		out := make([]alertlife.Outcome, n)
 		for i := range out {
-			out[i] = alertlife.Outcome{Fingerprint: fmt.Sprintf("asset:CUR%03d/2", i), Amount: "-50", Extra: map[string]string{
+			out[i] = alertlife.Outcome{Fingerprint: fmt.Sprintf("asset:CUR%03d/2", i), Amount: amount, Extra: map[string]string{
 				alertlife.FieldEvidence: ev, "labels": string(lb),
 			}}
 		}
@@ -459,6 +463,7 @@ func TestIntegration_ALargeEvaluationIsWrittenInBatches(t *testing.T) {
 
 	assert.Equal(t, 600, evaluate(outcomes(600, 4000)).Opened, "past the bytes of one batch, three times")
 	assert.Equal(t, int64(600), counts()[alertlife.AssetOpen])
+	amount = "-55"
 	assert.Equal(t, 600, evaluate(outcomes(600, 100)).Occurred)
 	assert.Equal(t, 400, evaluate(outcomes(200, 100)).Resolved)
 
