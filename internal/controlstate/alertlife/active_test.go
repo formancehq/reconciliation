@@ -12,6 +12,7 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
+	"github.com/formancehq/reconciliation/internal/controlstate/controlstatetest"
 )
 
 // seen fails fp with an evidence of its own.
@@ -71,7 +72,6 @@ func TestAnUnchangedFailureOnAnAcceptedAlert(t *testing.T) {
 	require.NoError(t, err)
 
 	sum := f.eval(seen("a", "-50", `{"balance":"-50"}`))
-	assert.Equal(t, 1, sum.Kept)
 	assert.Equal(t, 1, sum.Unchanged)
 	assert.Equal(t, alertlife.StatusAccepted, f.alert("a").Fields[alertlife.FieldStatus])
 	assert.Equal(t, int64(1), occurrences(f.alert("a")))
@@ -88,7 +88,7 @@ func TestAnEvaluationReadsTheActiveAlertsOnly(t *testing.T) {
 	f.eval(fail("b", "-1"), fail("c", "-1")) // a resolves
 
 	var active []string
-	sum, err := alertlife.Evaluate(t.Context(), f.s, f.run(), func(_ context.Context, _ controlstate.Entry, a []string) ([]alertlife.Outcome, error) {
+	sum, err := controlstatetest.Evaluate(t.Context(), f.s, f.run(), func(_ context.Context, _ controlstate.Entry, a []string) ([]alertlife.Outcome, error) {
 		active = a
 		return []alertlife.Outcome{fail("a", "-2"), fail("c", "-1")}, nil
 	}, 3)

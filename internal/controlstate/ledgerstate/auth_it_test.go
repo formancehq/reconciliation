@@ -23,6 +23,7 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
+	"github.com/formancehq/reconciliation/internal/controlstate/controlstatetest"
 	"github.com/formancehq/reconciliation/internal/controlstate/ledgerstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/ledger"
@@ -79,7 +80,7 @@ func TestIntegration_LeastPrivilegeScopes(t *testing.T) {
 	_, err = rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, nil)
 	require.NoError(t, err)
 	run := alertlife.Run{RuleID: rid, Period: "continuous", At: time.Now(), Trigger: "manual"}
-	sum, err := alertlife.Evaluate(ctx, store, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
+	sum, err := controlstatetest.Evaluate(ctx, store, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		return []alertlife.Outcome{{Fingerprint: "asset:USD/2", Amount: "-500"}}, nil
 	}, 3)
 	require.NoError(t, err)

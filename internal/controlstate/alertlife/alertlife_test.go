@@ -50,9 +50,9 @@ func (f *fixture) run() alertlife.Run {
 }
 
 // eval runs an on-demand evaluation that finds outcomes.
-func (f *fixture) eval(outcomes ...alertlife.Outcome) alertlife.Summary {
+func (f *fixture) eval(outcomes ...alertlife.Outcome) controlstatetest.Summary {
 	f.t.Helper()
-	sum, err := alertlife.Evaluate(f.t.Context(), f.s, f.run(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
+	sum, err := controlstatetest.Evaluate(f.t.Context(), f.s, f.run(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		f.reads++
 		return outcomes, nil
 	}, 3)
@@ -85,7 +85,7 @@ func pass(fp string) alertlife.Outcome { return alertlife.Outcome{Fingerprint: f
 func TestOpenOccurAndAutoResolve(t *testing.T) {
 	f := newFixture(t)
 	sum := f.eval(fail("usd", "-50"), pass("eur"))
-	assert.Equal(t, alertlife.Summary{Verdict: "fail", Opened: 1, Transitions: 1, Notable: true}, sum)
+	assert.Equal(t, controlstatetest.Summary{Verdict: "fail", Opened: 1, Transitions: 1, Notable: true}, sum)
 	a := f.alert("usd")
 	assert.Equal(t, alertlife.StatusOpen, a.Fields[alertlife.FieldStatus])
 	assert.Equal(t, map[string]int64{"OPEN": 1}, a.Balances)
@@ -100,7 +100,7 @@ func TestOpenOccurAndAutoResolve(t *testing.T) {
 	assert.Equal(t, "-70", a.Fields[alertlife.FieldAmount])
 
 	sum = f.eval(pass("usd"))
-	assert.Equal(t, alertlife.Summary{Verdict: "pass", Resolved: 1, Transitions: 1, Notable: true}, sum)
+	assert.Equal(t, controlstatetest.Summary{Verdict: "pass", Resolved: 1, Transitions: 1, Notable: true}, sum)
 	a = f.alert("usd")
 	assert.Equal(t, alertlife.StatusResolved, a.Fields[alertlife.FieldStatus])
 	assert.Equal(t, alertlife.ResolutionAuto, a.Fields[alertlife.FieldResolution])
@@ -315,7 +315,7 @@ func TestResolveDuringAFailingEvaluationReopens(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
 	first := true
-	sum, err := alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
+	sum, err := controlstatetest.Evaluate(t.Context(), f.s, f.run(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		if first {
 			first = false
 			_, resErr := alertlife.Resolve(t.Context(), f.s, f.action("a"))
@@ -377,7 +377,7 @@ func TestAcceptDuringAPassingEvaluationReplans(t *testing.T) {
 	f.eval(fail("a", "-1"))
 	f.reads = 0
 	first := true
-	sum, err := alertlife.Evaluate(t.Context(), f.s, f.run(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
+	sum, err := controlstatetest.Evaluate(t.Context(), f.s, f.run(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		f.reads++
 		if first {
 			first = false
@@ -399,7 +399,7 @@ func TestEvaluationFailedMetaAlert(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
 	run := f.run()
-	sum, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
+	sum, err := controlstatetest.Evaluate(t.Context(), f.s, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		return nil, errors.New("ledger unavailable")
 	}, 3)
 	require.NoError(t, err, "a failed read is the evaluation's verdict, not an error of Evaluate")
@@ -435,9 +435,9 @@ func TestTooManyAlertsFailTheEvaluation(t *testing.T) {
 	for i := range three {
 		three[i].Extra = map[string]string{alertlife.FieldEvidence: `{"residual":"-1"}`}
 	}
-	sum, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) { return three, nil }, 3)
+	sum, err := controlstatetest.Evaluate(t.Context(), f.s, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) { return three, nil }, 3)
 	require.NoError(t, err)
-	require.ErrorIs(t, sum.Failure, alertlife.ErrTooManyAlerts)
+	require.ErrorContains(t, sum.Failure, alertlife.ErrTooManyAlerts.Error())
 	assert.Equal(t, alertlife.VerdictError, sum.Verdict)
 	assert.Zero(t, sum.Opened+sum.Occurred, "the summary counts data alerts, not evaluation.failed")
 	assert.False(t, f.alert("a").Exists(), "no data alert moves")
@@ -506,35 +506,42 @@ func TestPlanIsPure(t *testing.T) {
 	n := 0
 	run := alertlife.Run{RuleID: rule, Period: period, At: t0, NewEventID: func() string { n++; return fmt.Sprint("ev-", n) }}
 
-	plan, sum, err := alertlife.Plan(run, alertlife.State{Seq: seq}, []alertlife.Outcome{fail("a", "-1")}, nil)
+	plan, err := alertlife.Plan(run, alertlife.State{Seq: seq}, []alertlife.Outcome{fail("a", "-1")}, nil)
 	require.NoError(t, err)
 	require.Len(t, plan.Batches, 1)
 	uow := plan.Batches[0]
 	assert.False(t, uow.Partial)
-	assert.Equal(t, 1, sum.Opened)
+	assert.Equal(t, "alert.opened", plan.Transitions[0].Action)
 	assert.NoError(t, uow.Validate())
 	assert.Equal(t, seqKey, uow.Put[0].Key, "the capture claims the sequence")
 	assert.Equal(t, seq.Version, uow.Put[0].Version)
 	assert.Equal(t, "ev-1", uow.Put[1].Record.Fields["event"], "each transition carries its event ID")
 
 	// Outcomes the planner cannot use are planned as an evaluation failure.
-	_, sum, err = alertlife.Plan(run, alertlife.State{Seq: seq}, []alertlife.Outcome{fail("a", "-1"), pass("a")}, nil)
+	plan, err = alertlife.Plan(run, alertlife.State{Seq: seq}, []alertlife.Outcome{fail("a", "-1"), pass("a")}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, "error", sum.Verdict, "a fingerprint reported twice")
-	_, sum, err = alertlife.Plan(run, alertlife.State{Seq: seq}, []alertlife.Outcome{fail("a", "1.5")}, nil)
+	assert.Equal(t, "error", plan.Capture["verdict"], "a fingerprint reported twice")
+	plan, err = alertlife.Plan(run, alertlife.State{Seq: seq}, []alertlife.Outcome{fail("a", "1.5")}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, "error", sum.Verdict, "amounts are integers in minor units")
+	assert.Equal(t, "error", plan.Capture["verdict"], "amounts are integers in minor units")
 	run.Period = alertlife.MetaPeriod
-	_, _, err = alertlife.Plan(run, alertlife.State{Seq: seq}, nil, nil)
+	_, err = alertlife.Plan(run, alertlife.State{Seq: seq}, nil, nil)
 	require.ErrorIs(t, err, controlstate.ErrInvalid)
 }
 
-func (f *fixture) checkedResolve(outcomes []alertlife.Outcome, evalErr error) (alertlife.Summary, error) {
+func (f *fixture) checkedResolve(outcomes []alertlife.Outcome, evalErr error) (controlstate.Entry, error) {
 	f.t.Helper()
-	return alertlife.ResolveCheckedRun(f.t.Context(), f.s, f.action("a"), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
+	return alertlife.ResolveChecked(f.t.Context(), f.s, f.action("a"), f.resolveRun(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		f.reads++
 		return outcomes, evalErr
-	}, 3, alertlife.Run{})
+	}, 3)
+}
+
+// resolveRun is the evaluation that checks a person's resolution.
+func (f *fixture) resolveRun() alertlife.Run {
+	run := f.run()
+	run.Trigger = "resolve"
+	return run
 }
 
 func captures(t *testing.T, f *fixture) []map[string]string {
@@ -557,19 +564,24 @@ func TestResolveCheckedRefusesAStillFailingAlert(t *testing.T) {
 	before := f.alert("a")
 	n := len(captures(t, f))
 
-	_, err := f.checkedResolve([]alertlife.Outcome{fail("a", "-1")}, nil)
+	_, err := f.checkedResolve([]alertlife.Outcome{fail("a", "-2")}, nil)
 	require.ErrorIs(t, err, alertlife.ErrStillFailing)
-	assert.Equal(t, before.Version, f.alert("a").Version, "nothing written")
-	assert.Len(t, captures(t, f), n, "no capture either")
+	a := f.alert("a")
+	assert.Equal(t, alertlife.StatusOpen, a.Fields[alertlife.FieldStatus])
+	assert.Equal(t, before.Version+1, a.Version, "the evaluation counts like any other")
+	assert.Equal(t, "-2", a.Fields[alertlife.FieldAmount])
+	cs := captures(t, f)
+	require.Len(t, cs, n+1)
+	assert.Equal(t, "resolve", cs[n]["trigger"], "the capture says why the resolution was refused")
 }
 
 func TestResolveCheckedResolvesByHandWithTheEvidence(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"), fail("b", "-1"))
-	sum, err := f.checkedResolve([]alertlife.Outcome{pass("a"), fail("b", "-1")}, nil)
+	closed, err := f.checkedResolve([]alertlife.Outcome{pass("a"), fail("b", "-1")}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 1, sum.Resolved)
 	a := f.alert("a")
+	assert.Equal(t, a, closed, "the answer is the alert as the store keeps it")
 	assert.Equal(t, alertlife.StatusResolved, a.Fields[alertlife.FieldStatus])
 	assert.Equal(t, alertlife.ResolutionManual, a.Fields[alertlife.FieldResolution], "resolved by the person, not auto")
 	assert.Equal(t, "ops@acme", a.Fields["resolvedBy"])
@@ -585,10 +597,12 @@ func TestResolveCheckedNeedsAConclusiveEvaluation(t *testing.T) {
 	_, err := f.checkedResolve(nil, errors.New("ledger unavailable"))
 	require.ErrorIs(t, err, alertlife.ErrNotChecked)
 	assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus])
+	cs := captures(t, f)
+	assert.Equal(t, "ledger unavailable", cs[len(cs)-1]["error"], "the capture says why")
 
 	act := f.action("a")
 	act.IfMatch = f.alert("a").Version + 1
-	_, err = alertlife.ResolveCheckedRun(t.Context(), f.s, act, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) { return nil, nil }, 3, alertlife.Run{})
+	_, err = alertlife.ResolveChecked(t.Context(), f.s, act, f.resolveRun(), finds(), 3)
 	require.ErrorIs(t, err, controlstate.ErrConflict)
 }
 

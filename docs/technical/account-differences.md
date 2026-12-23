@@ -98,7 +98,7 @@ configured keeps working as in step 1 after step 2 ships.
 | `limit` | Either `min` and `max` (at least one of the two, `min <= 0 <= max`), or `bps` with one of `of` and `ofVolume`. Never both forms (D15). An exact check is `"min": "0", "max": "0"`, written out. |
 | `limit.bps` | An integer from 0 to 10,000, applied on both sides of zero. `of` names a metadata key on the same account. |
 | `limit.ofVolume` | `input` (total credited) or `output` (total debited) of the same account, in place of `of` (D28). The field name is a proposal. |
-| `contextKeys` | 0 to 8 metadata keys, copied to the file and to the answer of an evaluation, never to the alert. A value is cut at 128 bytes and marked as cut. A missing key is shown as missing and never changes the verdict. The values leave the data ledger, so they must not hold secrets or personal data. |
+| `contextKeys` | 0 to 8 metadata keys, copied to the file and, with `alertPer: account`, to the alert of each account. A value is cut at 128 bytes and marked as cut. A missing key is shown as missing and never changes the verdict. The values leave the data ledger, so they must not hold secrets or personal data. |
 | `alertPer` | `rule`, one alert for the set (the default), or `account`, one alert per account above its limit (D12, D30). |
 | `listWithin` | Step 2, not built: whether the file also lists the accounts within the limit that are not at zero (D19). Off by default: with `min: "0"` alone, every positive wallet is within. The service refuses it until the file exists. |
 | `maxAlerts` | 1 to 5,000, 200 by default, with `alertPer: account` only (2026-12-22): how many alerts one evaluation may open or reopen. |

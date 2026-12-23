@@ -388,8 +388,6 @@ export interface AccountDifferenceEvidence {
   reported?: string
   limitApplied?: string
   context?: Record<string, { value?: string; cut?: boolean; missing?: boolean }>
-  /** false: the Ledger does not know the account. */
-  found?: boolean
 }
 
 export type Evidence =

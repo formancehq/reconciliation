@@ -89,11 +89,6 @@ var ErrSuperseded = errors.New("another evaluation of this rule started and repl
 // for a transient cause; the request can be retried. The API answers 503.
 var ErrUnavailable = errors.New("the control ledger is unavailable")
 
-// ErrRecordedReadFailed means an action committed but reading its result
-// back failed: the caller reloads instead of repeating the action. It comes
-// with ErrUnavailable.
-var ErrRecordedReadFailed = errors.New("the action was recorded, but reading the result back failed")
-
 // ErrSweepPending means a rule is deleted but resolving its alerts did not
 // finish: sending the DELETE again finishes it. It comes with ErrUnavailable.
 var ErrSweepPending = errors.New("the rule is deleted, but resolving its alerts did not finish")
@@ -156,7 +151,7 @@ func portErr(err error) error {
 		}
 		return fmt.Errorf("%w: %w", ErrInvalidTransition, err)
 	case errors.Is(err, alertlife.ErrStillFailing):
-		return fmt.Errorf("%w: %w", ErrAlertStillFailing, err)
+		return ErrAlertStillFailing
 	case errors.Is(err, alertlife.ErrNotChecked):
 		return fmt.Errorf("%w: %w", ErrResolutionNotChecked, err)
 	case errors.Is(err, alertlife.ErrBadRequest):

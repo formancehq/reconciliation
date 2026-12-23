@@ -13,9 +13,8 @@ const (
 	TriggerManual    = "manual"
 )
 
-// marshalOutcomes encodes every outcome of a run for the answer of an
-// evaluation or a preview, in the shape of a capture's evidence. It has no size
-// limit.
+// marshalOutcomes encodes every outcome of a preview, in the shape of a
+// capture's evidence. It has no size limit.
 func marshalOutcomes(outcomes []templates.Outcome) (json.RawMessage, error) {
 	type encoded struct {
 		Fingerprint string         `json:"fingerprint"`
@@ -36,14 +35,6 @@ func marshalOutcomes(outcomes []templates.Outcome) (json.RawMessage, error) {
 	b, err := json.Marshal(enc)
 	if err != nil {
 		return nil, fmt.Errorf("marshal outcomes evidence: %w", err)
-	}
-	return b, nil
-}
-
-func marshalErrorEvidence(err error) (json.RawMessage, error) {
-	b, mErr := json.Marshal(map[string]any{"error": err.Error()})
-	if mErr != nil {
-		return nil, fmt.Errorf("marshal error evidence: %w", mErr)
 	}
 	return b, nil
 }

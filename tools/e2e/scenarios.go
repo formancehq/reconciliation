@@ -241,6 +241,10 @@ func scenarioLifecycle(s *seed, r rules) {
 	check("unsnooze when not snoozed writes no event", len(data(before)) == len(data(after)), "%d then %d", len(data(before)), len(data(after)))
 
 	errCode("resolve while the gap is still there", call("POST", "/alerts/"+id+"/resolve", map[string]any{"note": "fixed?"}), 409, "INVALID_TRANSITION")
+	refused := call("GET", "/rules/"+r.eq+"/captures?pageSize=1", nil)
+	if status("captures after a refused resolution", refused, 200) && len(data(refused)) == 1 {
+		check("the refused resolution left a failed capture with trigger resolve", data(refused)[0]["trigger"] == "resolve" && data(refused)[0]["verdict"] == "fail", "%v", data(refused)[0])
+	}
 	oldTx := uint64(1)
 	fix := s.send("owed:main", "USD/2", 51, "fix-"+id[:8])
 	errCode("resolve citing a transaction older than the episode", call("POST", "/alerts/"+id+"/resolve", map[string]any{

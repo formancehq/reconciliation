@@ -527,12 +527,12 @@ work, or in several when it moves hundreds of alerts
 }
 ```
 
-`evidence` lists every passing and failing fingerprint with the values used for its verdict. The
-response carries it whole, even where the stored capture keeps a summary; on an error it is
-`{"error": "…"}`. A replay under the same `Idempotency-Key` returns the stored capture.
-On an `account_differences` rule with one alert per rule, the response names no account, like the
-stored capture ([templates.md](./templates.md#6-account_differences)). With one alert per account, it holds the
-summary, then one outcome per account above its limit or with an active alert; the stored capture keeps the summary only.
+The response is the capture as stored, so a later read and a replay under the same
+`Idempotency-Key` give the same one. `evidence` lists every passing and failing fingerprint with the
+values used for its verdict; a large one is kept as a summary
+([templates.md](./templates.md#evidence-size)), and on an error it is `{"error": "…"}`. On an
+`account_differences` rule it holds the figures of the run and names no account
+([templates.md](./templates.md#6-account_differences)).
 `transactionID` is the control-ledger transaction of the capture. `startedAt` and `capturedAt` are
 when the read of the sources started and ended (`readStartedAt`, `readEndedAt` on the record), so
 their difference is the read's duration; `pit` is the run's time, which names the period. A failure to read or evaluate the
@@ -790,11 +790,18 @@ auth, the action is recorded as `anonymous`, with `actor.source = "anonymous"`.
 The body and its fields are optional. The alert must be open or acknowledged (`409 INVALID_TRANSITION` otherwise).
 The result is `RESOLVED` with `resolution.kind = "fixed_by_booking"`.
 
-**The check.** On a `continuous` rule that is on, the service first runs an evaluation. If the gap
-is still there, nothing is written and the answer is `409 INVALID_TRANSITION`. Otherwise the capture
-of that evaluation (trigger `resolve`) and the resolution land together. If that
-evaluation cannot read the sources, the answer is `503` and nothing is written. A periodic rule, a
-rule that is turned off, a deleted rule and the meta-alerts are resolved without the check.
+**The check.** On a `continuous` rule that is on, the service first runs an evaluation. It is recorded
+like any other, with the trigger `resolve`, whatever it finds:
+
+- the gap is gone: the evaluation closes the alert, and the resolution is this person's;
+- the gap is still there: the alert stays open and the answer is `409 INVALID_TRANSITION`;
+- the evaluation failed: the alert stays as it was and the answer is `503`. The `evaluation.failed`
+  meta-alert opens, as after any failed run;
+- someone else changed or closed the alert meanwhile: the answer is `409 CONFLICT`.
+
+A refused request can be sent again under the same `Idempotency-Key`: it runs the check again. A
+periodic rule, a rule that is turned off, a deleted rule and the meta-alerts are resolved without the
+check.
 
 **Transaction references** are optional. Each is an object with a `ledger` and exactly one of
 `transactionID` or `reference`. They are checked before anything is written:
@@ -1022,10 +1029,8 @@ VALIDATION` past it: a `note` (ack, resolve, accept, snooze) is at most 1024 byt
 token subject at most 256, a rule's `labels` at most 32 entries and 1024 bytes as JSON, and a
 resolution at most 10 `transactionRefs`, each `ledger` and `reference` at most 128 bytes.
 
-A `503` message is generic: retry the request. Four cases have their own message:
+A `503` message is generic: retry the request. Three cases have their own message:
 
-- an action was recorded but its result could not be read back: reload the alert, do not repeat the
-  action;
 - a rule is deleted but its alert sweep did not finish: send the `DELETE` again;
 - a resolution could not be checked against the ledgers: retry it;
 - the marker of an `Idempotency-Key` could not be read: retry with the same key.

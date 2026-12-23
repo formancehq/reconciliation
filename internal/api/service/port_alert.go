@@ -346,35 +346,6 @@ func (s *PortService) actOn(written controlstate.Entry, err error) (*models.Aler
 	return alertOf(written)
 }
 
-// readBack returns the alert as it stands after a checked resolution, whose
-// evaluation wrote it.
-func (s *PortService) readBack(ctx context.Context, key controlstate.Key, err error) (*models.Alert, error) {
-	if err != nil {
-		return nil, portErr(err)
-	}
-	s.committed()
-	// The action is committed: a failed read-back must not read as a failed
-	// action, which a retry would then repeat. Read again before giving up.
-	// It pauses between tries only, 100 then 200 ms, and not once the
-	// request is gone.
-	var snap controlstate.Snapshot
-	for attempt := range 3 {
-		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-			case <-time.After(time.Duration(attempt) * 100 * time.Millisecond):
-			}
-		}
-		if snap, err = s.cs.Load(ctx, key); err == nil || ctx.Err() != nil {
-			break
-		}
-	}
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w: %w", ErrUnavailable, ErrRecordedReadFailed, err)
-	}
-	return alertOf(snap.Get(key))
-}
-
 // AckAlert acknowledges an open alert, with If-Match in the write.
 func (s *PortService) AckAlert(ctx context.Context, id uuid.UUID, req *AckAlertRequest) (*models.Alert, error) {
 	if req == nil {
@@ -400,10 +371,10 @@ func (s *PortService) AckAlert(ctx context.Context, id uuid.UUID, req *AckAlertR
 }
 
 // ResolveAlert resolves an alert by hand. On a continuous rule that is on, an
-// evaluation checks it first and the resolution lands with its capture; a
-// periodic rule, a rule turned off and the
-// meta-alerts are resolved without the check. Transaction references are
-// checked against the ledgers before anything is written.
+// evaluation checks it first (alertlife.ResolveChecked); a periodic rule, a
+// rule turned off and the meta-alerts are resolved without the check.
+// Transaction references are checked against the ledgers before anything is
+// written.
 func (s *PortService) ResolveAlert(ctx context.Context, id uuid.UUID, req *ResolveAlertRequest) (*models.Alert, error) {
 	if req == nil {
 		return nil, fmt.Errorf("%w: resolve: request is required", ErrValidation)
@@ -426,37 +397,28 @@ func (s *PortService) ResolveAlert(ctx context.Context, id uuid.UUID, req *Resol
 	if err != nil {
 		return nil, err
 	}
-	rule, err := s.loadRule(ctx, current.RuleID)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return nil, err
-	}
-	// Every reference is checked before anything is written.
-	// An opening date that does not read back would skip the check that a
-	// reference is not older than the alert.
-	opened := &decoder{f: e.Fields}
-	openedAt := opened.stampOf(alertlife.FieldOpenedAt, alertlife.FieldFirstSeenAt)
-	if opened.err != nil {
-		return nil, fmt.Errorf("alert %s: %w", id, opened.err)
-	}
-	if err := s.checkTransactionRefs(ctx, refs, openedAt, rule); err != nil {
-		return nil, err
-	}
 	a := s.action(ctx, e, by, req.Note)
 	if len(refs) > 0 {
+		if err := s.checkTransactionRefs(ctx, refs, e); err != nil {
+			return nil, err
+		}
 		a.Extra[alertTxRefs] = encodeJSON(refs.Strings())
 	}
 	if actor != nil {
 		a.Extra[alertResolveActor] = encodeJSON(actor)
 	}
-	if rule == nil || !isContinuous(rule.PeriodType) {
-		// A deleted rule cannot be evaluated, and the alerts of a periodic
-		// rule are resolved without the check.
+	if current.PeriodID != string(models.PeriodTypeContinuous) {
+		// The alerts of a periodic rule and the meta-alerts are resolved
+		// without the check.
 		return s.actOn(alertlife.Resolve(ctx, s.cs, a))
 	}
-	run := s.run(rule.ID, a.At, "resolve", "")
+	run := s.run(current.RuleID, a.At, "resolve", "")
 	run.Capture[recordActor] = encodeJSON(actor)
-	_, err = alertlife.ResolveCheckedRun(ctx, s.cs, a, s.evaluator(run, nil), s.attempts, run)
-	return s.readBack(ctx, e.Key, err)
+	closed, err := alertlife.ResolveChecked(ctx, s.cs, a, run, s.evaluator(run), s.attempts)
+	if err != nil {
+		s.committed() // the evaluation is recorded, with the events of its alerts
+	}
+	return s.actOn(closed, err)
 }
 
 // AcceptAlert accepts an alert as a business decision, with the terms of

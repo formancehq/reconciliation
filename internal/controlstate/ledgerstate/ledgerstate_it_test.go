@@ -259,10 +259,10 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 	_, err := rulelife.Create(ctx, store, rid, map[string]string{"template": "balance_bounds"}, nil)
 	require.NoError(t, err)
 	clock := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
-	evaluate := func(outcomes []alertlife.Outcome, evalErr error) alertlife.Summary {
+	evaluate := func(outcomes []alertlife.Outcome, evalErr error) controlstatetest.Summary {
 		t.Helper()
 		clock = clock.Add(5 * time.Minute)
-		sum, err := alertlife.Evaluate(ctx, store, alertlife.Run{RuleID: rid, Period: "2026-11", At: clock, Trigger: "manual"},
+		sum, err := controlstatetest.Evaluate(ctx, store, alertlife.Run{RuleID: rid, Period: "2026-11", At: clock, Trigger: "manual"},
 			func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 				return outcomes, evalErr
 			}, 3)
@@ -296,7 +296,8 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 	exp := clock.Add(24 * time.Hour)
 	_, err = alertlife.Accept(ctx, store, action(), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &exp})
 	require.NoError(t, err)
-	assert.Equal(t, 1, evaluate(usd("-50"), nil).Kept, "the acceptance absorbs the same amount")
+	assert.Zero(t, evaluate(usd("-50"), nil).Reopened, "the acceptance absorbs the same amount")
+	assert.Equal(t, alertlife.StatusAccepted, alert().Fields[alertlife.FieldStatus])
 	assert.Equal(t, 1, evaluate(usd("-90"), nil).Reopened, "a new amount reopens")
 	assert.Equal(t, alertlife.ReasonAmountChanged, alert().Fields[alertlife.FieldReopenReason])
 	assert.Equal(t, 1, evaluate([]alertlife.Outcome{{Fingerprint: "usd", Passed: true}}, nil).Resolved)
@@ -351,11 +352,15 @@ func TestIntegration_ReconCheckedResolveAndExpiry(t *testing.T) {
 		return alertlife.Action{Key: alertlife.AlertKey(rid, "2026-11", fp), Actor: "ops@acme", Note: "booked", At: clock}
 	}
 
-	_, err = alertlife.ResolveCheckedRun(ctx, store, act("a"), found(alertlife.Outcome{Fingerprint: "a", Amount: "-1"}, alertlife.Outcome{Fingerprint: "b", Amount: "-2"}), 3, alertlife.Run{})
+	check := func() alertlife.Run {
+		return alertlife.Run{RuleID: rid, Period: "2026-11", At: clock, Trigger: "resolve"}
+	}
+	_, err = alertlife.ResolveChecked(ctx, store, act("a"), check(), found(alertlife.Outcome{Fingerprint: "a", Amount: "-1"}, alertlife.Outcome{Fingerprint: "b", Amount: "-2"}), 3)
 	require.ErrorIs(t, err, alertlife.ErrStillFailing)
-	_, err = alertlife.ResolveCheckedRun(ctx, store, act("a"), found(alertlife.Outcome{Fingerprint: "a", Passed: true}, alertlife.Outcome{Fingerprint: "b", Amount: "-2"}), 3, alertlife.Run{})
+	closed, err := alertlife.ResolveChecked(ctx, store, act("a"), check(), found(alertlife.Outcome{Fingerprint: "a", Passed: true}, alertlife.Outcome{Fingerprint: "b", Amount: "-2"}), 3)
 	require.NoError(t, err)
-	assert.Equal(t, alertlife.ResolutionManual, load("a").Fields[alertlife.FieldResolution])
+	assert.Equal(t, load("a"), closed)
+	assert.Equal(t, alertlife.ResolutionManual, closed.Fields[alertlife.FieldResolution])
 
 	exp := clock.Add(10 * time.Minute)
 	_, err = alertlife.Accept(ctx, store, act("b"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &exp, Limit: "-5"})
@@ -367,7 +372,7 @@ func TestIntegration_ReconCheckedResolveAndExpiry(t *testing.T) {
 	b := load("b")
 	assert.Equal(t, alertlife.StatusOpen, b.Fields[alertlife.FieldStatus])
 	assert.Equal(t, map[string]int64{"OPEN": 1}, b.Balances, "the checked resolution was a real evaluation: b failed once more")
-	assert.Equal(t, int64(2), occurrences(b))
+	assert.Equal(t, int64(3), occurrences(b), "both checks counted")
 }
 
 // TestIntegration_CheckProtocol: this build speaks the protocol of the ledger
@@ -394,7 +399,7 @@ func TestIntegration_ReconOversizedEvidenceCommits(t *testing.T) {
 	for _, fp := range []string{"usd", "eur", "gbp", "chf"} {
 		outcomes = append(outcomes, alertlife.Outcome{Fingerprint: fp, Amount: "-50", Extra: map[string]string{alertlife.FieldEvidence: big}})
 	}
-	sum, err := alertlife.Evaluate(ctx, store, alertlife.Run{RuleID: rid, Period: "2026-11", At: time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC), Trigger: "manual"},
+	sum, err := controlstatetest.Evaluate(ctx, store, alertlife.Run{RuleID: rid, Period: "2026-11", At: time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC), Trigger: "manual"},
 		func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) { return outcomes, nil }, 3)
 	require.NoError(t, err)
 	assert.Equal(t, 4, sum.Opened)
@@ -431,11 +436,11 @@ func TestIntegration_ALargeEvaluationIsWrittenInBatches(t *testing.T) {
 		return out
 	}
 	at := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
-	evaluate := func(outs []alertlife.Outcome) alertlife.Summary {
+	evaluate := func(outs []alertlife.Outcome) controlstatetest.Summary {
 		t.Helper()
 		at = at.Add(time.Minute)
 		run := alertlife.Run{RuleID: rid, Period: "continuous", At: at, Trigger: "manual", MaxAlerts: func(controlstate.Entry) int { return 600 }}
-		sum, err := alertlife.Evaluate(ctx, store, run,
+		sum, err := controlstatetest.Evaluate(ctx, store, run,
 			func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) { return outs, nil }, 3)
 		require.NoError(t, err)
 		require.NoError(t, sum.Failure, "the Ledger refused no batch")

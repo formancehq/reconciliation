@@ -63,9 +63,7 @@ func (s *PortService) PreviewRule(ctx context.Context, req *PreviewRuleRequest) 
 	if evalErr != nil {
 		preview.Result = models.EvaluationError
 		preview.Error = evalErr.Error()
-		if preview.Evidence, err = marshalErrorEvidence(evalErr); err != nil {
-			return nil, err
-		}
+		preview.Evidence = json.RawMessage(encodeJSON(map[string]string{"error": preview.Error}))
 		return preview, nil
 	}
 	preview.Result = models.EvaluationPass

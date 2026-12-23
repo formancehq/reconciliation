@@ -1,7 +1,6 @@
 package alertlife_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -48,9 +47,7 @@ func TestResolveCheckedWhenTheRuleStopsDuringTheCheck(t *testing.T) {
 			f := newFixture(t)
 			f.eval(fail("a", "-1"))
 			rs := &racingStore{Store: f.s, before: func() { require.NoError(t, stop(f)) }}
-			_, err := alertlife.ResolveCheckedRun(t.Context(), rs, f.action("a"), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
-				return nil, nil
-			}, 3, alertlife.Run{})
+			_, err := alertlife.ResolveChecked(t.Context(), rs, f.action("a"), f.resolveRun(), finds(), 3)
 			require.NoError(t, err)
 			a := f.alert("a")
 			assert.Equal(t, alertlife.StatusResolved, a.Fields[alertlife.FieldStatus])

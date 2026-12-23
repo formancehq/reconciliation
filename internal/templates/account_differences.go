@@ -505,9 +505,7 @@ func (spec *AccountDifferencesSpec) recheck(ctx context.Context, ledger engine.L
 			if !found {
 				h = engine.Holding{Address: address, Input: new(big.Int), Output: new(big.Int)}
 			}
-			o := spec.accountOutcome(h, accountVerdict{balance: new(big.Int), state: accountZero}, nil)
-			o.Evidence["found"] = found
-			out = append(out, o)
+			out = append(out, spec.accountOutcome(h, accountVerdict{balance: new(big.Int), state: accountZero}, nil))
 		}
 	}
 	return out, nil

@@ -197,9 +197,8 @@ type Run struct {
 	BatchBytes, BatchEntries int
 	// NewEventID returns the ID of an alert event; nil means UUIDv7.
 	NewEventID func() string
-	// Resolve, when set, is a person's resolution checked by this
-	// evaluation: the alert is resolved by hand only if the evaluation does
-	// not find it failing (see ResolveCheckedRun).
+	// Resolve, when set, is a person's resolution of an alert: if the
+	// evaluation closes it, the person did (see ResolveChecked).
 	Resolve *Action
 	// Capture holds extra fields of the capture record. The planner's own
 	// fields win. Its evidence, when set, replaces the evidence of every
@@ -263,43 +262,15 @@ type landed struct {
 	keys map[controlstate.Key]bool
 }
 
-// The verdicts an evaluation records, as models.Verdict reads them back.
+// FieldVerdict is the capture field that holds one of the verdicts below, as
+// models.Verdict reads them back.
+const FieldVerdict = "verdict"
+
 const (
 	VerdictPass  = "pass"
 	VerdictFail  = "fail"
 	VerdictError = "error"
 )
-
-// Summary counts what a plan does.
-type Summary struct {
-	Verdict string // VerdictPass, VerdictFail or VerdictError
-	// Kept counts the failures on an accepted alert that stays accepted.
-	Opened, Occurred, Reopened, Resolved, Kept int
-	// Unchanged counts the failures that reported what the alert's last
-	// occurrence did: no occurrence is recorded for them.
-	Unchanged int
-	// Transitions counts the alert transitions of the evaluation, as the
-	// capture's transitionCount records them.
-	Transitions int
-	// Notable is true when the evaluation changed the verdict, or opened,
-	// reopened or resolved an alert: its capture shows on a rule's changes
-	// view.
-	Notable bool
-	// CaptureSeq is the position of the capture record (its transaction ID
-	// on a ledger), from the commit's receipt; 0 when the store gives none.
-	CaptureSeq uint64
-	Period     string // the period evaluated
-	// At is the run's time as written: Run.At, or the time of the last reading
-	// when the sources were read again.
-	At time.Time
-	// Replayed is true when the store replayed an earlier commit of the same
-	// plan instead of applying it.
-	Replayed bool
-	// Failure is why the evaluation failed when Verdict is "error": the read
-	// or evaluation error, an outcome the planner refused, more alerts than
-	// the rule allows (ErrTooManyAlerts), or the store's refusal of the plan.
-	Failure error
-}
 
 // AlertKey is the key of the alert of a rule, period and fingerprint. The
 // fingerprint is hashed into the address; the field keeps it readable.
@@ -331,20 +302,22 @@ type Planned struct {
 	// Transitions are those of the batches, in order: one for each write other
 	// than the sequence's.
 	Transitions []CapturedTransition
+	// Capture holds the fields of the capture record.
+	Capture map[string]string
 }
 
 // Plan builds the units of work of one evaluation from the state loaded
 // before it and what it found: outcomes, or evalErr when the sources could
 // not be read or evaluated.
-func Plan(run Run, st State, outcomes []Outcome, evalErr error) (Planned, Summary, error) {
+func Plan(run Run, st State, outcomes []Outcome, evalErr error) (Planned, error) {
 	if run.RuleID == "" || run.Period == "" || run.At.IsZero() {
-		return Planned{}, Summary{}, fmt.Errorf("%w: rule, period and time are required", controlstate.ErrInvalid)
+		return Planned{}, fmt.Errorf("%w: rule, period and time are required", controlstate.ErrInvalid)
 	}
 	if run.Period == MetaPeriod {
-		return Planned{}, Summary{}, fmt.Errorf("%w: period %q is reserved", controlstate.ErrInvalid, MetaPeriod)
+		return Planned{}, fmt.Errorf("%w: period %q is reserved", controlstate.ErrInvalid, MetaPeriod)
 	}
 	if err := rulelife.Evaluable(st.Seq); err != nil {
-		return Planned{}, Summary{}, err
+		return Planned{}, err
 	}
 	// Outcomes the planner cannot use are an evaluation failure, recorded
 	// like a failed read: a capture with the error and evaluation.failed.
@@ -355,14 +328,6 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (Planned, Summar
 			outcomes, evalErr = nil, &StageError{Stage: StageEvaluate, Err: err}
 		}
 	}
-	if r := run.Resolve; r != nil {
-		if err := checkResolvable(run, st, r); err != nil {
-			return Planned{}, Summary{}, err
-		}
-		if evalErr != nil {
-			return Planned{}, Summary{}, fmt.Errorf("%w: the evaluation that checks it failed: %w", ErrNotChecked, evalErr)
-		}
-	}
 	outcomes = boundOutcomes(outcomes)
 	p := &planner{run: run, at: run.At.UTC().Format(time.RFC3339Nano), landed: st.landed.keys}
 	if p.run.NewEventID == nil {
@@ -371,27 +336,18 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (Planned, Summar
 	meta := st.Meta
 	meta.Key = MetaKey(run.RuleID)
 
-	sum, failing := Summary{Verdict: VerdictPass}, 0
+	verdict := VerdictPass
 	if evalErr == nil {
-		failing = p.planAlerts(st.Alerts, outcomes)
-		if p.stillFailing {
-			return Planned{}, Summary{}, fmt.Errorf("%w: the evaluation still finds %s failing", ErrStillFailing, run.Resolve.Key.ID)
+		if p.planAlerts(st.Alerts, outcomes) > 0 {
+			verdict = VerdictFail
 		}
-		if evalErr = p.checkOpened(st.Rule); evalErr != nil && run.Resolve != nil {
-			return Planned{}, Summary{}, fmt.Errorf("%w: %w", ErrNotChecked, evalErr)
-		}
+		evalErr = p.checkOpened(st.Rule)
 	}
 	if evalErr != nil {
 		// No data alert moves, other than those a former batch wrote.
-		p.writes, p.transitions, p.unchanged, p.kept = nil, nil, 0, 0
-		sum = Summary{Verdict: VerdictError, Failure: evalErr}
-	} else if failing > 0 {
-		sum.Verdict = VerdictFail
+		p.writes, p.transitions, p.unchanged = nil, nil, 0
+		verdict = VerdictError
 	}
-	// The summary counts data alerts only: a meta-alert is not a finding.
-	sum.Unchanged, sum.Kept = p.unchanged, p.kept
-	sum.count(st.landed.transitions)
-	sum.count(p.transitions)
 	data := p.writes
 	p.writes = nil
 	if evalErr != nil {
@@ -407,13 +363,13 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (Planned, Summar
 		capture = map[string]string{}
 	}
 	maps.Copy(capture, map[string]string{
-		"verdict": sum.Verdict, "period": run.Period, "at": p.at, "trigger": run.Trigger,
+		FieldVerdict: verdict, "period": run.Period, "at": p.at, "trigger": run.Trigger,
 	})
 	if evalErr != nil {
 		capture[FieldError], capture[FieldFailedStage] = errorFacts(evalErr)
 	}
-	if sum.Unchanged > 0 {
-		capture["occurrencesUnchanged"] = fmt.Sprint(sum.Unchanged)
+	if p.unchanged > 0 {
+		capture["occurrencesUnchanged"] = fmt.Sprint(p.unchanged)
 	}
 	if run.EvaluationID != "" {
 		capture["evaluation"] = run.EvaluationID
@@ -423,40 +379,36 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (Planned, Summar
 			capture[FieldEvidence] = ev
 		}
 	}
-	if notable(transitions, st.Seq.Fields["lastVerdict"], sum.Verdict) {
+	if notable(transitions, st.Seq.Fields["lastVerdict"], verdict) {
 		capture[rulelife.FieldNotable] = "true"
-		sum.Notable = true
 	}
 	if len(transitions) > 0 {
 		b, err := json.Marshal(transitions[:min(len(transitions), MaxCapturedTransitions)])
 		if err != nil {
-			return Planned{}, Summary{}, fmt.Errorf("capture transitions: %w", err)
+			return Planned{}, fmt.Errorf("capture transitions: %w", err)
 		}
 		capture["transitions"] = string(b)
 		capture["transitionCount"] = fmt.Sprint(len(transitions))
 	}
-	sum.Transitions = len(transitions)
 	boundCapture(capture)
 
 	// Every batch claims the next version of the sequence. The last one writes
 	// the capture on it, the ones before it say that the evaluation is running.
-	plan := Planned{Transitions: p.transitions}
+	plan := Planned{Capture: capture, Transitions: p.transitions}
 	seq, batches := st.Seq, p.cut(data)
 	last := len(batches) - 1
 	fields := maps.Clone(seq.Fields)
 	rulelife.SetRunning(fields, run.EvaluationID, cmp.Or(run.Capture[FieldReadEndedAt], p.at), len(st.landed.transitions)+len(data))
 	for _, writes := range batches[:last] {
 		plan.Batches = append(plan.Batches, controlstate.UnitOfWork{
-			Put: append([]controlstate.Write{seq.Write(fields)}, writes...),
-			// The marker of a request lands with what its replay reads: the
-			// alert that a person resolves, else the capture.
-			Partial: run.Resolve == nil,
+			Put:     append([]controlstate.Write{seq.Write(fields)}, writes...),
+			Partial: run.Resolve == nil || !slices.ContainsFunc(writes, byHand),
 		})
 		seq = controlstate.Entry{Key: seq.Key, Version: seq.Version + 1, Fields: fields}
 	}
 	fields = maps.Clone(fields)
 	rulelife.ClearRunning(fields)
-	fields["lastVerdict"], fields["lastCaptureAt"] = sum.Verdict, p.at
+	fields["lastVerdict"], fields["lastCaptureAt"] = verdict, p.at
 	if run.EvaluationID != "" {
 		fields["lastEvaluationID"] = run.EvaluationID
 	}
@@ -465,9 +417,17 @@ func Plan(run Run, st State, outcomes []Outcome, evalErr error) (Planned, Summar
 	}
 	claim := seq.Write(fields)
 	claim.Record = &controlstate.Record{Kind: "capture", Fields: capture}
-	plan.Batches = append(plan.Batches, controlstate.UnitOfWork{Put: slices.Concat([]controlstate.Write{claim}, batches[last], p.writes)})
-	return plan, sum, nil
+	plan.Batches = append(plan.Batches, controlstate.UnitOfWork{
+		Put:     slices.Concat([]controlstate.Write{claim}, batches[last], p.writes),
+		Partial: run.Resolve != nil && !slices.ContainsFunc(batches[last], byHand),
+	})
+	return plan, nil
 }
+
+// byHand reports whether an evaluation's write closes the alert that a person
+// resolves (Run.Resolve). The marker of a request lands with what its replay
+// reads: that alert, else the capture (controlstate.UnitOfWork.Partial).
+func byHand(w controlstate.Write) bool { return w.Fields[FieldResolution] == ResolutionManual }
 
 // cut splits the writes, in order, into batches that the store takes with the
 // reserve on top. It returns at least one batch, empty when there is no write.
@@ -485,25 +445,6 @@ func (p *planner) cut(writes []controlstate.Write) [][]controlstate.Write {
 		size, entries = size+b, entries+n
 	}
 	return append(out, writes[from:])
-}
-
-// count adds what the transitions of the data alerts did.
-func (s *Summary) count(transitions []CapturedTransition) {
-	for _, t := range transitions {
-		switch {
-		case t.Period == MetaPeriod:
-		case t.Action == actionOpened:
-			s.Opened++
-		case t.Action == actionReopened:
-			s.Reopened++
-		case t.Action == actionResolved:
-			s.Resolved++
-		case t.From == StatusAccepted:
-			s.Kept++
-		default:
-			s.Occurred++
-		}
-	}
 }
 
 // notable tells whether a capture changes something worth reading in the
@@ -543,10 +484,8 @@ type planner struct {
 	// writes holds the alerts to write, and transitions what each write does.
 	writes      []controlstate.Write
 	transitions []CapturedTransition
-	// unchanged and kept count the failures that wrote nothing.
-	unchanged, kept int
-	// stillFailing is set when the alert of run.Resolve failed again.
-	stillFailing bool
+	// unchanged counts the failures that wrote nothing.
+	unchanged int
 }
 
 // planAlerts plans what each outcome does to its alert, and returns how many
@@ -578,23 +517,7 @@ func (p *planner) planAlerts(alerts []controlstate.Entry, outcomes []Outcome) (f
 			p.pass(byKey[k], ResolutionNotReported)
 		}
 	}
-	p.resolveFirst()
 	return failing
-}
-
-// resolveFirst moves a person's resolution to the first batch: from there on,
-// it holds whatever happens to the rest of the evaluation.
-func (p *planner) resolveFirst() {
-	if p.run.Resolve == nil {
-		return
-	}
-	i := slices.IndexFunc(p.writes, func(w controlstate.Write) bool { return w.Key == p.run.Resolve.Key })
-	if i <= 0 {
-		return
-	}
-	w, t := p.writes[i], p.transitions[i]
-	p.writes = slices.Insert(slices.Delete(p.writes, i, i+1), 0, w)
-	p.transitions = slices.Insert(slices.Delete(p.transitions, i, i+1), 0, t)
 }
 
 // ErrTooManyAlerts means an evaluation finds more alerts to open or reopen
@@ -777,9 +700,6 @@ func metaExtra(run Run, facts map[string]string) map[string]string {
 }
 
 func (p *planner) fail(e controlstate.Entry, period string, o Outcome) {
-	if r := p.run.Resolve; r != nil && r.Key == e.Key {
-		p.stillFailing = true
-	}
 	switch status(e) {
 	case "":
 		f := maps.Clone(o.Extra)
@@ -807,7 +727,6 @@ func (p *planner) fail(e controlstate.Entry, period string, o Outcome) {
 			return
 		}
 		if Unchanged(e, o) {
-			p.kept++
 			p.unchanged++
 			return
 		}
@@ -896,7 +815,8 @@ func (p *planner) pass(e controlstate.Entry, resolution string) {
 	f[FieldStatus] = StatusResolved
 	f[FieldResolution] = resolution
 	f[FieldResolvedAt] = p.at
-	if r := p.run.Resolve; r != nil && r.Key == e.Key {
+	// An acceptance given during the check stands: the evaluation closes it, not the person.
+	if r := p.run.Resolve; r != nil && r.Key == e.Key && unit != AssetAccepted && r.checkVersion(e) == nil {
 		maps.Copy(f, r.Extra)
 		f[FieldStatus] = StatusResolved
 		f[FieldResolvedAt] = p.at
@@ -964,8 +884,7 @@ func LoadFailing(ctx context.Context, s rulelife.Store, run Run, st State, outco
 // alerts in one List, when the rule counts any. It stops after the first read
 // when the rule may not be evaluated, or its tick is already captured. A
 // resolved alert is read only when the evaluation finds it failing
-// (LoadFailing), or when it is the one a person resolves (Run.Resolve): the
-// answer is then that it is resolved, not that it does not exist.
+// (LoadFailing).
 //
 // Only an evaluation, which claims the sequence, makes an alert active on a
 // rule that counts none, so an alert opened after the first read makes the
@@ -973,13 +892,7 @@ func LoadFailing(ctx context.Context, s rulelife.Store, run Run, st State, outco
 func Load(ctx context.Context, s rulelife.Store, run Run) (State, error) {
 	ruleKey, seqKey := rulelife.Keys(run.RuleID)
 	countsKey, metaKey := controlstate.CountsOf(ruleKey), MetaKey(run.RuleID)
-	keys := []controlstate.Key{ruleKey, seqKey, countsKey, metaKey}
-	var resolveKey controlstate.Key
-	if run.Resolve != nil {
-		resolveKey = run.Resolve.Key
-		keys = append(keys, resolveKey)
-	}
-	snap, err := s.Load(ctx, keys...)
+	snap, err := s.Load(ctx, ruleKey, seqKey, countsKey, metaKey)
 	if err != nil {
 		return State{}, err
 	}
@@ -995,9 +908,6 @@ func Load(ctx context.Context, s rulelife.Store, run Run) (State, error) {
 	}
 	if c := snap.Get(countsKey).Balances; c[AssetOpen]+c[AssetAck]+c[AssetAccepted] != 0 {
 		st.Alerts, err = s.List(ctx, rulelife.KindAlert, controlstate.Match{FieldRule: {run.RuleID}, FieldPeriod: {st.Period}, FieldStatus: activeStatuses})
-	}
-	if e := snap.Get(resolveKey); e.Exists() && !slices.ContainsFunc(st.Alerts, func(a controlstate.Entry) bool { return a.Key == e.Key }) {
-		st.Alerts = append(st.Alerts, e)
 	}
 	return st, err
 }
@@ -1035,7 +945,9 @@ func (r *reading) holds(st State) bool {
 // its alerts and its capture always tell one instant. When the rule changed, or
 // another evaluation came in between, it reads the sources again, unless that
 // evaluation is still writing: ErrSuperseded.
-func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, maxAttempts int) (Summary, error) {
+//
+// It returns the capture as committed.
+func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, maxAttempts int) (controlstate.Recorded, error) {
 	asked := run
 	var (
 		r    *reading
@@ -1044,13 +956,11 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 	for range maxAttempts {
 		st, err := Load(ctx, s, asked)
 		if err != nil {
-			sum := Summary{}
-			sum.count(done.transitions)
-			return sum, err
+			return controlstate.Recorded{}, err
 		}
 		if r != nil && !r.holds(st) {
 			if len(done.transitions) > 0 && rulelife.Running(st.Seq) {
-				return Summary{}, ErrSuperseded
+				return controlstate.Recorded{}, ErrSuperseded
 			}
 			r, done.keys = nil, nil
 			if run.Now != nil {
@@ -1058,9 +968,7 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 				run.At = run.Now()
 				asked.At = run.At
 				if st, err = Load(ctx, s, asked); err != nil {
-					sum := Summary{}
-					sum.count(done.transitions)
-					return sum, err
+					return controlstate.Recorded{}, err
 				}
 			}
 		}
@@ -1072,26 +980,21 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 		r.seq, st.landed = st.Seq.Fields, done
 		if r.err == nil {
 			if st, err = LoadFailing(ctx, s, run, st, r.outcomes); err != nil {
-				return Summary{}, err
+				return controlstate.Recorded{}, err
 			}
 		}
-		plan, sum, err := Plan(run, st, r.outcomes, r.err)
+		plan, err := Plan(run, st, r.outcomes, r.err)
 		if err != nil {
-			return Summary{}, err
+			return controlstate.Recorded{}, err
 		}
 		receipt, err := commit(ctx, s, plan, &st)
-		if run.Resolve != nil && st.landed.keys[run.Resolve.Key] {
-			// The person's resolution is written: what remains is an evaluation
-			// like any other.
-			run.Resolve, asked.Resolve = nil, nil
-		}
-		if refused(err) && sum.Failure == nil && run.Resolve == nil {
+		if refused(err) && plan.Capture[FieldVerdict] != VerdictError {
 			// The store refused a batch for good: record the refusal instead, so
 			// the evaluation leaves a capture and an alert, and the scheduler
 			// does not run the same tick on every interval.
-			plan, sum, err = Plan(run, st, nil, &StageError{Stage: StageCommit, Err: err})
+			plan, err = Plan(run, st, nil, &StageError{Stage: StageCommit, Err: err})
 			if err != nil {
-				return Summary{}, err
+				return controlstate.Recorded{}, err
 			}
 			receipt, err = commit(ctx, s, plan, &st)
 		}
@@ -1099,11 +1002,12 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 			r.seq, done = st.Seq.Fields, st.landed
 			continue
 		}
-		sum.Period, sum.At, sum.CaptureSeq = run.Period, run.At, receipt.Records[st.Seq.Key]
-		sum.Replayed = receipt.Replayed
-		return sum, err
+		if err != nil {
+			return controlstate.Recorded{}, err
+		}
+		return controlstate.Recorded{Record: controlstate.Record{Kind: "capture", Fields: plan.Capture}, Subject: st.Seq.Key, Seq: receipt.Records[st.Seq.Key]}, nil
 	}
-	return Summary{}, ErrExhausted
+	return controlstate.Recorded{}, ErrExhausted
 }
 
 // commit commits the batches in order and returns the last receipt. st follows
@@ -1132,30 +1036,4 @@ func commit(ctx context.Context, s controlstate.ControlState, plan Planned, st *
 // will not change: the plan breaks a limit or the chart.
 func refused(err error) bool {
 	return errors.Is(err, controlstate.ErrInvalid) || errors.Is(err, controlstate.ErrRejected)
-}
-
-var (
-	// ErrStillFailing refuses a resolution the evaluation contradicts: the
-	// gap is still there. The API answers 409 INVALID_TRANSITION.
-	ErrStillFailing = errors.New("alertlife: the alert is still failing")
-	// ErrNotChecked means the evaluation that checks a resolution could not
-	// conclude: its read failed or its plan was too large. Nothing was
-	// written; the person tries again.
-	ErrNotChecked = errors.New("alertlife: the resolution could not be checked")
-)
-
-// checkResolvable checks that the alert to resolve is in the evaluated
-// period, at the version the person read, and open or acknowledged.
-func checkResolvable(run Run, st State, r *Action) error {
-	for _, a := range st.Alerts {
-		if a.Key != r.Key {
-			continue
-		}
-		if r.IfMatch != controlstate.Absent && a.Version != r.IfMatch {
-			return fmt.Errorf("%w: alert %s is at v%d, the request read v%d", controlstate.ErrConflict, r.Key.ID, a.Version, r.IfMatch)
-		}
-		_, err := liveUnit(a, "resolved")
-		return err
-	}
-	return fmt.Errorf("%w: %s is not an alert of rule %s in period %s", ErrNotFound, r.Key.ID, run.RuleID, run.Period)
 }

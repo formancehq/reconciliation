@@ -11,8 +11,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/ledger"
-	"github.com/formancehq/reconciliation/internal/models"
+	"github.com/formancehq/reconciliation/internal/store"
 )
 
 // TransactionRef names a ledger transaction, by ID or by reference, as the
@@ -149,15 +151,22 @@ func (l LedgerTransactions) Transaction(ctx context.Context, ref TransactionRef)
 // anything: the transaction exists and is committed (not reverted), sits on
 // one of the rule's ledgers, and was committed after the current episode
 // opened, since it is meant to fix it: a transaction that was already there
-// when a resolved alert reopened did not fix what reopened it. rule is nil
-// for a deleted rule, whose ledgers are unknown: then only existence and
-// time are checked.
-func (s *PortService) checkTransactionRefs(ctx context.Context, refs TransactionRefs, openedAt time.Time, rule *models.Rule) error {
-	if len(refs) == 0 {
-		return nil
-	}
+// when a resolved alert reopened did not fix what reopened it. The ledgers of
+// a deleted rule are unknown: then only existence and time are checked.
+func (s *PortService) checkTransactionRefs(ctx context.Context, refs TransactionRefs, alert controlstate.Entry) error {
 	if s.refs == nil {
 		return fmt.Errorf("%w: transaction references cannot be checked on this deployment", ErrResolutionNotChecked)
+	}
+	// An opening date that does not read back would skip its check.
+	d := &decoder{f: alert.Fields}
+	openedAt := d.stampOf(alertlife.FieldOpenedAt, alertlife.FieldFirstSeenAt)
+	ruleID := d.uuid(alertlife.FieldRule, alert.Fields[alertlife.FieldRule])
+	if d.err != nil {
+		return fmt.Errorf("alert %s: %w", alert.Fields[alertlife.FieldID], d.err)
+	}
+	rule, err := s.loadRule(ctx, ruleID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
 	}
 	var ledgers []string
 	if rule != nil {

@@ -238,11 +238,10 @@ flowchart LR
 | Rule deleted | `rule_deleted` | system | — | — | — |
 | `POST /accept` | `accepted_by_business` | operator | **required** | — | frozen at acceptance |
 
-- **A manual resolution on a continuous rule** is checked: `alertlife.ResolveCheckedRun` runs an
-  evaluation first. If the gap is still there, nothing is written (`409`). If that evaluation fails,
-  nothing is written either (`503`). Otherwise the capture of
-  that evaluation and the resolution land together; when the evaluation takes several batches, the
-  resolution is in the first. A periodic rule, a rule that is off,
+- **A manual resolution on a continuous rule** is checked: `alertlife.ResolveChecked` runs an
+  evaluation like any other, with the trigger `resolve`. If it closes the alert, the resolution is the
+  person's. If the gap is still there (`409`) or the evaluation fails (`503`), the alert stays open and
+  the capture says why. A periodic rule, a rule that is off,
   a deleted rule and the meta-alert are resolved without the check (`alertlife.Resolve`), and so is
   a rule turned off or deleted while the check runs: its commit conflicts, and the retry finds it
   not evaluable.
@@ -390,8 +389,9 @@ accepted alert that reopens 26, one per metadata field. `alertlife.Plan` cuts th
   `runningEvaluation`. The alerts already written stay.
 - **Events** go out for each batch as it lands, before the capture.
 
-A manual resolution checked by an evaluation lands in the first batch. When that evaluation has too many alerts
-to open, the resolution is refused (`503`) and nothing is written.
+A manual resolution lands in the batch that holds its alert, with the marker of its
+`Idempotency-Key`: it stands whatever happens to the batches after it. When the evaluation has too many
+alerts to open, no data alert moves and the resolution is refused (`503`).
 
 The accounts budget (`MaxAccountsScanned`, 50 000) is another bound: it counts the accounts listed for
 `account_metadata` sources and by `account_differences`, whose `maxAccountsScanned` can lower it. An aggregate

@@ -1,6 +1,7 @@
 package alertlife
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -128,7 +129,7 @@ func Ack(ctx context.Context, cs controlstate.ControlState, a Action) (controlst
 // Resolve resolves an open or acknowledged alert by hand, with an optional
 // note, without checking the sources. It serves periodic rules after their
 // cut-off, which cannot be evaluated again, rules that are turned off, and
-// the meta-alerts. A continuous rule uses ResolveCheckedRun.
+// the meta-alerts. A continuous rule uses ResolveChecked.
 func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (controlstate.Entry, error) {
 	return act(ctx, cs, a, "alert.resolved", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
 		unit, err := liveUnit(e, "resolved")
@@ -144,44 +145,71 @@ func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (contr
 	})
 }
 
-// ResolveCheckedRun resolves an alert of a continuous rule by hand, after an
-// evaluation run right now (RFC 0022). If the evaluation still finds the alert
-// failing, nothing is written and the result is ErrStillFailing, which the API
-// answers with 409. Otherwise the manual resolution lands with the
-// evaluation's capture, or in the first batch of one that needs several, so
-// the resolution holds whatever follows. A rule that is turned off or deleted
-// cannot be evaluated: its alerts, like the meta-alerts, are resolved without
-// the check, and so they are when the rule stops while the check runs (its
-// commit conflicts, and the retry finds it not evaluable).
+var (
+	// ErrStillFailing refuses a resolution the evaluation contradicts: the
+	// gap is still there. The API answers 409 INVALID_TRANSITION.
+	ErrStillFailing = errors.New("alertlife: the alert is still failing")
+	// ErrNotChecked means the evaluation that checks a resolution failed: the
+	// person tries again.
+	ErrNotChecked = errors.New("alertlife: the resolution could not be checked")
+)
+
+// ResolveChecked resolves an alert of a continuous rule by hand, after an
+// evaluation run right now (RFC 0022): an evaluation like any other, except
+// that if it closes this alert, the person did. It returns the alert as closed.
+// Otherwise the capture says why: the gap is still there (ErrStillFailing), or
+// the evaluation failed (ErrNotChecked). An alert that someone else closed or
+// changed meanwhile is a conflict.
 //
-// base is the caller's run, a template for the checking evaluation: its
-// evaluation ID, capture and meta-alert fields. The rule, period, time,
-// trigger and resolution are the action's.
-func ResolveCheckedRun(ctx context.Context, s Store, a Action, eval Evaluator, maxAttempts int, base Run) (Summary, error) {
-	if a.At.IsZero() || a.Actor == "" {
-		return Summary{}, fmt.Errorf("%w: time and actor are required", controlstate.ErrInvalid)
-	}
+// A rule that is turned off or deleted cannot be evaluated: its alerts are
+// resolved without the check.
+//
+// run is the caller's evaluation of the alert's rule.
+func ResolveChecked(ctx context.Context, s Store, a Action, run Run, eval Evaluator, maxAttempts int) (controlstate.Entry, error) {
 	e, err := a.read(ctx, s)
 	if err != nil {
-		return Summary{}, err
+		return controlstate.Entry{}, err
 	}
-	ruleID, period := e.Fields[FieldRule], e.Fields[FieldPeriod]
-	if period == MetaPeriod {
-		_, err := Resolve(ctx, s, a)
-		return Summary{Resolved: 1}, err
+	_, forbidden := liveUnit(e, "resolved")
+	if err := cmp.Or(a.checkVersion(e), forbidden); err != nil {
+		return controlstate.Entry{}, err
 	}
-	a.Alert = controlstate.Entry{} // the check takes time: read the alert again after it
-	run := base
-	run.RuleID, run.Period, run.At, run.Trigger, run.Resolve, run.Tick = ruleID, period, a.At, "resolve", &a, ""
-	sum, err := Evaluate(ctx, s, run, eval, maxAttempts)
-	if notEvaluable(err) && sum.Resolved > 0 {
-		return sum, nil // stopped after the batch that resolved the alert
+	a.Alert = controlstate.Entry{} // the check takes time: Resolve reads the alert again after it
+	run.Resolve = &a
+	closed, failing := &closing{Store: s}, false
+	capture, err := Evaluate(ctx, closed, run, func(ctx context.Context, rule controlstate.Entry, active []string) ([]Outcome, error) {
+		found, err := eval(ctx, rule, active)
+		failing = slices.ContainsFunc(found, func(o Outcome) bool { return !o.Passed && o.Fingerprint == e.Fields[FieldFingerprint] })
+		return found, err
+	}, maxAttempts)
+	switch {
+	case closed.alert.Exists():
+		return closed.alert, nil // whatever became of the rest
+	case notEvaluable(err):
+		return Resolve(ctx, s, a)
+	case err != nil:
+		return controlstate.Entry{}, err
+	case capture.Fields[FieldVerdict] == VerdictError:
+		return controlstate.Entry{}, fmt.Errorf("%w: %s", ErrNotChecked, capture.Fields[FieldError])
+	case failing:
+		return controlstate.Entry{}, ErrStillFailing
 	}
-	if notEvaluable(err) {
-		_, err := Resolve(ctx, s, a)
-		return Summary{Resolved: 1}, err
+	return controlstate.Entry{}, fmt.Errorf("%w: alert %s moved during the check", controlstate.ErrConflict, a.Key.ID)
+}
+
+// closing keeps the alert that the evaluation closed for a person, as written.
+type closing struct {
+	Store
+	alert controlstate.Entry
+}
+
+func (c *closing) Commit(ctx context.Context, uow controlstate.UnitOfWork) (controlstate.Receipt, error) {
+	r, err := c.Store.Commit(ctx, uow)
+	if i := slices.IndexFunc(uow.Put, byHand); err == nil && i >= 0 {
+		w := uow.Put[i]
+		c.alert = controlstate.Entry{Key: w.Key, Version: r.Versions[w.Key], Fields: w.Fields}
 	}
-	return sum, err
+	return r, err
 }
 
 // notEvaluable reports whether err says the rule cannot be evaluated: it is

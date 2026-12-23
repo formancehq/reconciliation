@@ -161,7 +161,7 @@ paths:
             schema: { $ref: '#/components/schemas/EvaluateRuleRequest' }
       responses:
         '200':
-          description: The capture the evaluation committed (RFC 0022, evaluate returns a capture). An evaluation that does not finish reading and computing within five minutes has the verdict `error`.
+          description: The capture the evaluation committed, as `GET /rules/{ruleID}/captures` lists it. An evaluation that does not finish reading and computing within five minutes has the verdict `error`.
           headers:
             Idempotent-Replay:
               description: '`true` when the response answers a replay under the same `Idempotency-Key`: the entity as it is now.'
@@ -376,12 +376,12 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/ResolveAlertRequest' }
-      description: On a continuous rule the server evaluates the rule first and refuses the resolution with `409 INVALID_TRANSITION` while the gap is still there. A periodic rule, a rule that is turned off or deleted, and the meta-alerts are resolved without that check.
+      description: On a continuous rule the server evaluates the rule first and refuses the resolution with `409 INVALID_TRANSITION` while the gap is still there. That evaluation is recorded like any other, with the trigger `resolve`, whatever it finds. A periodic rule, a rule that is turned off or deleted, and the meta-alerts are resolved without that check.
       responses:
         '200': { $ref: '#/components/responses/Alert' }
         '409': { $ref: '#/components/responses/AlertConflict' }
         '503':
-          description: The resolution could not be checked against the ledgers, or a ledger is unavailable (`UNAVAILABLE`). Try again, unless the message says that the action was recorded and only the read of its result failed.
+          description: The resolution could not be checked against the ledgers, or a ledger is unavailable (`UNAVAILABLE`). The alert stays open, so try again.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -1603,7 +1603,7 @@ components:
         state: { type: string, enum: [above, within, zero] }
         reason: { type: string, enum: [over_limit, reported_amount_unreadable] }
         limit:
-          description: The limit in force. Absent when the account was read by its address after it left the rule's selection.
+          description: The limit in force.
           oneOf:
             - $ref: '#/components/schemas/AccountBoundsLimit'
             - $ref: '#/components/schemas/AccountShareLimit'
@@ -1622,18 +1622,13 @@ components:
               value: { type: string, description: 'The value, cut at 128 bytes, or shorter to fit.' }
               cut: { type: boolean, enum: [true], description: Set when the value was cut. }
               missing: { type: boolean, enum: [true], description: Set when the account does not carry the key. }
-        found:
-          type: boolean
-          description: >-
-            Set when the rule's query no longer returned the account and its address was read. `false`:
-            the Ledger does not know the account.
     EvidenceSummary:
       type: object
       description: >-
         What is kept of an evidence above its budget: 4 KiB per outcome, 12 KiB per capture. Besides
         the fields below, it carries the top-level strings, booleans and numbers of the full evidence
-        that fit, such as `operation` and `asset`. The response of an evaluation
-        and a preview carry the full evidence; a replay under the same `Idempotency-Key` returns the stored one.
+        that fit, such as `operation` and `asset`. A preview, which stores nothing, carries the full
+        evidence.
       required: [evidenceTruncated, evidenceDigest, evidenceBytes]
       properties:
         evidenceTruncated: { type: boolean, enum: [true] }

@@ -1877,12 +1877,8 @@ export function AlertActionDialog({
             "The rule ran again and still finds the break, so the alert stays open. Book the correction first, or accept the alert if the gap is known.",
         }
       )
-      if (ok > 0) {
-        toast.success(`${ok} alert${ok === 1 ? "" : "s"} ${verb}`)
-        await onDone()
-        return
-      }
-      setBusy(false)
+      if (ok > 0) toast.success(`${ok} alert${ok === 1 ? "" : "s"} ${verb}`)
+      await onDone() // the run is recorded, with the gap it found
       return
     }
     if (ok === 0) {
@@ -1891,7 +1887,7 @@ export function AlertActionDialog({
       toast.error(
         first?.reason instanceof ReconError
           ? first.reason.status === 503
-            ? "The ledgers could not be read to check the resolution. Nothing changed; try again."
+            ? "The ledgers could not be read to check the resolution. The alert stays open; try again."
             : first.reason.message
           : `Failed to ${kind} ${n} alert${n === 1 ? "" : "s"}`
       )

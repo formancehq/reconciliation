@@ -164,8 +164,6 @@ func conflictMessage(r *http.Request, err error) error {
 // retried, and whether a write it made is already recorded.
 func unavailableMessage(err error) error {
 	switch {
-	case errors.Is(err, service.ErrRecordedReadFailed):
-		return errors.New("the action was recorded, but reading the alert back failed; reload the alert instead of retrying the action")
 	case errors.Is(err, service.ErrSweepPending):
 		return errors.New("the rule is deleted, but resolving its alerts did not finish; send the DELETE again to finish it")
 	case errors.Is(err, service.ErrResolutionNotChecked):

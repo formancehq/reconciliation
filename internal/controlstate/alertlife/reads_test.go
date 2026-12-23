@@ -10,6 +10,7 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
+	"github.com/formancehq/reconciliation/internal/controlstate/controlstatetest"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 )
@@ -41,10 +42,10 @@ func (s *readStore) List(ctx context.Context, kind string, match controlstate.Ma
 	return s.Store.List(ctx, kind, match)
 }
 
-func evaluateOn(t *testing.T, s rulelife.Store, run alertlife.Run, outcomes ...alertlife.Outcome) (alertlife.Summary, []string, error) {
+func evaluateOn(t *testing.T, s rulelife.Store, run alertlife.Run, outcomes ...alertlife.Outcome) (controlstatetest.Summary, []string, error) {
 	t.Helper()
 	var seen []string
-	sum, err := alertlife.Evaluate(t.Context(), s, run, func(_ context.Context, _ controlstate.Entry, active []string) ([]alertlife.Outcome, error) {
+	sum, err := controlstatetest.Evaluate(t.Context(), s, run, func(_ context.Context, _ controlstate.Entry, active []string) ([]alertlife.Outcome, error) {
 		seen = active
 		return outcomes, nil
 	}, 3)

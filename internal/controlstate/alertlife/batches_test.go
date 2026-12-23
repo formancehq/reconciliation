@@ -14,6 +14,7 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
+	"github.com/formancehq/reconciliation/internal/controlstate/controlstatetest"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 )
@@ -103,7 +104,7 @@ func TestALargeEvaluationWritesItsCaptureLast(t *testing.T) {
 		}
 		return nil
 	}
-	sum, err := alertlife.Evaluate(t.Context(), bs, run, finds(failing(10)...), 3)
+	sum, err := controlstatetest.Evaluate(t.Context(), bs, run, finds(failing(10)...), 3)
 	require.NoError(t, err)
 	assert.Equal(t, 10, sum.Opened)
 	assert.Equal(t, 10, sum.Transitions)
@@ -172,7 +173,7 @@ func TestABatchStaysUnderItsBudget(t *testing.T) {
 	}
 	run := f.run()
 	run.BatchBytes = 10 << 10
-	plan, _, err := alertlife.Plan(run, st, outcomes, nil)
+	plan, err := alertlife.Plan(run, st, outcomes, nil)
 	require.NoError(t, err)
 	require.Greater(t, len(plan.Batches), 1)
 	written := 0
@@ -189,7 +190,7 @@ func TestABatchStaysUnderItsBudget(t *testing.T) {
 	assert.Len(t, plan.Transitions, 20)
 
 	run.BatchBytes = 100
-	plan, _, err = alertlife.Plan(run, st, outcomes, nil)
+	plan, err = alertlife.Plan(run, st, outcomes, nil)
 	require.NoError(t, err)
 	assert.Len(t, plan.Batches, 20)
 }
@@ -198,15 +199,15 @@ func TestABatchStaysUnderItsBudget(t *testing.T) {
 // whatever their number: only the alerts to open have a limit.
 func TestOnlyTheAlertsToOpenHaveALimit(t *testing.T) {
 	f := newFixture(t)
-	evaluate := func(limit int, outcomes ...alertlife.Outcome) alertlife.Summary {
+	evaluate := func(limit int, outcomes ...alertlife.Outcome) controlstatetest.Summary {
 		run := f.run()
 		run.MaxAlerts = func(controlstate.Entry) int { return limit }
-		sum, err := alertlife.Evaluate(t.Context(), f.s, run, finds(outcomes...), 3)
+		sum, err := controlstatetest.Evaluate(t.Context(), f.s, run, finds(outcomes...), 3)
 		require.NoError(t, err)
 		return sum
 	}
 	sum := evaluate(0, failing(alertlife.DefaultMaxAlerts+1)...)
-	require.ErrorIs(t, sum.Failure, alertlife.ErrTooManyAlerts, "200 unless the rule says otherwise")
+	require.ErrorContains(t, sum.Failure, alertlife.ErrTooManyAlerts.Error(), "200 unless the rule says otherwise")
 	assert.Zero(t, sum.Opened)
 	sum = evaluate(1000, failing(1000)...)
 	require.NoError(t, sum.Failure)
@@ -225,7 +226,7 @@ func TestOnlyTheAlertsToOpenHaveALimit(t *testing.T) {
 	assert.Empty(t, f.openAlerts(), "none waits for a next run, which may be in another period")
 
 	sum = evaluate(999, failing(1000)...)
-	require.ErrorIs(t, sum.Failure, alertlife.ErrTooManyAlerts, "a reopening counts")
+	require.ErrorContains(t, sum.Failure, alertlife.ErrTooManyAlerts.Error(), "a reopening counts")
 	assert.Empty(t, f.openAlerts())
 }
 
@@ -237,9 +238,9 @@ func TestTheLimitComesFromTheRule(t *testing.T) {
 		assert.Equal(t, "balance_bounds", rule.Fields["template"])
 		return 1
 	}
-	sum, err := alertlife.Evaluate(t.Context(), f.s, run, finds(failing(2)...), 3)
+	sum, err := controlstatetest.Evaluate(t.Context(), f.s, run, finds(failing(2)...), 3)
 	require.NoError(t, err)
-	assert.ErrorIs(t, sum.Failure, alertlife.ErrTooManyAlerts)
+	assert.ErrorContains(t, sum.Failure, alertlife.ErrTooManyAlerts.Error())
 }
 
 // Someone acts on an alert between two batches. The evaluation loads the state
@@ -264,7 +265,7 @@ func TestAnActionBetweenTwoBatchesKeepsTheReading(t *testing.T) {
 	outcomes := failing(10)
 	outcomes[9].Amount = "-2"
 	reads := 0
-	sum, err := alertlife.Evaluate(t.Context(), bs, f.batched("eval-1", 3), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
+	sum, err := controlstatetest.Evaluate(t.Context(), bs, f.batched("eval-1", 3), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		reads++
 		return outcomes, nil
 	}, 3)
@@ -324,7 +325,7 @@ func TestARuleChangeBetweenTwoBatchesReadsAgain(t *testing.T) {
 		return nil
 	}
 	reads := 0
-	sum, err := alertlife.Evaluate(t.Context(), bs, f.batched("eval-1", 2), func(_ context.Context, rule controlstate.Entry, active []string) ([]alertlife.Outcome, error) {
+	sum, err := controlstatetest.Evaluate(t.Context(), bs, f.batched("eval-1", 2), func(_ context.Context, rule controlstate.Entry, active []string) ([]alertlife.Outcome, error) {
 		reads++
 		if reads == 1 {
 			return failing(8), nil
@@ -366,7 +367,7 @@ func TestTheLatestEvaluationReplacesTheOneThatWrites(t *testing.T) {
 	f := newFixture(t)
 	second := &batchStore{Store: f.s}
 	first := &batchStore{Store: f.s}
-	var secondSum alertlife.Summary
+	var secondSum controlstatetest.Summary
 	done := make(chan error, 1)
 	paused, resume := make(chan struct{}), make(chan struct{})
 	second.before = func(n int) error {
@@ -380,7 +381,7 @@ func TestTheLatestEvaluationReplacesTheOneThatWrites(t *testing.T) {
 		if n == 2 {
 			run := f.batched("eval-2", 2)
 			go func() {
-				sum, err := alertlife.Evaluate(context.Background(), second, run, finds(failing(7)...), 3)
+				sum, err := controlstatetest.Evaluate(context.Background(), second, run, finds(failing(7)...), 3)
 				secondSum = sum
 				done <- err
 			}()
@@ -416,7 +417,7 @@ func TestAnEvaluationThatLandsBetweenTwoBatches(t *testing.T) {
 		return nil
 	}
 	reads := 0
-	sum, err := alertlife.Evaluate(t.Context(), bs, f.batched("eval-1", 2), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
+	sum, err := controlstatetest.Evaluate(t.Context(), bs, f.batched("eval-1", 2), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		reads++
 		return failing(6), nil
 	}, 3)
@@ -471,7 +472,7 @@ func TestABatchRefusedForGoodIsRecorded(t *testing.T) {
 		}
 		return nil
 	}
-	sum, err := alertlife.Evaluate(t.Context(), bs, f.batched("eval-1", 2), finds(failing(6)...), 3)
+	sum, err := controlstatetest.Evaluate(t.Context(), bs, f.batched("eval-1", 2), finds(failing(6)...), 3)
 	require.NoError(t, err)
 	assert.Equal(t, alertlife.VerdictError, sum.Verdict)
 	assert.Equal(t, 4, sum.Opened)
@@ -483,38 +484,48 @@ func TestABatchRefusedForGoodIsRecorded(t *testing.T) {
 	assert.Equal(t, "5", recs[0].Fields["transitionCount"], "four alerts and evaluation.failed")
 }
 
-// A person's resolution lands with the first batch, with the marker of its
-// request: whatever happens next, the alert is resolved once.
-func TestACheckedResolutionLandsFirst(t *testing.T) {
+// A person's resolution lands with the marker of its request, in the batch
+// that holds the alert: whatever happens next, the alert is resolved once.
+func TestACheckedResolutionLandsWithItsMarker(t *testing.T) {
 	f := newFixture(t)
-	f.eval(fail("zz", "-1"))
+	f.eval(fail("fp-0002b", "-1"))
 	in := controlstate.NewClaimIntent("idem:1", nil)
 	bs := &batchStore{Store: f.s}
 	bs.before = func(n int) error {
-		if n == 2 {
-			assert.Equal(t, alertlife.StatusResolved, f.alert("zz").Fields[alertlife.FieldStatus])
-			_, err := alertlife.Ack(t.Context(), f.s, f.action("fp-0000"))
-			require.NoError(t, err)
-			f.eval(append(failing(3), pass("zz"))...) // takes the sequence
+		if n == 3 {
+			assert.Equal(t, alertlife.StatusResolved, f.alert("fp-0002b").Fields[alertlife.FieldStatus])
+			f.eval(append(failing(3), pass("fp-0002b"))...) // takes the sequence
 		}
 		return nil
 	}
-	base := alertlife.Run{EvaluationID: "eval-1", BatchEntries: perBatch(2)}
-	sum, err := alertlife.ResolveCheckedRun(controlstate.WithClaimIntent(t.Context(), in), controlstate.Claiming(bs), f.action("zz"), finds(append(failing(6), pass("zz"))...), 3, base)
+	run := f.resolveRun()
+	run.EvaluationID, run.BatchEntries = "eval-1", perBatch(2)
+	closed, err := alertlife.ResolveChecked(controlstate.WithClaimIntent(t.Context(), in), controlstate.Claiming(bs), f.action("fp-0002b"), run, finds(append(failing(6), pass("fp-0002b"))...), 3)
 	require.NoError(t, err)
-	assert.Equal(t, 1, sum.Resolved)
+	assert.Equal(t, alertlife.ResolutionManual, closed.Fields[alertlife.FieldResolution])
+	assert.Equal(t, f.alert("fp-0002b"), closed)
 	assert.NotZero(t, in.Committed())
-	require.NotEmpty(t, bs.uows)
-	assert.NotNil(t, bs.uows[0].Claim)
-	assert.Equal(t, alertlife.ResolutionManual, f.alert("zz").Fields[alertlife.FieldResolution])
+	assert.Nil(t, bs.uows[0].Claim)
+	assert.NotNil(t, bs.uows[1].Claim)
 	assert.Len(t, capturesOf(t, f.s, f.rule), 3)
+}
+
+// A resolution refused because the gap is still there keeps no marker: the
+// same request runs again.
+func TestARefusedResolutionKeepsNoMarker(t *testing.T) {
+	f := newFixture(t)
+	f.eval(fail("a", "-1"))
+	in := controlstate.NewClaimIntent("idem:1", nil)
+	_, err := alertlife.ResolveChecked(controlstate.WithClaimIntent(t.Context(), in), controlstate.Claiming(f.s), f.action("a"), f.resolveRun(), finds(fail("a", "-1")), 3)
+	require.ErrorIs(t, err, alertlife.ErrStillFailing)
+	assert.Zero(t, in.Committed())
 }
 
 // The rule is turned off after the batch that resolved the alert: the person's
 // resolution holds, and the answer says so.
 func TestACheckedResolutionOutlivesItsEvaluation(t *testing.T) {
 	f := newFixture(t)
-	f.eval(fail("zz", "-1"))
+	f.eval(fail("aa", "-1"))
 	bs := &batchStore{Store: f.s}
 	bs.before = func(n int) error {
 		if n == 2 {
@@ -523,20 +534,57 @@ func TestACheckedResolutionOutlivesItsEvaluation(t *testing.T) {
 		}
 		return nil
 	}
-	sum, err := alertlife.ResolveCheckedRun(t.Context(), bs, f.action("zz"), finds(append(failing(6), pass("zz"))...), 3, alertlife.Run{BatchEntries: perBatch(2)})
+	run := f.resolveRun()
+	run.BatchEntries = perBatch(2)
+	closed, err := alertlife.ResolveChecked(t.Context(), bs, f.action("aa"), run, finds(append(failing(6), pass("aa"))...), 3)
 	require.NoError(t, err)
-	assert.Equal(t, 1, sum.Resolved)
-	assert.Equal(t, alertlife.ResolutionManual, f.alert("zz").Fields[alertlife.FieldResolution])
+	assert.Equal(t, alertlife.ResolutionManual, closed.Fields[alertlife.FieldResolution])
 }
 
-// An alert that someone resolved meanwhile is resolved, not missing: a second
-// request learns that instead of ErrNotFound.
+// An alert that someone resolved meanwhile is resolved, not missing, and the
+// check does not run.
 func TestACheckedResolutionOfAResolvedAlert(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
 	f.eval(pass("a"))
-	_, err := alertlife.ResolveCheckedRun(t.Context(), f.s, f.action("a"), finds(pass("a")), 3, alertlife.Run{})
+	_, err := alertlife.ResolveChecked(t.Context(), f.s, f.action("a"), f.resolveRun(), finds(pass("a")), 3)
 	require.ErrorIs(t, err, alertlife.ErrInvalidTransition)
+	assert.Len(t, capturesOf(t, f.s, f.rule), 2)
+}
+
+// Someone else closes the alert, or acts on it, while the check reads the
+// sources: a request that sent the version it read learns that it moved.
+func TestACheckedResolutionOfAnAlertThatMoves(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ifMatch controlstate.Version
+		move    func(f *fixture)
+	}{
+		"closed, no version sent": {controlstate.Absent, func(f *fixture) { f.eval(pass("a")) }},
+		"closed":                  {1, func(f *fixture) { f.eval(pass("a")) }},
+		"acknowledged":            {1, func(f *fixture) { _, _ = alertlife.Ack(t.Context(), f.s, f.action("a")) }},
+		"accepted, no version sent": {controlstate.Absent, func(f *fixture) {
+			expires := f.clock.Add(24 * time.Hour)
+			_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &expires})
+			require.NoError(t, err)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.eval(fail("a", "-1"))
+			act := f.action("a")
+			act.IfMatch = tc.ifMatch
+			moved := false
+			_, err := alertlife.ResolveChecked(t.Context(), f.s, act, f.resolveRun(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
+				if !moved {
+					moved = true
+					tc.move(f)
+				}
+				return []alertlife.Outcome{pass("a")}, nil
+			}, 3)
+			require.ErrorIs(t, err, controlstate.ErrConflict)
+			assert.NotEqual(t, alertlife.ResolutionManual, f.alert("a").Fields[alertlife.FieldResolution])
+		})
+	}
 }
 
 // The marker of a manual evaluation lands with its capture, which its replay
@@ -561,7 +609,7 @@ func TestTheMarkerOfAnEvaluationComesWithItsCapture(t *testing.T) {
 
 	bs.before = nil
 	in = controlstate.NewClaimIntent("idem:1", nil)
-	sum, err := alertlife.Evaluate(controlstate.WithClaimIntent(t.Context(), in), controlstate.Claiming(bs), f.batched("eval-2", 1), finds(failing(6)...), 3)
+	sum, err := controlstatetest.Evaluate(controlstate.WithClaimIntent(t.Context(), in), controlstate.Claiming(bs), f.batched("eval-2", 1), finds(failing(6)...), 3)
 	require.NoError(t, err)
 	held, found, err := f.s.LookupClaim(t.Context(), "idem:1")
 	require.NoError(t, err)

@@ -741,13 +741,11 @@ export function AccountDifferenceEvidence({
       summary={`${fmt(evidence.balance)}${evidence.limit ? ` · limit ${formatAccountLimit(evidence.limit, evidence.asset)}` : ""}`}
       passed={passed}
       verdict={
-        evidence.found === false
-          ? "The Ledger does not know this account any more."
-          : evidence.reason === "reported_amount_unreadable"
-            ? "Fail: the amount its limit is a share of is missing or is not a whole number."
-            : passed
-              ? "Pass: the account is within its limit."
-              : "Fail: the account is outside its limit."
+        evidence.reason === "reported_amount_unreadable"
+          ? "Fail: the amount its limit is a share of is missing or is not a whole number."
+          : passed
+            ? "Pass: the account is within its limit."
+            : "Fail: the account is outside its limit."
       }
       compact={compact}
     >

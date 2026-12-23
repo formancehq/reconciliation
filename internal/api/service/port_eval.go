@@ -1,7 +1,6 @@
 package service
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -49,21 +48,11 @@ func evaluateTemplate(ctx context.Context, ev templates.Evaluator, spec json.Raw
 	return nil, err
 }
 
-// evalResult is what the last attempt of an evaluation found, for the
-// response.
-type evalResult struct {
-	outcomes []templates.Outcome
-	err      error
-	started  time.Time
-	ended    time.Time
-}
-
 // evaluator reads the sources and runs the template of the rule as each
 // attempt loaded it, so a rule changed meanwhile is judged on its new
-// definition. last keeps what the latest attempt found. run's capture and
-// meta-alert fields take the rule evaluated and the read's start and end,
-// which the planner writes after the read.
-func (s *PortService) evaluator(run alertlife.Run, last *evalResult) alertlife.Evaluator {
+// definition. run's capture and meta-alert fields take the rule evaluated and
+// the read's start and end, which the planner writes after the read.
+func (s *PortService) evaluator(run alertlife.Run) alertlife.Evaluator {
 	capture := run.Capture
 	return func(ctx context.Context, entry controlstate.Entry, active []string) ([]alertlife.Outcome, error) {
 		started := s.now()
@@ -73,9 +62,6 @@ func (s *PortService) evaluator(run alertlife.Run, last *evalResult) alertlife.E
 		}
 		rule, err := ruleOf(id, entry, controlstate.Entry{})
 		if err != nil {
-			if last != nil {
-				*last = evalResult{started: started, ended: started}
-			}
 			return nil, &alertlife.StageError{Stage: alertlife.StageEvaluate, Err: err}
 		}
 		describeRule(run, rule)
@@ -95,11 +81,7 @@ func (s *PortService) evaluator(run alertlife.Run, last *evalResult) alertlife.E
 				err = &alertlife.StageError{Stage: stage, Err: err}
 			}
 		}
-		ended := s.now()
-		capture[captureReadStartedAt], capture[captureReadEndedAt] = stamp(started), stamp(ended)
-		if last != nil {
-			*last = evalResult{outcomes: outcomes, err: err, started: started, ended: ended}
-		}
+		capture[captureReadStartedAt], capture[captureReadEndedAt] = stamp(started), stamp(s.now())
 		if err != nil {
 			return nil, err
 		}
@@ -167,8 +149,7 @@ func (s *PortService) EvaluateRule(ctx context.Context, id uuid.UUID) (*models.C
 	run := s.run(id, s.now(), TriggerManual, "")
 	run.Capture[recordActor] = encodeJSON(actor)
 	controlstate.AnnotateClaim(ctx, ClaimEvaluationField, run.EvaluationID)
-	var last evalResult
-	sum, err := alertlife.Evaluate(ctx, s.cs, run, s.evaluator(run, &last), s.attempts)
+	committed, err := alertlife.Evaluate(ctx, s.cs, run, s.evaluator(run), s.attempts)
 	if errors.Is(err, rulelife.ErrDisabled) {
 		return nil, fmt.Errorf("%w: turn rule %s on to evaluate it", ErrRuleDisabled, id)
 	}
@@ -176,7 +157,11 @@ func (s *PortService) EvaluateRule(ctx context.Context, id uuid.UUID) (*models.C
 		return nil, portErr(err)
 	}
 	s.committed()
-	return captureOfRun(id, run, sum, last)
+	c, err := captureOf(id, committed)
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
 }
 
 // Capture fields of the read: when the evaluation started and finished
@@ -221,49 +206,6 @@ func (r *readTracker) ListHoldings(ctx context.Context, ledger string, query jso
 	return out, err
 }
 
-// captureOfRun is the capture an evaluation committed, as POST
-// /rules/{id}/evaluate returns it (RFC 0022: "Evaluate returns a capture").
-func captureOfRun(ruleID uuid.UUID, run alertlife.Run, sum alertlife.Summary, last evalResult) (*models.Capture, error) {
-	actor, err := actorOf(run.Capture[recordActor])
-	if err != nil {
-		return nil, err
-	}
-	c := &models.Capture{
-		TransactionID: sum.CaptureSeq, RuleID: ruleID,
-		PeriodID: sum.Period, TemplateKind: run.Capture[captureTemplateKind], Verdict: models.Verdict(sum.Verdict), Trigger: run.Trigger,
-		CapturedAt: last.ended, RuleRevision: run.Capture[captureRuleRevision], PIT: sum.At, StartedAt: last.started,
-		TransitionCount: sum.Transitions, Notable: sum.Notable,
-		OccurrencesUnchanged: sum.Unchanged, Actor: actor,
-	}
-	c.EvaluationID, _ = uuid.Parse(run.EvaluationID)
-	// The planner's failure wins over the read's: it is what the capture
-	// records, also when the read succeeded and the plan was refused.
-	failure := cmp.Or(sum.Failure, last.err)
-	if failure != nil {
-		c.Error = failure.Error()
-		var se *alertlife.StageError
-		if errors.As(failure, &se) {
-			c.FailedStage = se.Stage
-		}
-		// Too many alerts to open: the sources were read, and the capture
-		// keeps what the evaluation found.
-		if !errors.Is(failure, alertlife.ErrTooManyAlerts) {
-			b, err := marshalErrorEvidence(failure)
-			if err != nil {
-				return nil, err
-			}
-			c.Evidence = b
-			return c, nil
-		}
-	}
-	b, err := marshalOutcomes(last.outcomes)
-	if err != nil {
-		return nil, err
-	}
-	c.Evidence = b
-	return c, nil
-}
-
 // TickStamp formats a scheduled instant as the sequence's lastTick: UTC, to
 // the second, fixed width, so ticks compare as strings.
 func TickStamp(t time.Time) string {
@@ -281,7 +223,7 @@ func (s *PortService) EvaluateScheduled(ctx context.Context, id uuid.UUID, at ti
 	// belongs to that time's period, even when a late tick runs after a
 	// cut-off.
 	run := s.run(id, s.now(), TriggerScheduled, TickStamp(at))
-	out, err := alertlife.EvaluateTick(ctx, s.cs, run, s.evaluator(run, nil), s.attempts)
+	out, err := alertlife.EvaluateTick(ctx, s.cs, run, s.evaluator(run), s.attempts)
 	if err == nil {
 		s.committed()
 	}

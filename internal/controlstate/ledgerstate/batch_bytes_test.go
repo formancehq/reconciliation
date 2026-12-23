@@ -126,7 +126,7 @@ func busyPlans(t *testing.T) map[string][]controlstate.UnitOfWork {
 		}
 		run := alertlife.Run{RuleID: rule, Period: "continuous", At: at, Trigger: "scheduled", EvaluationID: "0193c5a2-0000-7000-8000-000000000001",
 			MaxAlerts: func(controlstate.Entry) int { return 1000 }}
-		plan, _, err := alertlife.Plan(run, st, outs, nil)
+		plan, err := alertlife.Plan(run, st, outs, nil)
 		require.NoError(t, err)
 		plans[fmt.Sprintf("%d opens, %d occurrences, %d B evidence", c.opens, c.occurs, c.evidence)] = plan.Batches
 	}

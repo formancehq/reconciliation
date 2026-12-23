@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 	"github.com/formancehq/reconciliation/internal/ledger"
@@ -353,7 +354,9 @@ func TestTransactionRefsAreReadAtOnce(t *testing.T) {
 			{Ledger: "control", TransactionID: new(uint64(1))},
 			{Ledger: "control", TransactionID: new(uint64(2))}, // reverted, answers last
 			{Ledger: "control", TransactionID: new(uint64(3))}, // missing, answers first
-		}, opened, nil)
+		}, controlstate.Entry{Fields: map[string]string{
+			alertlife.FieldRule: uuid.NewString(), alertlife.FieldOpenedAt: stamp(opened),
+		}})
 		require.ErrorIs(t, err, ErrTransactionRefMismatch)
 		require.ErrorContains(t, err, "transactionRefs[1]", "the first failing reference in the request's order")
 		require.ErrorContains(t, err, "reverted")

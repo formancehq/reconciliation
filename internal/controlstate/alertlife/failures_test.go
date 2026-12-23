@@ -11,6 +11,7 @@ import (
 
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
+	"github.com/formancehq/reconciliation/internal/controlstate/controlstatetest"
 	"github.com/formancehq/reconciliation/internal/controlstate/memstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
 )
@@ -81,13 +82,12 @@ func TestUnusableOutcomesAreRecordedAsAFailure(t *testing.T) {
 func TestARefusedPlanIsRecordedAsAFailure(t *testing.T) {
 	f := newFixture(t)
 	rs := &refusingStore{Store: f.s, kind: controlstate.ErrRejected}
-	sum, err := alertlife.Evaluate(t.Context(), rs, f.run(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
+	sum, err := controlstatetest.Evaluate(t.Context(), rs, f.run(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
 		return []alertlife.Outcome{fail("a", "-1")}, nil
 	}, 3)
 	require.NoError(t, err)
 	assert.Equal(t, 1, rs.refused, "the data plan is tried once")
 	assert.Equal(t, "error", sum.Verdict)
-	require.ErrorIs(t, sum.Failure, controlstate.ErrRejected)
 	assert.False(t, f.alert("a").Exists())
 
 	meta := f.metaAlert(alertlife.MetaEvaluationFailed)
@@ -99,17 +99,17 @@ func TestARefusedPlanIsRecordedAsAFailure(t *testing.T) {
 	assert.Contains(t, recs[0].Fields["error"], "16384")
 }
 
-// A checked resolution is not recorded as a failure: the person gets the
-// refusal, and nothing is written.
-func TestARefusedCheckedResolutionWritesNothing(t *testing.T) {
+// A checked resolution whose evaluation the store refuses is not made: the
+// failure is recorded like any other.
+func TestARefusedCheckedResolutionIsRecordedAsAFailure(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
 	rs := &refusingStore{Store: f.s, kind: controlstate.ErrRejected}
-	_, err := alertlife.ResolveCheckedRun(t.Context(), rs, f.action("a"), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
-		return []alertlife.Outcome{pass("a")}, nil
-	}, 3, alertlife.Run{})
-	require.ErrorIs(t, err, controlstate.ErrRejected)
-	assert.Len(t, capturesOf(t, f.s, f.rule), 1, "only the first evaluation's capture")
+	_, err := alertlife.ResolveChecked(t.Context(), rs, f.action("a"), f.resolveRun(), finds(pass("a")), 3)
+	require.ErrorIs(t, err, alertlife.ErrNotChecked)
+	recs := capturesOf(t, f.s, f.rule)
+	require.Len(t, recs, 2)
+	assert.Equal(t, alertlife.StageCommit, recs[0].Fields[alertlife.FieldFailedStage])
 	assert.Equal(t, alertlife.StatusOpen, f.alert("a").Fields[alertlife.FieldStatus])
 }
 

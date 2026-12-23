@@ -752,8 +752,7 @@ accepted and snoozed alone. The read and the verdict of each account are the sam
 
 With basis points it also holds `reported` and `limitApplied`, rounded down for display. A context
 value is cut at 128 bytes and marked `cut`, and a missing key is marked `missing`. These values leave
-the data ledger, so the context keys must not hold secrets or personal data. An account read by its address holds
-`found`, and no `limit`; that outcome passes, so it shows only in the answer of an evaluation on demand. The amount of the alert is `balance`, so an acceptance compares the difference of
+the data ledger, so the context keys must not hold secrets or personal data. The amount of the alert is `balance`, so an acceptance compares the difference of
 that account alone, and an evaluation records an occurrence only when that evidence changed: the balance, the
 limit or a context value ([workflows.md](./workflows.md#3-alert-lifecycle)).
 

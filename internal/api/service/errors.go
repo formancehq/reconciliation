@@ -11,6 +11,6 @@ var (
 	// the evaluation run for it still finds the gap (409).
 	ErrAlertStillFailing = errors.New("alert is still failing")
 	// ErrResolutionNotChecked means the evaluation that checks a resolution
-	// could not read or evaluate the sources (503): nothing was written.
+	// could not read or evaluate the sources (503): the alert is as it was.
 	ErrResolutionNotChecked = errors.New("the resolution could not be checked")
 )

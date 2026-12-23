@@ -103,10 +103,10 @@ func TestAnExpiredAcceptanceKeepsTheError(t *testing.T) {
 	}
 	r := f.rule(true)
 	c := f.evaluate(r.ID)
-	require.Contains(t, string(c.Evidence), `"fingerprint"`, "the capture returned keeps what was found")
+	require.Contains(t, string(c.Evidence), `"evidenceDigest"`, "202 outcomes are past the budget of a capture")
 	caps, err := f.svc.ListCaptures(ctx, r.ID, store.Page[store.CapturesFilters]{})
 	require.NoError(t, err)
-	require.Contains(t, string(caps.Data[0].Evidence), `"evidenceDigest"`, "the one recorded keeps a digest: 202 outcomes are past its budget")
+	require.Equal(t, *c, caps.Data[0], "the answer is the capture as every later read gives it")
 	a := f.onlyAlert(r.ID)
 	want := "too many alerts to open: 202, the maximum is 200 per evaluation"
 	require.Equal(t, want, a.Error)
