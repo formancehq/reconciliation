@@ -29,49 +29,33 @@ export function groupRepeats(events: AlertEvent[]): AlertEvent[][] {
 }
 
 // eventNarrative pulls the human-readable detail out of the transition payload:
-// the actor and note of a manual action, booking refs on a resolution, why the
-// system closed or reopened the alert, and the occurrence count. The control
-// ledger records these as flat fields (note, transactionRefs, resolution,
-// reason); the nested ack / resolution / snooze objects of older payloads are
-// still read.
+// why the system closed or reopened the alert, the actor and note of a manual
+// action, and the booking refs of a resolution.
 export function eventNarrative(event: AlertEvent): string | undefined {
   const payload = event.payload
   if (!payload) return undefined
-  const nested = [payload.ack, payload.resolution, payload.snooze].find(isRecord)
   const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : undefined)
-  const actor = str(nested?.by) ?? str(payload.by)
-  const note = str(nested?.note) ?? str(payload.note)
-  const count =
-    typeof payload.occurrenceCount === "number"
-      ? payload.occurrenceCount
-      : undefined
-  const refs = stringList(nested?.transactionRefs ?? payload.transactionRefs)
-  const why = closingReason(eventResolution(event)) ?? reopenReason(str(payload.reason))
+  const actor = str(payload.by)
+  const refs = stringList(payload.transactionRefs)
   return (
     [
-      why,
-      actor && actor !== "system" ? `by ${actor}` : undefined,
-      count !== undefined ? `occurrence ${count}` : undefined,
+      closingReason(eventResolution(event)) ?? reopenReason(str(payload.reason)),
+      actor ? `by ${actor}` : undefined,
       refs.length > 0 ? `booking refs ${refs.join(", ")}` : undefined,
-      note,
+      str(payload.note),
     ]
       .filter(Boolean)
       .join(" · ") || undefined
   )
 }
 
-/** The resolution a closing event recorded: flat on the control ledger, nested on older payloads. */
+/** The resolution a closing event recorded. */
 export function eventResolution(event: AlertEvent): string | undefined {
-  const payload = event.payload
-  if (!payload) return undefined
-  if (typeof payload.resolution === "string") return payload.resolution
-  if (isRecord(payload.resolution) && typeof payload.resolution.kind === "string") {
-    return payload.resolution.kind
-  }
-  return undefined
+  const resolution = event.payload?.resolution
+  return typeof resolution === "string" ? resolution : undefined
 }
 
-function closingReason(kind: string | undefined): string | undefined {
+export function closingReason(kind: string | undefined): string | undefined {
   switch (kind) {
     case "auto":
       return "the rule passed"
@@ -108,8 +92,4 @@ export function stringList(value: unknown): string[] {
     }
   }
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }

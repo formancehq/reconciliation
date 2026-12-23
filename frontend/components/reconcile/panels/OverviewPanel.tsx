@@ -45,7 +45,7 @@ export function OverviewPanel() {
       const highestSeverity = figures.open
         ? await highestOpenAlertSeverity(async (severity) => {
             const page = await reconClient.listAlertsPage({ status: "OPEN", severity, pageSize: 1, signal })
-            return (page.data ?? []).length > 0
+            return page.data.length > 0
           })
         : undefined
       return { rules, highestSeverity }

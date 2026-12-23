@@ -980,7 +980,7 @@ export function StructuredEvidenceFallback({
       <div className="mb-2 text-xs font-medium text-muted-foreground">
         {isTruncatedEvidence(evidence)
           ? "Evidence summarised: it was too large to keep in full, so the server kept its top-level values with the digest and size of the full evidence"
-          : "Structured V2 evidence from an unknown or malformed operation"}
+          : "Evidence of an operation this page does not know"}
       </div>
       <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[minmax(8rem,auto)_minmax(0,1fr)]">
         {rows.map(([key, value]) => (

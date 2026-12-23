@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { AlertEvent } from "./common.ts"
-import { eventNarrative, eventResolution, groupRepeats, isRepeat, stringList } from "./timeline.ts"
+import { eventNarrative, groupRepeats, isRepeat, stringList } from "./timeline.ts"
 
 let seq = 0
 function ev(partial: Partial<AlertEvent>): AlertEvent {
@@ -66,19 +66,9 @@ test("the narrative says why the system closed or reopened the alert", () => {
   assert.equal(eventNarrative(ev({ type: "fail", payload: { reason: "something_new" } })), undefined, "an unknown reason adds nothing")
 })
 
-test("the system actor is not named, and an empty payload has no narrative", () => {
-  assert.equal(eventNarrative(ev({ type: "pass", payload: { by: "system", resolution: "auto" } })), "the rule passed")
+test("an empty payload has no narrative", () => {
   assert.equal(eventNarrative(ev({ type: "fail", payload: {} })), undefined)
   assert.equal(eventNarrative(ev({ type: "fail" })), undefined)
-})
-
-test("older nested payloads still read", () => {
-  const nested = ev({
-    type: "resolve",
-    payload: { resolution: { kind: "auto", by: "ops", note: "n", transactionRefs: ["main#1"] } },
-  })
-  assert.equal(eventResolution(nested), "auto")
-  assert.equal(eventNarrative(nested), "the rule passed · by ops · booking refs main#1 · n")
 })
 
 test("stringList takes a list, a JSON-encoded list or a bare string", () => {

@@ -1,12 +1,6 @@
 'use client'
 
-// The Reconciliation User Guide.
-//
-// Ported verbatim from the console shell's reconcile guide sections
-// (draft-formance-poc apps/web/components/guide/v3/content.tsx) when
-// reconciliation was retrofitted as a standalone, self-serving module — only the
-// presentation primitives were translated (Section/KeyValueTable/link/h3 →
-// Section/GuideTable/AppLink/SubHeading). Rendered by ./guide-shell.
+// The Reconciliation User Guide, rendered by ./guide-shell.
 
 import * as React from 'react'
 import { Scale, ListChecks, History, Bell } from 'lucide-react'
@@ -56,7 +50,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					]}
 				/>
 
-				<SubHeading id="v3-rec-tabs">The four tabs</SubHeading>
+				<SubHeading id="v3-rec-tabs">The three tabs</SubHeading>
 				<GuideTable
 					caption="Reconcile tabs"
 					columns={['Tab', 'Purpose']}
@@ -199,31 +193,30 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 				<SubHeading id="v3-rec-timing">Choose the alert period and run mode</SubHeading>
 				<P>
 					These controls are intentionally separate. The <strong>alert grouping period</strong>{' '}defines the
-					lifecycle of an alert thread; <strong>run mode</strong>{' '}defines when a new observation is made.
+					lifecycle of an alert thread; <strong>run mode</strong>{' '}defines when an evaluation runs.
 				</P>
 				<GuideTable
 					caption="Alert grouping and evaluation timing"
 					columns={['Setting', 'Practical effect']}
 					rows={[
-						[<strong key="continuous">Continuous</strong>, 'Matching failed observations keep returning to one ongoing alert thread; there is no period rollover'],
-						[<strong key="periodic">Daily / weekly / monthly</strong>, 'Within the active period, matching observations share one alert that can be resolved and reopened. After rollover, the next matching failure creates a new alert'],
+						[<strong key="continuous">Continuous</strong>, 'Later failures return to one ongoing alert; there is no period rollover'],
+						[<strong key="periodic">Daily / weekly / monthly</strong>, 'Within the active period, the failures of one check share one alert that can be resolved and reopened. After rollover, the next matching failure creates a new alert'],
 						[<strong key="on-demand">On demand</strong>, 'The rule evaluates only when someone selects Run now. The list flags it as “On demand only”: an enabled rule without a schedule looks active but checks nothing by itself'],
 						[<strong key="automatic">Automatic schedule</strong>, 'A preset or custom cron expression triggers evaluations in the configured time zone. The default for a new rule is every 15 minutes; the list shows the next run, for example “Runs every 15 minutes (UTC) · next 15:15”'],
 					]}
 				/>
 				<Callout kind="info" title="Period does not mean evaluation frequency">
 					A daily alert period does not necessarily mean one evaluation per day. You can evaluate many
-					times during that day; matching failures become observations on the same daily alert thread.
+					times during that day; matching failures update the same daily alert.
 				</Callout>
 
 				<SubHeading id="v3-rec-run">Running and toggling</SubHeading>
 				<P>
 					<strong>Run now</strong>{' '}in the list—or <strong>Evaluate now</strong>{' '}in rule details—runs a rule immediately and reports <em>Pass</em>, <em>Fail</em>, or{' '}
-					<em>Error</em>. A pass or fail is recorded as a <AppLink href="/guide?section=activity">capture</AppLink>; a fail
+					<em>Error</em>. Every run is recorded as a <AppLink href="/guide?section=activity">capture</AppLink>, an error included. A fail
 					also opens or updates an <AppLink href="/guide?section=alerts">alert</AppLink>. The <strong>On / Off</strong>{' '}
 					switch turns monitoring on or off without deleting the rule. Run now stays in place while the
-					switch updates, and is unavailable while the rule is off. Results settle a moment after an
-					evaluation, so views refresh themselves briefly rather than assuming an instant update.
+					switch updates, and is unavailable while the rule is off. The result shows as soon as the run returns.
 				</P>
 				<P>
 				A failed latest-result badge is a shortcut to the alert raised by that run. Select the rule name
@@ -271,8 +264,8 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					Evaluate live together in the detail header. Sources are shown before the invariant they feed.
 				</P>
 				<P>
-					One <strong>Combined history</strong>{' '}then follows in the exact order recorded by the backend
-					journal. Captures are the evaluation receipts within that wider control record; the page does not
+					One <strong>Combined history</strong>{' '}then follows in the order the control ledger
+					recorded it. Captures are the evaluation receipts within that wider control record; the page does not
 					reconstruct history from current alerts or older capture lists.
 				</P>
 
@@ -287,9 +280,9 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					are folded under <strong>Technical details</strong>.
 				</P>
 				<P>
-					Alert consequences carrying the same <strong>evaluation id</strong> are grouped with that evaluation
-					without changing their journal sequence. Manual alert actions have no evaluation correlation and
-					remain standalone entries, making the distinction between automated consequences and operator work clear.
+					The alerts an evaluation opened, reopened, updated or resolved are listed with it, 50 at most. What people do on an
+					alert (acknowledge, accept, snooze) is not on the rule&apos;s timeline: it is on the alert&apos;s own. A checked
+					resolution shows on both, since it runs the rule.
 				</P>
 
 				<SubHeading id="v3-rec-captures-vs">Versions and history coverage</SubHeading>
@@ -297,15 +290,13 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					Every change of a rule gives it a new version. Past evaluations stay tied to the version they used,
 					and a warning appears when it differs from the current version. A configuration change takes its
 					place in the rule&apos;s sequence, between two evaluations: every evaluation after it uses the new
-					version. The sequence is the rule&apos;s ordered audit trail. Creation, update, and deletion
-					entries can expose their complete snapshots; field differences are shown only when both adjacent
-					snapshots have been loaded.
+					version. The sequence is the rule&apos;s ordered audit trail. A creation and an update hold the
+					complete rule at that version, and an update shows the fields that changed once the change before it
+					is loaded. A deleted rule&apos;s page shows its last configuration.
 				</P>
 
-				<Callout kind="info" title="The journal is forward-only">
-					Activity recorded before the journal was introduced is not inferred from current state. When earlier
-					lifecycle events were never recorded, the timeline names the date from which durable activity is available.
-					A passing evaluation receipt remains valuable evidence that the control held.
+				<Callout kind="info" title="A pass is evidence too">
+					The timeline keeps every evaluation, a pass included: it shows that the control ran and held.
 				</Callout>
 			</Section>
 		),
@@ -360,8 +351,8 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 				/>
 				<Callout kind="info" title="Why none were opened rather than the first few">
 					A part of the alerts would look like the whole, and a daily rule checks another day on its next
-					run: the rest might never open. Alerts to resolve or to update never fail a run: what does not
-					fit in one run waits for the next ones.
+					run: the rest might never open. Alerts to resolve or to update never fail a run,
+					however many there are.
 				</Callout>
 
 				<SubHeading id="v3-rec-occurrences">Occurrences and evidence</SubHeading>
@@ -387,8 +378,8 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 				</P>
 				<Callout kind="info" title="Captures are evaluation receipts">
 					The rule&apos;s <AppLink href="/guide?section=activity">combined activity timeline</AppLink> is the canonical control
-					record. Capture evidence remains the receipt for an individual evaluation, while the backend journal
-					records configuration and alert lifecycle activity around it.
+					record. A capture is the receipt of one evaluation; the timeline also holds the changes of the rule
+					and the alerts each evaluation moved.
 				</Callout>
 
 				<SubHeading id="v3-rec-actions">Working a break</SubHeading>
@@ -411,8 +402,8 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					transactions that fixed the break, comma-separated: <Code>ledger#id</Code>{' '}for a transaction ID, or{' '}
 					<Code>ledger@reference</Code>{' '}for its reference (the ledger needs a reference index for that). Each
 					one must exist, not be reverted, sit on one of the rule&apos;s ledgers and be committed after the alert
-					first failed; otherwise nothing is written and the page says which one does not match. Alert details show these
-					decisions together under <strong>Lifecycle</strong>. If the alert changed after you opened it,
+					opened, or last reopened; otherwise nothing is written and the page says which one does not match. The alert&apos;s <strong>Timeline</strong> shows
+					these decisions together. If the alert changed after you opened it,
 					because someone else acted on it, or a run changed its status or found a different gap, the action is refused rather than
 					applied on top: the page says so and loads the latest state, and you apply your action again.
 					So you never accept an amount you did not see. A failing run that finds the same gap does not
@@ -451,14 +442,14 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 				<ul className="list-disc space-y-1 pl-5 text-sm">
 					<li><strong>The rule passes:</strong>{' '}the alert is resolved automatically, and its history says the rule passed.</li>
 					<li><strong>The rule no longer reports it:</strong>{' '}for example after a change to the rule&apos;s sources, a fingerprint can disappear from the result. Its alert is resolved as <em>no longer reported</em>, not as a pass, so nobody reads it as a fixed break.</li>
-					<li><strong>The rule is deleted:</strong>{' '}its open and acknowledged alerts are resolved as <em>rule deleted</em>. They stay in the list under <em>Deleted rule</em> with the start of the rule&apos;s ID, with their history.</li>
+					<li><strong>The rule is deleted:</strong>{' '}its open and acknowledged alerts are resolved as <em>rule deleted</em>, and an accepted one stays accepted. They stay in the list under <em>Deleted rule</em> with the start of the rule&apos;s ID, with their history.</li>
 					<li><strong>The rule is turned off:</strong>{' '}nothing closes. Turning a rule off stops new evidence; it does not settle what was found. Run now is refused until the rule is on again.</li>
 				</ul>
 
 				<Callout kind="tip" title="Resolve vs. accept">
 					<strong>Resolve</strong>{' '}says &quot;the books were corrected&quot; (ideally with the booking
 					reference that fixed them). <strong>Accept</strong>{' '}says &quot;this difference is expected and we
-					are choosing to live with it.&quot; Both close the break, but they tell very different stories
+					are choosing to live with it.&quot; Both take the break off the active list, but they tell very different stories
 					later.
 				</Callout>
 			</Section>

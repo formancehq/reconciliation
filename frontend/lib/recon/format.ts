@@ -141,12 +141,9 @@ export function summarizeQuery(query: Query): string {
   return "*"
 }
 
-
-
 // ── Evidence ─────────────────────────────────────────────────────────────────
 /** Evidence keys that are noise in a key/value list (shown elsewhere / verbose). */
 const EVIDENCE_SKIP = new Set([
-  "compiledCEL", // in captures recorded before ADR-006 removed CEL
   "fingerprint",
   "passed",
   "evaluationId",
@@ -159,10 +156,6 @@ const EVIDENCE_LABELS: Record<string, string> = {
   evidenceTruncated: "Evidence summarised",
   evidenceDigest: "Full evidence digest",
   evidenceBytes: "Full evidence size",
-  leftSource: "Source A",
-  leftBalance: "Source A balance",
-  rightSource: "Source B",
-  rightBalance: "Source B balance",
 }
 
 /** Convert wire-level evidence keys into the reconciliation vocabulary shown to users. */

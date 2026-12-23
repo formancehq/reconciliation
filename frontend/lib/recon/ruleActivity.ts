@@ -1,7 +1,6 @@
 import type {
   AlertActivityPayload,
   AlertLifecycleActivity,
-  EvaluationActivityPayload,
   EvaluationCompletedActivity,
   EvaluationResult,
   RuleActivity,
@@ -11,7 +10,7 @@ import type {
 } from "./common"
 import { verdictResult } from "./common.ts"
 import type { Rule } from "./types"
-import { stringList } from "./timeline.ts"
+import { closingReason } from "./timeline.ts"
 
 export interface RuleRunGroup {
   type: "run"
@@ -113,23 +112,19 @@ export function evaluationActivityDetails(
   activity: EvaluationCompletedActivity
 ): EvaluationActivityDetails {
   const payload = activity.payload ?? {}
-  const verdict = read<Verdict>(payload, "Verdict", "verdict") ?? "error"
+  const verdict = payload.verdict ?? "error"
   return {
-    evaluationID:
-      read<string>(payload, "EvaluationID", "evaluationID") ??
-      activity.correlationID ??
-      "",
-    templateKind: read<string>(payload, "TemplateKind", "templateKind"),
-    periodID: read<string>(payload, "PeriodID", "periodID"),
-    capturedAt:
-      read<string>(payload, "CapturedAt", "capturedAt") ?? activity.occurredAt,
+    evaluationID: payload.evaluationID ?? activity.correlationID ?? "",
+    templateKind: payload.templateKind,
+    periodID: payload.periodID,
+    capturedAt: payload.capturedAt ?? activity.occurredAt,
     verdict,
-    trigger: read<Trigger>(payload, "Trigger", "trigger"),
-    evidence: read<unknown>(payload, "Evidence", "evidence"),
+    trigger: payload.trigger,
+    evidence: payload.evidence,
     ruleVersion: activity.ruleVersion,
-    startedAt: read<string>(payload, "StartedAt", "startedAt"),
+    startedAt: payload.startedAt,
     result: verdictResult(verdict),
-    error: read<string>(payload, "Error", "error"),
+    error: payload.error,
     actor: activityActor(activity),
   }
 }
@@ -162,33 +157,14 @@ export function activityLabel(kind: RuleActivity["kind"]): string {
     "alert.opened": "Alert opened",
     "alert.occurred": "Discrepancy observed again",
     "alert.reopened": "Alert reopened",
-    "alert.acknowledged": "Acknowledged",
     "alert.resolved": "Resolved after booking",
-    "alert.accepted": "Accepted by business",
     "alert.auto_resolved": "Resolved automatically",
-    "alert.snoozed": "Snoozed",
-    "alert.unsnoozed": "Unsnoozed",
-    "events.published": "Alert events published",
   }[kind]
 }
 
-/** A one-line summary of an alert transition's payload: who, how many times, which bookings, and the note. */
-export function describeAlertPayload(payload: Record<string, unknown> | undefined): string | undefined {
-  if (!payload) return undefined
-  // Older records nest the action (ack, resolution, snooze); the control
-  // ledger's records are flat: actor, note and transactionRefs (a JSON list).
-  const nested = [payload.ack, payload.resolution, payload.snooze].find(isRecord)
-  const text = (v: unknown) => (typeof v === "string" && v !== "" ? v : undefined)
-  const actor = text(nested?.by) ?? text(payload.by) ?? text(payload.actor)
-  const note = text(nested?.note) ?? text(payload.note)
-  const count = typeof payload.occurrenceCount === "number" ? payload.occurrenceCount : undefined
-  const refs = stringList(nested?.transactionRefs ?? payload.transactionRefs)
-  return [
-    actor ? `by ${actor}` : undefined,
-    count !== undefined ? `occurrence ${count}` : undefined,
-    refs.length > 0 ? `booking refs ${refs.join(", ")}` : undefined,
-    note,
-  ].filter(Boolean).join(" · ") || undefined
+/** Why an evaluation closed an alert, when its transition says so. */
+export function transitionReason(payload: Record<string, unknown> | undefined): string | undefined {
+  return typeof payload?.resolution === "string" ? closingReason(payload.resolution) : undefined
 }
 
 export function activitySnapshot(
@@ -199,16 +175,12 @@ export function activitySnapshot(
   return isRecord(snapshot) ? snapshot : undefined
 }
 
-/** Recover a deleted rule from the backend-provided final snapshot. */
-export function recoverDeletedRule(
-  activities: RuleActivity[]
-): Rule | undefined {
-  const deleted = activities.find(
-    (activity) => activity.kind === "rule.deleted"
-  )
-  if (!deleted) return undefined
-  const snapshot = activitySnapshot(deleted)
-  return ruleFromActivitySnapshot(snapshot)
+/**
+ * The rule as its newest change in activities left it. A deletion carries no
+ * snapshot, so a deleted rule reads from the change before it.
+ */
+export function lastRecordedRule(activities: RuleActivity[]): Rule | undefined {
+  return ruleFromActivitySnapshot(previousLoadedRuleSnapshot(activities, -1))
 }
 
 /** Restore the typed presentation shape without changing the journal payload. */
@@ -261,38 +233,17 @@ export function previousLoadedRuleSnapshot(
   return undefined
 }
 
-export function legacyTimelineStart(
-  activities: RuleActivity[],
-  hasMore: boolean
-): string | undefined {
-  if (hasMore || activities.length === 0) return undefined
-  const oldest = activities.at(-1)
-  return oldest && oldest.kind !== "rule.created"
-    ? oldest.occurredAt
-    : undefined
-}
-
 export function activityDurationMs(
   startedAt: string | undefined,
   endedAt: string
 ): number | undefined {
-  if (!startedAt) return undefined
+  // The same instant twice means that no start was recorded.
+  if (!startedAt || startedAt === endedAt) return undefined
   const start = new Date(startedAt).getTime()
   const end = new Date(endedAt).getTime()
-  // A capture written before the read times were recorded carries the same
-  // instant twice: its duration is unknown, not zero.
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start)
     return undefined
   return end - start
-}
-
-function read<T>(
-  payload: EvaluationActivityPayload,
-  exactKey: keyof EvaluationActivityPayload,
-  aliasKey: keyof EvaluationActivityPayload
-): T | undefined {
-  const value = payload[exactKey] ?? payload[aliasKey]
-  return value === undefined || value === null ? undefined : (value as T)
 }
 
 function flattenConfiguration(

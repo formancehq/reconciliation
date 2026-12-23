@@ -102,7 +102,7 @@ export function RulesPanel() {
 
   if (nav.ruleId)
     return (
-      <RuleDetail ruleId={nav.ruleId} />
+      <RuleDetail key={nav.ruleId} ruleId={nav.ruleId} />
     )
 
   return (
@@ -480,9 +480,10 @@ function RulesList({
               Delete rule &quot;{pendingDelete?.name}&quot;?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              This removes the active definition, so it will no longer appear
-              in the Rules list. Its immutable timeline and final snapshot remain
-              available as a read-only control record.
+              The rule stops running and leaves the rules list. Its open and
+              acknowledged alerts are resolved as &quot;rule deleted&quot;; an
+              accepted alert stays accepted. The rule&apos;s captures and
+              timeline remain readable as the control record.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

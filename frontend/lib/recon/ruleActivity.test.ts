@@ -1,31 +1,28 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { activityActor, activityDurationMs, activityLabel, describeAlertPayload, evaluationActivityDetails } from "./ruleActivity.ts"
+import { activityActor, activityDurationMs, evaluationActivityDetails, lastRecordedRule, transitionReason } from "./ruleActivity.ts"
 import { runningNote, transitionsNote, verdictResult } from "./common.ts"
 import type { EvaluationCompletedActivity, RuleActivity } from "./common.ts"
 
-test("an audit row reads the control ledger's flat activity record", () => {
-  assert.equal(
-    describeAlertPayload({ action: "alert.resolved", actor: "ops@acme", note: "booked", transactionRefs: '["main#42"]' }),
-    "by ops@acme · booking refs main#42 · booked"
-  )
-  assert.equal(describeAlertPayload({ action: "alert.acknowledged", actor: "ops@acme" }), "by ops@acme")
-})
-
-test("older nested payloads still read", () => {
-  assert.equal(
-    describeAlertPayload({ resolution: { by: "ops", note: "n", transactionRefs: ["main#1"] } }),
-    "by ops · booking refs main#1 · n"
-  )
-})
-
-test("the relay's cursor move has a label", () => {
-  assert.equal(activityLabel("events.published"), "Alert events published")
-})
-
-test("a capture without read times has an unknown duration, not 0 ms", () => {
+test("a duration under a millisecond is measured; the same instant twice is not", () => {
   assert.equal(activityDurationMs("2026-12-02T16:52:01.907Z", "2026-12-02T16:52:01.927Z"), 20)
+  assert.equal(activityDurationMs("2026-12-23T16:54:29.067057Z", "2026-12-23T16:54:29.06751Z"), 0)
   assert.equal(activityDurationMs("2026-12-02T16:52:01.907Z", "2026-12-02T16:52:01.907Z"), undefined)
+  assert.equal(activityDurationMs(undefined, "2026-12-02T16:52:01.907Z"), undefined)
+})
+
+test("a deleted rule reads from the change before its deletion", () => {
+  const change = (kind: string, payload: unknown) => ({ id: kind, category: "rule", kind, payload }) as unknown as RuleActivity
+  const snapshot = (name: string) => ({ snapshot: { id: "r", name, templateKind: "balance_equation", templateSpec: {} } })
+  const deleted = change("rule.deleted", { actor: { source: "anonymous" } })
+  assert.equal(lastRecordedRule([deleted, change("rule.updated", snapshot("second")), change("rule.created", snapshot("first"))])?.name, "second")
+  assert.equal(lastRecordedRule([deleted]), undefined)
+})
+
+test("a transition says why the evaluation closed the alert", () => {
+  assert.equal(transitionReason({ fingerprint: "asset:USD/2", periodID: "continuous", resolution: "not_reported" }), "no longer reported by the rule")
+  assert.equal(transitionReason({ fingerprint: "asset:USD/2", periodID: "continuous", resolution: "" }), undefined)
+  assert.equal(transitionReason(undefined), undefined)
 })
 
 test("an evaluation's badge comes from the contract's verdict", () => {

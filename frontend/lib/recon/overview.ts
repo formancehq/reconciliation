@@ -22,12 +22,12 @@ export function overviewFigures(rules: Rule[]): OverviewFigures {
   if (rules.some((rule) => !rule.alerts)) return {}
   let open = 0
   let acknowledged = 0
-  let accepted: number | undefined = 0
+  let accepted = 0
   for (const rule of rules) {
     const counts = rule.alerts!
     open += counts.open
     acknowledged += counts.acknowledged
-    accepted = accepted === undefined || counts.accepted === undefined ? undefined : accepted + counts.accepted
+    accepted += counts.accepted
   }
   return { open, acknowledged, accepted }
 }

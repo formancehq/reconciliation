@@ -112,7 +112,7 @@ export interface BalanceBoundsSpec {
   source: NamedSource
   /**
    * Inclusive limits keyed by asset — and the DECLARED asset universe. Unlike
-   * every other V2 template these keys, not the assets the source holds, decide
+   * on every other template, these keys, not the assets the source holds, decide
    * what is checked: a floor must keep failing when a set drains to nothing.
    */
   bounds: Record<string, BalanceBound>
@@ -179,8 +179,7 @@ interface RuleCommon {
 export interface AlertCounts {
   open: number
   acknowledged: number
-  /** Absent from a server older than the accepted count. */
-  accepted?: number
+  accepted: number
 }
 
 export type Rule =
@@ -275,7 +274,6 @@ export interface BalanceEquationEvidence {
   residual: string
   absoluteResidual: string
   tolerance: string
-  /** Legacy: CEL leaves v3 (ADR-006). Ignored by the UI. */
 }
 
 export interface Rational {
@@ -298,7 +296,6 @@ export interface ExchangeRateBoundsEvidence {
   excursionBps?: string
   effectiveBounds: EffectiveRateBounds
   undefinedReason?: "base_balance_zero" | "base_source_missing" | "quote_source_missing"
-  /** Legacy: CEL leaves v3 (ADR-006). Ignored by the UI. */
 }
 
 export interface SourceConsensusEvidence {
@@ -313,7 +310,6 @@ export interface SourceConsensusEvidence {
   spread: string
   tolerance: string
   missingSources: string[]
-  /** Legacy: CEL leaves v3 (ADR-006). Ignored by the UI. */
 }
 
 export interface CoveragePortfolio {
@@ -334,7 +330,6 @@ export interface CoverageRatioBoundsEvidence {
   undefinedReason?: "denominator_total_zero" | "denominator_total_negative" | "source_missing"
   /** The sources that report nothing, when undefinedReason is source_missing. */
   missingSources?: string[]
-  /** Legacy: CEL leaves v3 (ADR-006). Ignored by the UI. */
 }
 
 export interface BalanceBoundsEvidence {
@@ -348,7 +343,6 @@ export interface BalanceBoundsEvidence {
   excursion: string
   /** Present only on a failing outcome. */
   breachedBound?: "min" | "max"
-  /** Legacy: CEL leaves v3 (ADR-006). Ignored by the UI. */
 }
 
 /** The figures of a check on each account of a set. It names no account. */
@@ -433,18 +427,21 @@ export interface Capture {
   verdict: Verdict
   trigger: Trigger
   capturedAt: string
-  ruleVersion?: number
+  /** The version of the rule the evaluation judged. */
+  ruleVersion: number
   startedAt?: string
   error?: string
   /** How many alert transitions the evaluation made. */
-  transitionCount?: number
+  transitionCount: number
+  /** How many alerts failed again with the same gap: nothing was written on them. */
+  occurrencesUnchanged?: number
   /** Who asked for the evaluation; absent on a scheduled one. */
   actor?: Actor
   /**
    * The evaluation changed the verdict, or opened, reopened or resolved an
    * alert: the timeline's changes view shows it.
    */
-  notable?: boolean
+  notable: boolean
   /**
    * Where a failed evaluation stopped: reading the sources, evaluating them,
    * or committing a result the control ledger refused for good.
@@ -473,7 +470,7 @@ export interface Alert {
   labels?: Record<string, string>
   updatedAt: string
   /** Lifecycle version, also the ETag: send it back as If-Match on an action. */
-  version?: number
+  version: number
 }
 
 export type RuleResponse = Data<Rule>

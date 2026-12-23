@@ -30,13 +30,7 @@ test("no open alert at any severity leaves the highest unknown", async () => {
 })
 
 test("a rule without its counts makes every figure unknown, never zero", () => {
-  assert.deepEqual(overviewFigures([rule("low", { open: 2, acknowledged: 1 }), rule("high")]), {})
-})
-
-test("an older server without the accepted count leaves it unknown", () => {
-  const figures = overviewFigures([rule("low", { open: 1, acknowledged: 0 })])
-  assert.equal(figures.open, 1)
-  assert.equal(figures.accepted, undefined)
+  assert.deepEqual(overviewFigures([rule("low", { open: 2, acknowledged: 1, accepted: 0 }), rule("high")]), {})
 })
 
 test("no rules: every figure is zero", () => {

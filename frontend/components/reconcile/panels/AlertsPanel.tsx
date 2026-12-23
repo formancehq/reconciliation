@@ -158,12 +158,10 @@ const ALERTS_PAGE_SIZE = 20
 /**
  * goneRuleName names an alert's rule when the rules list no longer has it: the
  * list holds active rules only, so the rule was deleted (its alerts stay, closed
- * as rule_deleted when they were still open). Takes a rule ID or a
- * "contract:id" key.
+ * as rule_deleted when they were still open).
  */
-export function goneRuleName(ruleKey: string): string {
-  const id = ruleKey.slice(ruleKey.lastIndexOf(":") + 1)
-  return `Deleted rule · ${id.slice(0, 8)}`
+export function goneRuleName(ruleID: string): string {
+  return `Deleted rule · ${ruleID.slice(0, 8)}`
 }
 
 export function filterAndSortAlerts(
@@ -282,7 +280,7 @@ function AlertsInbox() {
       resolved.setData((prev) =>
         prev
           ? {
-              alerts: [...prev.alerts, ...(page.data ?? [])],
+              alerts: [...prev.alerts, ...page.data],
               next: page.hasMore ? page.next : undefined,
             }
           : null
@@ -819,51 +817,6 @@ export function AlertListItem({
   )
 }
 
-const ALERT_EVIDENCE_META: Record<string, { label: string; priority: number }> =
-  {
-    asset: { label: "Asset", priority: 0 },
-    balance: { label: "Observed balance", priority: 1 },
-    leftBalance: { label: "Source A", priority: 1 },
-    min: { label: "Minimum", priority: 2 },
-    rightBalance: { label: "Source B", priority: 2 },
-    max: { label: "Maximum", priority: 3 },
-    signedDiff: { label: "Signed difference", priority: 3 },
-    difference: { label: "Difference", priority: 4 },
-    tolerance: { label: "Tolerance", priority: 5 },
-  }
-
-export function alertEvidenceFacts(evidence: unknown) {
-  const entries = evidenceEntries(evidence)
-  const hasSignedDifference = entries.some(
-    (entry) => entry.key === "signedDiff"
-  )
-  const ranked = entries
-    .filter((entry) => !(hasSignedDifference && entry.key === "difference"))
-    .map((entry, index) => ({
-      ...entry,
-      index,
-      meta: ALERT_EVIDENCE_META[entry.key],
-    }))
-    .filter((entry) => entry.meta)
-    .sort((a, b) => a.meta.priority - b.meta.priority || a.index - b.index)
-    .map(({ key, value, meta }) => ({ key, value, label: meta.label }))
-  const rankedKeys = new Set(ranked.map((entry) => entry.key))
-  const fallback = entries
-    .filter(
-      (entry) =>
-        !rankedKeys.has(entry.key) &&
-        !(hasSignedDifference && entry.key === "difference")
-    )
-    .map(({ key, value }) => ({ key, value, label: evidenceLabel(key) }))
-  // A summarised evidence says so first, whatever else is cut.
-  const notice = fallback.filter((entry) => entry.key === "evidenceTruncated")
-  return [
-    ...notice,
-    ...ranked,
-    ...fallback.filter((entry) => entry.key !== "evidenceTruncated"),
-  ].slice(0, 5)
-}
-
 /** An evaluation.failed alert: the run gave no verdict, and why. */
 function RunFailure({ error }: { error: string }) {
   return (
@@ -877,7 +830,11 @@ function RunFailure({ error }: { error: string }) {
 export function AlertEvidenceSummary({ evidence }: { evidence: unknown }) {
   if (isEvidence(evidence))
     return <EvidenceView evidence={evidence} compact passed={false} />
-  const facts = alertEvidenceFacts(evidence)
+  // A summary the server kept of an evidence above its size limit. Its digest
+  // and size are on the alert's page.
+  const facts = evidenceEntries(evidence)
+    .filter(({ key }) => key !== "evidenceDigest" && key !== "evidenceBytes")
+    .slice(0, 5)
   if (facts.length === 0)
     return (
       <p className="text-xs text-muted-foreground">
@@ -885,67 +842,16 @@ export function AlertEvidenceSummary({ evidence }: { evidence: unknown }) {
       </p>
     )
 
-  const values = new Map(
-    evidenceEntries(evidence).map(({ key, value }) => [key, value])
-  )
-  const asset = values.get("asset")
-  const leftBalance = values.get("leftBalance")
-  const rightBalance = values.get("rightBalance")
-
-  if (leftBalance !== undefined && rightBalance !== undefined) {
-    const difference =
-      values.get("signedDiff") ?? values.get("difference") ?? "—"
-    const tolerance = values.get("tolerance") ?? "0"
-    return (
-      <div>
-        <ObservationHeading asset={asset} />
-        <div className="grid items-stretch gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(10rem,auto)_minmax(0,1fr)]">
-          <ObservationValue label="Source A balance" value={leftBalance} />
-          <div className="flex min-h-16 flex-col items-center justify-center rounded-md border border-dashed bg-muted/15 px-3 py-2 text-center">
-            <span className="text-[10px] tracking-wide text-muted-foreground uppercase">
-              Difference
-            </span>
-            <span className="font-mono text-sm font-medium">{difference}</span>
-            <span className="mt-0.5 text-[10px] text-muted-foreground">
-              Allowed tolerance ±{tolerance} minor units
-            </span>
-          </div>
-          <ObservationValue label="Source B balance" value={rightBalance} />
-        </div>
-      </div>
-    )
-  }
-
-  const balance = values.get("balance")
-  if (balance !== undefined && (values.has("min") || values.has("max"))) {
-    return (
-      <div>
-        <ObservationHeading asset={asset} />
-        <div className="grid gap-2 sm:grid-cols-2">
-          <ObservationValue label="Observed balance" value={balance} />
-          <div className="rounded-md border bg-muted/20 px-3 py-2">
-            <div className="text-[10px] tracking-wide text-muted-foreground uppercase">
-              Allowed range
-            </div>
-            <div className="mt-0.5 font-mono text-sm font-medium">
-              {values.get("min") ?? "No minimum"} →{" "}
-              {values.get("max") ?? "No maximum"}
-            </div>
-            <div className="text-[10px] text-muted-foreground">minor units</div>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
   return (
     <div>
-      <ObservationHeading asset={asset} />
+      <div className="mb-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+        Latest observation
+      </div>
       <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-5">
         {facts.map((fact) => (
           <div key={fact.key} className="min-w-0">
             <dt className="text-[10px] tracking-wide text-muted-foreground uppercase">
-              {fact.label}
+              {evidenceLabel(fact.key)}
             </dt>
             <dd className="truncate font-mono text-xs" title={fact.value}>
               {fact.value}
@@ -953,38 +859,6 @@ export function AlertEvidenceSummary({ evidence }: { evidence: unknown }) {
           </div>
         ))}
       </dl>
-    </div>
-  )
-}
-
-function ObservationHeading({ asset }: { asset?: string }) {
-  return (
-    <div className="mb-2 flex flex-wrap items-center gap-2">
-      <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-        Latest observation
-      </span>
-      {asset && (
-        <span className="rounded-full border bg-background px-2 py-0.5 font-mono text-[10px]">
-          {asset}
-        </span>
-      )}
-    </div>
-  )
-}
-
-function ObservationValue({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-md border bg-muted/20 px-3 py-2">
-      <div className="text-[10px] tracking-wide text-muted-foreground uppercase">
-        {label}
-      </div>
-      <div
-        className="mt-0.5 truncate font-mono text-sm font-medium"
-        title={value}
-      >
-        {value}
-      </div>
-      <div className="text-[10px] text-muted-foreground">minor units</div>
     </div>
   )
 }
@@ -1093,7 +967,7 @@ function AlertDetail({ alertId }: { alertId: string }) {
       const page = await listAlertEvents(alertId, eventsNext)
       setEventPages((cur) => ({
         ...cur,
-        older: [...cur.older, ...(page.data ?? [])],
+        older: [...cur.older, ...page.data],
         next: page.next,
         hasMore: page.hasMore,
       }))
@@ -1138,7 +1012,7 @@ function AlertDetail({ alertId }: { alertId: string }) {
     return (
       !!outcome &&
       (isEvidence(outcome.evidence) ||
-        orderedEvidenceEntries(outcome.evidence).length > 0)
+        evidenceEntries(outcome.evidence).length > 0)
     )
   }
   const renderEventEvidence = (evaluationID?: string) => {
@@ -1146,7 +1020,7 @@ function AlertDetail({ alertId }: { alertId: string }) {
     if (!outcome) return null
     if (isEvidence(outcome.evidence))
       return <EvidenceView evidence={outcome.evidence} compact passed={outcome.passed} />
-    const entries = orderedEvidenceEntries(outcome.evidence)
+    const entries = evidenceEntries(outcome.evidence)
     return entries.length > 0 ? <EvidenceDescription entries={entries} /> : null
   }
 
@@ -1324,7 +1198,7 @@ function AlertDetail({ alertId }: { alertId: string }) {
           )}
 
           {alert.resolution?.evidenceSnapshot && (
-            <Section title="Evidence at resolution">
+            <Section title={alert.status === "ACCEPTED" ? "Evidence when accepted" : "Evidence at resolution"}>
               <ResolutionEvidenceSnapshot
                 evidence={alert.resolution.evidenceSnapshot}
               />
@@ -1427,7 +1301,7 @@ export function EvaluationHistory({
   const latestEvidence = latest.outcome
     ? latestTypedEvidence
       ? []
-      : orderedEvidenceEntries(latest.outcome.evidence)
+      : evidenceEntries(latest.outcome.evidence)
     : latest.capture
       ? []
       : currentEvidenceEntries
@@ -1545,7 +1419,7 @@ export function EvaluationHistory({
                         />
                       ) : (
                         <EvidenceDescription
-                          entries={orderedEvidenceEntries(outcome.evidence)}
+                          entries={evidenceEntries(outcome.evidence)}
                         />
                       )
                     ) : (
@@ -1562,28 +1436,6 @@ export function EvaluationHistory({
       </div>
     </Section>
   )
-}
-
-const EVIDENCE_DETAIL_ORDER: Record<string, number> = {
-  asset: 0,
-  leftSource: 10,
-  leftBalance: 11,
-  difference: 20,
-  signedDiff: 21,
-  tolerance: 22,
-  rightSource: 30,
-  rightBalance: 31,
-}
-
-function orderedEvidenceEntries(evidence: unknown) {
-  return evidenceEntries(evidence)
-    .map((entry, index) => ({ ...entry, index }))
-    .sort(
-      (a, b) =>
-        (EVIDENCE_DETAIL_ORDER[a.key] ?? (a.key.startsWith("evidence") ? 0 : 100)) -
-          (EVIDENCE_DETAIL_ORDER[b.key] ?? (b.key.startsWith("evidence") ? 0 : 100)) || a.index - b.index
-    )
-    .map(({ key, value }) => ({ key, value }))
 }
 
 function EvidenceDescription({
@@ -1615,12 +1467,12 @@ export function ResolutionEvidenceSnapshot({
   return (
     <div className="rounded-md border bg-muted/15 p-3">
       <div className="mb-2 text-xs font-medium text-muted-foreground">
-        Immutable resolution evidence snapshot
+        Kept as it was then
       </div>
       {isEvidence(evidence) ? (
         <EvidenceView evidence={evidence} />
       ) : (
-        <EvidenceDescription entries={orderedEvidenceEntries(evidence)} />
+        <EvidenceDescription entries={evidenceEntries(evidence)} />
       )}
     </div>
   )
@@ -2078,8 +1930,6 @@ function defaultSnoozeUntil(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-/** How far the alert's latest failing evidence is from what the rule allows. */
-
 /**
  * The gap the header names: the alert's last failing evidence while it is
  * active, or the gap an acceptance tolerates. A fixed or passing alert has no
@@ -2138,7 +1988,7 @@ function AcceptanceTerms({ alert }: { alert: Alert }) {
               {new Date(r.expiresAt).toLocaleString()}
               {expired && (
                 <span className="ml-2 rounded-sm bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-amber-foreground">
-                  Expired: the next run checks it again
+                  Expired
                 </span>
               )}
             </>

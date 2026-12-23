@@ -1,9 +1,8 @@
 "use client";
 
 /**
- * The shared "when should it evaluate?" form section: alert grouping period and
- * run mode. It lived in the V1 rule dialog, which went with the V1 template
- * catalogue; this is the part the rule dialog still uses.
+ * The "when should it evaluate?" section of the rule form: alert grouping
+ * period and run mode.
  */
 import {
   CalendarClock,
@@ -41,25 +40,25 @@ const ALERT_PERIOD_COPY: Record<PeriodType, {
 }> = {
   continuous: {
     activeTitle: 'One ongoing alert',
-    activeDescription: 'Matching observations return to the same alert, which may be resolved and reopened.',
+    activeDescription: 'Later failures return to the same alert, which can be resolved and reopened.',
     rolloverTitle: 'No period rollover',
     rolloverDescription: 'Continuous monitoring keeps the same alert thread across time.',
   },
   daily: {
     activeTitle: 'One alert this day',
-    activeDescription: 'It collects matching observations and may be resolved and reopened during the day.',
+    activeDescription: 'Later failures return to it. It can be resolved and reopened during the day.',
     rolloverTitle: 'Next day',
     rolloverDescription: 'The next matching failure starts a new alert for the new day.',
   },
   weekly: {
     activeTitle: 'One alert this week',
-    activeDescription: 'It collects matching observations and may be resolved and reopened during the week.',
+    activeDescription: 'Later failures return to it. It can be resolved and reopened during the week.',
     rolloverTitle: 'Next week',
     rolloverDescription: 'The next matching failure starts a new alert for the new week.',
   },
   monthly: {
     activeTitle: 'One alert this month',
-    activeDescription: 'It collects matching observations and may be resolved and reopened during the month.',
+    activeDescription: 'Later failures return to it. It can be resolved and reopened during the month.',
     rolloverTitle: 'Next month',
     rolloverDescription: 'The next matching failure starts a new alert for the new month.',
   },
@@ -99,7 +98,7 @@ export function RunTimingFields({ periodType, schedule, periodTypeLocked = false
     <fieldset className="space-y-4 rounded-md border bg-muted/15 p-4">
       <legend className="text-sm font-semibold">When should it evaluate?</legend>
       <p className="-mt-3 text-xs leading-relaxed text-muted-foreground">
-        Alert period groups related failing observations into alert threads. Run mode separately controls when evaluations happen.
+        The alert period groups the failures of one check into one alert. Run mode separately controls when evaluations happen.
       </p>
 
       <div className="space-y-2">
@@ -141,8 +140,8 @@ export function RunTimingFields({ periodType, schedule, periodTypeLocked = false
         </div>
         <div className="grid items-stretch gap-2 md:grid-cols-[1fr_auto_1fr_auto_1fr]">
           <div className="rounded-sm bg-muted/35 p-2.5">
-            <p className="text-xs font-medium text-foreground">Failed observations arrive</p>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Each matching failed evaluation records another observation.</p>
+            <p className="text-xs font-medium text-foreground">An evaluation fails</p>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">The first failure opens the alert. A later one updates it when the figures changed.</p>
           </div>
           <ChevronRight className="mx-auto size-4 self-center rotate-90 text-muted-foreground md:rotate-0" aria-hidden="true" />
           <div className="rounded-sm border border-primary/20 bg-primary/5 p-2.5">

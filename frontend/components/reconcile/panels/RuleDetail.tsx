@@ -43,7 +43,7 @@ import {
   appendRuleActivities,
   evaluationActivityDetails,
   latestEvaluationActivity,
-  recoverDeletedRule,
+  lastRecordedRule,
   invalidDateRange,
   hiddenEvaluationNotice,
   evaluationShownFromResponse,
@@ -103,12 +103,18 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
     null
   )
 
-  const ruleRes = useReconResource<Rule | null>(async (signal) => {
+  const ruleRes = useReconResource<{ rule?: Rule; deleted: boolean }>(async (signal) => {
     try {
-      return await getRule(ruleId, signal)
+      return { rule: await getRule(ruleId, signal), deleted: false }
     } catch (error) {
-      if (error instanceof ReconError && error.status === 404) return null
-      throw error
+      if (!(error instanceof ReconError) || error.status !== 404) throw error
+      // A deleted rule keeps its timeline: its last two changes are the
+      // deletion and the change that left the rule as it was. A rule that
+      // never existed has none, and this read says so.
+      const changes = await listRuleTimeline(
+        ruleId, undefined, signal, { view: "all", category: "rule" }, 2
+      )
+      return { rule: lastRecordedRule(changes.data), deleted: true }
     }
   }, [ruleId, dataVersion])
 
@@ -142,7 +148,7 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
       // returned since the control ledger's reads are linearizable.
       const shown =
         evaluationShownFromResponse(appliedFilters, evaluation) ??
-        ((await listRuleTimeline(ruleId, undefined, undefined, appliedFilters)).data ?? []).some(isThisRun)
+        ((await listRuleTimeline(ruleId, undefined, undefined, appliedFilters)).data).some(isThisRun)
       const hidden = hiddenEvaluationNotice(appliedFilters, shown)
       const action = hidden
         ? {
@@ -186,18 +192,14 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
     }
   }, [ruleId, invalidate, appliedFilters])
 
-  if (ruleRes.loading && timelineRes.loading)
-    return <Loading label="Loading control record…" />
+  if (ruleRes.loading) return <Loading label="Loading control record…" />
+  if (!ruleRes.data)
+    return <ErrorState error={ruleRes.error} onRetry={ruleRes.refetch} />
 
-  const deletedRule = recoverDeletedRule(activities)
-  const rule = ruleRes.data ?? deletedRule
-  const deleted = ruleRes.data === null
+  const { rule, deleted } = ruleRes.data
   const latestEvaluation =
     latestEvaluationActivity(latestRes.data?.data ?? []) ??
     latestEvaluationActivity(activities)
-
-  if (!rule && ruleRes.error && activities.length === 0)
-    return <ErrorState error={ruleRes.error} onRetry={ruleRes.refetch} />
 
   const onToggle = async () => {
     if (!rule || deleted) return
@@ -245,7 +247,7 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
       )
       setPagination((current) => ({
         ...current,
-        older: appendRuleActivities(current.older, page.data ?? []),
+        older: appendRuleActivities(current.older, page.data),
         next: page.next,
         hasMore: page.hasMore,
       }))
@@ -335,25 +337,17 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
 
         {/* Body: current applied configuration, then the backend journal. */}
         <div className="min-h-0 flex-1 overflow-auto p-4">
-          {rule ? (
+          {rule && (
             <CurrentRuleConfiguration
               rule={rule}
               deleted={deleted}
               latestEvaluation={latestEvaluation}
             />
-          ) : (
-            <section className="mb-6 rounded-md border border-dashed p-4">
-              <h3 className="text-sm font-semibold">Deleted rule</h3>
-              <p className="mt-1 text-sm text-muted-foreground">
-                The current configuration is unavailable and no final snapshot
-                has been loaded yet. The recorded timeline remains below.
-              </p>
-            </section>
           )}
 
           <RuleTimeline
             activities={activities}
-            currentVersion={ruleRes.data?.version}
+            currentVersion={deleted ? undefined : rule?.version}
             hasMore={hasMore}
             loading={timelineRes.loading}
             loadingEarlier={loadingEarlier}
@@ -393,9 +387,8 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
             <AlertDialogDescription>
               The rule stops running and leaves the rules list. Its open and
               acknowledged alerts are resolved as &quot;rule deleted&quot;; an
-              accepted alert stays accepted until its acceptance ends. The
-              rule&apos;s captures and timeline remain readable as the control
-              record.
+              accepted alert stays accepted. The rule&apos;s captures and
+              timeline remain readable as the control record.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -447,11 +440,11 @@ export function CurrentRuleConfiguration({
         <div className="flex flex-wrap items-start gap-2">
           <div>
             <h3 id="current-configuration-heading" className="text-sm font-semibold">
-              Current configuration
+              {deleted ? "Last configuration" : "Current configuration"}
             </h3>
             <p className="mt-0.5 text-xs text-muted-foreground">
               {deleted
-                ? "Last-known configuration recovered from the final deletion snapshot."
+                ? "The configuration when the rule was deleted."
                 : "The configuration currently applied to new evaluations."}
             </p>
           </div>
@@ -514,14 +507,7 @@ export function CurrentRuleConfiguration({
             )}
           </dd>
         </div>
-        <div className="min-w-0 sm:col-span-2">
-          <dt className="text-[10px] tracking-wide text-muted-foreground uppercase">
-            Version
-          </dt>
-          <dd className="mt-1">
-            {rule.version}
-          </dd>
-        </div>
+        {!deleted && <ConfigurationFact label="Version" value={String(rule.version)} />}
       </dl>
 
       <div className="min-w-0 space-y-4 p-4">

@@ -11,7 +11,7 @@ export function RulePresentation({
   compact?: boolean
   sourcesFirst?: boolean
 }) {
-  // Not every V2 template carries a `sources` array: balance_bounds reads a
+  // Not every template carries a `sources` array: balance_bounds reads a
   // single named source, so surface it as the one source card rather than nothing.
   const sources: NamedSource[] =
     rule.templateKind === "balance_bounds"

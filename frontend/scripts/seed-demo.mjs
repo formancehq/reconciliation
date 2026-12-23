@@ -2,22 +2,17 @@
 /**
  * Demo seed for the standalone Reconciliation UI.
  *
- * Creates a set of reconciliation rules over the `mortgage` data ledger (which
- * the mortgage module populates on the same local Ledger v3 cluster), evaluates
- * them to produce a live mix of PASS / FAIL receipts, and drives the alert
- * lifecycle (open → ack → resolve → accept) so every screen has real content:
- *   • Rules list + templates
- *   • Rule activity (evaluation receipts / captures)
- *   • Alerts inbox with OPEN / ACKNOWLEDGED / RESOLVED / ACCEPTED breaks
- *   • Overview KPIs + Insights
+ * Creates a set of reconciliation rules over the `mortgage` data ledger,
+ * evaluates them to produce a mix of passes and failures, and acts on some of
+ * the alerts, so every screen has real content: the rules and their timeline,
+ * and an alert that is open, acknowledged, resolved and accepted.
  *
- * Talks to the recon HTTP API directly (RECON_API_URL, default :8081).
- * Idempotent-ish: it deletes rules it previously created (matched by the
- * `demo=ledger-clarity` label) before re-seeding.
+ * Talks to the reconciliation HTTP API directly (RECON_API_URL, default :8081).
+ * Run it again at any time: it first deletes the rules it created before
+ * (matched by the `demo` label).
  *
  * PREREQUISITE: the data ledger must exist and hold the loan:201:* book these
- * rules read. On a fresh local cluster (no mortgage module running), seed it
- * first with `./scripts/seed-data.sh` — otherwise evaluations produce no breaks.
+ * rules read. Seed it first with `./scripts/seed-data.sh`.
  *
  * Usage:  ./scripts/seed-data.sh && node scripts/seed-demo.mjs
  *         RECON_API_URL=http://localhost:8081 LEDGER=mortgage node scripts/seed-demo.mjs
@@ -26,14 +21,13 @@
 const BASE = (process.env.RECON_API_URL || 'http://localhost:8081').replace(/\/+$/, '');
 const LEDGER = process.env.LEDGER || 'mortgage';
 const ASSET = process.env.ASSET || 'USD/2';
-const DEMO_LABEL = 'ledger-clarity';
+const DEMO_LABEL = 'reconciliation';
+const DAY = 24 * 60 * 60 * 1000;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function api(method, path, body) {
+async function api(method, path, body, headers = {}) {
   const res = await fetch(`${BASE}${path}`, {
     method,
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
+    headers: body !== undefined ? { 'Content-Type': 'application/json', ...headers } : headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (res.status === 204) return undefined;
@@ -52,15 +46,13 @@ const ledgerSrc = (id, query) => ({ id, kind: 'ledger', ledger: LEDGER, query, a
 // ── Rule catalogue ──────────────────────────────────────────────────────────
 // Each rule is deterministic against the seeded mortgage ledger: the PASS rules
 // check invariants that hold, the FAIL rules check ones that don't (so they open
-// a break we can then work through the lifecycle).
+// an alert). `lifecycle` says what to do with that alert; without it, it stays open.
 const RULES = [
   {
     key: 'interest-cleared',
     expect: 'PASS',
     body: {
       name: 'Interest accruals cleared to zero',
-      // Was ledger_invariant: a signed sum netting to zero is a balance_equation
-      // with one +1 term.
       templateKind: 'balance_equation',
       templateSpec: {
         sources: [
@@ -83,7 +75,6 @@ const RULES = [
     expect: 'PASS',
     body: {
       name: 'Loan 201 principal balance floor',
-      // Was account_threshold mode: aggregate.
       templateKind: 'balance_bounds',
       templateSpec: {
         source: ledgerSrc('principal', A('loan:201:principal')),
@@ -114,9 +105,22 @@ const RULES = [
     key: 'company-vs-investor',
     expect: 'FAIL',
     lifecycle: 'resolve',
+    // The two sub-ledgers differ by 190,000.00: allow it, then resolve.
+    fix: {
+      templateSpec: {
+        sources: [
+          ledgerSrc('company', A('loan:201:company:*')),
+          ledgerSrc('investor', A('loan:201:investor:*')),
+        ],
+        terms: [
+          { source: 'company', coefficient: 1 },
+          { source: 'investor', coefficient: -1 },
+        ],
+        tolerances: { [ASSET]: '19000000' },
+      },
+    },
     body: {
       name: 'Company vs investor sub-ledger parity — loan 201',
-      // Was source_parity: two sources at +1/-1 within tolerance.
       templateKind: 'balance_equation',
       templateSpec: {
         sources: [
@@ -160,7 +164,6 @@ const RULES = [
   {
     key: 'company-floor',
     expect: 'FAIL',
-    lifecycle: 'open',
     body: {
       name: 'Loan 201 company allocation floor',
       templateKind: 'balance_bounds',
@@ -173,70 +176,10 @@ const RULES = [
       enabled: true,
     },
   },
-]
-
-// ── V2 rule catalogue ───────────────────────────────────────────────────────
-// These are created on /rules. They read the
-// holds:* book seeded by seed-data.sh, whose deadline metadata is dated relative
-// to seed time — so the verdicts below hold whenever you run this.
-//
-// The pair is the "warn early, page late" pattern: severity is declared per
-// rule, so the advance warning and the breach are two rules over the same holds.
-const HOLDS_SOURCE = {
-  id: 'holds',
-  ledger: LEDGER,
-  query: A('holds:*'),
-  asset: ASSET,
-};
-const HOLD_DEADLINE = {
-  expiryKey: 'hold_expires_at',
-  createdKey: 'hold_created_at',
-  encoding: 'datetime',
-  maxAge: '48h',
-};
-const V2_RULES = [
-  {
-    key: 'holds-stale',
-    expect: 'FAIL',
-    body: {
-      name: 'Holds past their expiry',
-      templateKind: 'stale_holds',
-      templateSpec: {
-        source: HOLDS_SOURCE,
-        deadline: HOLD_DEADLINE,
-        mode: 'stale',
-      },
-      severity: 'high',
-      periodType: 'continuous',
-      enabled: true,
-    },
-  },
-  {
-    key: 'holds-approaching',
-    expect: 'FAIL',
-    body: {
-      name: 'Holds expiring within 24 hours',
-      templateKind: 'stale_holds',
-      templateSpec: {
-        source: HOLDS_SOURCE,
-        deadline: { expiryKey: HOLD_DEADLINE.expiryKey, encoding: 'datetime' },
-        mode: 'approaching',
-        warnWithin: '24h',
-      },
-      severity: 'low',
-      periodType: 'continuous',
-      enabled: true,
-    },
-  },
 ];
 
 async function listRules() {
   const r = await api('GET', '/rules');
-  return r?.cursor?.data ?? [];
-}
-
-async function listAlerts() {
-  const r = await api('GET', '/alerts');
   return r?.cursor?.data ?? [];
 }
 
@@ -256,13 +199,13 @@ async function main() {
     await api('GET', '/_healthcheck');
   } catch {
     console.error(`\n✗ Recon backend not reachable at ${BASE}.`);
-    console.error(`  Start it:  cd reconciliation && go run . serve --ledger-grpc-address 127.0.0.1:8888 --ledger-insecure --listen :8081\n`);
+    console.error(`  Start it:  go run . serve --ledger-grpc-address 127.0.0.1:8888 --ledger-insecure --listen :8081\n`);
     process.exit(1);
   }
 
   await cleanup();
 
-  // 1) Create rules (tagged so re-runs are idempotent).
+  // 1) Create the rules, labelled so that the next run finds them.
   const created = [];
   for (const rule of RULES) {
     const body = { ...rule.body, labels: { ...(rule.body.labels || {}), demo: DEMO_LABEL, loan: '201' } };
@@ -271,89 +214,42 @@ async function main() {
     console.log(`+ rule "${rule.body.name}" [${rule.body.templateKind}] → ${r.data.id}`);
   }
 
-  // 1b) Create the V2 rules on the versioned route. A stale_holds rule is
-  // rejected at create if its deadline keys aren't declared + indexed on the
-  // ledger, so report that clearly rather than failing the whole seed.
-  for (const rule of V2_RULES) {
-    const body = { ...rule.body, labels: { ...(rule.body.labels || {}), demo: DEMO_LABEL } };
-    try {
-      const r = await api('POST', '/rules', body);
-      created.push({ ...rule, id: r.data.id });
-      console.log(`+ rule "${rule.body.name}" [${rule.body.templateKind}] → ${r.data.id}`);
-    } catch (e) {
-      console.log(`! skipped "${rule.body.name}": ${e.message}`);
-      console.log('  stale_holds needs holds:* accounts whose hold_expires_at /');
-      console.log('  hold_created_at keys are declared datetime and indexed — re-run ./scripts/seed-data.sh.');
-    }
-  }
-
-  // 2) Evaluate each rule twice to build a short activity history. Evaluation is
-  // best-effort: if the backend can't record captures against this ledger, the
-  // rules are still seeded (and the reason is reported) rather than aborting.
-  let evalOk = 0;
-  let evalErr;
+  // 2) Evaluate each rule twice to build a short history.
   for (const round of [1, 2]) {
     for (const rule of created) {
-      try {
-        const r = await api('POST', `/rules/${encodeURIComponent(rule.id)}/evaluate`, {});
-        evalOk += 1;
-        if (round === 1) {
-          const result = r?.data?.result ?? '?';
-          const ok = result === rule.expect;
-          console.log(`  ▸ evaluate "${rule.body.name}" → ${result}${ok ? '' : `  (expected ${rule.expect})`}`);
-        }
-      } catch (e) {
-        evalErr = e;
+      const { data } = await api('POST', `/rules/${encodeURIComponent(rule.id)}/evaluate`);
+      const verdict = data.verdict.toUpperCase();
+      if (round === 1) {
+        const expected = verdict === rule.expect ? '' : `  (expected ${rule.expect})`;
+        console.log(`  ▸ evaluate "${rule.body.name}" → ${verdict}${expected}`);
       }
     }
-    await sleep(400);
-  }
-  if (evalOk === 0 && evalErr) {
-    console.log(`\n⚠ Evaluations could not be recorded: ${evalErr.message}`);
-    console.log('  The rules are seeded, but captures/alerts require the backend to record');
-    console.log('  capture transactions on its control ledger. Skipping the alert lifecycle.\n');
-    console.log('✓ Rules seeded. Open the UI at http://localhost:3003');
-    return;
   }
 
-  // 3) Read-after-write is eventually consistent — poll for the alerts.
-  let alerts = [];
-  for (let i = 0; i < 6; i++) {
-    await sleep(500);
-    alerts = await listAlerts();
-    if (alerts.length >= created.filter((r) => r.expect === 'FAIL').length) break;
-  }
-  const byRule = new Map();
-  for (const a of alerts) if (!byRule.has(a.ruleID)) byRule.set(a.ruleID, a);
-  console.log(`· ${alerts.length} alert(s) opened`);
-
-  // 4) Drive the alert lifecycle per rule intent.
+  // 3) Act on the alerts.
   for (const rule of created) {
-    if (rule.expect !== 'FAIL') continue;
-    // A rule with no lifecycle intent is left open on purpose — the stale-hold
-    // alerts are the live "funds are trapped right now" content, and they
-    // resolve themselves once the hold clears.
     if (!rule.lifecycle) continue;
-    const alert = byRule.get(rule.id);
+    const alerts = await api('GET', `/alerts?ruleID=${encodeURIComponent(rule.id)}`);
+    const alert = alerts.cursor.data[0];
     if (!alert) {
       console.log(`  ! no alert found for "${rule.body.name}" (skipping ${rule.lifecycle})`);
       continue;
     }
-    try {
-      if (rule.lifecycle === 'ack') {
-        await api('POST', `/alerts/${alert.id}/ack`, { by: 'ops@acme.com', note: 'Investigating the exposure breach.' });
-        console.log(`  ✓ acknowledged "${rule.body.name}"`);
-      } else if (rule.lifecycle === 'resolve') {
-        await api('POST', `/alerts/${alert.id}/resolve`, { by: 'ops@acme.com', note: 'Re-booked the mis-allocated postings.', transactionRefs: ['txn-demo-realloc-201'] });
-        console.log(`  ✓ resolved (fixed by booking) "${rule.body.name}"`);
-      } else if (rule.lifecycle === 'accept') {
-        await api('POST', `/alerts/${alert.id}/accept`, { by: 'cfo@acme.com', note: 'Known timing difference between repayment posting and principal roll-forward; accepted.' });
-        console.log(`  ✓ accepted (business) "${rule.body.name}"`);
-      } else {
-        console.log(`  · left OPEN "${rule.body.name}"`);
-      }
-    } catch (e) {
-      console.log(`  ! lifecycle ${rule.lifecycle} failed for "${rule.body.name}": ${e.message}`);
+    if (rule.lifecycle === 'ack') {
+      await api('POST', `/alerts/${alert.id}/ack`, { note: 'Investigating the exposure breach.' });
+      console.log(`  ✓ acknowledged "${rule.body.name}"`);
+    } else if (rule.lifecycle === 'resolve') {
+      // The rule runs again before the alert closes: fix what it checks first.
+      const { data: current } = await api('GET', `/rules/${encodeURIComponent(rule.id)}`);
+      await api('PATCH', `/rules/${encodeURIComponent(rule.id)}`, rule.fix, { 'If-Match': `"${current.version}"` });
+      await api('POST', `/alerts/${alert.id}/resolve`, { note: 'The agreed gap was missing from the rule.' });
+      console.log(`  ✓ resolved "${rule.body.name}"`);
+    } else if (rule.lifecycle === 'accept') {
+      await api('POST', `/alerts/${alert.id}/accept`, {
+        note: 'Known timing difference between repayment posting and principal roll-forward.',
+        expiresAt: new Date(Date.now() + 30 * DAY).toISOString(),
+      });
+      console.log(`  ✓ accepted "${rule.body.name}"`);
     }
   }
 

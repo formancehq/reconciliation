@@ -1,6 +1,5 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import type { AlertStatus } from "./common.ts"
 import type { Alert, Capture } from "./types.ts"
 import { alertEvidenceGap, evidenceGap, lastRunAlert, outcomeGap, selectAlertCaptureEvidence } from "./captureEvidence.ts"
 

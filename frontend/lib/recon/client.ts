@@ -5,10 +5,9 @@
  * app/api/recon/[[...path]]/route.ts), which forwards to `RECON_API_URL`. This
  * keeps CORS + upstream config server-side.
  *
- * Envelope handling (per recon-api/RECON-API.md):
+ * Envelope handling:
  *   - single object   → `{ data: T }`      → returns `T`
- *   - list            → `{ cursor: {...} }` → returns `T[]` (recon sends
- *                        `data: null` for an empty page; normalized to `[]`)
+ *   - list            → `{ cursor: {...} }` → returns one page or `T[]`
  *   - any non-2xx     → `{ errorCode, errorMessage, details }` → throws ReconError
  */
 import { getReconEndpoint } from "./endpoint.ts"
@@ -20,7 +19,6 @@ import type {
   AcceptAlertRequest,
   AckAlertRequest,
   AlertStatus,
-  Cursor,
   ResolveAlertRequest,
   SnoozeAlertRequest,
   UnsnoozeAlertRequest,
@@ -214,11 +212,6 @@ function safeParse(text: string): unknown {
   }
 }
 
-/** Normalize a cursor page (recon sends `data: null` when empty). */
-export function cursorItems<T>(cursor: Cursor<T>): T[] {
-  return cursor.data ?? []
-}
-
 export const reconClient = {
   // --- health -------------------------------------------------------------
   async health(signal?: AbortSignal): Promise<boolean> {
@@ -236,7 +229,7 @@ export const reconClient = {
       const response = await reconRequest<RulesResponse>(
         "GET",
         "/rules",
-        { query: { pageSize: 1000, cursor }, signal }
+        { query: { pageSize: 100, cursor }, signal }
       )
       return response.cursor
     })
@@ -318,10 +311,7 @@ export const reconClient = {
       `/rules/${encodeURIComponent(ruleId)}/timeline`,
       { query, signal }
     )
-    return {
-      ...response.cursor,
-      data: cursorItems(response.cursor),
-    }
+    return response.cursor
   },
   /**
    * One page of an alert's append-only event log, newest-first. Backed by a
@@ -343,7 +333,7 @@ export const reconClient = {
       `/alerts/${encodeURIComponent(alertId)}/events`,
       { query, signal }
     )
-    return { ...response.cursor, data: cursorItems(response.cursor) }
+    return response.cursor
   },
   /** The latest captures of a rule, newest first: one page. */
   async listCaptures(ruleId: string, opts?: CaptureListOptions) {
@@ -351,7 +341,7 @@ export const reconClient = {
       query: { pageSize: 100, periodID: opts?.period },
       signal: opts?.signal,
     })
-    return cursorItems(response.cursor)
+    return response.cursor.data
   },
   /**
    * The active alerts: the default view of GET /alerts, open and

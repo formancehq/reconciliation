@@ -1,9 +1,6 @@
-// Reconciliation REST API — TypeScript types.
-//
-// COPIED VERBATIM from `recon-api/types.ts` (the contract at repo root) so the
-// app owns a build-graph copy. Source of truth: `recon-api/openapi.yaml`
-// (reconciliation@9abcbfb, branch feat/reconciliation-ledger-v3). If the
-// contract changes, re-copy from recon-api/types.ts.
+// Reconciliation REST API — TypeScript types, written by hand from the
+// contract, `openapi.yaml` at the root of the repository. A change of one
+// changes the other.
 //
 // Conventions:
 //   - single-object responses are wrapped:   { data: T }
@@ -22,8 +19,7 @@ export interface Cursor<T> {
   pageSize: number;
   hasMore: boolean;
   next?: string;
-  // Recon returns `null` (not []) for an empty page — normalize when consuming.
-  data: T[] | null;
+  data: T[];
 }
 
 export interface CursorResponse<T> {
@@ -35,11 +31,6 @@ export interface CursorResponse<T> {
 // ---------------------------------------------------------------------------
 
 export type Severity = "info" | "low" | "medium" | "high" | "critical";
-
-/**
- * The 3 registered V1 GA templates. See TEMPLATE-SPECS.md for each `templateSpec`
- * shape. (`ledger_vs_pool_drift` was removed — sending it returns 400.)
- */
 
 export type PeriodType = "continuous" | "daily" | "weekly" | "monthly";
 
@@ -106,7 +97,7 @@ export function runningNote(
  * of the control ledger's activity stream (the alert's records): every
  * alert transition is a committed ledger write, and the reader filters that
  * stream to one alert, newest-first, cursor-paginated. Each event carries the
- * `transactionID` of its ledger write (covered by the signed audit chain).
+ * `transactionID` of its ledger write.
  */
 export type AlertEventType =
   | "fail"
@@ -128,19 +119,17 @@ export interface Schedule {
 }
 
 /** How an actor identity was obtained, and therefore how far it can be trusted. */
-export type ActorSource = "token" | "anonymous" | "declared";
+export type ActorSource = "token" | "anonymous";
 
 /**
  * Who performed a lifecycle transition, with provenance. The actor comes from
  * the caller's token, never from the request. `source: "token"` means `subject`
  * is the verified subject of an authenticated token; `source: "anonymous"` means
- * the server ran without authentication; `source: "declared"` only appears on
- * transitions recorded before requests stopped carrying `by`.
+ * the server ran without authentication.
  */
 export interface Actor {
   source: ActorSource;
   subject?: string;
-  declared?: string;
 }
 
 export interface Ack {
@@ -176,30 +165,17 @@ export interface Snooze {
   by: string;
   at: string;
   note?: string;
+  actor?: Actor;
 }
-
-// ---------------------------------------------------------------------------
-// Rules
-// ---------------------------------------------------------------------------
-
-
-
-
-// ---------------------------------------------------------------------------
-// Evaluation (POST /rules/{id}/evaluate): no body; it returns the capture.
-// ---------------------------------------------------------------------------
-
-
-
-// ---------------------------------------------------------------------------
-// Captures (GET /rules/{id}/captures) — the LIVE evaluation history
-// ---------------------------------------------------------------------------
-
 
 // ---------------------------------------------------------------------------
 // Rule activity timeline
 // ---------------------------------------------------------------------------
 
+/**
+ * The alert transitions are those an evaluation committed. What people do on
+ * an alert is on its own events (GET /alerts/{id}/events).
+ */
 export type RuleActivityKind =
   | "rule.created"
   | "rule.updated"
@@ -208,13 +184,8 @@ export type RuleActivityKind =
   | "alert.opened"
   | "alert.occurred"
   | "alert.reopened"
-  | "alert.acknowledged"
   | "alert.resolved"
-  | "alert.accepted"
-  | "alert.auto_resolved"
-  | "alert.snoozed"
-  | "alert.unsnoozed"
-  | "events.published";
+  | "alert.auto_resolved";
 
 export type RuleActivityCategory = "rule" | "evaluation" | "alert";
 
@@ -223,21 +194,8 @@ export interface RuleSnapshotActivityPayload {
   [key: string]: unknown;
 }
 
-/**
- * The journal currently serializes the backend CaptureInput directly, whose
- * exact wire keys are PascalCase. Optional camelCase aliases make the reader
- * forward-compatible if that backend struct later gains JSON tags.
- */
+/** The payload of evaluation.completed: the capture. */
 export interface EvaluationActivityPayload extends Record<string, unknown> {
-  TemplateKind?: string;
-  PeriodID?: string;
-  EvaluationID?: string;
-  CapturedAt?: string;
-  Verdict?: Verdict;
-  Trigger?: Trigger;
-  Evidence?: unknown;
-  StartedAt?: string;
-  Error?: string;
   templateKind?: string;
   periodID?: string;
   evaluationID?: string;
@@ -253,13 +211,10 @@ export interface EvaluationActivityPayload extends Record<string, unknown> {
 }
 
 export interface AlertActivityPayload extends Record<string, unknown> {
-  type?: string;
-  subject?: string;
   alertID?: string;
   prevStatus?: AlertStatus;
   newStatus?: AlertStatus;
-  occurredAt?: string;
-  correlationID?: string;
+  /** fingerprint, periodID and resolution. */
   payload?: Record<string, unknown>;
 }
 
@@ -275,7 +230,7 @@ interface RuleActivityBase<
   kind: K;
   category: C;
   ruleID: string;
-  ruleVersion?: number;
+  ruleVersion: number;
   correlationID?: string;
   occurredAt: string;
   payload?: P;
@@ -307,7 +262,6 @@ export type RuleActivity =
 // ---------------------------------------------------------------------------
 // Alerts
 // ---------------------------------------------------------------------------
-
 
 /** One row of the alert's append-only timeline (see AlertEventType). */
 export interface AlertEvent {
@@ -356,8 +310,4 @@ export interface SnoozeAlertRequest {
 
 /** Unsnooze takes no field: the actor comes from the token. */
 export type UnsnoozeAlertRequest = Record<string, never>;
-
-// ---------------------------------------------------------------------------
-// Endpoint result aliases (what each call returns)
-// ---------------------------------------------------------------------------
 

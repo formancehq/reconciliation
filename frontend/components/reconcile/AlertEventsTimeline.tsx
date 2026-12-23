@@ -267,14 +267,10 @@ function AlertEventRow({
   const narrative = eventNarrative(event)
   const evaluationID = event.evaluationID ?? undefined
   const showEvidence = !!evaluationID && (hasEvidence?.(evaluationID) ?? false)
-  // Expandable when there is evidence to show. The signed audit entry behind
-  // each write comes back with the audit API (P1, P6).
-  const expandable = showEvidence
-
   const header = (
     <>
       <div className="flex flex-wrap items-start gap-2">
-        {expandable && (
+        {showEvidence && (
           <ChevronDown
             className={cn(
               "mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform",
@@ -307,8 +303,8 @@ function AlertEventRow({
 
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-muted-foreground">
         {event.transactionID != null && (
-          <span title="Control-ledger transaction id of this write (in the signed audit chain)">
-            audit record #{event.transactionID}
+          <span title="The control-ledger transaction that recorded it">
+            transaction {event.transactionID}
           </span>
         )}
         {event.evaluationID && (
@@ -324,7 +320,7 @@ function AlertEventRow({
     <li className="relative min-w-0">
       <TimelineDot tone={tone} icon={icon} />
       <Card className="min-w-0 overflow-hidden">
-        {expandable ? (
+        {showEvidence ? (
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
@@ -336,10 +332,8 @@ function AlertEventRow({
         ) : (
           <div className="p-3">{header}</div>
         )}
-        {expandable && open && (
-          <div className="space-y-3 border-t bg-muted/15 p-3">
-            {showEvidence && <div>{renderEvidence?.(evaluationID)}</div>}
-          </div>
+        {showEvidence && open && (
+          <div className="border-t bg-muted/15 p-3">{renderEvidence?.(evaluationID)}</div>
         )}
       </Card>
     </li>

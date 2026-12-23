@@ -1,11 +1,9 @@
 "use client"
 
 import { triggerLabel } from "@/lib/recon/format"
-import { Fragment, useState } from "react"
+import { Fragment } from "react"
 import {
   AlertCircle,
-  Bell,
-  BellOff,
   CheckCircle2,
   ChevronDown,
   CircleAlert,
@@ -35,7 +33,7 @@ import {
   activityLabel,
   activitySnapshot,
   alertActivityDetails,
-  describeAlertPayload,
+  transitionReason,
   diffConfigurationSnapshots,
   evaluationActivityDetails,
   evidenceGap,
@@ -44,7 +42,6 @@ import {
   formatDateTime,
   formatRelative,
   groupRuleActivities,
-  legacyTimelineStart,
   previousLoadedRuleSnapshot,
   narrowsTimeline,
   templateLabel,
@@ -69,8 +66,6 @@ export function RuleTimeline({
   onRetry,
   onLoadEarlier,
   onOpenAlert,
-  heading = "Combined history",
-  dense = false,
   filters,
   onFiltersChange,
   onOpenRuleAlerts,
@@ -84,10 +79,6 @@ export function RuleTimeline({
   onRetry?: () => void
   onLoadEarlier: () => void
   onOpenAlert?: (alertID: string) => void
-  heading?: string
-  /** Collapse each entry's detail (facts, evidence, snapshots) behind a compact,
-   *  expandable summary — for space-constrained surfaces like the alert detail. */
-  dense?: boolean
   /** The timeline's filters; with onFiltersChange, the filter bar shows. */
   filters?: RuleTimelineFilters
   onFiltersChange?: (filters: RuleTimelineFilters) => void
@@ -96,15 +87,13 @@ export function RuleTimeline({
 }) {
   const items = groupRuleActivities(activities)
   const filtered = !!filters && (filters.view === "changes" || narrowsTimeline(filters))
-  // A filtered timeline need not end on the rule's creation.
-  const legacyStart = filters && narrowsTimeline(filters) ? undefined : legacyTimelineStart(activities, hasMore)
 
   return (
     <section aria-labelledby="rule-activity-heading" className="min-w-0">
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <History className="h-4 w-4 text-muted-foreground" />
         <h3 id="rule-activity-heading" className="text-sm font-semibold">
-          {heading}
+          Combined history
         </h3>
         <span className="text-xs text-muted-foreground">
           {activities.length} activit{activities.length === 1 ? "y" : "ies"}
@@ -162,7 +151,6 @@ export function RuleTimeline({
                   currentVersion={currentVersion}
                   onOpenAlert={onOpenAlert}
                   onOpenRuleAlerts={onOpenRuleAlerts}
-                  dense={dense}
                 />
               ) : (
                 <StandaloneActivityCard
@@ -175,12 +163,6 @@ export function RuleTimeline({
             )}
           </ol>
 
-          {legacyStart && (
-            <div className="mt-4 rounded-md border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
-              Timeline activity is available from {formatDateTime(legacyStart)}.
-              Earlier lifecycle history was not recorded in this journal.
-            </div>
-          )}
 
           {hasMore && (
             <div className="mt-4 flex justify-center">
@@ -212,16 +194,13 @@ function RunGroupCard({
   currentVersion,
   onOpenAlert,
   onOpenRuleAlerts,
-  dense = false,
 }: {
   correlationID: string
   activities: RuleActivity[]
   currentVersion?: number
   onOpenAlert?: (alertID: string) => void
   onOpenRuleAlerts?: () => void
-  dense?: boolean
 }) {
-  const [open, setOpen] = useState(false)
   const evaluation = activities.find(
     (activity): activity is EvaluationCompletedActivity =>
       activity.kind === "evaluation.completed"
@@ -257,7 +236,7 @@ function RunGroupCard({
       <RunFact label="Evaluation" value={shortID(correlationID)} title={correlationID} />
       <RunFact
         label="Template"
-        value={details?.templateKind ? templateLabel(details.templateKind) : "Pending older activity"}
+        value={details?.templateKind ? templateLabel(details.templateKind) : "—"}
       />
       <RunFact label="Duration" value={formatDuration(duration)} />
       <div className="min-w-0">
@@ -307,61 +286,6 @@ function RunGroupCard({
       )}
     </ol>
   )
-
-  // Dense: lead with the alert transition(s) this run produced (the narrative)
-  // and tuck the facts + evidence behind a click. Falls back to the evaluation
-  // result when the run carries no alert transition.
-  if (dense) {
-    const transitions = activities.filter(
-      (activity) => activity.category === "alert"
-    )
-    const summary =
-      transitions.length > 0
-        ? transitions.map((activity) => activityLabel(activity.kind)).join(" · ")
-        : details
-          ? `Evaluation ${details.result.toLowerCase()}`
-          : "Evaluation activity"
-    return (
-      <li className="relative min-w-0">
-        <TimelineDot tone={tone} icon={icon} />
-        <Card className="min-w-0 overflow-hidden">
-          <button
-            type="button"
-            onClick={() => setOpen((value) => !value)}
-            aria-expanded={open}
-            className="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-muted/25"
-          >
-            <ChevronDown
-              className={cn(
-                "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform",
-                !open && "-rotate-90"
-              )}
-            />
-            {details && <ResultBadge result={details.result} />}
-            <span className="min-w-0 flex-1 truncate text-sm font-medium">
-              {summary}
-            </span>
-            {details?.periodID && (
-              <span className="hidden text-xs text-muted-foreground sm:inline">
-                {details.periodID}
-              </span>
-            )}
-            <ActivityTime
-              className="shrink-0"
-              value={details?.capturedAt ?? activities[0]!.occurredAt}
-            />
-          </button>
-          {open && (
-            <div className="border-t">
-              {facts}
-              {mismatchBanner}
-              {activityList}
-            </div>
-          )}
-        </Card>
-      </li>
-    )
-  }
 
   return (
     <li className="relative min-w-0">
@@ -600,7 +524,7 @@ function AlertActivityBody({
   inRun?: boolean
 }) {
   const details = alertActivityDetails(activity)
-  const description = describeAlertPayload(details.payload)
+  const reason = transitionReason(details.payload)
   const fingerprint = details.payload?.fingerprint
   return (
     <div className="mt-2 min-w-0 text-xs">
@@ -626,7 +550,7 @@ function AlertActivityBody({
           </Button>
         )}
       </div>
-      {description && <p className="mt-1 break-words">{description}</p>}
+      {reason && <p className="mt-1 break-words">{reason}</p>}
     </div>
   )
 }
@@ -688,9 +612,6 @@ function activityIcon(kind: RuleActivity["kind"]): React.ReactNode {
   if (kind === "rule.updated") return <Pencil />
   if (kind === "rule.deleted") return <Trash2 />
   if (kind === "alert.auto_resolved" || kind === "alert.resolved") return <ShieldCheck />
-  if (kind === "alert.snoozed") return <BellOff />
-  if (kind === "alert.unsnoozed") return <Bell />
-  if (kind === "alert.acknowledged" || kind === "alert.accepted") return <CheckCircle2 />
   if (kind.startsWith("alert.")) return <CircleAlert />
   return <Clock3 />
 }
@@ -702,6 +623,7 @@ function shortID(value: string): string {
 
 function formatDuration(value: number | undefined): string {
   if (value === undefined) return "not measured"
+  if (value < 1) return "under 1 ms"
   if (value < 1_000) return `${value} ms`
   return `${(value / 1_000).toFixed(value < 10_000 ? 2 : 1)} s`
 }
