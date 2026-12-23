@@ -23,7 +23,7 @@ test("an occurrence is a failure on an open alert, not an open or a reopen", () 
   assert.equal(isRepeat(occurrence()), true)
   assert.equal(isRepeat(ev({ type: "fail" })), false, "the open has no previous status")
   assert.equal(isRepeat(ev({ type: "fail", prevStatus: "RESOLVED", isReopen: true })), false)
-  assert.equal(isRepeat(ev({ type: "fail", prevStatus: "RESOLVED", newStatus: "RESOLVED" })), true, "a failure an acceptance covers")
+  assert.equal(isRepeat(ev({ type: "fail", prevStatus: "ACCEPTED", newStatus: "ACCEPTED" })), true, "a failure an acceptance covers")
   assert.equal(isRepeat(ev({ type: "ack", prevStatus: "OPEN" })), false)
 })
 
@@ -56,11 +56,11 @@ test("the narrative says why the system closed or reopened the alert", () => {
   assert.equal(eventNarrative(ev({ type: "pass", payload: { resolution: "not_reported" } })), "no longer reported by the rule")
   assert.equal(eventNarrative(ev({ type: "pass", payload: { resolution: "rule_deleted" } })), "the rule was deleted")
   assert.equal(
-    eventNarrative(ev({ type: "fail", prevStatus: "RESOLVED", isReopen: true, payload: { reason: "acceptance_expired" } })),
+    eventNarrative(ev({ type: "fail", prevStatus: "ACCEPTED", isReopen: true, payload: { reason: "acceptance_expired" } })),
     "the acceptance expired"
   )
   assert.equal(
-    eventNarrative(ev({ type: "fail", prevStatus: "RESOLVED", isReopen: true, payload: { reason: "rule_changed" } })),
+    eventNarrative(ev({ type: "fail", prevStatus: "ACCEPTED", isReopen: true, payload: { reason: "rule_changed" } })),
     "the rule now checks something else"
   )
   assert.equal(eventNarrative(ev({ type: "fail", payload: { reason: "something_new" } })), undefined, "an unknown reason adds nothing")

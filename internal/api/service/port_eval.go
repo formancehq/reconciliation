@@ -482,7 +482,7 @@ func activitiesOf(ruleID uuid.UUID, r controlstate.Recorded) ([]models.RuleActiv
 			a.Kind = "alert.auto_resolved"
 		}
 		a.Payload = json.RawMessage(encodeJSON(map[string]any{
-			"alertID": t.AlertID, "prevStatus": apiStatus(t.From), "newStatus": apiStatus(t.To),
+			"alertID": t.AlertID, "prevStatus": apiStatuses[t.From], "newStatus": apiStatuses[t.To],
 			"payload": map[string]any{"fingerprint": t.Fingerprint, "periodID": t.Period, "resolution": t.Resolution},
 		}))
 		out = append(out, a)

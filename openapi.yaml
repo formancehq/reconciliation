@@ -278,16 +278,8 @@ paths:
         - name: status
           in: query
           required: false
-          description: Only this status. Absent, the active view, open and acknowledged.
-          schema: { type: string, enum: [OPEN, ACKNOWLEDGED, RESOLVED] }
-        - name: accepted
-          in: query
-          required: false
-          description: |
-            `true` returns the alerts whose acceptance still holds (`RESOLVED`,
-            resolution `accepted_by_business`), nothing with another `status`;
-            `false` leaves them out.
-          schema: { type: boolean }
+          description: Only this status. `ACCEPTED` lists the alerts whose acceptance still holds. Absent, the active view, open and acknowledged.
+          schema: { type: string, enum: [OPEN, ACKNOWLEDGED, ACCEPTED, RESOLVED] }
         - name: ruleID
           in: query
           required: false
@@ -655,17 +647,16 @@ components:
         evaluation that changed the alert or counted an occurrence on it, plus
         every manual transition (ack / resolve / accept / snooze / unsnooze)
         and the deletion of the rule. `prevStatus` is absent only on the event that opened the alert. `isReopen` is true
-        when a `fail` event takes the alert from `RESOLVED` to `OPEN`. A failure
-        that an acceptance covers leaves the alert `RESOLVED`: it is an
-        occurrence.
+        when a `fail` event takes the alert from `RESOLVED` or `ACCEPTED` to `OPEN`.
+        A failure that an acceptance covers leaves the alert `ACCEPTED`: it is an occurrence.
       required: [id, alertID, type, newStatus, at, isReopen]
       properties:
         id: { type: string, format: uuid }
         alertID: { type: string, format: uuid }
         evaluationID: { type: string, format: uuid, description: The evaluation that caused the event. Absent when none did. }
         type: { type: string, enum: [fail, pass, ack, resolve, accept, snooze, unsnooze] }
-        prevStatus: { type: string, enum: [OPEN, ACKNOWLEDGED, RESOLVED] }
-        newStatus: { type: string, enum: [OPEN, ACKNOWLEDGED, RESOLVED] }
+        prevStatus: { type: string, enum: [OPEN, ACKNOWLEDGED, ACCEPTED, RESOLVED] }
+        newStatus: { type: string, enum: [OPEN, ACKNOWLEDGED, ACCEPTED, RESOLVED] }
         payload:
           description: >-
             The fields recorded with the event, all strings: `action` (such as `alert.reopened`),
@@ -1305,8 +1296,7 @@ components:
           format: int64
           description: >-
             Alerts whose acceptance still holds, across every period. They can reopen, so they stay
-            counted. Their `status` is `RESOLVED`: to find them, list the alerts with
-            `accepted=true`.
+            counted.
     BalanceEquationRule:
       allOf:
         - $ref: '#/components/schemas/RuleCommon'
@@ -1758,7 +1748,7 @@ components:
         ruleID: { type: string, format: uuid }
         fingerprint: { type: string }
         periodID: { type: string }
-        status: { type: string, enum: [OPEN, ACKNOWLEDGED, RESOLVED] }
+        status: { type: string, enum: [OPEN, ACKNOWLEDGED, ACCEPTED, RESOLVED] }
         severity:
           allOf: [{ $ref: '#/components/schemas/Severity' }]
           description: The rule's severity when the alert opened or last reopened. A rule edit reaches the alert when it next opens. A meta-alert is always `high`.

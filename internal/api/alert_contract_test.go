@@ -426,14 +426,14 @@ func TestARepeatOnAnAcceptedAlertIsNotAReopen(t *testing.T) {
 	evaluate()
 	repeat := newest()
 	require.Equal(t, "fail", repeat.Type)
-	require.Equal(t, "RESOLVED", *repeat.PrevStatus)
-	require.Equal(t, "RESOLVED", repeat.NewStatus)
+	require.Equal(t, "ACCEPTED", *repeat.PrevStatus)
+	require.Equal(t, "ACCEPTED", repeat.NewStatus)
 	require.False(t, repeat.IsReopen, "the acceptance still holds")
 
 	ledgers.set("sub", 500)
 	evaluate()
 	reopen := newest()
-	require.Equal(t, "RESOLVED", *reopen.PrevStatus)
+	require.Equal(t, "ACCEPTED", *reopen.PrevStatus)
 	require.Equal(t, "OPEN", reopen.NewStatus)
 	require.True(t, reopen.IsReopen, "the gap left the acceptance")
 }

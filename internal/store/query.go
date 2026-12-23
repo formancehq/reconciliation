@@ -24,7 +24,6 @@ type RulesFilters struct {
 // everything, but Status, whose default is the active view.
 type AlertsFilters struct {
 	Status      string `json:"status,omitempty"`
-	Accepted    string `json:"accepted,omitempty"`
 	RuleID      string `json:"ruleID,omitempty"`
 	PeriodID    string `json:"periodID,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`

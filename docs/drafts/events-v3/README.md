@@ -124,6 +124,7 @@ Within v3 the payload only grows. Later minors add fields and enum values, such 
 | `idempotency_key` | The alert event row ID | The event ID, a UUIDv7 stored with the transition; also the message UUID |
 | Snooze events | Published | Published (snooze ships in v3.0.0) |
 | Repeat failure | `UPDATED_ALERT` on every failing run | `UPDATED_ALERT` when the gap or the evidence changed; the alert takes a new version |
+| Status of an accepted alert | `RESOLVED` | `ACCEPTED`, in the alert and in `prevStatus` and `newStatus` |
 | Reopen reasons | None | `failed_again`, `amount_changed`, `rule_changed`, `acceptance_expired` |
 
 When the events slice (S13, EN-2763) lands on `main`, the schema is generated from the Go types into `docs/events/`, as Ledger does with `docs events --write-dir docs/events`, and this draft moves there.

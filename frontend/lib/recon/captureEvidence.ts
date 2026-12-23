@@ -245,10 +245,10 @@ export interface AlertTransition {
   evaluationID?: string
 }
 
-/** One life of an alert: from its opening (or a reopening) to the resolution that follows. */
+/** One life of an alert: from its opening (or a reopening) to the resolution that follows, through any acceptance. */
 export interface AlertLife {
   opening: AlertTransition
-  /** Absent while it lives, and on an accepted alert's last life: its acceptance still reads later runs. */
+  /** Absent while it lives. An accepted alert does: later runs still judge its gap. */
   closing?: AlertTransition
 }
 
@@ -259,8 +259,7 @@ export interface AlertLife {
  * a run.
  */
 export function alertLives(
-  events: Pick<AlertEvent, "transactionID" | "evaluationID" | "newStatus">[],
-  alert: Pick<Alert, "status" | "resolution">
+  events: Pick<AlertEvent, "transactionID" | "evaluationID" | "newStatus">[]
 ): AlertLife[] | undefined {
   if (events.length === 0) return undefined
   const transitions: (AlertTransition & { resolved: boolean })[] = []
@@ -284,9 +283,6 @@ export function alertLives(
     }
   }
   if (opening) lives.push({ opening })
-  const last = lives.at(-1)
-  if (last?.closing && alert.status === "RESOLVED" && alert.resolution?.kind === "accepted_by_business")
-    delete last.closing
   return lives
 }
 

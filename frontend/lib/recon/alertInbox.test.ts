@@ -1,17 +1,18 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { showsResolved, statusCountLabels } from "./alertInbox.ts"
+import { isActive, showsResolved, statusCountLabels } from "./alertInbox.ts"
 import type { Alert } from "./types"
 
 const alert = (status: Alert["status"]) => ({ status }) as Alert
 
 test("statusCountLabels: exact active figures, no resolved figure before a page is read", () => {
-  const labels = statusCountLabels([alert("OPEN"), alert("OPEN"), alert("ACKNOWLEDGED")], true, null)
+  const labels = statusCountLabels([alert("OPEN"), alert("OPEN"), alert("ACKNOWLEDGED"), alert("ACCEPTED")], true, null)
   assert.deepEqual(labels, {
     ALL: "All statuses",
     ACTIVE: "Active (3)",
     OPEN: "Open (2)",
     ACKNOWLEDGED: "Acknowledged (1)",
+    ACCEPTED: "Accepted (1)",
     RESOLVED: "Resolved",
   })
 })
@@ -31,4 +32,8 @@ test("showsResolved: only the resolved and all filters read resolved alerts", ()
   assert.equal(showsResolved("ALL"), true)
   assert.equal(showsResolved("ACTIVE"), false)
   assert.equal(showsResolved("OPEN"), false)
+})
+
+test("isActive: an accepted alert waits for nobody", () => {
+  assert.deepEqual((["OPEN", "ACKNOWLEDGED", "ACCEPTED", "RESOLVED"] as const).filter((s) => isActive(alert(s))), ["OPEN", "ACKNOWLEDGED"])
 })

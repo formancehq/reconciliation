@@ -58,6 +58,7 @@ import {
   listAlertsPage,
   listAlertPages,
   listAllRules,
+  isActive,
   showsResolved,
   statusCountLabels,
   type ResolvedAlerts,
@@ -144,7 +145,7 @@ export const DEFAULT_ALERT_FILTER: StatusFilter = "ACTIVE"
 export type AlertSortKey = "latest" | "oldest" | "severity" | "occurrences"
 
 interface InboxData {
-  /** Every active alert, up to the client's page budget. */
+  /** Every active and accepted alert, up to the client's page budget. */
   alerts: Alert[]
   /** False when there were more active alerts than the inbox reads. */
   activeComplete: boolean
@@ -181,7 +182,7 @@ export function filterAndSortAlerts(
     (alert) =>
       (options.status === "ALL" ||
         alert.status === options.status ||
-        (options.status === "ACTIVE" && alert.status !== "RESOLVED")) &&
+        (options.status === "ACTIVE" && isActive(alert))) &&
       (options.ruleID === "all" ||
         alert.ruleID === options.ruleID ||
         ruleResourceKey(alert) === options.ruleID) &&
@@ -232,15 +233,20 @@ function AlertsInbox() {
   const [page, setPage] = useState(1)
 
   const res = useReconResource<InboxData>(async (signal) => {
-    const [{ alerts, complete }, rules] = await Promise.all([
+    const [active, accepted, rules] = await Promise.all([
       listActiveAlerts(signal),
+      listActiveAlerts(signal, "ACCEPTED"),
       listAllRules(signal),
     ])
     const ruleNames: Record<string, string> = {}
     rules.forEach((rule) => {
       ruleNames[rule.id] = rule.name
     })
-    return { alerts, activeComplete: complete, ruleNames }
+    return {
+      alerts: [...active.alerts, ...accepted.alerts],
+      activeComplete: active.complete && accepted.complete,
+      ruleNames,
+    }
   }, [dataVersion])
 
   // Resolved alerts only accumulate, so they are read on demand: when the
@@ -305,12 +311,12 @@ function AlertsInbox() {
   if (res.loading) return <Loading label="Loading alerts…" />
   if (res.error) return <ErrorState error={res.error} onRetry={res.refetch} />
 
-  const active = res.data?.alerts ?? []
+  const live = res.data?.alerts ?? []
   const resolvedPage = wantsResolved ? resolved.data : null
-  const all = [...active, ...(resolvedPage?.alerts ?? [])]
+  const all = [...live, ...(resolvedPage?.alerts ?? [])]
   const ruleNames = res.data?.ruleNames ?? {}
   const counts = statusCountLabels(
-    active,
+    live,
     res.data?.activeComplete ?? true,
     resolvedPage
   )
@@ -338,9 +344,7 @@ function AlertsInbox() {
   const safePage = Math.min(page, pageCount)
   const pageStart = (safePage - 1) * ALERTS_PAGE_SIZE
   const pageAlerts = visible.slice(pageStart, pageStart + ALERTS_PAGE_SIZE)
-  const pageSelectableIds = pageAlerts
-    .filter((alert) => alert.status !== "RESOLVED")
-    .map(resourceKey)
+  const pageSelectableIds = pageAlerts.filter(isActive).map(resourceKey)
   const allSelected =
     pageSelectableIds.length > 0 &&
     pageSelectableIds.every((id) => selected.has(id))
@@ -392,7 +396,7 @@ function AlertsInbox() {
       onSelect={() => toggleSel(resourceKey(a))}
       onOpen={() => openAlert(a.id)}
       onOpenRule={() => openRule(a.ruleID)}
-      selectable={a.status !== "RESOLVED"}
+      selectable={isActive(a)}
     />
   )
 
@@ -409,7 +413,7 @@ function AlertsInbox() {
   const selectedAlerts = all.filter((alert) => selected.has(resourceKey(alert)))
   const selectedAreActionable =
     selectedAlerts.length > 0 &&
-    selectedAlerts.every((alert) => alert.status !== "RESOLVED")
+    selectedAlerts.every(isActive)
   const selectedAreOpen =
     selectedAreActionable &&
     selectedAlerts.every((alert) => alert.status === "OPEN")
@@ -489,6 +493,7 @@ function AlertsInbox() {
                 ["ACTIVE", counts.ACTIVE],
                 ["OPEN", counts.OPEN],
                 ["ACKNOWLEDGED", counts.ACKNOWLEDGED],
+                ["ACCEPTED", counts.ACCEPTED],
                 ["RESOLVED", counts.RESOLVED],
               ]}
             />
@@ -607,9 +612,7 @@ function AlertsInbox() {
             </EmptyState>
           ) : grouped ? (
             [...groups.entries()].map(([rid, arr]) => {
-              const selectableIds = arr
-                .filter((alert) => alert.status !== "RESOLVED")
-                .map(resourceKey)
+              const selectableIds = arr.filter(isActive).map(resourceKey)
               return (
                 <section key={rid} className="mb-3">
                   <div className="flex items-center gap-2 rounded-lg border bg-muted/35 px-3 py-2">
@@ -1115,7 +1118,6 @@ function AlertDetail({ alertId }: { alertId: string }) {
   const captures = captureLoad.status === "ready" ? captureLoad.captures : []
   const evidence = alert.evidence
   const snoozed = !!alert.snooze && isFuture(alert.snooze.until)
-  const isResolved = alert.status === "RESOLVED"
   // Correlate durable captures with the alert's exact rule, period, evaluation,
   // and fingerprint. A capture without a matching outcome is intentionally kept
   // as an empty latest evaluation rather than replaced with stale alert evidence.
@@ -1208,9 +1210,9 @@ function AlertDetail({ alertId }: { alertId: string }) {
           <span>
             {alert.periodID && alert.periodID !== "continuous"
               ? `Period ${alert.periodID}`
-              : alert.status === "RESOLVED"
-                ? "Continuous rule"
-                : "Ongoing alert (continuous)"}
+              : isActive(alert)
+                ? "Ongoing alert (continuous)"
+                : "Continuous rule"}
           </span>
           <span>·</span>
           <span>
@@ -1232,7 +1234,7 @@ function AlertDetail({ alertId }: { alertId: string }) {
       <div className="min-h-0 flex-1 overflow-auto p-4">
         <div className="mx-auto max-w-3xl space-y-5">
           {/* Actions */}
-          {!isResolved && (
+          {isActive(alert) && (
             <div className="flex flex-wrap items-center gap-2">
               {alert.status === "OPEN" && (
                 <Button
@@ -1326,7 +1328,7 @@ function AlertDetail({ alertId }: { alertId: string }) {
           {/* The ack / resolve / snooze narrative now lives in the Timeline
               above. The one fact it doesn't surface is the evidence frozen at
               business acceptance, so keep just that. */}
-          {alert.resolution?.kind === "accepted_by_business" && (
+          {alert.status === "ACCEPTED" && (
             <AcceptanceTerms alert={alert} />
           )}
 
@@ -2112,7 +2114,7 @@ function defaultSnoozeUntil(): string {
  * gap left, though it keeps its last failing evidence.
  */
 function headerGap(alert: Alert): string | undefined {
-  if (alert.status === "RESOLVED" && alert.resolution?.kind !== "accepted_by_business") return undefined
+  if (alert.status === "RESOLVED") return undefined
   return alertEvidenceGap(alert)
 }
 
@@ -2123,8 +2125,6 @@ function closedBecause(alert: Alert): string | undefined {
       return "the rule passed"
     case "fixed_by_booking":
       return "fixed by a booking"
-    case "accepted_by_business":
-      return "accepted"
     case "not_reported":
       return "no longer reported"
     case "rule_deleted":

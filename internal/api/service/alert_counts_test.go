@@ -89,15 +89,11 @@ func TestPortListAlertsFilters(t *testing.T) {
 		{store.AlertsFilters{}, []uuid.UUID{a.ID, b.ID}, "the active view by default"},
 		{store.AlertsFilters{Status: "OPEN"}, []uuid.UUID{a.ID}, ""},
 		{store.AlertsFilters{Status: "ACKNOWLEDGED"}, []uuid.UUID{b.ID}, ""},
-		{store.AlertsFilters{Status: "RESOLVED"}, []uuid.UUID{c.ID, d.ID}, "an accepted alert is listed as resolved"},
-		{store.AlertsFilters{Accepted: "true"}, []uuid.UUID{c.ID}, "the acceptances that hold"},
-		{store.AlertsFilters{Accepted: "true", Status: "RESOLVED"}, []uuid.UUID{c.ID}, ""},
-		{store.AlertsFilters{Accepted: "true", Status: "OPEN"}, nil, "an accepted alert is never open"},
-		{store.AlertsFilters{Accepted: "false", Status: "RESOLVED"}, []uuid.UUID{d.ID}, "resolved, acceptances left out"},
-		{store.AlertsFilters{Accepted: "false"}, []uuid.UUID{a.ID, b.ID}, "without status, the active view"},
+		{store.AlertsFilters{Status: "ACCEPTED"}, []uuid.UUID{c.ID}, "the acceptances that hold"},
+		{store.AlertsFilters{Status: "RESOLVED"}, []uuid.UUID{d.ID}, ""},
 		{store.AlertsFilters{RuleID: b.ID.String()}, []uuid.UUID{b.ID}, ""},
 		{store.AlertsFilters{PeriodID: "continuous"}, []uuid.UUID{a.ID, b.ID}, ""},
-		{store.AlertsFilters{PeriodID: "continuous", Status: "RESOLVED"}, []uuid.UUID{c.ID, d.ID}, ""},
+		{store.AlertsFilters{PeriodID: "continuous", Status: "RESOLVED"}, []uuid.UUID{d.ID}, ""},
 		{store.AlertsFilters{Fingerprint: "asset:USD/2"}, []uuid.UUID{a.ID, b.ID}, ""},
 		{store.AlertsFilters{Fingerprint: "asset:EUR/2"}, nil, ""},
 		{store.AlertsFilters{Severity: "high"}, []uuid.UUID{a.ID, b.ID}, ""},
@@ -106,7 +102,7 @@ func TestPortListAlertsFilters(t *testing.T) {
 		assert.ElementsMatch(t, tc.want, list(tc.filters), "%+v %s", tc.filters, tc.why)
 	}
 
-	for _, unknown := range []store.AlertsFilters{{Status: "SNOOZED"}, {Accepted: "yes"}, {Severity: "urgent"}} {
+	for _, unknown := range []store.AlertsFilters{{Status: "SNOOZED"}, {Severity: "urgent"}} {
 		_, err = f.svc.ListAlerts(ctx, store.Page[store.AlertsFilters]{Filters: unknown})
 		require.ErrorIs(t, err, store.ErrInvalidQuery)
 	}

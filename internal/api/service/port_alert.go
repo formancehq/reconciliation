@@ -65,14 +65,7 @@ func alertOf(e controlstate.Entry) (*models.Alert, error) {
 	a.LastEvaluationID = d.uuid(alertEvaluation, f[alertEvaluation])
 	a.Evidence = d.raw(alertlife.FieldEvidence, f[alertlife.FieldEvidence])
 	d.json(alertLabels, f[alertLabels], &a.Labels)
-	switch f[alertlife.FieldStatus] {
-	case alertlife.StatusOpen:
-		a.Status = models.AlertOpen
-	case alertlife.StatusAck:
-		a.Status = models.AlertAcknowledged
-	default:
-		a.Status = models.AlertResolved
-	}
+	a.Status = d.status(alertlife.FieldStatus)
 	if by := f["ackBy"]; by != "" && a.Status == models.AlertAcknowledged {
 		a.Ack = &models.Ack{By: by, At: d.stamp("ackAt", f["ackAt"]), Note: f[alertAckNote], Actor: d.actor(alertActor)}
 	}
@@ -147,13 +140,14 @@ func (s *PortService) GetAlert(ctx context.Context, id uuid.UUID) (*models.Alert
 	return a, err
 }
 
-// listedStatuses are the stored statuses behind each status of the API: the
-// active view without one, and an accepted alert is RESOLVED.
+// listedStatuses are the stored statuses behind each status a list asks for:
+// the active view without one.
 var listedStatuses = map[models.AlertStatus][]string{
 	"":                       {alertlife.StatusOpen, alertlife.StatusAck},
 	models.AlertOpen:         {alertlife.StatusOpen},
 	models.AlertAcknowledged: {alertlife.StatusAck},
-	models.AlertResolved:     {alertlife.StatusResolved, alertlife.StatusAccepted},
+	models.AlertAccepted:     {alertlife.StatusAccepted},
+	models.AlertResolved:     {alertlife.StatusResolved},
 }
 
 // ListAlerts returns one page of alerts, with exact matches on the indexed
@@ -166,23 +160,6 @@ func (s *PortService) ListAlerts(ctx context.Context, q store.Page[store.AlertsF
 	}
 	if f.Severity != "" && !validSeverity(models.Severity(f.Severity)) {
 		return nil, fmt.Errorf("%w: unknown severity %q", store.ErrInvalidQuery, f.Severity)
-	}
-	// accepted=true lists the accepted alerts alone, none beside another
-	// status than RESOLVED; false leaves them out of RESOLVED.
-	resolved := f.Status == string(models.AlertResolved)
-	switch f.Accepted {
-	case "":
-	case "true":
-		if f.Status != "" && !resolved {
-			return ledgerPage(q, []models.Alert(nil), ""), nil
-		}
-		statuses = []string{alertlife.StatusAccepted}
-	case "false":
-		if resolved {
-			statuses = []string{alertlife.StatusResolved}
-		}
-	default:
-		return nil, fmt.Errorf("%w: accepted must be true or false, not %q", store.ErrInvalidQuery, f.Accepted)
 	}
 	match := controlstate.Match{alertlife.FieldStatus: statuses}
 	for field, value := range map[string]string{
@@ -235,18 +212,6 @@ func (s *PortService) ListAlertEvents(ctx context.Context, alertID uuid.UUID, q 
 	return ledgerPage(q, events, next), nil
 }
 
-func apiStatus(s string) models.AlertStatus {
-	switch s {
-	case alertlife.StatusOpen:
-		return models.AlertOpen
-	case alertlife.StatusAck:
-		return models.AlertAcknowledged
-	case "":
-		return ""
-	}
-	return models.AlertResolved
-}
-
 func alertEventOf(alertID uuid.UUID, r controlstate.Recorded) (models.AlertEvent, error) {
 	f := r.Fields
 	d := &decoder{f: f}
@@ -262,13 +227,13 @@ func alertEventOf(alertID uuid.UUID, r controlstate.Recorded) (models.AlertEvent
 		}
 	}
 	ev := models.AlertEvent{
-		AlertID: alertID, Type: typ, NewStatus: apiStatus(f["toStatus"]), At: d.stamp("at", f["at"]),
+		AlertID: alertID, Type: typ, NewStatus: d.status("toStatus"), At: d.stamp("at", f["at"]),
 		TransactionID: new(r.Seq),
 	}
 	ev.ID = d.uuid("event", f["event"])
-	if from := apiStatus(f["fromStatus"]); from != "" {
+	if from := d.status("fromStatus"); from != "" {
 		ev.PrevStatus = &from
-		ev.IsReopen = typ == models.AlertEventFail && from == models.AlertResolved && ev.NewStatus == models.AlertOpen
+		ev.IsReopen = typ == models.AlertEventFail && from != ev.NewStatus
 	}
 	if id := d.uuid("evaluation", f["evaluation"]); id != uuid.Nil {
 		ev.EvaluationID = &id

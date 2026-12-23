@@ -169,7 +169,8 @@ stateDiagram-v2
     RESOLVED --> OPEN: fails again, failed_again (reopen)
 ```
 
-The API shows `ACCEPTED` as `RESOLVED` with `resolution.kind = "accepted_by_business"`.
+The API serves these four statuses. An accepted alert also carries a `resolution`, of kind `accepted_by_business`, with
+the terms of its acceptance.
 
 **What the planner does** for each fingerprint of the evaluated period:
 

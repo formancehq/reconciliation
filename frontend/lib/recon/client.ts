@@ -379,9 +379,9 @@ export const reconClient = {
    * past that. Resolved alerts only accumulate, so the console never reads
    * them whole: see listAlertsPage.
    */
-  async listActiveAlerts(signal?: AbortSignal) {
+  async listActiveAlerts(signal?: AbortSignal, status?: AlertStatus) {
     const { items, complete } = await collectReconPagesUpTo(
-      (cursor) => reconClient.listAlertsPage({ cursor, signal }),
+      (cursor) => reconClient.listAlertsPage({ cursor, status, signal }),
       ACTIVE_ALERT_PAGES
     )
     return { alerts: items, complete }

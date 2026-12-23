@@ -25,7 +25,6 @@ const (
 	QueryKeyEnabled      = "enabled"
 	QueryKeyTemplateKind = "templateKind"
 	QueryKeyStatus       = "status"
-	QueryKeyAccepted     = "accepted"
 	QueryKeyRule         = "ruleID"
 	QueryKeyFingerprint  = "fingerprint"
 	QueryKeySeverity     = "severity"

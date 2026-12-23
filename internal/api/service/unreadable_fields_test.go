@@ -68,6 +68,7 @@ func TestAStoredValueThatDoesNotReadBackIsAnError(t *testing.T) {
 		"rule lastCaptureAt":     ruleRead(rule, with(seq, "lastCaptureAt", bad)),
 		"alert id":               alertRead(with(alert, alertlife.FieldID, bad)),
 		"alert without an id":    alertRead(with(alert, alertlife.FieldID, "")),
+		"alert status":           alertRead(with(alert, alertlife.FieldStatus, bad)),
 		"alert openedAt":         alertRead(with(alert, alertlife.FieldOpenedAt, bad)),
 		"alert ackAt":            alertRead(with(alert, "ackAt", bad)),
 		"alert rule":             alertRead(with(alert, alertlife.FieldRule, bad)),
@@ -84,6 +85,7 @@ func TestAStoredValueThatDoesNotReadBackIsAnError(t *testing.T) {
 		"timeline snapshot":      activityRead("activity", map[string]string{"at": stamp, "action": "rule.created", "snapshot": "{not json"}),
 		"alert event at":         eventRead(with(event, "at", bad)),
 		"alert event id":         eventRead(with(event, "event", bad)),
+		"alert event status":     eventRead(with(event, "toStatus", bad)),
 		"alert event evaluation": eventRead(with(event, "evaluation", bad)),
 	} {
 		require.Error(t, err, name)

@@ -264,7 +264,7 @@ waits until the index has caught up.
 The rules list reads its alert counts from the gauges: `−balance(pool:rule:{id}, OPEN)` is the
 rule's open alerts, and the same for `ACK` and `ACCEPTED`. A page of rules costs two `ListAccounts`
 calls, the rules, then their sequences and gauges, with no scan of alerts. Startup recovery reads the gauges the same way, to find the deleted
-rules whose alerts are not closed yet, and the scheduler to find the rules with accepted alerts.
+rules whose alerts are not closed yet.
 An evaluation reads its rule's gauge with the rule and lists no alert when it counts none, and a repeated `DELETE` reads it
 to know whether its sweep is finished.
 

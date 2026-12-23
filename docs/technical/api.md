@@ -531,12 +531,12 @@ control-ledger transactions, and `?order=asc` lists them oldest first (`desc` is
 range of transaction IDs needs no index and has no window cap, unlike the timeline's dates:
 
 - an alert's captures lie in its lives, each from an opening (or a reopening) to the resolution that
-  follows. A transition and the capture of the evaluation that made it share a batch, in no promised
+  follows, through any acceptance. A transition and the capture of the evaluation that made it share a batch, in no promised
   order, or the capture lands in a later batch, so each bound reads the nearest capture and compares its `evaluationID`: the opening run is
   the last capture before the opening transition when it is the same evaluation, else it comes
   after; the resolving run is the first capture after the resolution when it is the same evaluation,
-  else the range ends one above the resolution (a person's resolution, a deleted rule). An accepted
-  alert's last life keeps the open end. The console reads its alert detail so (`listAlertCaptures`),
+  else the range ends one above the resolution (a person's resolution, a deleted rule). A life with
+  no resolution yet keeps the open end. The console reads its alert detail so (`listAlertCaptures`),
   instead of a continuous rule's whole history;
 - a client syncs incrementally with `afterTransactionID` set to the last `transactionID` it read
   and `order=asc`.
@@ -625,14 +625,13 @@ field. A page is one read on the control ledger. The list takes these [filters](
 | Parameter | Value |
 |---|---|
 | `ruleID` | A rule id. The name is `ruleID`, as in the response: `ruleId` returns `400 VALIDATION`. |
-| `status` | `OPEN`, `ACKNOWLEDGED`, or `RESOLVED`. Values are case-sensitive. `RESOLVED` returns the resolved and the accepted alerts. Absent, the open and the acknowledged ones. |
+| `status` | `OPEN`, `ACKNOWLEDGED`, `ACCEPTED`, or `RESOLVED`. Values are case-sensitive. `ACCEPTED` returns the alerts whose acceptance still holds. Absent, the open and the acknowledged ones. |
 | `fingerprint` | A fingerprint, for example `asset:USD/2`. |
 | `periodID` | A period, for example `2026-03`, `continuous` or `meta`. |
 | `severity` | `info`, `low`, `medium`, `high`, or `critical`. Another value returns `400 VALIDATION`. |
-| `accepted` | `true` or `false`. `true` returns the alerts whose acceptance still holds: they read as `RESOLVED` with `resolution.kind = "accepted_by_business"`. With a `status` other than `RESOLVED`, it returns nothing. `false` leaves them out, so `RESOLVED` returns the resolved alerts only. Another value returns `400 VALIDATION`. |
 
-`GET /alerts?ruleID=…&accepted=true` lists the accepted alerts of a rule without reading every
-resolved alert, whose number only grows.
+`GET /alerts?ruleID=…&status=ACCEPTED` lists the accepted alerts of a rule. A request names one status: for
+the accepted and the resolved alerts, send two.
 
 `GET /alerts?periodID=2026-03&status=OPEN` lists the open alerts of March 2026. March 2026 is green
 when the same request without `status` returns nothing: that is the active view, open and
@@ -646,7 +645,7 @@ acknowledged.
   "ruleID":           "…",
   "fingerprint":      "asset:USD/2",
   "periodID":         "2026-03",
-  "status":           "OPEN" | "ACKNOWLEDGED" | "RESOLVED",
+  "status":           "OPEN" | "ACKNOWLEDGED" | "ACCEPTED" | "RESOLVED",
   "severity":         "high",
   "firstSeenAt":      "…",
   "lastSeenAt":       "…",
@@ -672,7 +671,8 @@ acknowledged.
   rule's severity or labels reaches an alert when it next opens: an alert that stays open keeps
   them, and the `severity` filter of `GET /alerts` reads them too. A meta-alert is
   always `high`.
-- An accepted alert reads as `RESOLVED` with `resolution.kind = "accepted_by_business"`.
+- An accepted alert reads `ACCEPTED`, not `RESOLVED`: its gap is still there, and a later run can reopen it. It
+  carries the terms of the acceptance in `resolution`, whose `kind` is `accepted_by_business`.
 - `resolution.kind` is one of `auto` (a run passed), `not_reported` (a run no longer reports the
   fingerprint, for example after a rule change renamed a source), `fixed_by_booking` (a person
   resolved it), `accepted_by_business`, or `rule_deleted`.
@@ -690,7 +690,7 @@ fields as `payload` (for example `reason` on a reopen, `resolution` when an eval
 
 | `type` | Records |
 |---|---|
-| `fail` | the alert opened, reopened (`isReopen: true`, `payload.reason`), or took an occurrence (`payload.action = "alert.occurred"`). An occurrence on an accepted alert goes from `RESOLVED` to `RESOLVED`, with `isReopen: false` |
+| `fail` | the alert opened, reopened (`isReopen: true`, `payload.reason`), or took an occurrence (`payload.action = "alert.occurred"`). An occurrence on an accepted alert goes from `ACCEPTED` to `ACCEPTED`, with `isReopen: false` |
 | `pass` | an evaluation or a rule deletion resolved it (`payload.resolution`: `auto`, `not_reported`, `rule_deleted`) |
 | `resolve` | a person resolved it |
 | `ack`, `accept`, `snooze`, `unsnooze` | the action of that name |
@@ -785,7 +785,7 @@ alert of a deleted rule does. Nor can the
 alert of an `account_differences` rule with one alert per rule be accepted (`409 INVALID_TRANSITION`):
 no list of accounts is stored, so nothing says what the acceptance covers. Its `evaluation.failed`
 alert can, and so can each alert of a rule with one alert per account, which covers that account's
-balance. The alert reads as `RESOLVED` with `resolution.kind = "accepted_by_business"`. The
+balance. The alert reads `ACCEPTED`, with `resolution.kind = "accepted_by_business"`. The
 latest amount is kept as `resolution.acceptedAmount`, and the evidence as
 `resolution.evidenceSnapshot`.
 

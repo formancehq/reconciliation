@@ -1,5 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import type { AlertStatus } from "./common.ts"
 import type { Alert, Capture } from "./types.ts"
 import { alertEvidenceGap, alertLives, captureRangeOfLife, type FindCapture, evidenceGap, lastRunAlert, outcomeGap, selectAlertCaptureEvidence } from "./captureEvidence.ts"
 
@@ -140,35 +141,33 @@ test("selectAlertCaptureEvidence: a resolved alert's latest evaluation is the pa
   assert.equal(selectAlertCaptureEvidence([failed], resolved).capture, failed, "no passing run loaded: the last evaluation")
 })
 
-const ev = (transactionID: number | undefined, newStatus: "OPEN" | "ACKNOWLEDGED" | "RESOLVED", evaluationID?: string) => ({
+const ev = (transactionID: number | undefined, newStatus: AlertStatus, evaluationID?: string) => ({
   transactionID,
   newStatus,
   evaluationID,
 })
 
 test("alertLives: one life per opening, closed by the resolution that follows", () => {
-  const lives = alertLives(
-    [ev(300, "OPEN", "e3"), ev(120, "RESOLVED", "e2"), ev(90, "ACKNOWLEDGED"), ev(57, "OPEN", "e1")],
-    { status: "OPEN" }
-  )
+  const lives = alertLives([ev(300, "OPEN", "e3"), ev(120, "RESOLVED", "e2"), ev(90, "ACKNOWLEDGED"), ev(57, "OPEN", "e1")])
   assert.deepEqual(lives, [
     { opening: { transactionID: 57n, evaluationID: "e1" }, closing: { transactionID: 120n, evaluationID: "e2" } },
     { opening: { transactionID: 300n, evaluationID: "e3" } },
   ])
 })
 
-test("alertLives: an accepted alert's last life keeps the open end", () => {
-  const lives = alertLives([ev(120, "RESOLVED"), ev(57, "OPEN", "e1")], {
-    status: "RESOLVED",
-    resolution: { kind: "accepted_by_business", by: "", at: "" },
-  })
-  assert.deepEqual(lives, [{ opening: { transactionID: 57n, evaluationID: "e1" } }])
+test("alertLives: an acceptance does not end a life", () => {
+  const opening = { transactionID: 57n, evaluationID: "e1" }
+  const accepted = [ev(120, "ACCEPTED"), ev(57, "OPEN", "e1")]
+  assert.deepEqual(alertLives(accepted), [{ opening }])
+  assert.deepEqual(alertLives([ev(200, "RESOLVED", "e4"), ev(150, "OPEN", "e3"), ...accepted]), [
+    { opening, closing: { transactionID: 200n, evaluationID: "e4" } },
+  ])
 })
 
 test("alertLives: undefined without every transaction ID, or without transitions", () => {
-  assert.equal(alertLives([ev(57, "OPEN"), ev(undefined, "RESOLVED")], { status: "RESOLVED" }), undefined)
-  assert.equal(alertLives([ev(1.5, "OPEN")], { status: "OPEN" }), undefined)
-  assert.equal(alertLives([], { status: "OPEN" }), undefined)
+  assert.equal(alertLives([ev(57, "OPEN"), ev(undefined, "RESOLVED")]), undefined)
+  assert.equal(alertLives([ev(1.5, "OPEN")]), undefined)
+  assert.equal(alertLives([]), undefined)
 })
 
 const run = (transactionID: number, evaluationID: string) => ({ transactionID, evaluationID }) as Capture

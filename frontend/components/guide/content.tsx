@@ -326,7 +326,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 				<P>
 					The inbox opens on <strong>Active</strong>{' '}alerts: open ones and acknowledged ones, because an
 					acknowledged alert is still failing. It can be narrowed to <strong>Open</strong>,{' '}
-					<strong>Acknowledged</strong>, or <strong>Resolved</strong>, or widened to <strong>All</strong>; each
+					<strong>Acknowledged</strong>, <strong>Accepted</strong>, or <strong>Resolved</strong>, or widened to <strong>All</strong>; each
 					status filter includes a count. The Overview lists the active alerts, and its{' '}
 					<strong>All alerts</strong>{' '}link returns here. The catalogue filters follow the Rules list: search by fingerprint or
 					rule name, narrow by rule, severity, or status, then sort by latest, oldest, severity, or occurrence
@@ -340,7 +340,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 				</P>
 				<ul className="list-disc space-y-1 pl-5 text-sm">
 					<li><strong>Selection-based triage:</strong>{' '}tick one or more actionable cards and the labelled acknowledge, resolve, accept, and snooze controls appear in the operations row. This is also the bulk workflow.</li>
-					<li><strong>Resolved alerts:</strong>{' '}remain available for inspection but cannot be selected because there is no pending triage action to apply.</li>
+					<li><strong>Accepted and resolved alerts:</strong>{' '}remain available for inspection but cannot be selected because there is no pending triage action to apply.</li>
 					<li><strong>Group by rule:</strong>{' '}creates a collapsible section for each rule on the current page. Its own checkbox selects only that rule&apos;s visible alerts, which is useful when ownership follows the control.</li>
 					<li><strong>Auto-refresh:</strong>{' '}polls every ten seconds for new and changed breaks. Leave it off when you need a stable selection for careful bulk work.</li>
 				</ul>
@@ -397,7 +397,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					rows={[
 						[<strong key="acknowledge">Acknowledge</strong>, 'You are investigating', 'Marks the break as being worked. It stays active, and counted as in progress, while the rule keeps failing; notifications keep flowing'],
 						[<strong key="resolve">Resolve</strong>, 'The break is fixed', 'Closes it. On a continuous rule the rule runs again first, and its history keeps that run: if the gap is still there, the alert stays open and the page says so. A note is optional. Adding the booking transactions records it as fixed by booking: each is checked before the alert closes'],
-						[<strong key="accept">Accept</strong>, 'It is a known, tolerated difference', 'Closes it as accepted by the business. You choose what stays accepted (see below); a gap outside it reopens the alert. A continuous alert needs an end date (30 days by default, 90 at most); a periodic alert\'s acceptance ends with its period. A note is required'],
+						[<strong key="accept">Accept</strong>, 'It is a known, tolerated difference', 'Takes it off the active list, with the status Accepted. You choose what stays accepted (see below); a gap outside it reopens the alert. A continuous alert needs an end date (30 days by default, 90 at most); a periodic alert\'s acceptance ends with its period. A note is required'],
 						[<strong key="snooze">Snooze / Unsnooze</strong>, 'You are waiting on something (e.g. a bank file)', 'Mutes notifications until a time you set, 90 days ahead at most, then lifts the mute. The alert itself stays active. Closing the alert ends the snooze, so an alert that reopens is never muted by an old one'],
 					]}
 				/>

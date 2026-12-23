@@ -158,7 +158,7 @@
     },
     "AlertStatus": {
       "type": "string",
-      "enum": ["OPEN", "ACKNOWLEDGED", "RESOLVED"]
+      "enum": ["OPEN", "ACKNOWLEDGED", "ACCEPTED", "RESOLVED"]
     },
     "Severity": {
       "type": "string",

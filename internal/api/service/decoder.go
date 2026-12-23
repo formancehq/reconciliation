@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/models"
 )
 
@@ -53,6 +54,22 @@ func (d *decoder) actor(key string) *models.Actor {
 		d.fail(key, err)
 	}
 	return a
+}
+
+// apiStatuses gives each stored status of an alert in the API's words.
+var apiStatuses = map[string]models.AlertStatus{
+	alertlife.StatusOpen:     models.AlertOpen,
+	alertlife.StatusAck:      models.AlertAcknowledged,
+	alertlife.StatusAccepted: models.AlertAccepted,
+	alertlife.StatusResolved: models.AlertResolved,
+}
+
+func (d *decoder) status(key string) models.AlertStatus {
+	status, known := apiStatuses[d.f[key]]
+	if !known && d.f[key] != "" {
+		d.fail(key, errors.New("not the status of an alert"))
+	}
+	return status
 }
 
 func (d *decoder) int(key string) int64 { return d.number(key, d.f[key]) }

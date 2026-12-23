@@ -193,7 +193,7 @@ func listRulesHandler(svc backend.Service) http.HandlerFunc {
 
 func listAlertsHandler(svc backend.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		serveList(w, r, []string{QueryKeyStatus, QueryKeyAccepted, QueryKeyRule, QueryKeyPeriod, QueryKeyFingerprint, QueryKeySeverity}, alertsFilters, nil,
+		serveList(w, r, []string{QueryKeyStatus, QueryKeyRule, QueryKeyPeriod, QueryKeyFingerprint, QueryKeySeverity}, alertsFilters, nil,
 			func(q store.Page[store.AlertsFilters]) (*bunpaginate.Cursor[models.Alert], error) {
 				return svc.ListAlerts(r.Context(), q)
 			})

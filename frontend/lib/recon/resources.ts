@@ -12,6 +12,7 @@ import type {
   AcceptAlertRequest,
   AckAlertRequest,
   AlertEvent,
+  AlertStatus,
   ResolveAlertRequest,
   RuleActivity,
   Cursor,
@@ -38,9 +39,10 @@ export async function listAllRules(signal?: AbortSignal): Promise<Rule[]> {
  * listAlertsPage.
  */
 export async function listActiveAlerts(
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  status?: AlertStatus
 ): Promise<{ alerts: Alert[]; complete: boolean }> {
-  return reconClient.listActiveAlerts(signal)
+  return reconClient.listActiveAlerts(signal, status)
 }
 
 export async function listAlertsPage(opts: AlertPageOptions): Promise<Cursor<Alert>> {
@@ -85,11 +87,11 @@ const MAX_ALERT_LIVES = 10
  * history. A life costs at most two single-capture reads for its bounds.
  */
 export async function listAlertCaptures(
-  alert: Pick<Alert, "id" | "ruleID" | "periodID" | "status" | "resolution">,
+  alert: Pick<Alert, "id" | "ruleID" | "periodID">,
   signal?: AbortSignal
 ): Promise<Capture[]> {
   const base = { period: alert.periodID, signal }
-  const lives = alertLives(await listAllAlertChanges(alert.id, signal), alert)
+  const lives = alertLives(await listAllAlertChanges(alert.id, signal))
   if (!lives) return reconClient.listCaptures(alert.ruleID, base)
   const find: FindCapture = async (query) =>
     (await reconClient.listCaptures(alert.ruleID, { ...base, ...query, firstOnly: true }))[0]

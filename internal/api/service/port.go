@@ -144,7 +144,7 @@ func portErr(err error) error {
 	case errors.Is(err, alertlife.ErrInvalidTransition):
 		// In the API's words: its status names, no package prefix.
 		if te, ok := errors.AsType[*alertlife.TransitionError](err); ok {
-			return fmt.Errorf("%w: an alert that is %s cannot be %s", ErrInvalidTransition, apiStatus(te.Status), te.Action)
+			return fmt.Errorf("%w: an alert that is %s cannot be %s", ErrInvalidTransition, apiStatuses[te.Status], te.Action)
 		}
 		return fmt.Errorf("%w: %w", ErrInvalidTransition, err)
 	case errors.Is(err, alertlife.ErrStillFailing):

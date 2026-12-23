@@ -1,5 +1,5 @@
 export type ReconTab = "overview" | "rules" | "alerts"
-export type ReconAlertFilter = "ACTIVE" | "OPEN" | "ACKNOWLEDGED" | "RESOLVED" | "ALL"
+export type ReconAlertFilter = "ACTIVE" | "OPEN" | "ACKNOWLEDGED" | "ACCEPTED" | "RESOLVED" | "ALL"
 
 export interface ReconNav {
   tab: ReconTab
@@ -19,6 +19,7 @@ const ALERT_FILTERS = new Set<ReconAlertFilter>([
   "ACTIVE",
   "OPEN",
   "ACKNOWLEDGED",
+  "ACCEPTED",
   "RESOLVED",
   "ALL",
 ])

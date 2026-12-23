@@ -56,6 +56,7 @@ export const SEVERITY_META: Record<Severity, EnumMeta> = {
 export const STATUS_META: Record<AlertStatus, EnumMeta> = {
   OPEN: { label: "Open", variant: "warning" },
   ACKNOWLEDGED: { label: "Acknowledged", variant: "info" },
+  ACCEPTED: { label: "Accepted", variant: "sky" },
   RESOLVED: { label: "Resolved", variant: "valid" },
 }
 

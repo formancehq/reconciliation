@@ -17,6 +17,7 @@ type AlertStatus string
 const (
 	AlertOpen         AlertStatus = "OPEN"
 	AlertAcknowledged AlertStatus = "ACKNOWLEDGED"
+	AlertAccepted     AlertStatus = "ACCEPTED"
 	AlertResolved     AlertStatus = "RESOLVED"
 )
 

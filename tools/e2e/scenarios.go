@@ -287,7 +287,7 @@ func scenarioLifecycle(s *seed, r rules) {
 	errCode("accept with limit and marginBps", call("POST", "/alerts/"+id+"/accept", map[string]any{"note": "lag", "limit": "100", "marginBps": 10, "expiresAt": time.Now().Add(time.Hour).Format(time.RFC3339)}), 400, "VALIDATION")
 	acc := call("POST", "/alerts/"+id+"/accept", map[string]any{"note": "settlement lag", "expiresAt": time.Now().Add(time.Hour).Format(time.RFC3339)})
 	if status("accept exact", acc, 200) {
-		check("accepted: RESOLVED accepted_by_business, amount 3000", acc.s("status") == "RESOLVED" && acc.s("resolution", "kind") == "accepted_by_business" &&
+		check("accepted: ACCEPTED accepted_by_business, amount 3000", acc.s("status") == "ACCEPTED" && acc.s("resolution", "kind") == "accepted_by_business" &&
 			acc.s("resolution", "acceptedAmount") == "30", "%s", trunc(acc.Raw))
 	}
 	listed := func(filter string) string {
@@ -297,8 +297,8 @@ func scenarioLifecycle(s *seed, r rules) {
 		}
 		return strings.Join(ids, ",")
 	}
-	check("the accepted filter lists the acceptance", listed("&accepted=true") == id, "")
-	check("accepted=false leaves it out of the resolved", !strings.Contains(listed("&accepted=false&status=RESOLVED"), id), "")
+	check("status ACCEPTED lists the acceptance", listed("&status=ACCEPTED") == id, "")
+	check("status RESOLVED leaves it out", !strings.Contains(listed("&status=RESOLVED"), id), "")
 	evaluate("the same gap while accepted", r.eq, "fail")
 	g = getAlert(id)
 	check("an accepted alert stays accepted on the same amount", g.s("resolution", "kind") == "accepted_by_business", "%s", trunc(g.Raw))

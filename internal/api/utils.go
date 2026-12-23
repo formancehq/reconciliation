@@ -24,7 +24,7 @@ func rulesFilters(r *http.Request) (store.RulesFilters, error) {
 func alertsFilters(r *http.Request) (store.AlertsFilters, error) {
 	qs := r.URL.Query()
 	f := store.AlertsFilters{
-		Status: qs.Get(QueryKeyStatus), Accepted: qs.Get(QueryKeyAccepted), PeriodID: qs.Get(QueryKeyPeriod),
+		Status: qs.Get(QueryKeyStatus), PeriodID: qs.Get(QueryKeyPeriod),
 		Fingerprint: qs.Get(QueryKeyFingerprint), Severity: qs.Get(QueryKeySeverity),
 	}
 	if v := qs.Get(QueryKeyRule); v != "" {

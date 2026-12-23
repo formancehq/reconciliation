@@ -124,7 +124,7 @@ func (f *portFixture) evaluateMoved(id uuid.UUID) *models.Capture {
 func (f *portFixture) everyAlert() []models.Alert {
 	f.t.Helper()
 	var out []models.Alert
-	for _, st := range []string{"OPEN", "ACKNOWLEDGED", "RESOLVED"} {
+	for _, st := range []string{"OPEN", "ACKNOWLEDGED", "ACCEPTED", "RESOLVED"} {
 		q := store.Page[store.AlertsFilters]{Filters: store.AlertsFilters{Status: st}}
 		for {
 			page, err := f.svc.ListAlerts(f.t.Context(), q)
@@ -330,10 +330,10 @@ func TestPortAcceptanceAndExpiry(t *testing.T) {
 
 	f.l.balances["control"]["USD/2"] = big.NewInt(47) // the gap grows within the margin
 	f.evaluate(r.ID)
-	assert.Equal(t, models.AlertResolved, f.onlyAlert(r.ID).Status, "stays accepted")
+	assert.Equal(t, models.AlertAccepted, f.onlyAlert(r.ID).Status)
 
 	f.advance(2 * time.Hour)
-	assert.Equal(t, models.AlertResolved, f.onlyAlert(r.ID).Status, "nothing moves the alert before the next run")
+	assert.Equal(t, models.AlertAccepted, f.onlyAlert(r.ID).Status, "nothing moves the alert before the next run")
 	f.evaluate(r.ID)
 	a = f.onlyAlert(r.ID)
 	assert.Equal(t, models.AlertOpen, a.Status, "the first run past expiresAt reopens it")
@@ -509,12 +509,12 @@ func TestAnAcceptanceEndsWhenTheRuleChecksSomethingElse(t *testing.T) {
 				_, err = f.svc.PatchRule(t.Context(), r.ID, tc.patch)
 				require.NoError(t, err)
 				a := f.onlyAlert(r.ID)
-				require.Equal(t, models.AlertResolved, a.Status, "an edit alone moves no alert")
+				require.Equal(t, models.AlertAccepted, a.Status, "an edit alone moves no alert")
 
 				f.evaluate(r.ID)
 				a = f.onlyAlert(r.ID)
 				if !tc.ends {
-					require.Equal(t, models.AlertResolved, a.Status)
+					require.Equal(t, models.AlertAccepted, a.Status)
 					require.Equal(t, models.ResolutionAcceptedByBusiness, a.Resolution.Kind)
 					return
 				}
@@ -550,19 +550,19 @@ func TestAnAcceptanceCoversTheCheckThatFoundTheGap(t *testing.T) {
 	require.Equal(t, models.AlertOpen, status(), "the gap accepted is the one of the accounts checked before")
 
 	f.accept(r)
-	require.Equal(t, models.AlertResolved, status())
+	require.Equal(t, models.AlertAccepted, status())
 
 	f.advance(2 * time.Hour)
 	require.Equal(t, models.AlertOpen, status(), "the acceptance ended")
 	f.accept(r)
-	require.Equal(t, models.AlertResolved, status())
+	require.Equal(t, models.AlertAccepted, status())
 
 	edit("c")
 	require.Equal(t, models.AlertOpen, status())
 	edit("d")
 	require.Equal(t, models.AlertOpen, status(), "the same gap, found by another check")
 	f.accept(r)
-	require.Equal(t, models.AlertResolved, status())
+	require.Equal(t, models.AlertAccepted, status())
 }
 
 // Recover finishes the deletion a crash cut short, and nothing else: an
@@ -589,7 +589,7 @@ func TestPortRecoverFinishesCutDeletions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Recovery{DeletedRules: 1, AlertsClosed: 1}, rec)
 	assert.Equal(t, models.AlertResolved, f.onlyAlert(deleted.ID).Status)
-	assert.Equal(t, models.AlertResolved, f.onlyAlert(accepted.ID).Status, "accepted reads as resolved")
+	assert.Equal(t, models.AlertAccepted, f.onlyAlert(accepted.ID).Status)
 
 	rec, err = f.svc.Recover(ctx)
 	require.NoError(t, err)

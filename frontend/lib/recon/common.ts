@@ -43,7 +43,7 @@ export type Severity = "info" | "low" | "medium" | "high" | "critical";
 
 export type PeriodType = "continuous" | "daily" | "weekly" | "monthly";
 
-export type AlertStatus = "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
+export type AlertStatus = "OPEN" | "ACKNOWLEDGED" | "ACCEPTED" | "RESOLVED";
 
 /**
  * not_reported: the evaluation no longer reports the gap (for example after a rule change).

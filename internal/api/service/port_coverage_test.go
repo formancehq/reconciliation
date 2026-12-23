@@ -391,7 +391,7 @@ func TestPortClosingAnAlertClearsItsSnooze(t *testing.T) {
 			close(t, f, a)
 			got, err = f.svc.GetAlert(ctx, a.ID)
 			require.NoError(t, err)
-			assert.Equal(t, models.AlertResolved, got.Status)
+			assert.NotContains(t, []models.AlertStatus{models.AlertOpen, models.AlertAcknowledged}, got.Status)
 			assert.Nil(t, got.Snooze, "closing the alert clears its snooze")
 		})
 	}
