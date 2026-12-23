@@ -24,13 +24,13 @@ import (
 // PATCH that writes takes an Idempotency-Key (RFC 0022); preview writes
 // nothing and DELETE is idempotent by itself.
 func mountRuleAndAlertRoutes(r chi.Router, svc backend.Service) {
-	r.Post("/rules", idempotent(svc, "POST /rules", replayCreatedRule, createRuleHandler(svc)))
+	r.Post("/rules", idempotent(svc, "POST /rules", replayCreatedRule(svc), createRuleHandler(svc)))
 	r.Post("/rules/preview", previewRuleHandler(svc))
 	r.Get("/rules", listRulesHandler(svc))
 	r.Get("/rules/{ruleID}", getRuleHandler(svc))
-	r.Patch("/rules/{ruleID}", idempotent(svc, "PATCH /rules/{ruleID}", replayRule, patchRuleHandler(svc)))
+	r.Patch("/rules/{ruleID}", idempotent(svc, "PATCH /rules/{ruleID}", readAgain(getRuleHandler(svc)), patchRuleHandler(svc)))
 	r.Delete("/rules/{ruleID}", deleteRuleHandler(svc))
-	r.Post("/rules/{ruleID}/evaluate", idempotent(svc, "POST /rules/{ruleID}/evaluate", replayEvaluation, evaluateRuleHandler(svc)))
+	r.Post("/rules/{ruleID}/evaluate", idempotent(svc, "POST /rules/{ruleID}/evaluate", replayEvaluation(svc), evaluateRuleHandler(svc)))
 	r.Get("/rules/{ruleID}/captures", listRuleCapturesHandler(svc))
 	r.Get("/rules/{ruleID}/timeline", listRuleActivitiesHandler(svc))
 
@@ -40,11 +40,15 @@ func mountRuleAndAlertRoutes(r chi.Router, svc backend.Service) {
 	// (PortService.ListAlertEvents); each event carries its transaction ID, so it
 	// cross-references to the signed audit chain.
 	r.Get("/alerts/{alertID}/events", listAlertEventsHandler(svc))
-	r.Post("/alerts/{alertID}/ack", idempotent(svc, "POST /alerts/{alertID}/ack", replayAlert, ackAlertHandler(svc)))
-	r.Post("/alerts/{alertID}/resolve", idempotent(svc, "POST /alerts/{alertID}/resolve", replayAlert, resolveAlertHandler(svc)))
-	r.Post("/alerts/{alertID}/accept", idempotent(svc, "POST /alerts/{alertID}/accept", replayAlert, acceptAlertHandler(svc)))
-	r.Post("/alerts/{alertID}/snooze", idempotent(svc, "POST /alerts/{alertID}/snooze", replayAlert, snoozeAlertHandler(svc)))
-	r.Post("/alerts/{alertID}/unsnooze", idempotent(svc, "POST /alerts/{alertID}/unsnooze", replayAlert, unsnoozeAlertHandler(svc)))
+	for path, action := range map[string]http.HandlerFunc{
+		"/alerts/{alertID}/ack":      alertAction(svc, svc.AckAlert),
+		"/alerts/{alertID}/resolve":  alertAction(svc, svc.ResolveAlert),
+		"/alerts/{alertID}/accept":   alertAction(svc, svc.AcceptAlert),
+		"/alerts/{alertID}/snooze":   alertAction(svc, svc.SnoozeAlert),
+		"/alerts/{alertID}/unsnooze": alertAction(svc, svc.UnsnoozeAlert),
+	} {
+		r.Post(path, idempotent(svc, "POST "+path, readAgain(getAlertHandler(svc)), action))
+	}
 }
 
 func newRouter(

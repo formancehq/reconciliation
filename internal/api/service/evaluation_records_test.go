@@ -35,7 +35,7 @@ func TestTheTimelineNamesWhoActed(t *testing.T) {
 	name := "renamed"
 	_, err = f.svc.PatchRule(as("bob"), rule.ID, store.RulePatch{Name: &name})
 	require.NoError(t, err)
-	capture, err := f.svc.EvaluateRule(as("carol"), rule.ID, EvaluateRuleRequest{})
+	capture, err := f.svc.EvaluateRule(as("carol"), rule.ID)
 	require.NoError(t, err)
 	require.NotNil(t, capture.Actor)
 	assert.Equal(t, "carol", capture.Actor.Subject, "the answer of the evaluation")
@@ -80,7 +80,7 @@ func TestARuleActionNeedsASubject(t *testing.T) {
 	require.ErrorIs(t, err, ErrValidation)
 	_, err = f.svc.PatchRule(ctx, rule.ID, store.RulePatch{Name: &name})
 	require.ErrorIs(t, err, ErrValidation)
-	_, err = f.svc.EvaluateRule(ctx, rule.ID, EvaluateRuleRequest{})
+	_, err = f.svc.EvaluateRule(ctx, rule.ID)
 	require.ErrorIs(t, err, ErrValidation)
 	require.ErrorIs(t, f.svc.DeleteRule(ctx, rule.ID), ErrValidation)
 }
@@ -173,7 +173,7 @@ func TestARuleShowsTheEvaluationThatWrites(t *testing.T) {
 
 	require.Nil(t, running())
 	id, since := mark()
-	assert.Equal(t, &models.RunningEvaluation{EvaluationID: id, Since: since, AlertCount: 750}, running())
+	assert.Equal(t, &models.RunningEvaluation{EvaluationID: id, Since: since, AlertCount: 750, Interrupted: true}, running(), "the test clock is past")
 	f.evaluate(rule.ID)
 	assert.Nil(t, running(), "a capture ends it")
 

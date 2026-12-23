@@ -157,13 +157,14 @@ func describeRule(run alertlife.Run, rule *models.Rule) {
 }
 
 // EvaluateRule runs the rule now and returns its capture, which lands with
-// the last alerts the evaluation writes (alertlife.Evaluate).
-func (s *PortService) EvaluateRule(ctx context.Context, id uuid.UUID, req EvaluateRuleRequest) (*models.Capture, error) {
+// the last alerts the evaluation writes (alertlife.Evaluate). It reads the
+// balances of the moment (ADR-003), so it belongs to the period of its run.
+func (s *PortService) EvaluateRule(ctx context.Context, id uuid.UUID) (*models.Capture, error) {
 	_, actor, err := resolveActor(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("evaluate: %w", err)
 	}
-	run := s.run(id, s.now(), cmp.Or(req.Trigger, TriggerManual), "")
+	run := s.run(id, s.now(), TriggerManual, "")
 	run.Capture[recordActor] = encodeJSON(actor)
 	controlstate.AnnotateClaim(ctx, ClaimEvaluationField, run.EvaluationID)
 	var last evalResult

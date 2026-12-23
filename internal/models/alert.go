@@ -174,9 +174,11 @@ type Alert struct {
 	CreatedAt  time.Time         `json:"createdAt"`
 	UpdatedAt  time.Time         `json:"updatedAt"`
 	// StateVersion is the alert's version on the control ledger (its V
-	// balance, RFC 0022), which every write on it increases; the API serves
-	// it as the ETag. Zero on a store that has no versions.
-	StateVersion uint64 `json:"-"`
+	// balance, RFC 0022) and its ETag. Every change takes a new one: a
+	// transition, a snooze, and an occurrence, whose evidence or amount
+	// differs from the last one. A failure that reports the same gap again
+	// keeps it.
+	StateVersion uint64 `json:"version,string"`
 }
 
 // AlertEventType discriminates the trigger of an event. Reopen is not a
@@ -222,9 +224,13 @@ type AlertEvent struct {
 	// Notify says whether the transition is published to the message bus. The
 	// control-ledger reader sets it true on every event: the relay publishes
 	// every recorded transition, and none is suppressed.
-	Notify    bool      `json:"notify"`
-	At        time.Time `json:"at"`
-	CreatedAt time.Time `json:"createdAt"`
+	Notify bool      `json:"notify"`
+	At     time.Time `json:"at"`
+	// IsReopen is true on a failure that opened a resolved or accepted alert
+	// again. An accepted alert reads as RESOLVED, so the previous status alone
+	// does not tell: a failure its acceptance covers leaves it RESOLVED, and is
+	// an occurrence.
+	IsReopen bool `json:"isReopen"`
 	// TransactionID is the control-ledger transaction id of the write that
 	// recorded this event — the identifier of the exact ledger write behind the
 	// transition. That write is covered by the ledger's signed audit chain (every
@@ -233,12 +239,4 @@ type AlertEvent struct {
 	// sequence that indexes the Ledger audit API. Projection-only: set by the
 	// ledger-backed reader, never persisted.
 	TransactionID *uint64 `json:"transactionID,omitempty"`
-}
-
-// IsReopen reports whether this fail event opened a resolved or accepted alert
-// again. An accepted alert reads as RESOLVED, so the previous status alone does
-// not tell: a failure its acceptance covers leaves it RESOLVED, and is an
-// occurrence.
-func (e *AlertEvent) IsReopen() bool {
-	return e.Type == AlertEventFail && e.PrevStatus != nil && *e.PrevStatus == AlertResolved && e.NewStatus == AlertOpen
 }

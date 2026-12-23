@@ -27,12 +27,12 @@ func TestRenderersAlwaysExposeAuditFields(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now().UTC()
-	ruleJSON, err := json.Marshal(renderRule(&models.Rule{
+	ruleJSON, err := json.Marshal(&models.Rule{
 		ID: uuid.New(), Revision: "sha256:revision",
 		Name: "v1", TemplateKind: models.TemplateBalanceEquation, TemplateSpec: json.RawMessage(`{}`),
 		Enabled: true, Severity: models.SeverityMedium, PeriodType: models.PeriodTypeContinuous,
 		CreatedAt: now, UpdatedAt: now,
-	}))
+	})
 	require.NoError(t, err)
 	var rule map[string]any
 	require.NoError(t, json.Unmarshal(ruleJSON, &rule))
@@ -42,12 +42,12 @@ func TestRenderersAlwaysExposeAuditFields(t *testing.T) {
 	require.Contains(t, rule, "revision")
 	require.NotContains(t, rule, "contractVersion", "one contract: no stamp")
 
-	captureJSON, err := json.Marshal(renderCapture(&models.Capture{
+	captureJSON, err := json.Marshal(&models.Capture{
 		TransactionID: 1, RuleID: uuid.New(),
 		EvaluationID: uuid.New(), PeriodID: "continuous", TemplateKind: string(models.TemplateBalanceEquation),
 		Verdict: "pass", Trigger: "manual", CapturedAt: now, RuleRevision: "sha256:revision",
 		PIT: now, StartedAt: now, TransitionCount: 3, OccurrencesUnchanged: 2,
-	}))
+	})
 	require.NoError(t, err)
 	var capture map[string]any
 	require.NoError(t, json.Unmarshal(captureJSON, &capture))

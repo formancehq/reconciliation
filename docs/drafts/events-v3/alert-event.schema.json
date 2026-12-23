@@ -25,7 +25,7 @@
     },
     "AlertEvent": {
       "type": "object",
-      "required": ["id", "alertID", "type", "newStatus", "notify", "at", "createdAt"],
+      "required": ["id", "alertID", "type", "newStatus", "notify", "at", "isReopen", "createdAt"],
       "properties": {
         "id": {
           "type": "string",
@@ -81,7 +81,8 @@
         },
         "notify": { "type": "boolean", "description": "Always true for a published event." },
         "at": { "type": "string", "format": "date-time" },
-        "createdAt": { "type": "string", "format": "date-time" },
+        "isReopen": { "type": "boolean", "description": "True on a failure that opened a resolved or accepted alert again." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Copy of at." },
         "transactionID": {
           "type": "integer",
           "description": "The control ledger transaction that recorded the transition. A restore can reuse it: use id for identity."
@@ -90,7 +91,7 @@
     },
     "Alert": {
       "type": "object",
-      "required": ["id", "ruleID", "fingerprint", "periodID", "status", "severity", "firstSeenAt", "lastSeenAt", "occurrenceCount", "lastEvaluationID", "createdAt", "updatedAt"],
+      "required": ["id", "ruleID", "fingerprint", "periodID", "status", "severity", "firstSeenAt", "lastSeenAt", "occurrenceCount", "lastEvaluationID", "createdAt", "updatedAt", "version"],
       "properties": {
         "id": { "type": "string", "format": "uuid" },
         "ruleID": { "type": "string", "format": "uuid" },
@@ -112,7 +113,8 @@
         "snooze": { "$ref": "#/$defs/Snooze" },
         "labels": { "type": "object", "additionalProperties": { "type": "string" } },
         "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "version": { "type": "string", "pattern": "^[0-9]+$", "description": "alertVersion as a decimal string, as the API answers it." }
       }
     },
     "Actor": {

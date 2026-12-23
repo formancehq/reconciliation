@@ -468,7 +468,7 @@ func scenarioLists(r rules) {
 	errCode("captures with an inverted range", call("GET", "/rules/"+r.eq+"/captures?afterTransactionID=10&beforeTransactionID=11", nil), 400, "VALIDATION")
 	errCode("captures with a bad cursor", call("GET", "/rules/"+r.eq+"/captures?cursor=nope", nil), 400, "VALIDATION")
 	// A cursor that decodes, with a position the Ledger cannot read.
-	forged := base64.RawURLEncoding.EncodeToString([]byte(`{"list":"captures:` + r.eq + `","pageSize":10,"filters":{},"continue":"nope"}`))
+	forged := base64.RawURLEncoding.EncodeToString([]byte(`{"list":"/rules/` + r.eq + `/captures","pageSize":10,"filters":{},"continue":"nope"}`))
 	badCursor := call("GET", "/rules/"+r.eq+"/captures?cursor="+q(forged), nil)
 	errCode("captures with a cursor the Ledger refuses", badCursor, 400, "VALIDATION")
 	check("the refusal names the cursor", strings.Contains(badCursor.s("errorMessage"), "invalid cursor"), "%s", trunc(badCursor.Raw))

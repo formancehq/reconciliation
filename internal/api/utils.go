@@ -38,35 +38,30 @@ func readExpression(r *http.Request) (store.Expression, error) {
 }
 
 // readPage reads the page a list request asks for: from its cursor, or, on the
-// first page, from its parameters. list names the list read, with the rule or
-// the alert it belongs to: a cursor names its own, and another list refuses it
-// instead of resuming at a position that means nothing there. check runs on the
-// filters a cursor carries, which are client input like the parameters filters
-// reads.
-func readPage[F any](r *http.Request, list string, filters func(*http.Request) (F, error), check func(F) error) (page store.Page[F], err error) {
-	raw := r.URL.Query().Get(QueryKeyCursor)
-	if raw == "" {
-		if page.PageSize, err = getPageSize(r); err != nil {
-			return page, err
+// first page, from its parameters. The cursor names the list it belongs to by
+// its path: another list refuses it instead of resuming at a position that
+// means nothing there. A cursor is client input like the parameters, so check
+// runs on both.
+func readPage[F any](r *http.Request, filters func(*http.Request) (F, error), check func(F) error) (page store.Page[F], err error) {
+	if raw := r.URL.Query().Get(QueryKeyCursor); raw != "" {
+		if err := bunpaginate.UnmarshalCursor(raw, &page); err != nil {
+			return page, fmt.Errorf("invalid '%s' query param", QueryKeyCursor)
 		}
-		page.List = list
-		page.Filters, err = filters(r)
-		return page, err
+		if page.List != r.URL.Path {
+			return page, fmt.Errorf("invalid '%s' query param: it belongs to another list", QueryKeyCursor)
+		}
+		err = validateCursorPageSize(page.PageSize)
+	} else {
+		page.List = r.URL.Path
+		page.PageSize, err = getPageSize(r)
+		if err == nil {
+			page.Filters, err = filters(r)
+		}
 	}
-	if err := bunpaginate.UnmarshalCursor(raw, &page); err != nil {
-		return page, fmt.Errorf("invalid '%s' query param", QueryKeyCursor)
-	}
-	if page.List != list {
-		return page, fmt.Errorf("invalid '%s' query param: it belongs to another list", QueryKeyCursor)
-	}
-	err = validateCursorPageSize(page.PageSize)
 	if err == nil && check != nil {
 		err = check(page.Filters)
 	}
-	if err != nil {
-		return page, fmt.Errorf("invalid '%s' query param: %w", QueryKeyCursor, err)
-	}
-	return page, nil
+	return page, err
 }
 
 // alertEventsFilters reads an alert's timeline filter: view=changes keeps the
@@ -109,14 +104,9 @@ func capturesFilters(r *http.Request) (f store.CapturesFilters, err error) {
 	default:
 		return f, fmt.Errorf("invalid '%s' query param: asc or desc", QueryKeyOrder)
 	}
-	if err := validateCapturesFilters(f); err != nil {
-		return f, err
-	}
 	return f, nil
 }
 
-// validateCapturesFilters checks the captures filters, from the query or
-// from a cursor: a cursor is the caller's, so it is checked too.
 func validateCapturesFilters(f store.CapturesFilters) error {
 	if f.Verdict != "" && !models.Verdict(f.Verdict).Valid() {
 		return fmt.Errorf("invalid '%s' query param: pass, fail or error", QueryKeyVerdict)
@@ -152,22 +142,19 @@ func ruleActivitiesFilters(r *http.Request) (f store.RuleActivitiesFilters, err 
 			}
 		}
 	}
-	now := time.Now()
-	if err := validateRuleActivitiesFilters(f, now); err != nil {
-		return f, err
-	}
-	// Freeze an open end at the first page: the cursor then carries one
-	// window, and its later pages pass the same check.
+	// An open end runs to now: the cursor then carries one window, whatever
+	// the time its later pages are read at. One that starts later is empty.
 	if !f.StartTime.IsZero() && f.EndTime.IsZero() {
-		f.EndTime = now
+		if f.EndTime = time.Now(); !f.EndTime.After(f.StartTime) {
+			f.EndTime = f.StartTime.Add(time.Second)
+		}
 	}
 	return f, nil
 }
 
-// validateRuleActivitiesFilters checks a timeline's filters, on the first
-// page and on a cursor alike: a cursor is client input, and it must not widen
-// the window past MaxTimelineWindow.
-func validateRuleActivitiesFilters(f store.RuleActivitiesFilters, now time.Time) error {
+// validateRuleActivitiesFilters checks a timeline's filters. Its window has a
+// start and an end: the Ledger reads an open bound to the end of the ledger.
+func validateRuleActivitiesFilters(f store.RuleActivitiesFilters) error {
 	switch f.Category {
 	case "", "rule", "evaluation":
 	default:
@@ -179,10 +166,17 @@ func validateRuleActivitiesFilters(f store.RuleActivitiesFilters, now time.Time)
 	if (f.Verdict != "" || f.Period != "") && f.Category == "rule" {
 		return fmt.Errorf("'%s' and '%s' filter evaluations, not rule changes", QueryKeyVerdict, QueryKeyPeriod)
 	}
-	if !f.StartTime.IsZero() && !f.EndTime.IsZero() && !f.EndTime.After(f.StartTime) {
+	days := int(MaxTimelineWindow.Hours() / 24)
+	switch {
+	case f.StartTime.IsZero() && f.EndTime.IsZero():
+	case f.StartTime.IsZero() || f.EndTime.IsZero():
+		return fmt.Errorf("'%s' needs a '%s': a window spans %d days at most", QueryKeyEndTime, QueryKeyStartTime, days)
+	case !f.EndTime.After(f.StartTime):
 		return fmt.Errorf("'%s' must be after '%s'", QueryKeyEndTime, QueryKeyStartTime)
+	case f.EndTime.Sub(f.StartTime) > MaxTimelineWindow:
+		return fmt.Errorf("a window spans %d days at most, from '%s' to '%s' (or to now)", days, QueryKeyStartTime, QueryKeyEndTime)
 	}
-	return checkTimelineWindow(f.StartTime, f.EndTime, now)
+	return nil
 }
 
 // MaxTimelineWindow caps a timeline's time window at one month (owner,
@@ -191,19 +185,3 @@ func validateRuleActivitiesFilters(f store.RuleActivitiesFilters, now time.Time)
 // grows with the window, whatever the rule. Open bounds are materialized too,
 // so a window needs a start, and an open end runs to now.
 const MaxTimelineWindow = 31 * 24 * time.Hour
-
-func checkTimelineWindow(start, end, now time.Time) error {
-	if start.IsZero() {
-		if !end.IsZero() {
-			return fmt.Errorf("'%s' needs a '%s': a window spans %d days at most", QueryKeyEndTime, QueryKeyStartTime, int(MaxTimelineWindow.Hours()/24))
-		}
-		return nil
-	}
-	if end.IsZero() {
-		end = now
-	}
-	if end.Sub(start) > MaxTimelineWindow {
-		return fmt.Errorf("a window spans %d days at most, from '%s' to '%s' (or to now)", int(MaxTimelineWindow.Hours()/24), QueryKeyStartTime, QueryKeyEndTime)
-	}
-	return nil
-}

@@ -324,14 +324,14 @@ func TestReplayWithoutWhatItNeeds(t *testing.T) {
 	t.Parallel()
 	b := service.NewPortService(memstate.New(), templates.DefaultRegistry(), nil)
 	held := controlstate.Claimed{Seq: 7, Fields: map[string]string{claimFingerprint: "fp"}}
-	for name, replay := range map[string]replayFunc{"create": replayCreatedRule, "evaluate": replayEvaluation} {
+	for name, replay := range map[string]replayFunc{"create": replayCreatedRule(b), "evaluate": replayEvaluation(b)} {
 		t.Run(name, func(t *testing.T) {
 			rctx := chi.NewRouteContext()
 			rctx.URLParams.Add("ruleID", uuid.NewString())
 			r := httptest.NewRequest(http.MethodPost, "/", nil)
 			r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
 			rec := httptest.NewRecorder()
-			serveClaim(rec, r, b, replay, held, "fp")
+			serveClaim(rec, r, replay, held, "fp")
 			require.Equal(t, http.StatusInternalServerError, rec.Code, "a marker of the route always names its entity")
 			assert.Equal(t, ErrInternal, errorCode(t, rec))
 		})

@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -91,6 +92,7 @@ func ruleOf(id uuid.UUID, e, seq controlstate.Entry) (*models.Rule, error) {
 			Since:        d.stamp(rulelife.FieldRunningSince, seq.Fields[rulelife.FieldRunningSince]),
 			AlertCount:   int(d.int(rulelife.FieldRunningAlerts)),
 		}
+		r.Running.Interrupted = time.Since(r.Running.Since) > models.RunningTimeout
 		if d.err != nil {
 			return nil, fmt.Errorf("rule %s: %w", id, d.err)
 		}

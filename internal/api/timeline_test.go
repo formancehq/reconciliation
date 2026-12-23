@@ -118,6 +118,29 @@ func TestRuleTimelineRejectsBadFilters(t *testing.T) {
 	}
 }
 
+// A window that starts after now is empty, whether its end is given or not: the
+// console sends the day a person picks.
+func TestRuleTimelineOfAWindowNotStartedYet(t *testing.T) {
+	t.Parallel()
+	h, l := memstateRouter(t)
+	l.set("control", 50)
+	created := do(t, h, http.MethodPost, "/rules", parityRule)
+	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+	var rule sharedapi.BaseResponse[ruleResponse]
+	sharedapi.Decode(t, created.Body, &rule)
+	start := time.Now().Add(24 * time.Hour).UTC()
+	for _, query := range []string{
+		"startTime=" + start.Format(time.RFC3339),
+		"startTime=" + start.Format(time.RFC3339) + "&endTime=" + start.Add(time.Hour).Format(time.RFC3339),
+	} {
+		rec := do(t, h, http.MethodGet, "/rules/"+rule.Data.ID+"/timeline?"+query, "")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var body sharedapi.BaseResponse[map[string]any]
+		sharedapi.Decode(t, rec.Body, &body)
+		assert.Empty(t, body.Cursor.Data)
+	}
+}
+
 // TestRuleTimelineCursorIsChecked: a cursor is the caller's input, so its
 // filters pass the first page's checks, the one-month window included.
 func TestRuleTimelineCursorIsChecked(t *testing.T) {
@@ -125,7 +148,7 @@ func TestRuleTimelineCursorIsChecked(t *testing.T) {
 	id := uuid.New()
 	end := time.Now().UTC().Truncate(time.Second)
 	cursor := func(f store.RuleActivitiesFilters) string {
-		return bunpaginate.EncodeCursor(store.Page[store.RuleActivitiesFilters]{List: "timeline:" + id.String(), PageSize: 10, Filters: f})
+		return bunpaginate.EncodeCursor(store.Page[store.RuleActivitiesFilters]{List: "/rules/" + id.String() + "/timeline", PageSize: 10, Filters: f})
 	}
 	for name, f := range map[string]store.RuleActivitiesFilters{
 		"a window over a month":     {StartTime: end.Add(-MaxTimelineWindow - time.Second), EndTime: end},
@@ -215,14 +238,13 @@ func TestCheckTimelineWindow(t *testing.T) {
 		{"no bound", time.Time{}, time.Time{}, true},
 		{"a closed month", now.Add(-month), now, true},
 		{"a second too long", now.Add(-month - time.Second), now, false},
-		{"an open end within a month", now.Add(-month), time.Time{}, true},
-		{"an open end older than a month", now.Add(-month - time.Second), time.Time{}, false},
+		{"an open end, which only a cursor can hold", now.Add(-month), time.Time{}, false},
 		{"an open start", time.Time{}, now, false},
 		{"a month in the past", now.AddDate(0, -6, 0), now.AddDate(0, -6, 0).Add(month), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			err := checkTimelineWindow(tc.start, tc.end, now)
+			err := validateRuleActivitiesFilters(store.RuleActivitiesFilters{StartTime: tc.start, EndTime: tc.end})
 			if tc.ok {
 				assert.NoError(t, err)
 			} else {

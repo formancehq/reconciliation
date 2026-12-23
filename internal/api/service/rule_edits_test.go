@@ -166,7 +166,7 @@ func TestRuleLabelsReachItsAlerts(t *testing.T) {
 	})
 	require.NoError(t, err)
 	f.l.failErr = errors.New("ledger down")
-	ev, err := f.svc.EvaluateRule(ctx, other.ID, EvaluateRuleRequest{})
+	ev, err := f.svc.EvaluateRule(ctx, other.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.VerdictError, ev.Verdict)
 	assert.Equal(t, labels, f.onlyAlert(other.ID).Labels, "the evaluation-failure alert")

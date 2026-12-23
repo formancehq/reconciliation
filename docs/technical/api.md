@@ -83,7 +83,7 @@ message that names `tolerances`.
 
 **Strict bodies.** Every request body and template spec refuses a field it does not know
 (`400`), so a misspelled or retired field fails instead of being ignored. A body above 1 MiB is
-refused too.
+refused too. A request without a body reads as `{}`: what the operation requires says so.
 
 ### Create exchange-rate bounds
 
@@ -763,7 +763,7 @@ answers `400`.
 { "note": "investigating" }
 ```
 
-`OPEN → ACKNOWLEDGED`. Any other status returns `409 INVALID_TRANSITION`.
+`OPEN → ACKNOWLEDGED`. Any other status returns `409 INVALID_TRANSITION`. The body is optional.
 
 **Which version.** Every alert action takes `If-Match`, optional: with it, the action applies only
 to the version read; without it, to the alert's current state (see
@@ -786,7 +786,7 @@ auth, the action is recorded as `anonymous`, with `actor.source = "anonymous"`.
 }
 ```
 
-`note` is optional. The alert must be open or acknowledged (`409 INVALID_TRANSITION` otherwise).
+The body and its fields are optional. The alert must be open or acknowledged (`409 INVALID_TRANSITION` otherwise).
 The result is `RESOLVED` with `resolution.kind = "fixed_by_booking"`.
 
 **The check.** On a `continuous` rule that is on, the service first runs an evaluation. If the gap

@@ -128,11 +128,10 @@ type Schedule struct {
 // Rule is the customer-facing entity: a template + spec + schedule + delivery.
 type Rule struct {
 	ID       uuid.UUID `json:"id"`
-	Revision string    `json:"-"`
+	Revision string    `json:"revision,omitempty"`
 	// StateVersion is the rule's version on the control ledger (its V
-	// balance, RFC 0022), which the API serves as its ETag. Zero on a store
-	// that has no versions.
-	StateVersion uint64            `json:"-"`
+	// balance, RFC 0022) and its ETag: send it back quoted in If-Match.
+	StateVersion uint64            `json:"version,string"`
 	Name         string            `json:"name"`
 	TemplateKind TemplateKind      `json:"templateKind"`
 	TemplateSpec json.RawMessage   `json:"templateSpec"`
@@ -159,17 +158,19 @@ type Rule struct {
 	LastEvaluationID uuid.UUID `json:"lastEvaluationID,omitzero"`
 	// Running is the evaluation that is writing its alerts in several batches,
 	// or that was cut short while it did. Nil otherwise.
-	Running *RunningEvaluation `json:"-"`
+	Running *RunningEvaluation `json:"runningEvaluation,omitempty"`
 	// Alerts is the rule's live alert tally, read with a page of the rules
-	// list. Nil elsewhere: not read, never zero.
-	Alerts *AlertCounts `json:"-"`
+	// list. Absent elsewhere: not read, never zero.
+	Alerts *AlertCounts `json:"alerts,omitempty"`
 }
 
 // RunningEvaluation describes an evaluation whose capture is not written yet.
 type RunningEvaluation struct {
-	EvaluationID uuid.UUID
-	Since        time.Time // when it finished reading its sources
-	AlertCount   int       // how many alerts it writes
+	EvaluationID uuid.UUID `json:"evaluationID"`
+	Since        time.Time `json:"since"`      // when it finished reading its sources
+	AlertCount   int       `json:"alertCount"` // how many alerts it writes
+	// Interrupted is true past RunningTimeout: nothing writes any more.
+	Interrupted bool `json:"interrupted"`
 }
 
 // RunningTimeout is how long after its read an evaluation counts as running.

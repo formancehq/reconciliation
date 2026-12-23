@@ -7,15 +7,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/templates"
 )
 
-// EvaluateRuleRequest describes an on-demand evaluation. It runs at the
-// service's clock: ledger reads are live (ADR-003), so an evaluation belongs
-// to the period of its own run time and records it as its read time.
-//   - Trigger records what fired the evaluation on the capture record; defaults
-//     to manual.
-type EvaluateRuleRequest struct {
-	Trigger string
-}
-
 // Evaluation trigger values recorded on the capture (ADR-003).
 const (
 	TriggerScheduled = "scheduled"

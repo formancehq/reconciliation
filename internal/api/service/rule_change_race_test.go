@@ -39,7 +39,7 @@ func (c *changedAfterRead) Load(ctx context.Context, keys ...controlstate.Key) (
 func TestPortAnEvaluationUsesTheRuleItCommitsAfter(t *testing.T) {
 	runs := map[string]func(*PortService, uuid.UUID, time.Time) (*models.Capture, error){
 		"run now": func(s *PortService, id uuid.UUID, _ time.Time) (*models.Capture, error) {
-			return s.EvaluateRule(context.Background(), id, EvaluateRuleRequest{})
+			return s.EvaluateRule(context.Background(), id)
 		},
 		"scheduled": func(s *PortService, id uuid.UUID, at time.Time) (*models.Capture, error) {
 			_, err := s.EvaluateScheduled(context.Background(), id, at)

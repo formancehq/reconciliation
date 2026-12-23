@@ -143,7 +143,7 @@ func TestEvaluateRule_Nominal(t *testing.T) {
 		TemplateKind: "balance_equation", Verdict: "pass", Trigger: "manual",
 		CapturedAt: time.Now().UTC(), StartedAt: time.Now().UTC(),
 	}
-	mockSvc.EXPECT().EvaluateRule(gomock.Any(), id, gomock.Any()).Return(resp, nil)
+	mockSvc.EXPECT().EvaluateRule(gomock.Any(), id).Return(resp, nil)
 
 	r := httptest.NewRequest(http.MethodPost, "/rules/"+id.String()+"/evaluate", bytes.NewReader([]byte(`{}`)))
 	rec := httptest.NewRecorder()
@@ -163,7 +163,7 @@ func TestEvaluateRule_DisabledRuleConflicts(t *testing.T) {
 	router := newRouter(mockSvc, sharedapi.ServiceInfo{}, ModuleInfo{}, auth.NewNoAuth(), AuthConfig{}, nil, publish.InMemory(), audit.Config{}, discardLogger)
 
 	id := uuid.New()
-	mockSvc.EXPECT().EvaluateRule(gomock.Any(), id, gomock.Any()).Return(nil, fmt.Errorf("%w: turn rule %s on to evaluate it", service.ErrRuleDisabled, id))
+	mockSvc.EXPECT().EvaluateRule(gomock.Any(), id).Return(nil, fmt.Errorf("%w: turn rule %s on to evaluate it", service.ErrRuleDisabled, id))
 
 	r := httptest.NewRequest(http.MethodPost, "/rules/"+id.String()+"/evaluate", bytes.NewReader([]byte(`{}`)))
 	rec := httptest.NewRecorder()
@@ -391,7 +391,7 @@ func TestListAlertEvents_Nominal(t *testing.T) {
 	resolved := models.AlertResolved
 	cursor := &bunpaginate.Cursor[models.AlertEvent]{
 		Data: []models.AlertEvent{
-			{ID: uuid.New(), AlertID: id, Type: models.AlertEventFail, PrevStatus: &resolved, NewStatus: models.AlertOpen, At: time.Now().UTC()},
+			{ID: uuid.New(), AlertID: id, Type: models.AlertEventFail, PrevStatus: &resolved, NewStatus: models.AlertOpen, IsReopen: true, At: time.Now().UTC()},
 			{ID: uuid.New(), AlertID: id, Type: models.AlertEventFail, NewStatus: models.AlertOpen, At: time.Now().UTC().Add(-time.Hour)},
 		},
 	}
@@ -405,7 +405,6 @@ func TestListAlertEvents_Nominal(t *testing.T) {
 	var got sharedapi.BaseResponse[alertEventResponse]
 	sharedapi.Decode(t, rec.Body, &got)
 	require.Len(t, got.Cursor.Data, 2)
-	// First event was a reopen — predicate must propagate to the response.
 	require.True(t, got.Cursor.Data[0].IsReopen)
 	require.False(t, got.Cursor.Data[1].IsReopen)
 }
@@ -683,26 +682,19 @@ func TestRenderRule_Liveness(t *testing.T) {
 	t.Parallel()
 
 	at := time.Now().UTC().Truncate(time.Second)
-	rendered := renderRule(&models.Rule{ID: uuid.New(), LastEvaluatedAt: &at, LastVerdict: "error", LastEvaluationID: uuid.MustParse("01a25560-8468-7340-8f8d-804adf1d28b2")})
+	body, err := json.Marshal(&models.Rule{ID: uuid.New(), LastEvaluatedAt: &at, LastVerdict: "error", LastEvaluationID: uuid.MustParse("01a25560-8468-7340-8f8d-804adf1d28b2")})
+	require.NoError(t, err)
+	var rendered ruleResponse
+	require.NoError(t, json.Unmarshal(body, &rendered))
 	require.Equal(t, "01a25560-8468-7340-8f8d-804adf1d28b2", rendered.LastEvaluationID)
 	require.NotNil(t, rendered.LastEvaluatedAt)
 	require.True(t, at.Equal(*rendered.LastEvaluatedAt))
-	require.Equal(t, "error", string(rendered.LastVerdict))
+	require.Equal(t, "error", rendered.LastVerdict)
 
-	body, err := json.Marshal(renderRule(&models.Rule{ID: uuid.New()}))
+	body, err = json.Marshal(&models.Rule{ID: uuid.New()})
 	require.NoError(t, err)
 	require.NotContains(t, string(body), "lastEvaluatedAt", "never evaluated must read as unknown, not as a run at the zero instant")
 	require.NotContains(t, string(body), "lastVerdict")
-}
-
-// The ETags are the control-ledger versions, nothing else: no hash of the
-// lifecycle and no configuration revision stands in when a version is missing.
-func TestETagsAreTheControlLedgerVersions(t *testing.T) {
-	t.Parallel()
-	require.Equal(t, "7", alertVersion(&models.Alert{StateVersion: 7, Status: models.AlertOpen}))
-	require.Empty(t, alertVersion(&models.Alert{Status: models.AlertOpen}))
-	require.Equal(t, `"3"`, ruleETag(&models.Rule{StateVersion: 3, Revision: "sha256:ab"}))
-	require.Empty(t, ruleETag(&models.Rule{Revision: "sha256:ab"}))
 }
 
 // An alert action whose If-Match is stale answers 409 CONFLICT with the
@@ -726,7 +718,7 @@ func TestAckAlert_StaleIfMatchConflicts(t *testing.T) {
 	router.ServeHTTP(rec, r)
 
 	require.Equal(t, http.StatusConflict, rec.Code)
-	require.Equal(t, `"`+alertVersion(current)+`"`, rec.Header().Get("ETag"))
+	require.Equal(t, `"2"`, rec.Header().Get("ETag"))
 	var e sharedapi.ErrorResponse
 	sharedapi.Decode(t, rec.Body, &e)
 	require.EqualValues(t, ErrConflict, e.ErrorCode)
@@ -748,13 +740,13 @@ func TestAckAlert_CurrentIfMatchApplies(t *testing.T) {
 	mockSvc.EXPECT().AckAlert(gomock.Any(), id, gomock.Any()).Return(&after, nil)
 
 	r := httptest.NewRequest(http.MethodPost, "/alerts/"+id.String()+"/ack", strings.NewReader(`{}`))
-	r.Header.Set("If-Match", `"`+alertVersion(before)+`"`)
+	r.Header.Set("If-Match", `"1"`)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, r)
 
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, `"`+alertVersion(&after)+`"`, rec.Header().Get("ETag"))
+	require.Equal(t, `"2"`, rec.Header().Get("ETag"))
 	var got sharedapi.BaseResponse[alertResponse]
 	sharedapi.Decode(t, rec.Body, &got)
-	require.Equal(t, alertVersion(&after), got.Data.Version)
+	require.Equal(t, "2", got.Data.Version)
 }

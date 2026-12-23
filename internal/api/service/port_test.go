@@ -92,7 +92,7 @@ func (f *portFixture) rule(enabled bool) *models.Rule {
 
 func (f *portFixture) evaluate(id uuid.UUID) *models.Capture {
 	f.t.Helper()
-	ev, err := f.svc.EvaluateRule(f.t.Context(), id, EvaluateRuleRequest{})
+	ev, err := f.svc.EvaluateRule(f.t.Context(), id)
 	require.NoError(f.t, err)
 	return ev
 }
@@ -181,7 +181,7 @@ func TestPortRuleLifecycle(t *testing.T) {
 
 	off := false
 	require.NoError(t, patchErr(f.svc.PatchRule(ctx, r.ID, store.RulePatch{Enabled: &off})))
-	_, err = f.svc.EvaluateRule(ctx, r.ID, EvaluateRuleRequest{})
+	_, err = f.svc.EvaluateRule(ctx, r.ID)
 	require.ErrorIs(t, err, ErrRuleDisabled)
 
 	acts, err := f.svc.ListRuleActivities(ctx, r.ID, store.Page[store.RuleActivitiesFilters]{})
@@ -510,7 +510,7 @@ func TestAnAcceptanceEndsWhenTheRuleChecksSomethingElse(t *testing.T) {
 				require.Nil(t, a.Resolution)
 				events, err := f.svc.ListAlertEvents(t.Context(), a.ID, store.Page[store.AlertEventsFilters]{})
 				require.NoError(t, err)
-				assert.True(t, events.Data[0].IsReopen())
+				assert.True(t, events.Data[0].IsReopen)
 				assert.Contains(t, string(events.Data[0].Payload), `"reason":"rule_changed"`)
 			})
 		}

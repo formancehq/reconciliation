@@ -100,7 +100,7 @@ func TestReplayedEvaluationReadsOneRecord(t *testing.T) {
 	f.evaluate(r.ID)
 
 	in := controlstate.NewClaimIntent("eval-1", map[string]string{"operation": "evaluate"})
-	first, err := f.svc.EvaluateRule(controlstate.WithClaimIntent(t.Context(), in), r.ID, EvaluateRuleRequest{})
+	first, err := f.svc.EvaluateRule(controlstate.WithClaimIntent(t.Context(), in), r.ID)
 	require.NoError(t, err)
 	marker := in.Committed()
 	require.NotZero(t, marker, "the evaluation committed its claim marker")
@@ -237,7 +237,7 @@ func TestAHealthyEvaluationReadsItsStateOnce(t *testing.T) {
 	svc := f.serviceOn(cs)
 	r := f.rule(true)
 	f.l.balances["control"]["USD/2"] = big.NewInt(100)
-	c, err := svc.EvaluateRule(t.Context(), r.ID, EvaluateRuleRequest{})
+	c, err := svc.EvaluateRule(t.Context(), r.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.VerdictPass, c.Verdict)
 	require.EqualValues(t, 1, cs.loads.Load())
@@ -267,7 +267,7 @@ func TestARetriedEvaluationTakesTheRulesNewPeriod(t *testing.T) {
 		f.corrupt(ruleKey, rulelife.FieldPeriodType, string(models.PeriodTypeDaily))
 		f.corrupt(seqKey, "touched", "yes") // a rule change moves both
 	}}
-	c, err := f.serviceOn(cs).EvaluateRule(t.Context(), r.ID, EvaluateRuleRequest{})
+	c, err := f.serviceOn(cs).EvaluateRule(t.Context(), r.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.PeriodTypeDaily.PeriodID(f.clock), c.PeriodID)
 	require.Equal(t, c.PeriodID, f.onlyAlert(r.ID).PeriodID)
@@ -280,7 +280,7 @@ func TestAnUnreadableRuleIsRecordedAsAFailedEvaluation(t *testing.T) {
 	r := f.rule(true)
 	ruleKey, _ := rulelife.Keys(r.ID.String())
 	f.corrupt(ruleKey, ruleCreatedAt, "yesterday")
-	c, err := f.svc.EvaluateRule(t.Context(), r.ID, EvaluateRuleRequest{})
+	c, err := f.svc.EvaluateRule(t.Context(), r.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.VerdictError, c.Verdict)
 	require.Contains(t, c.Error, ruleCreatedAt)

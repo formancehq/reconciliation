@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -349,4 +350,30 @@ func TestResolvingAResolvedAlertIsAnInvalidTransition(t *testing.T) {
 	again := resolve()
 	require.Equal(t, http.StatusConflict, again.Code, again.Body.String())
 	require.Contains(t, again.Body.String(), "INVALID_TRANSITION")
+}
+
+// A request without a body reads as an empty one: what the operation requires
+// says so, and nothing else does.
+func TestARequestWithoutABodyReadsAsAnEmptyOne(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]int{
+		"POST /rules":               http.StatusBadRequest,
+		"POST /rules/preview":       http.StatusBadRequest,
+		"PATCH /rules/{rule}":       http.StatusOK,
+		"POST /alerts/{id}/accept":  http.StatusBadRequest,
+		"POST /alerts/{id}/snooze":  http.StatusBadRequest,
+		"POST /alerts/{id}/resolve": http.StatusConflict, // the check still fails
+		"POST /alerts/{id}/ack":     http.StatusOK,
+	} {
+		for _, body := range []string{"", "{}"} {
+			h, _ := memstateRouter(t)
+			a := openAlert(t, h)
+			method, target, _ := strings.Cut(strings.NewReplacer("{rule}", a.RuleID, "{id}", a.ID).Replace(path), " ")
+			rec := do(t, h, method, target, body)
+			assert.Equal(t, want, rec.Code, "%s with the body %q: %s", path, body, rec.Body.String())
+			if method == http.MethodPatch {
+				assert.Equal(t, `"1"`, rec.Header().Get("ETag"), "nothing changed")
+			}
+		}
+	}
 }

@@ -49,7 +49,7 @@ func TestPortARefusedEvaluationIsRecorded(t *testing.T) {
 	r := f.rule(true)
 	f.svc.cs = limitCS{f.cs}
 
-	c, err := f.svc.EvaluateRule(t.Context(), r.ID, EvaluateRuleRequest{})
+	c, err := f.svc.EvaluateRule(t.Context(), r.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "error", string(c.Verdict))
 	assert.Equal(t, alertlife.StageCommit, c.FailedStage)

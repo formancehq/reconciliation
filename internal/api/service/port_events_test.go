@@ -59,6 +59,8 @@ type publishedEvent struct {
 			ID         string  `json:"id"`
 			NewStatus  string  `json:"newStatus"`
 			PrevStatus *string `json:"prevStatus"`
+			At         string  `json:"at"`
+			CreatedAt  string  `json:"createdAt"`
 		} `json:"event"`
 	}
 }
@@ -115,6 +117,8 @@ func TestEventRelayPublishesEachAlertEventOnce(t *testing.T) {
 		assert.Equal(t, ev.Payload.Event.ID, ev.ID, "the message UUID is the stored event ID")
 		assert.Equal(t, a.ID.String(), ev.Payload.Alert.ID)
 		assert.NotZero(t, ev.Payload.AlertVersion)
+		assert.NotEmpty(t, ev.Payload.Event.At)
+		assert.Equal(t, ev.Payload.Event.At, ev.Payload.Event.CreatedAt)
 	}
 	assert.Nil(t, got[0].Payload.Event.PrevStatus, "an open has no previous status")
 	require.NotNil(t, got[1].Payload.Event.PrevStatus)

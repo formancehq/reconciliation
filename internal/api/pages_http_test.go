@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/base64"
 	"math"
 	"net/http"
 	"net/url"
@@ -65,7 +66,7 @@ func TestCapturesPageThroughTheAPI(t *testing.T) {
 	assert.Equal(t, ErrValidation, errorCode(t, bad))
 
 	// A cursor whose continuation the store cannot read is a bad request.
-	tampered := store.Page[store.CapturesFilters]{List: "captures:" + rule.Data.ID, PageSize: 2, Continue: "not-a-position"}
+	tampered := store.Page[store.CapturesFilters]{List: "/rules/" + rule.Data.ID + "/captures", PageSize: 2, Continue: "not-a-position"}
 	rec := do(t, h, http.MethodGet, path+"?cursor="+url.QueryEscape(bunpaginate.EncodeCursor(tampered)), "")
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 }
@@ -120,7 +121,7 @@ func TestCapturesByTransactionRange(t *testing.T) {
 	}
 
 	// A cursor is the caller's: its range is checked like the query's.
-	tampered := store.Page[store.CapturesFilters]{List: "captures:" + rule.Data.ID, PageSize: 2, Filters: store.CapturesFilters{AfterTransactionID: 9, BeforeTransactionID: 10}}
+	tampered := store.Page[store.CapturesFilters]{List: "/rules/" + rule.Data.ID + "/captures", PageSize: 2, Filters: store.CapturesFilters{AfterTransactionID: 9, BeforeTransactionID: 10}}
 	rec := do(t, h, http.MethodGet, path+"?cursor="+url.QueryEscape(bunpaginate.EncodeCursor(tampered)), "")
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	tampered.Filters = store.CapturesFilters{AfterTransactionID: math.MaxUint64, BeforeTransactionID: 5}
@@ -198,5 +199,9 @@ func TestACursorReadsItsOwnListOnly(t *testing.T) {
 			assert.Equal(t, http.StatusBadRequest, rec.Code, "%s refuses the cursor of %s", to, from)
 			assert.Contains(t, errorMessage(t, rec), "it belongs to another list")
 		}
+	}
+	for _, to := range lists {
+		rec := do(t, h, http.MethodGet, to+"?cursor="+base64.RawURLEncoding.EncodeToString([]byte(`{"pageSize":2}`)), "")
+		assert.Equal(t, http.StatusBadRequest, rec.Code, "%s refuses a cursor that names no list", to)
 	}
 }

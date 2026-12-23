@@ -77,7 +77,8 @@ Example `RESOLVED_ALERT` payload, after a corrective booking:
     },
     "labels": { "team": "treasury" },
     "createdAt": "2026-12-01T09:00:00Z",
-    "updatedAt": "2026-12-01T14:05:12Z"
+    "updatedAt": "2026-12-01T14:05:12Z",
+    "version": "7"
   },
   "alertVersion": 7,
   "event": {
@@ -99,6 +100,7 @@ Example `RESOLVED_ALERT` payload, after a corrective booking:
     },
     "notify": true,
     "at": "2026-12-01T14:05:12Z",
+    "isReopen": false,
     "createdAt": "2026-12-01T14:05:12Z",
     "transactionID": 4182
   }

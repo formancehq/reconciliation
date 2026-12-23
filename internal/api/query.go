@@ -84,26 +84,5 @@ func validateQueryParams(rawQuery string, allowed ...string) error {
 		return nil
 	}
 
-	noun := "parameter"
-	if len(unknown) > 1 {
-		noun = "parameters"
-	}
-
-	return fmt.Errorf("unknown query %s %s: this endpoint %s", noun, strings.Join(unknown, ", "), describeAllowedParams(allowed))
-}
-
-// describeAllowedParams names the accepted parameters in sorted order, with a
-// serial comma.
-func describeAllowedParams(allowed []string) string {
-	names := slices.Sorted(slices.Values(allowed))
-	switch len(names) {
-	case 0:
-		return "reads no query parameters"
-	case 1:
-		return "reads only " + names[0]
-	case 2:
-		return "reads only " + names[0] + " and " + names[1]
-	default:
-		return "reads only " + strings.Join(names[:len(names)-1], ", ") + ", and " + names[len(names)-1]
-	}
+	return fmt.Errorf("unknown query parameter %s: this endpoint reads only %s", strings.Join(unknown, ", "), strings.Join(slices.Sorted(slices.Values(allowed)), ", "))
 }

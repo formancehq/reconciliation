@@ -32,21 +32,3 @@ func TestAlertEventType_WireLiterals(t *testing.T) {
 	require.Equal(t, AlertEventType("resolve"), AlertEventResolve)
 	require.Equal(t, AlertEventType("accept"), AlertEventAccept)
 }
-
-// TestAlertEvent_IsReopen: a fail event that takes the alert from RESOLVED to
-// OPEN is a reopen; every other fail event is not.
-func TestAlertEvent_IsReopen(t *testing.T) {
-	resolved := AlertResolved
-	open := AlertOpen
-	reopen := &AlertEvent{Type: AlertEventFail, PrevStatus: &resolved, NewStatus: AlertOpen}
-	require.True(t, reopen.IsReopen())
-
-	initialOpen := &AlertEvent{Type: AlertEventFail, PrevStatus: nil, NewStatus: AlertOpen}
-	require.False(t, initialOpen.IsReopen(), "first-ever fail is not a reopen")
-
-	updateOnOpen := &AlertEvent{Type: AlertEventFail, PrevStatus: &open, NewStatus: AlertOpen}
-	require.False(t, updateOnOpen.IsReopen(), "fail on already-open is not a reopen")
-
-	repeatOnAccepted := &AlertEvent{Type: AlertEventFail, PrevStatus: &resolved, NewStatus: AlertResolved}
-	require.False(t, repeatOnAccepted.IsReopen(), "a fail an acceptance covers is not a reopen")
-}

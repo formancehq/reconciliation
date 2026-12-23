@@ -21,12 +21,12 @@ type PreviewRuleRequest struct {
 // balances. Result is pass, fail or error, like an evaluation's; Evidence has
 // the capture evidence format. Nothing of it is stored.
 type RulePreview struct {
-	Result    models.EvaluationResult
-	Evidence  json.RawMessage
-	Error     string
-	PIT       time.Time
-	StartedAt time.Time
-	EndedAt   time.Time
+	Result    models.EvaluationResult `json:"result"`
+	Evidence  json.RawMessage         `json:"evidence,omitempty"`
+	Error     string                  `json:"error,omitempty"`
+	PIT       time.Time               `json:"pit"`
+	StartedAt time.Time               `json:"startedAt"`
+	EndedAt   time.Time               `json:"endedAt"`
 }
 
 // PreviewRule evaluates a rule configuration on the current balances without

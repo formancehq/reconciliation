@@ -135,7 +135,7 @@ func (s *scenario) step() {
 	id := s.rules[i]
 	switch {
 	case die < 45:
-		_, err := s.svc.EvaluateRule(ctx, id, EvaluateRuleRequest{})
+		_, err := s.svc.EvaluateRule(ctx, id)
 		s.did(err, "evaluate rule %d", i)
 	case die < 52:
 		outcome, err := s.svc.EvaluateScheduled(ctx, id, s.clock.Truncate(time.Hour))
@@ -382,7 +382,7 @@ func (s *scenario) settleRule(i int, rule *models.Rule) {
 		}
 	}
 
-	c, err := s.svc.EvaluateRule(ctx, rule.ID, EvaluateRuleRequest{})
+	c, err := s.svc.EvaluateRule(ctx, rule.ID)
 	require.NoError(s.t, err, "rule %d", i)
 	_, seq := rulelife.Keys(id)
 	after, err := s.cs.Load(ctx, alertlife.MetaKey(id), seq)

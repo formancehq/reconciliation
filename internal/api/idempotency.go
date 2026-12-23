@@ -54,17 +54,15 @@ const (
 	claimOperation   = "op"
 )
 
-// claimService is what the middleware needs from the service.
-type claimService interface {
-	LookupClaim(ctx context.Context, ref string) (controlstate.Claimed, bool, error)
-	ReadClaim(ctx context.Context, seq uint64) (controlstate.Claimed, error)
-	CommitClaim(ctx context.Context, in *controlstate.ClaimIntent) error
-}
-
 // replayFunc answers the replay of a request that was carried out: it reads
 // what the request acted on, as it stands now, and answers with the
 // operation's success status. held is the request's marker.
-type replayFunc func(w http.ResponseWriter, r *http.Request, svc backend.Service, held controlstate.Claimed)
+type replayFunc func(w http.ResponseWriter, r *http.Request, held controlstate.Claimed)
+
+// readAgain replays a write on the rule or alert of its path: the GET of it.
+func readAgain(get http.HandlerFunc) replayFunc {
+	return func(w http.ResponseWriter, r *http.Request, _ controlstate.Claimed) { get(w, r) }
+}
 
 // idempotent wraps a write route. op names the operation: its method and
 // route pattern.
@@ -80,12 +78,6 @@ func idempotent(svc backend.Service, op string, replay replayFunc, next http.Han
 			api.BadRequest(w, ErrValidation, err)
 			return
 		}
-		cl, ok := svc.(claimService)
-		if !ok {
-			// A service without a control ledger keeps no markers.
-			next(w, r)
-			return
-		}
 		body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxRequestBodySize))
 		if err != nil {
 			badBody(w, err)
@@ -97,15 +89,15 @@ func idempotent(svc backend.Service, op string, replay replayFunc, next http.Han
 		fp := fingerprint(r, op, body)
 		ctx := r.Context()
 		log := v5log.FromContext(ctx)
-		answer := func(held controlstate.Claimed) { serveClaim(w, r, svc, replay, held, fp) }
+		serve := func(held controlstate.Claimed) { serveClaim(w, r, replay, held, fp) }
 
-		held, found, err := cl.LookupClaim(ctx, ref)
+		held, found, err := svc.LookupClaim(ctx, ref)
 		if err != nil {
 			claimUnavailable(w, log, "lookup of "+op, err)
 			return
 		}
 		if found {
-			answer(held)
+			serve(held)
 			return
 		}
 
@@ -116,32 +108,32 @@ func idempotent(svc backend.Service, op string, replay replayFunc, next http.Han
 		_, lost := in.ClaimedBy()
 		switch wroteNothing := in.Committed() == 0 && !lost; {
 		case wroteNothing && rec.succeeded():
-			if err := cl.CommitClaim(ctx, in); err != nil && !errors.Is(err, controlstate.ErrClaimed) {
+			if err := svc.CommitClaim(ctx, in); err != nil && !errors.Is(err, controlstate.ErrClaimed) {
 				// The client still gets its answer; a retry runs again.
 				log.Errorf("idempotency: recording the outcome of %s: %v", op, err)
 			}
 		case wroteNothing && rec.status == http.StatusConflict:
 			// The state that refused this request may be what another one with
 			// this key wrote since the first lookup: answer as its replay.
-			held, found, err := cl.LookupClaim(ctx, ref)
+			held, found, err := svc.LookupClaim(ctx, ref)
 			if err != nil {
 				claimUnavailable(w, log, "second lookup of "+op, err)
 				return
 			}
 			if found {
-				answer(held)
+				serve(held)
 				return
 			}
 		}
 		if by, lost := in.ClaimedBy(); lost {
 			// Another request with this key committed first; this one wrote
 			// nothing. Answer as its replay.
-			held, err := readHeld(ctx, cl, ref, by)
+			held, err := readHeld(ctx, svc, ref, by)
 			if err != nil {
 				claimUnavailable(w, log, "read of the marker for "+op, err)
 				return
 			}
-			answer(held)
+			serve(held)
 			return
 		}
 		rec.flush(w)
@@ -218,11 +210,11 @@ func canonicalJSON(body []byte) []byte {
 
 // readHeld reads the marker that refused this request's commit: by its
 // position when the store named it, else by its reference.
-func readHeld(ctx context.Context, cl claimService, ref string, seq uint64) (controlstate.Claimed, error) {
+func readHeld(ctx context.Context, svc backend.Service, ref string, seq uint64) (controlstate.Claimed, error) {
 	if seq != 0 {
-		return cl.ReadClaim(ctx, seq)
+		return svc.ReadClaim(ctx, seq)
 	}
-	held, found, err := cl.LookupClaim(ctx, ref)
+	held, found, err := svc.LookupClaim(ctx, ref)
 	if err == nil && !found {
 		err = fmt.Errorf("marker %s refused the commit but cannot be read", ref)
 	}
@@ -236,91 +228,42 @@ func claimUnavailable(w http.ResponseWriter, log v5log.Logger, what string, err 
 
 // serveClaim answers from a marker: the replay of the request it carried out,
 // or 409 when that was another request.
-func serveClaim(w http.ResponseWriter, r *http.Request, svc backend.Service, replay replayFunc, held controlstate.Claimed, fp string) {
+func serveClaim(w http.ResponseWriter, r *http.Request, replay replayFunc, held controlstate.Claimed, fp string) {
 	if held.Fields[claimFingerprint] != fp {
 		api.WriteErrorResponse(w, http.StatusConflict, ErrIdempotencyKeyReused,
 			errors.New("this Idempotency-Key was used for another request; use a new key"))
 		return
 	}
 	w.Header().Set(headerIdempotentReplay, "true")
-	replay(w, r, svc, held)
+	replay(w, r, held)
 }
 
-// The replays of the eight routes. A path parameter names the entity, else
-// the marker does. An entity gone since answers as a GET would (404).
+// replayCreatedRule and replayEvaluation read what the marker names: the
+// request's path does not. A rule deleted since answers as a GET would (404).
 
-func replayCreatedRule(w http.ResponseWriter, r *http.Request, svc backend.Service, held controlstate.Claimed) {
-	id, err := uuid.Parse(held.Fields[service.ClaimRuleField])
-	if err != nil {
-		markerUnreadable(w, r, held, err)
-		return
+func replayCreatedRule(svc backend.Service) replayFunc {
+	return func(w http.ResponseWriter, r *http.Request, held controlstate.Claimed) {
+		id, err := uuid.Parse(held.Fields[service.ClaimRuleField])
+		if err != nil {
+			markerUnreadable(w, r, held, err)
+			return
+		}
+		rule, err := svc.GetRule(r.Context(), id)
+		answerRule(w, r, api.Created, rule, err)
 	}
-	rule, err := svc.GetRule(r.Context(), id)
-	if err != nil {
-		handleServiceErrors(w, r, err)
-		return
-	}
-	setRuleETag(w, rule)
-	api.Created(w, renderRule(rule))
 }
 
-func replayRule(w http.ResponseWriter, r *http.Request, svc backend.Service, _ controlstate.Claimed) {
-	id, err := uuid.Parse(chi.URLParam(r, "ruleID"))
-	if err != nil {
-		badPathID(w, "ruleID", err)
-		return
+func replayEvaluation(svc backend.Service) replayFunc {
+	return func(w http.ResponseWriter, r *http.Request, held controlstate.Claimed) {
+		evaluationID, err := uuid.Parse(held.Fields[service.ClaimEvaluationField])
+		if err != nil {
+			markerUnreadable(w, r, held, err)
+			return
+		}
+		withID("ruleID", func(w http.ResponseWriter, r *http.Request, ruleID uuid.UUID) {
+			answer(w, r, func() (*models.Capture, error) { return svc.GetCapture(r.Context(), ruleID, evaluationID, held.Seq) })
+		})(w, r)
 	}
-	rule, err := svc.GetRule(r.Context(), id)
-	if err != nil {
-		handleServiceErrors(w, r, err)
-		return
-	}
-	setRuleETag(w, rule)
-	api.Ok(w, renderRule(rule))
-}
-
-// captureService reads one evaluation back.
-type captureService interface {
-	GetCapture(ctx context.Context, ruleID, evaluationID uuid.UUID, marker uint64) (*models.Capture, error)
-}
-
-func replayEvaluation(w http.ResponseWriter, r *http.Request, svc backend.Service, held controlstate.Claimed) {
-	ruleID, err := uuid.Parse(chi.URLParam(r, "ruleID"))
-	if err != nil {
-		badPathID(w, "ruleID", err)
-		return
-	}
-	evaluationID, err := uuid.Parse(held.Fields[service.ClaimEvaluationField])
-	if err != nil {
-		markerUnreadable(w, r, held, err)
-		return
-	}
-	cs, ok := svc.(captureService)
-	if !ok {
-		markerUnreadable(w, r, held, errors.New("the service reads no capture by evaluation"))
-		return
-	}
-	c, err := cs.GetCapture(r.Context(), ruleID, evaluationID, held.Seq)
-	if err != nil {
-		handleServiceErrors(w, r, err)
-		return
-	}
-	api.Ok(w, renderCapture(c))
-}
-
-func replayAlert(w http.ResponseWriter, r *http.Request, svc backend.Service, _ controlstate.Claimed) {
-	id, err := uuid.Parse(chi.URLParam(r, "alertID"))
-	if err != nil {
-		badPathID(w, "alertID", err)
-		return
-	}
-	alert, err := svc.GetAlert(r.Context(), id)
-	if err != nil {
-		handleServiceErrors(w, r, err)
-		return
-	}
-	setAlertETag(w, alert)
-	api.Ok(w, renderAlert(alert))
 }
 
 // markerUnreadable answers a marker that lacks what its replay needs: a

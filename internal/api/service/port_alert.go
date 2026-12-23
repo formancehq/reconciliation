@@ -310,10 +310,10 @@ func alertEventOf(alertID uuid.UUID, r controlstate.Recorded) (models.AlertEvent
 		AlertID: alertID, Type: typ, NewStatus: apiStatus(f["toStatus"]), At: d.stamp("at", f["at"]),
 		Notify: true, TransactionID: new(r.Seq),
 	}
-	ev.CreatedAt = ev.At
 	ev.ID = d.uuid("event", f["event"])
 	if from := apiStatus(f["fromStatus"]); from != "" {
 		ev.PrevStatus = &from
+		ev.IsReopen = typ == models.AlertEventFail && from == models.AlertResolved && ev.NewStatus == models.AlertOpen
 	}
 	if id := d.uuid("evaluation", f["evaluation"]); id != uuid.Nil {
 		ev.EvaluationID = &id

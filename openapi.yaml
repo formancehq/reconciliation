@@ -354,7 +354,7 @@ paths:
       tags: [reconciliation.v3]
       parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema: { $ref: '#/components/schemas/AckAlertRequest' }
@@ -372,7 +372,7 @@ paths:
       tags: [reconciliation.v3]
       parameters: [{ $ref: '#/components/parameters/AlertID' }, { $ref: '#/components/parameters/IfMatch' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema: { $ref: '#/components/schemas/ResolveAlertRequest' }

@@ -15,6 +15,7 @@ import (
 
 	paginate "github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
 	service "github.com/formancehq/reconciliation/internal/api/service"
+	controlstate "github.com/formancehq/reconciliation/internal/controlstate"
 	models "github.com/formancehq/reconciliation/internal/models"
 	store "github.com/formancehq/reconciliation/internal/store"
 	uuid "github.com/google/uuid"
@@ -75,6 +76,20 @@ func (mr *MockServiceMockRecorder) AckAlert(ctx, id, req any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AckAlert", reflect.TypeOf((*MockService)(nil).AckAlert), ctx, id, req)
 }
 
+// CommitClaim mocks base method.
+func (m *MockService) CommitClaim(ctx context.Context, in *controlstate.ClaimIntent) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CommitClaim", ctx, in)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// CommitClaim indicates an expected call of CommitClaim.
+func (mr *MockServiceMockRecorder) CommitClaim(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CommitClaim", reflect.TypeOf((*MockService)(nil).CommitClaim), ctx, in)
+}
+
 // CreateRule mocks base method.
 func (m *MockService) CreateRule(ctx context.Context, req *service.CreateRuleRequest) (*models.Rule, error) {
 	m.ctrl.T.Helper()
@@ -105,18 +120,18 @@ func (mr *MockServiceMockRecorder) DeleteRule(ctx, id any) *gomock.Call {
 }
 
 // EvaluateRule mocks base method.
-func (m *MockService) EvaluateRule(ctx context.Context, id uuid.UUID, req service.EvaluateRuleRequest) (*models.Capture, error) {
+func (m *MockService) EvaluateRule(ctx context.Context, id uuid.UUID) (*models.Capture, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "EvaluateRule", ctx, id, req)
+	ret := m.ctrl.Call(m, "EvaluateRule", ctx, id)
 	ret0, _ := ret[0].(*models.Capture)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // EvaluateRule indicates an expected call of EvaluateRule.
-func (mr *MockServiceMockRecorder) EvaluateRule(ctx, id, req any) *gomock.Call {
+func (mr *MockServiceMockRecorder) EvaluateRule(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EvaluateRule", reflect.TypeOf((*MockService)(nil).EvaluateRule), ctx, id, req)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EvaluateRule", reflect.TypeOf((*MockService)(nil).EvaluateRule), ctx, id)
 }
 
 // GetAlert mocks base method.
@@ -132,6 +147,21 @@ func (m *MockService) GetAlert(ctx context.Context, id uuid.UUID) (*models.Alert
 func (mr *MockServiceMockRecorder) GetAlert(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAlert", reflect.TypeOf((*MockService)(nil).GetAlert), ctx, id)
+}
+
+// GetCapture mocks base method.
+func (m *MockService) GetCapture(ctx context.Context, ruleID, evaluationID uuid.UUID, marker uint64) (*models.Capture, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetCapture", ctx, ruleID, evaluationID, marker)
+	ret0, _ := ret[0].(*models.Capture)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetCapture indicates an expected call of GetCapture.
+func (mr *MockServiceMockRecorder) GetCapture(ctx, ruleID, evaluationID, marker any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetCapture", reflect.TypeOf((*MockService)(nil).GetCapture), ctx, ruleID, evaluationID, marker)
 }
 
 // GetRule mocks base method.
@@ -224,6 +254,22 @@ func (mr *MockServiceMockRecorder) ListRules(ctx, q any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListRules", reflect.TypeOf((*MockService)(nil).ListRules), ctx, q)
 }
 
+// LookupClaim mocks base method.
+func (m *MockService) LookupClaim(ctx context.Context, ref string) (controlstate.Claimed, bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LookupClaim", ctx, ref)
+	ret0, _ := ret[0].(controlstate.Claimed)
+	ret1, _ := ret[1].(bool)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// LookupClaim indicates an expected call of LookupClaim.
+func (mr *MockServiceMockRecorder) LookupClaim(ctx, ref any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LookupClaim", reflect.TypeOf((*MockService)(nil).LookupClaim), ctx, ref)
+}
+
 // PatchRule mocks base method.
 func (m *MockService) PatchRule(ctx context.Context, id uuid.UUID, patch store.RulePatch) (*models.Rule, error) {
 	m.ctrl.T.Helper()
@@ -252,6 +298,21 @@ func (m *MockService) PreviewRule(ctx context.Context, req *service.PreviewRuleR
 func (mr *MockServiceMockRecorder) PreviewRule(ctx, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PreviewRule", reflect.TypeOf((*MockService)(nil).PreviewRule), ctx, req)
+}
+
+// ReadClaim mocks base method.
+func (m *MockService) ReadClaim(ctx context.Context, seq uint64) (controlstate.Claimed, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadClaim", ctx, seq)
+	ret0, _ := ret[0].(controlstate.Claimed)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReadClaim indicates an expected call of ReadClaim.
+func (mr *MockServiceMockRecorder) ReadClaim(ctx, seq any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadClaim", reflect.TypeOf((*MockService)(nil).ReadClaim), ctx, seq)
 }
 
 // ResolveAlert mocks base method.

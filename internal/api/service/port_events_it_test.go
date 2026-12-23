@@ -53,11 +53,11 @@ func TestIntegration_EventRelayOnTheControlLedger(t *testing.T) {
 	// records no occurrence and sends no event.
 	for _, control := range []int64{50, 40} {
 		l.balances["control"]["USD/2"] = big.NewInt(control)
-		_, err = svc.EvaluateRule(ctx, r.ID, EvaluateRuleRequest{})
+		_, err = svc.EvaluateRule(ctx, r.ID)
 		require.NoError(t, err)
 	}
 	l.balances["control"]["USD/2"] = big.NewInt(30)
-	evs, err := svc.EvaluateRule(ctx, r.ID, EvaluateRuleRequest{})
+	evs, err := svc.EvaluateRule(ctx, r.ID)
 	require.NoError(t, err)
 	require.Equal(t, "fail", string(evs.Verdict))
 	alerts, err := svc.ListAlerts(ctx, store.Page[store.Expression]{})
