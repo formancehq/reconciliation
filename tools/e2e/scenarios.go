@@ -199,6 +199,7 @@ func scenarioLifecycle(s *seed, r rules) {
 	check("alert names the evaluation that opened it", a["lastEvaluationID"] == ev.s("evaluationID"), "%v vs %s", a["lastEvaluationID"], ev.s("evaluationID"))
 	g := getAlert(id)
 	v1 := g.s("version")
+	check("the alert says when it opened", g.s("openedAt") != "" && g.s("openedAt") == g.s("firstSeenAt"), "%s", trunc(g.Raw))
 	check("GET alert ETag", g.Header.Get("ETag") == `"`+v1+`"`, "%q vs %q", g.Header.Get("ETag"), v1)
 
 	ev2 := evaluate("a repeat failure", r.eq, "fail")
@@ -755,6 +756,7 @@ func scenarioScheduler(s *seed, sk *sink) {
 	check("a daily rule files its alert under the day", a["periodID"] == time.Now().UTC().Format("2006-01-02"), "%v", a["periodID"])
 	aid := a["id"].(string)
 	errCode("a periodic rule refuses expiresAt", call("POST", "/alerts/"+aid+"/accept", map[string]any{"note": "x", "expiresAt": time.Now().Add(time.Hour).Format(time.RFC3339)}), 400, "VALIDATION")
+	errCode("a resolution no run checks needs a reason", call("POST", "/alerts/"+aid+"/resolve", map[string]any{}), 400, "VALIDATION")
 	acc := call("POST", "/alerts/"+aid+"/accept", map[string]any{"note": "known"})
 	status("accept on a periodic rule without expiresAt", acc, 200)
 	res := call("POST", "/alerts/"+aid+"/resolve", map[string]any{})

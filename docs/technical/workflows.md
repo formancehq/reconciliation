@@ -238,7 +238,7 @@ flowchart LR
 |---|---|---|---|---|---|
 | A run passes | `auto` | system | — | — | — |
 | A run no longer reports it | `not_reported` | system | — | — | — |
-| `POST /resolve` | `fixed_by_booking` | operator | optional | optional, checked | — |
+| `POST /resolve` | `fixed_by_booking` | operator | optional; without the check, a note or a transaction is required | optional, checked | — |
 | Rule deleted | `rule_deleted` | system | — | — | — |
 | `POST /accept` | `accepted_by_business` | operator | **required** | — | frozen at acceptance |
 
@@ -246,7 +246,8 @@ flowchart LR
   evaluation like any other, with the trigger `resolve`. If it closes the alert, the resolution is the
   person's. If the gap is still there (`409`) or the evaluation fails (`503`), the alert stays open and
   the capture says why. A periodic rule, a rule that is off,
-  a deleted rule and the meta-alert are resolved without the check (`alertlife.Resolve`), and so is
+  a deleted rule and the meta-alert are resolved without the check (`alertlife.Resolve`), with a note or a
+  transaction reference (`400` otherwise), and so is
   a rule turned off or deleted while the check runs: its commit conflicts, and the retry finds it
   not evaluable.
 - **Transaction references** are checked against the data ledgers before anything is written (see

@@ -112,6 +112,8 @@ const (
 	// accounts are above their limit: Unchanged compares it in place of the
 	// amount.
 	FieldFinding = "finding"
+	// FieldTransactionRefs are the bookings a person's resolution cites.
+	FieldTransactionRefs = "transactionRefs"
 )
 
 // Resolutions and reopen reasons the planner writes.

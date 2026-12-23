@@ -12,7 +12,8 @@ type AckAlertRequest struct {
 // ResolveAlertRequest is the body of POST /alerts/{id}/resolve. When
 // TransactionRefs is non-empty the resolution kind is `fixed_by_booking`;
 // otherwise the caller closes it without citing a booking. The note is
-// optional. The `accepted_by_business` path is a separate endpoint
+// optional when an evaluation checks the resolution, on a continuous rule that
+// is on; otherwise the request needs a note or a transaction reference. The `accepted_by_business` path is a separate endpoint
 // (AcceptAlert).
 type ResolveAlertRequest struct {
 	Note string `json:"note,omitempty"`

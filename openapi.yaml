@@ -358,7 +358,7 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/ResolveAlertRequest' }
-      description: On a continuous rule the server evaluates the rule first and refuses the resolution with `409 INVALID_TRANSITION` while the gap is still there. That evaluation is recorded like any other, with the trigger `resolve`, whatever it finds. A periodic rule, a rule that is turned off or deleted, and the meta-alerts are resolved without that check.
+      description: On a continuous rule the server evaluates the rule first and refuses the resolution with `409 INVALID_TRANSITION` while the gap is still there. That evaluation is recorded like any other, with the trigger `resolve`, whatever it finds. A periodic rule, a rule that is turned off or deleted, and the meta-alerts are resolved without that check. The request then needs a `note` or `transactionRefs`, or it answers `400 VALIDATION`.
       responses:
         '200': { $ref: '#/components/responses/Alert' }
         '409': { $ref: '#/components/responses/AlertConflict' }
@@ -1854,7 +1854,7 @@ components:
     ResolveAlertRequest:
       type: object
       properties:
-        note: { type: string, maxLength: 1024, description: Optional. At most 1024 bytes. }
+        note: { type: string, maxLength: 1024, description: Required without `transactionRefs` when no evaluation checks the resolution. At most 1024 bytes. }
         transactionRefs:
           type: array
           maxItems: 10

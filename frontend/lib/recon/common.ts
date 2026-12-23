@@ -286,7 +286,7 @@ export interface AckAlertRequest {
   note?: string;
 }
 
-/** The note is optional. transactionRefs non-empty ⇒ resolution kind recorded as fixed_by_booking. */
+/** Without a run to check it, a note or a transaction is required. transactionRefs non-empty ⇒ resolution kind recorded as fixed_by_booking. */
 export interface ResolveAlertRequest {
   note?: string;
   /** Objects {ledger, transactionID | reference}, each checked before the alert closes. */

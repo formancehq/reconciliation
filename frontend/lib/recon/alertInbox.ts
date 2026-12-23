@@ -57,3 +57,11 @@ export const isActive = (alert: Pick<Alert, "status">) =>
 export function showsResolved(filter: string): boolean {
   return filter === "ALL" || filter === "RESOLVED"
 }
+
+/**
+ * Whether a run checks the resolution of the alert: its rule is continuous and
+ * on. Without one, the server asks for a note or a transaction reference.
+ */
+export function resolutionChecked(alert: Pick<Alert, "periodID">, ruleOn: boolean | undefined): boolean {
+  return alert.periodID === "continuous" && ruleOn === true
+}

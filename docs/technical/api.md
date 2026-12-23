@@ -727,7 +727,9 @@ auth, the action is recorded as `anonymous`, with `actor.source = "anonymous"`.
 }
 ```
 
-The body and its fields are optional. The alert must be open or acknowledged (`409 INVALID_TRANSITION` otherwise).
+The body and its fields are optional when the resolution is checked. Without the check, the request needs a `note`
+or `transactionRefs` (`400 VALIDATION` otherwise): no run proves that the gap is gone, so the history says
+why the alert closed. The alert must be open or acknowledged (`409 INVALID_TRANSITION` otherwise).
 The result is `RESOLVED` with `resolution.kind = "fixed_by_booking"`.
 
 **The check.** On a `continuous` rule that is on, the service first runs an evaluation. It is recorded
@@ -744,7 +746,7 @@ A refused request can be sent again under the same `Idempotency-Key`: it runs th
 periodic rule, a rule that is turned off, a deleted rule and the meta-alerts are resolved without the
 check.
 
-**Transaction references** are optional. Each is an object with a `ledger` and exactly one of
+**Transaction references.** Each is an object with a `ledger` and exactly one of
 `transactionID` or `reference`. They are checked before anything is written:
 
 | Case | Answer |

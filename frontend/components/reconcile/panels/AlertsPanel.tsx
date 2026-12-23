@@ -60,6 +60,7 @@ import {
   listAllRules,
   isActive,
   showsResolved,
+  resolutionChecked,
   statusCountLabels,
   type ResolvedAlerts,
   getAlert,
@@ -150,6 +151,8 @@ interface InboxData {
   /** False when there were more active alerts than the inbox reads. */
   activeComplete: boolean
   ruleNames: Record<string, string>
+  /** By rule ID, whether the rule is on. */
+  rulesOn: Record<string, boolean>
 }
 
 const AUTO_REFRESH_MS = 10_000
@@ -237,13 +240,16 @@ function AlertsInbox() {
       listAllRules(signal),
     ])
     const ruleNames: Record<string, string> = {}
+    const rulesOn: Record<string, boolean> = {}
     rules.forEach((rule) => {
       ruleNames[rule.id] = rule.name
+      rulesOn[rule.id] = rule.enabled
     })
     return {
       alerts: [...active.alerts, ...accepted.alerts],
       activeComplete: active.complete && accepted.complete,
       ruleNames,
+      rulesOn,
     }
   }, [dataVersion])
 
@@ -553,7 +559,7 @@ function AlertsInbox() {
                       setDialog({
                         kind,
                         targets: selectedAlerts.map((alert) => ({
-                          ...alertActionTarget(alert),
+                          ...alertActionTarget(alert, res.data?.rulesOn[alert.ruleID]),
                         })),
                       })
                     }
@@ -918,6 +924,7 @@ function AlertDetail({ alertId }: { alertId: string }) {
   const res = useReconResource<{
     alert: Alert
     ruleName?: string
+    ruleOn?: boolean
     captureLoad: CaptureLoadState
   }>(async (signal) => {
     const alert = await getAlert(alertId, signal)
@@ -932,6 +939,7 @@ function AlertDetail({ alertId }: { alertId: string }) {
     return {
       alert,
       ruleName: ruleR.status === "fulfilled" ? ruleR.value.name : undefined,
+      ruleOn: ruleR.status === "fulfilled" ? ruleR.value.enabled : undefined,
       captureLoad:
         capsR.status === "fulfilled"
           ? { status: "ready", captures: capsR.value }
@@ -1221,7 +1229,7 @@ function AlertDetail({ alertId }: { alertId: string }) {
           kind={action}
           targets={[
             alert
-              ? alertActionTarget(alert)
+              ? alertActionTarget(alert, res.data.ruleOn)
               : { id: alertId },
           ]}
           onClose={() => setAction(null)}
@@ -1503,7 +1511,7 @@ const ACTION_META: Record<
   },
   resolve: {
     title: "Resolve alert",
-    desc: "The break is fixed. On a continuous rule the rule runs again first: if the gap is still there, the alert stays open. Add the transactions that fixed it to record a fix by booking.",
+    desc: "The break is fixed. On a continuous rule the rule runs again first: if the gap is still there, the alert stays open. Otherwise, say what fixed it, in a note or with the transactions.",
     cta: "Resolve",
   },
   accept: {
@@ -1535,9 +1543,11 @@ export type AlertActionTarget = {
   fingerprint?: string
   gap?: string
   gapUnit?: GapUnit
+  /** A run checks its resolution; without one, the dialog asks for a reason. */
+  checked?: boolean
 }
 
-export function alertActionTarget(alert: Alert): AlertActionTarget {
+export function alertActionTarget(alert: Alert, ruleOn: boolean | undefined): AlertActionTarget {
   return {
     id: alert.id,
     version: alert.version,
@@ -1545,6 +1555,7 @@ export function alertActionTarget(alert: Alert): AlertActionTarget {
     fingerprint: alert.fingerprint,
     gap: evidenceGap(alert.evidence),
     gapUnit: gapUnit(alert.evidence),
+    checked: resolutionChecked(alert, ruleOn),
   }
 }
 
@@ -1580,8 +1591,10 @@ export function AlertActionDialog({
   const [marginText, setMarginText] = useState("10")
   const [busy, setBusy] = useState(false)
 
-  // An acceptance needs a note: it is the business reason the gap stays.
-  const noteRequired = kind === "accept"
+  // An acceptance needs a note: it is the business reason the gap stays. A
+  // resolution that no run checks needs one too, or the transactions.
+  const unchecked = kind === "resolve" && targets.some((t) => !t.checked)
+  const noteRequired = kind === "accept" || (unchecked && !refs.trim())
   // A continuous alert's acceptance ends at a date; a periodic one ends with
   // its period, and the server refuses a date for it.
   const continuousTargets = targets.filter((t) => (t.periodID ?? "continuous") === "continuous")
@@ -1885,6 +1898,12 @@ export function AlertActionDialog({
             </div>
           )}
           <div className="space-y-1.5">
+            {unchecked && (
+              <p className="text-xs text-muted-foreground">
+                No run checks {n === 1 ? "this resolution" : "some of these resolutions"}: say what fixed the break,
+                or cite the transactions.
+              </p>
+            )}
             <Label htmlFor="recon-alert-note" className="text-sm">
               Note{" "}
               {noteRequired ? (

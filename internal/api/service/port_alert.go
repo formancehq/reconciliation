@@ -28,7 +28,7 @@ const (
 	alertAckNote      = "ackNote"
 	alertActor        = "actor"
 	alertSnapshot     = alertlife.FieldEvidenceSnapshot
-	alertTxRefs       = "transactionRefs"
+	alertTxRefs       = alertlife.FieldTransactionRefs
 	alertSnoozeActor  = "snoozeActor"
 	alertResolveActor = "resolveActor"
 )

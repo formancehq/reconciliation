@@ -125,15 +125,19 @@ func Ack(ctx context.Context, cs controlstate.ControlState, a Action) (controlst
 	})
 }
 
-// Resolve resolves an open or acknowledged alert by hand, with an optional
-// note, without checking the sources. It serves periodic rules after their
-// cut-off, which cannot be evaluated again, rules that are turned off, and
-// the meta-alerts. A continuous rule uses ResolveChecked.
+// Resolve resolves an open or acknowledged alert by hand, without checking the
+// sources. It serves periodic rules after their cut-off, which cannot be
+// evaluated again, rules that are turned off, and the meta-alerts. No run
+// proves that the gap is gone, so the person says why: a note or the
+// transactions that fixed it. A continuous rule uses ResolveChecked.
 func Resolve(ctx context.Context, cs controlstate.ControlState, a Action) (controlstate.Entry, error) {
 	return act(ctx, cs, a, "alert.resolved", func(e controlstate.Entry, f map[string]string) (map[string]int64, error) {
 		unit, err := liveUnit(e, "resolved")
 		if err != nil {
 			return nil, err
+		}
+		if a.Note == "" && a.Extra[FieldTransactionRefs] == "" {
+			return nil, badRequest("no evaluation checks this resolution: it needs a note or a transaction reference")
 		}
 		rulelife.ClearSnooze(f)
 		f[FieldStatus] = StatusResolved
@@ -161,7 +165,7 @@ var (
 // changed meanwhile is a conflict.
 //
 // A rule that is turned off or deleted cannot be evaluated: its alerts are
-// resolved without the check.
+// resolved without the check, by Resolve.
 //
 // run is the caller's evaluation of the alert's rule.
 func ResolveChecked(ctx context.Context, s Store, a Action, run Run, eval Evaluator, maxAttempts int) (controlstate.Entry, error) {

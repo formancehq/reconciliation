@@ -718,9 +718,10 @@ func TestPortPatchWithoutIfMatchDoesNotLoseAConcurrentChange(t *testing.T) {
 	assert.Equal(t, models.SeverityHigh, got.Severity)
 }
 
-// The note is optional on resolve (owner decision 2026-12-07): the checked
-// run and the manual resolution both land without one.
-func TestPortResolveNeedsNoNote(t *testing.T) {
+// The note is optional when a run checks the resolution. Without the check,
+// here on a rule that is turned off, the person says why: a note or the
+// transactions that fixed the gap (owner decision 2026-12-23).
+func TestPortResolveWithoutTheCheckNeedsAReason(t *testing.T) {
 	f := newPortFixture(t)
 	r := f.rule(true)
 	f.evaluate(r.ID)
@@ -732,16 +733,22 @@ func TestPortResolveNeedsNoNote(t *testing.T) {
 	assert.Equal(t, models.AlertResolved, resolved.Status)
 	assert.Empty(t, resolved.Resolution.Note)
 
-	// A rule that is turned off is resolved by hand, without a run.
 	g := newPortFixture(t)
 	off := g.rule(true)
 	g.evaluate(off.ID)
 	alert := g.onlyAlert(off.ID)
 	disabled := false
 	require.NoError(t, patchErr(g.svc.PatchRule(t.Context(), off.ID, store.RulePatch{Enabled: &disabled})))
-	resolved, err = g.svc.ResolveAlert(t.Context(), alert.ID, &ResolveAlertRequest{})
-	require.NoError(t, err, "manual resolution")
+	_, err = g.svc.ResolveAlert(t.Context(), alert.ID, &ResolveAlertRequest{})
+	require.ErrorIs(t, err, ErrValidation)
+	assert.ErrorContains(t, err, "needs a note or a transaction reference")
+	assert.Equal(t, models.AlertOpen, g.onlyAlert(off.ID).Status, "nothing written")
+
+	resolved, err = g.svc.ResolveAlert(t.Context(), alert.ID, &ResolveAlertRequest{Note: "rule replaced"})
+	require.NoError(t, err)
 	assert.Equal(t, models.AlertResolved, resolved.Status)
+	_, err = g.svc.ResolveAlert(t.Context(), alert.ID, &ResolveAlertRequest{})
+	require.ErrorIs(t, err, ErrInvalidTransition, "a closed alert says so first")
 }
 
 // TestPortRuleTimelineFilters: the timeline hides routine evaluations in the

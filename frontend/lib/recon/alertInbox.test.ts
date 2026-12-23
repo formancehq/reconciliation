@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { isActive, showsResolved, statusCountLabels } from "./alertInbox.ts"
+import { isActive, resolutionChecked, showsResolved, statusCountLabels } from "./alertInbox.ts"
 import type { Alert } from "./types"
 
 const alert = (status: Alert["status"]) => ({ status }) as Alert
@@ -36,4 +36,12 @@ test("showsResolved: only the resolved and all filters read resolved alerts", ()
 
 test("isActive: an accepted alert waits for nobody", () => {
   assert.deepEqual((["OPEN", "ACKNOWLEDGED", "ACCEPTED", "RESOLVED"] as const).filter((s) => isActive(alert(s))), ["OPEN", "ACKNOWLEDGED"])
+})
+
+test("resolutionChecked: only a continuous rule that is on runs again", () => {
+  assert.equal(resolutionChecked({ periodID: "continuous" }, true), true)
+  assert.equal(resolutionChecked({ periodID: "continuous" }, false), false, "turned off")
+  assert.equal(resolutionChecked({ periodID: "continuous" }, undefined), false, "deleted")
+  assert.equal(resolutionChecked({ periodID: "2026-12" }, true), false, "periodic")
+  assert.equal(resolutionChecked({ periodID: "meta" }, true), false, "an alert about the check")
 })
