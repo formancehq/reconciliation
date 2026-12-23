@@ -166,8 +166,8 @@ func capturedEvidence(outcomes []Outcome) (string, bool) {
 
 // boundCapture keeps the two capture fields that grow with the data within
 // CaptureFieldBytes: an evidence the run gave becomes a summary, and the
-// transitions it lists are cut from the end. transitionCount still counts them all, and every
-// transition is also an activity record of its alert.
+// transitions it lists are cut from the end. transitionCount still counts them
+// all, and every transition is also an activity record of its alert.
 func boundCapture(capture map[string]string) {
 	if ev, ok := capture[FieldEvidence]; ok {
 		capture[FieldEvidence] = TruncateEvidence(ev, CaptureFieldBytes)

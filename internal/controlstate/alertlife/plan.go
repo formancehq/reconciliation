@@ -35,8 +35,9 @@
 //
 // A failed read or evaluation moves no data alert: the capture records the
 // error and the meta-alert evaluation.failed opens, or takes an occurrence when
-// the error is another one. The next successful run resolves it. An evaluation with more alerts to open
-// or reopen than the rule allows is a failed evaluation too.
+// the error is another one. The next successful run resolves it. An evaluation
+// with more alerts to open or reopen than the rule allows is a failed
+// evaluation too.
 package alertlife
 
 import (
