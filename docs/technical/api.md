@@ -83,7 +83,8 @@ message that names `tolerances`.
 
 **Strict bodies.** Every request body and template spec refuses a field it does not know
 (`400`), so a misspelled or retired field fails instead of being ignored. A body above 1 MiB is
-refused too. A request without a body reads as `{}`: what the operation requires says so.
+refused too. A request without a body reads as
+`{}`, so it is refused only when the operation requires a field.
 
 ### Create exchange-rate bounds
 
