@@ -172,7 +172,7 @@ Every evaluation that commits is recorded as an **immutable capture** on the rul
 rule version, time of the reads and each outcome's evidence, passes included. The evidence holds the source values
 of the verdict, so the decision can be checked after the ledgers move on. Above the
 [evidence budget](./templates.md#evidence-size), the capture keeps a summary and the digest of the full
-evidence instead. A rule preview, and a manual resolution refused by its check, record nothing.
+evidence instead. The check of a resolution is recorded too, even when it refuses the resolution. A rule preview records nothing.
 
 ---
 

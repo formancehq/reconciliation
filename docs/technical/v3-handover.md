@@ -9,7 +9,7 @@ Audit of 2026-12-03. This document is the source of truth for what the v3 code c
 | Ledger version | `main` `33b01bc66` (image `nightly-33b01bc66`), the RC.7 line, since 2026-12-22. See "Ledger `main` after rc.6" |
 | Last integration run | The commits after `44a539e7`, which simplify the code: `just tests` and `golangci-lint` pass; on native builds of Ledger `main` `33b01bc66`, plain, auth-enabled and signing, under `-race`: 91 `TestIntegration_` tests and subtests passed, 3 benchmarks skipped, no data race; `tools/e2e` passed its 300 checks; `TestRandomScenarios` passed 4,000 scenarios. On a plain build of `1f5bdeca1` (2026-12-23), the same integration tests and end-to-end checks pass. |
 | Ledger before 2026-12-22 | `v3.0.0-rc.6` (`adae7b5d0`, 2026-12-08, protocol 40), the code of `main` `f75d690cf`: the CI pin and the vendored protos from 2026-12-09 to 2026-12-22. Before: `main` `e5484eac3` (2026-12-02), protos of `60ea68347` |
-| RFC | 0022, internal-rfcs#37 at `243f525` (2026-12-23, OPEN, CHANGES_REQUESTED) |
+| RFC | 0022, internal-rfcs#37 at `e1ce68b` (2026-12-23, OPEN, CHANGES_REQUESTED) |
 | EN-1480 POC | `poc/en-1480-batch-aggregate` at `8c146a688`, not on main. Results: [EN-1480 BatchAggregateVolumes](https://claude.ai/artifact/1AEVWdvSyELx8sLohKy7q8) |
 
 How to read this document. Each claim has evidence (code `file:line`, a test, or a Ledger fact with its SHA) and a status:
