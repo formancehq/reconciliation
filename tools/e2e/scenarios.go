@@ -450,10 +450,6 @@ func scenarioLists(r rules) {
 		}
 	}
 	check("paging by 2 reads every capture once", len(seen) == n, "%d vs %d", len(seen), n)
-	asc := call("GET", "/rules/"+r.eq+"/captures?pageSize=100&order=asc", nil)
-	if status("captures oldest first", asc, 200) && len(data(asc)) == n {
-		check("order=asc reverses", fmt.Sprint(data(asc)[0]["transactionID"]) == seen[len(seen)-1], "")
-	}
 	fails := call("GET", "/rules/"+r.eq+"/captures?pageSize=100&verdict=fail", nil)
 	if status("captures verdict=fail", fails, 200) {
 		ok := len(data(fails)) > 0
@@ -463,7 +459,6 @@ func scenarioLists(r rules) {
 		check("verdict filter", ok, "%s", trunc(fails.Raw))
 	}
 	errCode("captures with an unknown verdict", call("GET", "/rules/"+r.eq+"/captures?verdict=bad", nil), 400, "VALIDATION")
-	errCode("captures with an inverted range", call("GET", "/rules/"+r.eq+"/captures?afterTransactionID=10&beforeTransactionID=11", nil), 400, "VALIDATION")
 	errCode("captures with a bad cursor", call("GET", "/rules/"+r.eq+"/captures?cursor=nope", nil), 400, "VALIDATION")
 	// A cursor that decodes, with a position the Ledger cannot read.
 	forged := base64.RawURLEncoding.EncodeToString([]byte(`{"list":"/rules/` + r.eq + `/captures","pageSize":10,"filters":{},"continue":"nope"}`))

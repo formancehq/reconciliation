@@ -42,12 +42,6 @@ import type {
 
 export interface CaptureListOptions {
   period?: string
-  afterTransactionID?: string
-  beforeTransactionID?: string
-  /** "asc" lists the oldest first; the default is the newest first. */
-  order?: "asc" | "desc"
-  /** Reads one capture: the first in the order asked. */
-  firstOnly?: boolean
   signal?: AbortSignal
 }
 
@@ -351,27 +345,13 @@ export const reconClient = {
     )
     return { ...response.cursor, data: cursorItems(response.cursor) }
   },
-  // A rule's captures, newest first unless order is "asc". The range bounds
-  // them by control-ledger transaction (both exclusive); the cursor carries
-  // every filter, so later pages send it alone.
+  /** The latest captures of a rule, newest first: one page. */
   async listCaptures(ruleId: string, opts?: CaptureListOptions) {
-    const first = {
-      pageSize: opts?.firstOnly ? 1 : 1000,
-      periodID: opts?.period,
-      afterTransactionID: opts?.afterTransactionID,
-      beforeTransactionID: opts?.beforeTransactionID,
-      order: opts?.order === "asc" ? "asc" : undefined,
-    }
-    const page = async (cursor?: string) => {
-      const response = await reconRequest<CapturesResponse>(
-        "GET",
-        `/rules/${encodeURIComponent(ruleId)}/captures`,
-        { query: cursor ? { cursor } : first, signal: opts?.signal }
-      )
-      return response.cursor
-    }
-    if (opts?.firstOnly) return (await page()).data ?? []
-    return collectReconPages(page)
+    const response = await reconRequest<CapturesResponse>("GET", `/rules/${encodeURIComponent(ruleId)}/captures`, {
+      query: { pageSize: 100, periodID: opts?.period },
+      signal: opts?.signal,
+    })
+    return cursorItems(response.cursor)
   },
   /**
    * The active alerts: the default view of GET /alerts, open and

@@ -200,11 +200,10 @@ func listAlertsHandler(svc backend.Service) http.HandlerFunc {
 	}
 }
 
-// listRuleCapturesHandler returns a rule's evaluation history, newest first,
-// or oldest first with `order=asc`.
+// listRuleCapturesHandler returns a rule's evaluation history, newest first.
 func listRuleCapturesHandler(svc backend.Service) http.HandlerFunc {
 	return withID("ruleID", func(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
-		serveList(w, r, []string{QueryKeyPeriod, QueryKeyVerdict, QueryKeyAfterTx, QueryKeyBeforeTx, QueryKeyOrder}, capturesFilters, validateCapturesFilters,
+		serveList(w, r, []string{QueryKeyPeriod, QueryKeyVerdict}, capturesFilters, validateCapturesFilters,
 			func(q store.Page[store.CapturesFilters]) (*bunpaginate.Cursor[models.Capture], error) {
 				return svc.ListCaptures(r.Context(), id, q)
 			})

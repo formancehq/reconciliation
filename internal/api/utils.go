@@ -3,7 +3,6 @@ package api
 import (
 	"fmt"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -77,43 +76,14 @@ func alertEventsFilters(r *http.Request) (f store.AlertEventsFilters, err error)
 	return f, nil
 }
 
-// capturesFilters reads the captures filters: periodID, verdict, the
-// transaction range and the order, all applied by the Ledger.
-func capturesFilters(r *http.Request) (f store.CapturesFilters, err error) {
+func capturesFilters(r *http.Request) (store.CapturesFilters, error) {
 	qs := r.URL.Query()
-	f = store.CapturesFilters{Period: qs.Get(QueryKeyPeriod), Verdict: qs.Get(QueryKeyVerdict)}
-	for _, b := range []struct {
-		key string
-		dst *uint64
-	}{{QueryKeyAfterTx, &f.AfterTransactionID}, {QueryKeyBeforeTx, &f.BeforeTransactionID}} {
-		if raw := qs.Get(b.key); raw != "" {
-			if *b.dst, err = strconv.ParseUint(raw, 10, 64); err != nil {
-				return f, fmt.Errorf("invalid '%s' query param: a transaction ID", b.key)
-			}
-		}
-	}
-	// Zero is an open bound in the filters: a range that ends before
-	// transaction 0 or 1 holds nothing, so it is refused, not read as open.
-	if qs.Get(QueryKeyBeforeTx) != "" && f.BeforeTransactionID == 0 {
-		return f, fmt.Errorf("invalid '%s' query param: above '%s' plus one", QueryKeyBeforeTx, QueryKeyAfterTx)
-	}
-	switch qs.Get(QueryKeyOrder) {
-	case "", "desc":
-	case "asc":
-		f.OldestFirst = true
-	default:
-		return f, fmt.Errorf("invalid '%s' query param: asc or desc", QueryKeyOrder)
-	}
-	return f, nil
+	return store.CapturesFilters{Period: qs.Get(QueryKeyPeriod), Verdict: qs.Get(QueryKeyVerdict)}, nil
 }
 
 func validateCapturesFilters(f store.CapturesFilters) error {
 	if f.Verdict != "" && !models.Verdict(f.Verdict).Valid() {
 		return fmt.Errorf("invalid '%s' query param: pass, fail or error", QueryKeyVerdict)
-	}
-	// before-after, never after+1: after+1 overflows at the largest ID.
-	if b, a := f.BeforeTransactionID, f.AfterTransactionID; b != 0 && (b <= a || b-a < 2) {
-		return fmt.Errorf("'%s' must be above '%s' plus one: the range is exclusive", QueryKeyBeforeTx, QueryKeyAfterTx)
 	}
 	return nil
 }

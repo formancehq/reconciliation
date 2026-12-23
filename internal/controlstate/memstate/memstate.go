@@ -221,7 +221,7 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, q control
 		passed := last != 0 && (q.OldestFirst && r.Seq <= last || !q.OldestFirst && r.Seq >= last)
 		if passed || (q.Kind != "" && r.Kind != q.Kind) || !matches(r.Fields, q.Match) ||
 			(!q.From.IsZero() && r.At.Before(q.From)) || (!q.To.IsZero() && !r.At.Before(q.To)) ||
-			r.Seq <= q.After || (q.Before != 0 && r.Seq >= q.Before) {
+			r.Seq <= q.After {
 			continue
 		}
 		if len(out) == limit {

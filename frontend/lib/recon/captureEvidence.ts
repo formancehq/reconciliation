@@ -1,4 +1,3 @@
-import type { AlertEvent } from "./common"
 import type { Alert, Capture, Rule } from "./types"
 import { formatAmount, periodIDAt } from "./display.ts"
 
@@ -56,18 +55,16 @@ export function findCaptureEvidenceOutcome(
 }
 
 /**
- * Select evidence for the alert's exact evaluation context. The returned
- * capture can exist without an outcome; callers must treat that as a neutral
- * empty state rather than falling back to the alert's older failure evidence.
+ * The run an alert's detail shows, among the captures read, newest first, and
+ * its outcome for the alert. The capture can exist without an outcome; callers
+ * must treat that as a neutral empty state rather than falling back to the
+ * alert's older failure evidence.
  *
- * A resolved alert keeps the evaluation and evidence of its last failure: a
- * resolution does not rewrite them. Its latest evaluation is then the first
- * run of the same rule and period that passed for its fingerprint after that
- * failure: the resolution check, or the run that resolved it on its own.
- *
- * Any other alert names the last run that wrote it. A run that finds the same
- * gap again writes nothing on it, so the latest evaluation is the newest run
- * that failed for its fingerprint, from that one on.
+ * A run that finds the same gap again writes nothing on the alert, so an active
+ * or accepted alert shows the newest run that failed for its fingerprint. A
+ * resolved one keeps the evaluation of its last failure, and shows the first
+ * run after it that passed: the resolution check, or the run that resolved it
+ * on its own. Without such a run, the one that wrote the alert last.
  */
 export function selectAlertCaptureEvidence(
   captures: Capture[],
@@ -77,41 +74,15 @@ export function selectAlertCaptureEvidence(
   > &
     Partial<Pick<Alert, "status">>
 ): AlertCaptureEvidenceSelection {
-  const ownRun = (candidate: Capture) =>
-    candidate.ruleID === alert.ruleID && candidate.periodID === alert.periodID
-  const last = captures.find(
-    (candidate) => ownRun(candidate) && candidate.evaluationID === alert.lastEvaluationID
-  )
-  if (alert.status === "RESOLVED" && last) {
-    const closing = captures
-      .filter(
-        (candidate) =>
-          ownRun(candidate) &&
-          Date.parse(candidate.capturedAt) > Date.parse(last.capturedAt) &&
-          findCaptureEvidenceOutcome(candidate, alert.fingerprint)?.passed === true
-      )
-      .sort((a, b) => Date.parse(a.capturedAt) - Date.parse(b.capturedAt))[0]
-    if (closing)
-      return { capture: closing, outcome: findCaptureEvidenceOutcome(closing, alert.fingerprint) }
-  }
-
-  if (last) {
-    const failing = captures
-      .filter(
-        (candidate) =>
-          ownRun(candidate) &&
-          Date.parse(candidate.capturedAt) > Date.parse(last.capturedAt) &&
-          findCaptureEvidenceOutcome(candidate, alert.fingerprint)?.passed === false
-      )
-      .sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt))[0]
-    if (failing)
-      return { capture: failing, outcome: findCaptureEvidenceOutcome(failing, alert.fingerprint) }
-  }
-
-  return {
-    capture: last,
-    outcome: last ? findCaptureEvidenceOutcome(last, alert.fingerprint) : undefined,
-  }
+  const runs = captures.filter((run) => run.ruleID === alert.ruleID && run.periodID === alert.periodID)
+  const outcomeOf = (run: Capture) => findCaptureEvidenceOutcome(run, alert.fingerprint)
+  const wrote = runs.findIndex((run) => run.evaluationID === alert.lastEvaluationID)
+  const found =
+    alert.status === "RESOLVED"
+      ? runs.slice(0, Math.max(wrote, 0)).findLast((run) => outcomeOf(run)?.passed === true)
+      : runs.find((run) => outcomeOf(run)?.passed === false)
+  const capture: Capture | undefined = found ?? runs[wrote]
+  return { capture, outcome: capture && outcomeOf(capture) }
 }
 
 function text(value: unknown): string | undefined {
@@ -237,90 +208,4 @@ export function lastRunAlert(
   if (written || rule.lastVerdict !== "fail" || !rule.lastEvaluatedAt) return written
   const period = periodIDAt(rule.periodType, rule.lastEvaluatedAt)
   return newest((alert) => alert.periodID === period)
-}
-
-/** A transition of an alert, by the control-ledger transaction that wrote it. */
-export interface AlertTransition {
-  transactionID: bigint
-  evaluationID?: string
-}
-
-/** One life of an alert: from its opening (or a reopening) to the resolution that follows, through any acceptance. */
-export interface AlertLife {
-  opening: AlertTransition
-  /** Absent while it lives. An accepted alert does: later runs still judge its gap. */
-  closing?: AlertTransition
-}
-
-/**
- * Split an alert's transitions (the changes view, every page) into its lives,
- * oldest first. Undefined when a transition has no transaction ID, or when
- * there is none: the caller then reads the period unbounded rather than miss
- * a run.
- */
-export function alertLives(
-  events: Pick<AlertEvent, "transactionID" | "evaluationID" | "newStatus">[]
-): AlertLife[] | undefined {
-  if (events.length === 0) return undefined
-  const transitions: (AlertTransition & { resolved: boolean })[] = []
-  for (const event of events) {
-    const id = event.transactionID
-    if (id === undefined || !Number.isSafeInteger(id) || id < 0) return undefined
-    transitions.push({
-      transactionID: BigInt(id),
-      evaluationID: event.evaluationID ?? undefined,
-      resolved: event.newStatus === "RESOLVED",
-    })
-  }
-  transitions.sort((a, b) => (a.transactionID < b.transactionID ? -1 : a.transactionID > b.transactionID ? 1 : 0))
-  const lives: AlertLife[] = []
-  let opening: AlertTransition | undefined
-  for (const { resolved, ...transition } of transitions) {
-    if (!opening && !resolved) opening = transition
-    else if (opening && resolved) {
-      lives.push({ opening, closing: transition })
-      opening = undefined
-    }
-  }
-  if (opening) lives.push({ opening })
-  return lives
-}
-
-export interface CaptureRange {
-  afterTransactionID?: string
-  beforeTransactionID?: string
-}
-
-/** Reads the first capture of the alert's period in a range: newest first, or oldest first with order "asc". */
-export type FindCapture = (query: CaptureRange & { order?: "asc" }) => Promise<Capture | undefined>
-
-/**
- * The control-ledger range that holds one life's captures. A transition and
- * the capture of the evaluation that made it land in the same batch, in an
- * order the API does not promise, or the capture lands in a later one, so each
- * bound reads the nearest capture and compares its evaluation: the opening run is the last capture before
- * the opening transition when it is the same evaluation, or else comes after
- * it; the resolving run is the first capture after the resolution when it is
- * the same evaluation, or else came before it, or there is none (a person's
- * resolution, a deleted rule).
- */
-export async function captureRangeOfLife(life: AlertLife, find: FindCapture): Promise<CaptureRange> {
-  const range: CaptureRange = {}
-  const open = life.opening
-  let after = open.transactionID - 1n
-  if (open.evaluationID && open.transactionID > 1n) {
-    const before = await find({ beforeTransactionID: String(open.transactionID) })
-    if (before?.evaluationID === open.evaluationID) after = BigInt(before.transactionID) - 1n
-  }
-  if (after > 0n) range.afterTransactionID = String(after)
-  const close = life.closing
-  if (close) {
-    let end = close.transactionID + 1n
-    if (close.evaluationID) {
-      const next = await find({ afterTransactionID: String(close.transactionID), order: "asc" })
-      if (next?.evaluationID === close.evaluationID) end = BigInt(next.transactionID) + 1n
-    }
-    range.beforeTransactionID = String(end)
-  }
-  return range
 }

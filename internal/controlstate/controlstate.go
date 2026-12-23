@@ -361,15 +361,14 @@ type Recorded struct {
 // refuse with ErrInvalid a field it does not index (a ledger filters only the
 // fields its layout indexes, for Kind or, when Kind is empty, for any kind).
 // From and To keep the records committed in [From, To); a zero bound leaves
-// that side open. After and Before keep the records whose Seq is in
-// (After, Before), both exclusive; zero leaves that side open. OldestFirst
+// that side open. After keeps the records whose Seq is above it. OldestFirst
 // reverses the order.
 type RecordQuery struct {
-	Kind          string
-	Match         map[string]string
-	From, To      time.Time
-	After, Before uint64
-	OldestFirst   bool
+	Kind        string
+	Match       map[string]string
+	From, To    time.Time
+	After       uint64
+	OldestFirst bool
 }
 
 // RecordReader reads back the records committed about an entity, newest

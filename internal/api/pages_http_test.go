@@ -2,10 +2,8 @@ package api
 
 import (
 	"encoding/base64"
-	"math"
 	"net/http"
 	"net/url"
-	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -69,64 +67,6 @@ func TestCapturesPageThroughTheAPI(t *testing.T) {
 	tampered := store.Page[store.CapturesFilters]{List: "/rules/" + rule.Data.ID + "/captures", PageSize: 2, Continue: "not-a-position"}
 	rec := do(t, h, http.MethodGet, path+"?cursor="+url.QueryEscape(bunpaginate.EncodeCursor(tampered)), "")
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-}
-
-// The captures list reads a range of control-ledger transactions, both bounds
-// exclusive, newest first or oldest first, and the cursor keeps both across
-// pages.
-func TestCapturesByTransactionRange(t *testing.T) {
-	t.Parallel()
-	h, _ := memstateRouter(t)
-	created := do(t, h, http.MethodPost, "/rules", parityRule)
-	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
-	var rule sharedapi.BaseResponse[ruleResponse]
-	sharedapi.Decode(t, created.Body, &rule)
-	path := "/rules/" + rule.Data.ID + "/captures"
-	for range 5 {
-		require.Equal(t, http.StatusOK, do(t, h, http.MethodPost, "/rules/"+rule.Data.ID+"/evaluate", "").Code)
-	}
-	list := func(target string) (ids []uint64, next string) {
-		t.Helper()
-		rec := do(t, h, http.MethodGet, target, "")
-		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		var page sharedapi.BaseResponse[captureResponse]
-		sharedapi.Decode(t, rec.Body, &page)
-		for _, c := range page.Cursor.Data {
-			ids = append(ids, c.TransactionID)
-		}
-		return ids, page.Cursor.Next
-	}
-	all, _ := list(path)
-	require.Len(t, all, 5)                                               // newest first
-	tx := func(i int) string { return strconv.FormatUint(all[4-i], 10) } // i=0 is the oldest
-
-	between, _ := list(path + "?afterTransactionID=" + tx(0) + "&beforeTransactionID=" + tx(4))
-	assert.Equal(t, []uint64{all[1], all[2], all[3]}, between, "both bounds exclusive, newest first")
-
-	var walked []uint64
-	ids, next := list(path + "?afterTransactionID=" + tx(1) + "&order=asc&pageSize=2")
-	walked = append(walked, ids...)
-	for next != "" {
-		ids, next = list(path + "?cursor=" + url.QueryEscape(next))
-		walked = append(walked, ids...)
-	}
-	assert.Equal(t, []uint64{all[2], all[1], all[0]}, walked, "oldest first, the range and order kept by the cursor")
-
-	for _, q := range []string{"order=up", "afterTransactionID=-1", "afterTransactionID=x", "afterTransactionID=5&beforeTransactionID=6", "afterTransactionID=6&beforeTransactionID=5", "beforeTransactionID=0",
-		// after+1 overflows at the largest ID: the range is still empty.
-		"afterTransactionID=18446744073709551615&beforeTransactionID=5"} {
-		bad := do(t, h, http.MethodGet, path+"?"+q, "")
-		require.Equal(t, http.StatusBadRequest, bad.Code, q)
-		assert.Equal(t, ErrValidation, errorCode(t, bad), q)
-	}
-
-	// A cursor is the caller's: its range is checked like the query's.
-	tampered := store.Page[store.CapturesFilters]{List: "/rules/" + rule.Data.ID + "/captures", PageSize: 2, Filters: store.CapturesFilters{AfterTransactionID: 9, BeforeTransactionID: 10}}
-	rec := do(t, h, http.MethodGet, path+"?cursor="+url.QueryEscape(bunpaginate.EncodeCursor(tampered)), "")
-	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	tampered.Filters = store.CapturesFilters{AfterTransactionID: math.MaxUint64, BeforeTransactionID: 5}
-	rec = do(t, h, http.MethodGet, path+"?cursor="+url.QueryEscape(bunpaginate.EncodeCursor(tampered)), "")
-	require.Equal(t, http.StatusBadRequest, rec.Code, "a cursor whose range overflows is refused too: %s", rec.Body.String())
 }
 
 // GET /alerts defaults to the active view, as the v3.0.0 contract does.

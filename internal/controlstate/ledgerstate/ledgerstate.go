@@ -521,8 +521,8 @@ func (s *Store) Records(ctx context.Context, subject controlstate.Key, q control
 	if !q.From.IsZero() || !q.To.IsZero() {
 		filters = append(filters, ledgerschema.FilterTransactionTimestamp(q.From, q.To))
 	}
-	if f := ledgerschema.FilterTransactionIDBetween(q.After, q.Before); f != nil {
-		filters = append(filters, f)
+	if q.After != 0 {
+		filters = append(filters, ledgerschema.FilterTransactionIDAbove(q.After))
 	}
 	txs, next, err := s.client.ListTransactionsPageOrdered(ctx, s.ledger, ledgerschema.FilterAll(filters...), cursor, limit, q.OldestFirst)
 	if err != nil {

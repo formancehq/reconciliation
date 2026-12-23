@@ -64,7 +64,7 @@ import {
   type ResolvedAlerts,
   getAlert,
   getRule,
-  listAlertCaptures,
+  listCaptures,
   listAlertEvents,
   resourceKey,
   ruleResourceKey,
@@ -1047,11 +1047,9 @@ function AlertDetail({ alertId }: { alertId: string }) {
     captureLoad: CaptureLoadState
   }>(async (signal) => {
     const alert = await getAlert(alertId, signal)
-    // The alert's transitions bound its captures, so a long-lived continuous
-    // rule is not read back from its first run.
     const [ruleR, capsR] = await Promise.allSettled([
       getRule(alert.ruleID, signal),
-      listAlertCaptures(alert, signal),
+      listCaptures(alert.ruleID, { period: alert.periodID, signal }),
     ])
     if (ruleR.status === "rejected")
       log.debug("getRule for alert failed (rule may be gone)", {
@@ -1473,16 +1471,11 @@ export function EvaluationHistory({
                 </span>
               </>
             ) : (
-              // selectAlertCaptureEvidence found no capture for
-              // alert.lastEvaluationID — retention pruned it, or it falls
-              // outside the loaded page. The card then shows the evidence held
-              // on the alert itself, and `older` cannot exclude a capture it
-              // never matched, so the newest row below may be this same
-              // evaluation. Say which it is rather than leaving the reader to
-              // guess: the eval id on the right is the one to match against.
+              // The run is older than the page of captures read. The card then
+              // shows the evidence held on the alert itself.
               <span>
-                No capture for this evaluation — showing the evidence
-                held on the alert
+                Not among the last 100 runs of the period — showing the
+                evidence held on the alert
               </span>
             )}
             {evaluationID && (

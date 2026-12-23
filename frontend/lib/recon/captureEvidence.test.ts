@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { AlertStatus } from "./common.ts"
 import type { Alert, Capture } from "./types.ts"
-import { alertEvidenceGap, alertLives, captureRangeOfLife, type FindCapture, evidenceGap, lastRunAlert, outcomeGap, selectAlertCaptureEvidence } from "./captureEvidence.ts"
+import { alertEvidenceGap, evidenceGap, lastRunAlert, outcomeGap, selectAlertCaptureEvidence } from "./captureEvidence.ts"
 
 test("balance_equation: off by the absolute residual, with the tolerance", () => {
   assert.equal(
@@ -106,7 +106,7 @@ for (const t of templates) {
     const otherRule = capture({ templateKind: t.kind, ruleID: "r2", evaluationID: "e2", evidence: outcomes })
     const otherPeriod = capture({ templateKind: t.kind, periodID: "p0", evaluationID: "e2", evidence: outcomes })
 
-    const picked = selectAlertCaptureEvidence([otherRule, otherPeriod, older, current], alert)
+    const picked = selectAlertCaptureEvidence([otherRule, otherPeriod, current, older], alert)
     assert.equal(picked.capture, current)
     assert.deepEqual(picked.outcome, { fingerprint: "asset:USD/2", passed: false, evidence: t.evidence })
     assert.ok(outcomeGap(picked.outcome!.evidence), "every V1 template has a gap sentence")
@@ -141,69 +141,22 @@ test("selectAlertCaptureEvidence: a resolved alert's latest evaluation is the pa
   assert.equal(selectAlertCaptureEvidence([failed], resolved).capture, failed, "no passing run loaded: the last evaluation")
 })
 
-const ev = (transactionID: number | undefined, newStatus: AlertStatus, evaluationID?: string) => ({
-  transactionID,
-  newStatus,
-  evaluationID,
-})
-
-test("alertLives: one life per opening, closed by the resolution that follows", () => {
-  const lives = alertLives([ev(300, "OPEN", "e3"), ev(120, "RESOLVED", "e2"), ev(90, "ACKNOWLEDGED"), ev(57, "OPEN", "e1")])
-  assert.deepEqual(lives, [
-    { opening: { transactionID: 57n, evaluationID: "e1" }, closing: { transactionID: 120n, evaluationID: "e2" } },
-    { opening: { transactionID: 300n, evaluationID: "e3" } },
-  ])
-})
-
-test("alertLives: an acceptance does not end a life", () => {
-  const opening = { transactionID: 57n, evaluationID: "e1" }
-  const accepted = [ev(120, "ACCEPTED"), ev(57, "OPEN", "e1")]
-  assert.deepEqual(alertLives(accepted), [{ opening }])
-  assert.deepEqual(alertLives([ev(200, "RESOLVED", "e4"), ev(150, "OPEN", "e3"), ...accepted]), [
-    { opening, closing: { transactionID: 200n, evaluationID: "e4" } },
-  ])
-})
-
-test("alertLives: undefined without every transaction ID, or without transitions", () => {
-  assert.equal(alertLives([ev(57, "OPEN"), ev(undefined, "RESOLVED")]), undefined)
-  assert.equal(alertLives([ev(1.5, "OPEN")]), undefined)
-  assert.equal(alertLives([]), undefined)
-})
-
-const run = (transactionID: number, evaluationID: string) => ({ transactionID, evaluationID }) as Capture
-const finder = (before: Capture | undefined, after: Capture | undefined): FindCapture =>
-  async (q) => (q.order === "asc" ? after : before)
-
-test("captureRangeOfLife: the runs land after their transitions", async () => {
-  const life = { opening: { transactionID: 57n, evaluationID: "e1" }, closing: { transactionID: 120n, evaluationID: "e2" } }
-  assert.deepEqual(await captureRangeOfLife(life, finder(run(40, "e0"), run(123, "e2"))), {
-    afterTransactionID: "56",
-    beforeTransactionID: "124",
-  })
-})
-
-test("captureRangeOfLife: the runs land before their transitions", async () => {
-  const life = { opening: { transactionID: 57n, evaluationID: "e1" }, closing: { transactionID: 120n, evaluationID: "e2" } }
-  assert.deepEqual(await captureRangeOfLife(life, finder(run(55, "e1"), run(200, "e9"))), {
-    afterTransactionID: "54",
-    beforeTransactionID: "121",
-  })
-})
-
-test("captureRangeOfLife: a resolution without a run ends at the resolution", async () => {
-  const life = { opening: { transactionID: 57n, evaluationID: "e1" }, closing: { transactionID: 120n } }
-  let asked = 0
-  const range = await captureRangeOfLife(life, async (q) => {
-    asked++
-    return q.order === "asc" ? run(200, "e9") : run(40, "e0")
-  })
-  assert.deepEqual(range, { afterTransactionID: "56", beforeTransactionID: "121" })
-  assert.equal(asked, 1, "no lookup after a resolution that names no evaluation")
-})
-
-test("captureRangeOfLife: a living alert keeps the open end", async () => {
-  const life = { opening: { transactionID: 1n, evaluationID: "e1" } }
-  assert.deepEqual(await captureRangeOfLife(life, finder(undefined, undefined)), {})
+test("selectAlertCaptureEvidence: the latest run that found the same gap, not the last one that wrote the alert", () => {
+  const fail = { fingerprint: "asset:USD/2", passed: false, evidence: { operation: "balance_equation" } }
+  const run = (evaluationID: string, minute: string, evidence: unknown = [fail]) =>
+    capture({ evaluationID, capturedAt: `2026-12-01T10:${minute}:00Z`, evidence })
+  const before = run("e1", "00")
+  const wrote = run("e2", "15")
+  const same = run("e3", "30")
+  const newest = run("e4", "45")
+  const failedToRun = run("e5", "50", null) // an error has no evidence
+  const open = { ...alert, status: "OPEN" as const }
+  const picked = selectAlertCaptureEvidence([failedToRun, newest, same, wrote, before], open)
+  assert.equal(picked.capture, newest)
+  assert.equal(picked.outcome?.passed, false)
+  // A gap that has not moved for long: the run that wrote the alert is past the page read.
+  assert.equal(selectAlertCaptureEvidence([failedToRun, newest, same], open).capture, newest)
+  assert.equal(selectAlertCaptureEvidence([failedToRun], open).capture, undefined)
 })
 
 const runAlert = (ruleID: string, lastEvaluationID: string, lastSeenAt: string, id = lastSeenAt) =>
@@ -242,20 +195,6 @@ test("lastRunAlert: a run that found the same gap again keeps the link to the al
     lastRunAlert({ ...rule, periodType: "continuous" }, [{ ...alerts[1]!, periodID: "continuous" }])?.id,
     "today"
   )
-})
-
-test("selectAlertCaptureEvidence: the latest run that found the same gap, not the last one that wrote the alert", () => {
-  const fail = { fingerprint: "asset:USD/2", passed: false, evidence: { operation: "balance_equation" } }
-  const run = (evaluationID: string, minute: string, evidence: unknown = [fail]) =>
-    capture({ evaluationID, capturedAt: `2026-12-01T10:${minute}:00Z`, evidence })
-  const before = run("e1", "00")
-  const wrote = run("e2", "15")
-  const same = run("e3", "30")
-  const newest = run("e4", "45")
-  const failedToRun = run("e5", "50", { error: "timeout" })
-  const picked = selectAlertCaptureEvidence([failedToRun, newest, same, wrote, before], { ...alert, status: "OPEN" })
-  assert.equal(picked.capture, newest)
-  assert.equal(picked.outcome?.passed, false)
 })
 
 test("account_differences: the totals by sign, never netted, and one account's own balance", () => {

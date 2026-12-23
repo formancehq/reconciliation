@@ -358,10 +358,9 @@ func (s *PortService) visibleRecords(ctx context.Context, ruleID uuid.UUID, q co
 	return recs, next, nil
 }
 
-// ListCaptures returns one page of the rule's captures, newest first or
-// oldest first: the capture records on its sequence, filtered by period and
-// verdict (the layout projects both) and by a range of control-ledger
-// transactions (no index needed), all on the Ledger.
+// ListCaptures returns one page of the rule's captures, newest first: the
+// capture records on its sequence, filtered by period and verdict (the layout
+// projects both), all on the Ledger.
 func (s *PortService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q store.Page[store.CapturesFilters]) (*bunpaginate.Cursor[models.Capture], error) {
 	match := map[string]string{}
 	if p := q.Filters.Period; p != "" {
@@ -370,9 +369,7 @@ func (s *PortService) ListCaptures(ctx context.Context, ruleID uuid.UUID, q stor
 	if v := q.Filters.Verdict; v != "" {
 		match["verdict"] = v
 	}
-	f := q.Filters
-	rq := controlstate.RecordQuery{Kind: "capture", Match: match, After: f.AfterTransactionID, Before: f.BeforeTransactionID, OldestFirst: f.OldestFirst}
-	recs, next, err := s.visibleRecords(ctx, ruleID, rq, q.Continue, pageLimit(q.PageSize))
+	recs, next, err := s.visibleRecords(ctx, ruleID, controlstate.RecordQuery{Kind: "capture", Match: match}, q.Continue, pageLimit(q.PageSize))
 	if err != nil {
 		return nil, err
 	}

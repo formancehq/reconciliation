@@ -85,7 +85,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{"RecordsPageNewestFirst", testRecordsPageNewestFirst},
 		{"RecordsFilterOnAField", testRecordsFilterOnAField},
 		{"RecordsBetweenTimes", testRecordsBetweenTimes},
-		{"RecordsBetweenSequences", testRecordsBetweenSequences},
+		{"RecordsAfterASequence", testRecordsAfterASequence},
 		{"ReceiptNamesTheRecords", testReceiptNamesTheRecords},
 		{"FeedReadsRecordsInCommitOrder", testFeedReadsRecordsInCommitOrder},
 		{"ClaimLandsWithTheWrite", testClaimLandsWithTheWrite},
@@ -1124,10 +1124,9 @@ func testRecordsBetweenTimes(t *testing.T, s Store) {
 	assert.Empty(t, next)
 }
 
-// testRecordsBetweenSequences: After and Before keep the records whose Seq
-// is strictly between them, OldestFirst reverses the order, and a page walk
-// keeps both.
-func testRecordsBetweenSequences(t *testing.T, s Store) {
+// testRecordsAfterASequence: After keeps the records whose Seq is above it,
+// OldestFirst reverses the order, and a page walk keeps both.
+func testRecordsAfterASequence(t *testing.T, s Store) {
 	ctx := t.Context()
 	rule := newKey("rule")
 	e := create(t, s, rule, map[string]string{"n": "0"})
@@ -1146,17 +1145,9 @@ func testRecordsBetweenSequences(t *testing.T, s Store) {
 		return out
 	}
 
-	between, _, err := s.Records(ctx, rule, controlstate.RecordQuery{Kind: "capture", After: seq(1), Before: seq(5)}, "", 10)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"4", "3", "2"}, ns(between), "After and Before are exclusive")
-
 	since, _, err := s.Records(ctx, rule, controlstate.RecordQuery{Kind: "capture", After: seq(2), OldestFirst: true}, "", 10)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"3", "4", "5"}, ns(since), "oldest first after a Seq")
-
-	upTo, _, err := s.Records(ctx, rule, controlstate.RecordQuery{Kind: "capture", Before: seq(3)}, "", 10)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"2", "1"}, ns(upTo))
 
 	q := controlstate.RecordQuery{Kind: "capture", After: seq(1), OldestFirst: true}
 	page, next, err := s.Records(ctx, rule, q, "", 2)

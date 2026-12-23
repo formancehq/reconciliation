@@ -381,7 +381,8 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					Alert details use one unified <strong>Evaluation history</strong>. The latest evaluation is
 					highlighted first with its verdict, trigger, time, evaluation id, and evidence. Earlier captures
 					whose evidence includes the same fingerprint are collapsed underneath; expand one to compare how
-					the numbers changed. The header also links back to the rule and shows first seen, last change, and
+					the numbers changed. The list covers the last 100 runs of the alert&apos;s period; older runs are in
+					the rule&apos;s timeline. The header also links back to the rule and shows first seen, last change, and
 					the occurrence count.
 				</P>
 				<Callout kind="info" title="Captures are evaluation receipts">
