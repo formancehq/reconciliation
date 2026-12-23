@@ -89,8 +89,8 @@ one seed all start.
 
 | Flag | Default | Effect |
 |---|---|---|
-| `--scheduler-enabled` | `false` | Runs the scheduled rules, the sweep of expired acceptances and, with a broker, the alert events. Several replicas are safe, but each one publishes the same events: turn it on for one |
-| `--scheduler-interval` | `1m` | How late a new or changed rule is seen, and how often expired acceptances are swept. A cron firing is on time whatever the interval |
+| `--scheduler-enabled` | `false` | Runs the scheduled rules and, with a broker, the alert events. Several replicas are safe, but each one publishes the same events: turn it on for one |
+| `--scheduler-interval` | `1m` | How late a new or changed rule is seen. A cron firing is on time whatever the interval |
 
 See [scheduler.md](./scheduler.md).
 

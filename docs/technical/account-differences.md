@@ -108,7 +108,7 @@ configured keeps working as in step 1 after step 2 ships.
 | `contextKeys` | 0 to 8 metadata keys, copied to the file and, with `alertPer: account`, to the alert of each account. A value is cut at 128 bytes and marked as cut. A missing key is shown as missing and never changes the verdict. The values leave the data ledger, so they must not hold secrets or personal data. |
 | `alertPer` | `rule`, one alert for the set (the default), or `account`, one alert per account above its limit (D12, D30). |
 | `listWithin` | Step 2, not built: whether the file also lists the accounts within the limit that are not at zero (D19). Off by default: with `min: "0"` alone, every positive wallet is within. The service refuses it until the file exists. |
-| `maxAlerts` | 1 to 5,000, 200 by default, with `alertPer: account` only (2026-12-22): how many alerts one evaluation may open or reopen. |
+| `maxAlerts` | 1 to 5,000, 200 by default, with `alertPer: account` only (2026-12-22): how many alerts one evaluation may open, those that open again after a resolution included. |
 | `maxAccountsScanned` | Lowers the budget of 50,000 accounts per evaluation. It cannot raise it. |
 
 **Zero is always accepted.** An EPHEMERAL account at zero is not in the read, so a rule that asks for at least
@@ -292,7 +292,7 @@ hundreds of batches a day, a single alert would also stay open for good. The rul
 | Alerts | One per period, for the whole set | One per account above its limit |
 | Accounts named in the alert and its event | None (D26) | The account, its balance, the reported amount, the limit applied and the `contextKeys` |
 | Acceptance | Needs [the file of the run](#what-an-acceptance-covers) | Needs no file: it compares the difference of that account |
-| More than 200 accounts change in one run | Nothing special | More than `maxAlerts` opens or reopens: none happens and the evaluation fails (`evaluation.failed`). Resolutions have no limit (D14) |
+| More than 200 accounts change in one run | Nothing special | More than `maxAlerts` alerts to open: none opens and the evaluation fails (`evaluation.failed`). Resolutions have no limit (D14) |
 | Capture | The figures | The figures, no account named |
 
 A change of `alertPer` on an existing rule closes the alerts of the old mode as `not_reported` at the next run,

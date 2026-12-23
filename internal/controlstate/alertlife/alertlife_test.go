@@ -425,6 +425,35 @@ func TestEvaluationFailedMetaAlert(t *testing.T) {
 	assert.Equal(t, alertlife.StatusResolved, snap.Get(meta).Fields[alertlife.FieldStatus], "the next successful run resolves it")
 }
 
+// evaluation.failed is accepted until a date like any alert: past it, the next
+// run that fails opens it again, with its own error.
+func TestAnAcceptedEvaluationFailedReopensPastItsDate(t *testing.T) {
+	f := newFixture(t)
+	failed := func(why string) controlstate.Entry {
+		t.Helper()
+		_, err := controlstatetest.Evaluate(t.Context(), f.s, f.run(), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
+			return nil, errors.New(why)
+		}, 3)
+		require.NoError(t, err)
+		meta := alertlife.MetaKey(f.rule)
+		snap, err := f.s.Load(t.Context(), meta)
+		require.NoError(t, err)
+		return snap.Get(meta)
+	}
+	first := failed("ledger unavailable")
+	act := f.action("")
+	act.Key = first.Key
+	expires := f.clock.Add(7 * time.Minute)
+	_, err := alertlife.Accept(t.Context(), f.s, act, alertlife.AcceptOptions{Continuous: true, ExpiresAt: &expires})
+	require.NoError(t, err)
+
+	assert.Equal(t, alertlife.StatusAccepted, failed("ledger unavailable").Fields[alertlife.FieldStatus], "before its date")
+	past := failed("index not found").Fields
+	assert.Equal(t, alertlife.StatusOpen, past[alertlife.FieldStatus])
+	assert.Equal(t, alertlife.ReasonAcceptanceExpiry, past[alertlife.FieldReopenReason])
+	assert.Equal(t, "index not found", past[alertlife.FieldError])
+}
+
 // More alerts to open than the rule allows: the evaluation fails and says so,
 // opens none, and keeps what it found. The next one that fits clears it.
 func TestTooManyAlertsFailTheEvaluation(t *testing.T) {
@@ -653,36 +682,6 @@ func TestAcceptUpTo(t *testing.T) {
 	}
 }
 
-// An acceptance must end at expiresAt even when no evaluation runs any more.
-func TestExpireAcceptances(t *testing.T) {
-	f := newFixture(t)
-	f.eval(fail("a", "-1"), fail("b", "-1"))
-	soon, later := f.clock.Add(10*time.Minute), f.clock.Add(48*time.Hour)
-	actA, actB := f.action("a"), f.action("b")
-	_, err := alertlife.Accept(t.Context(), f.s, actA, alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
-	require.NoError(t, err)
-	_, err = alertlife.Accept(t.Context(), f.s, actB, alertlife.AcceptOptions{Continuous: true, ExpiresAt: &later})
-	require.NoError(t, err)
-
-	now := f.clock.Add(time.Hour)
-	assert.True(t, alertlife.AcceptanceExpired(f.alert("a"), now), "shown as expired before the sweep")
-	assert.False(t, alertlife.AcceptanceExpired(f.alert("b"), now))
-
-	n, err := alertlife.ExpireAcceptances(t.Context(), f.s, f.rule, now, 3)
-	require.NoError(t, err)
-	assert.Equal(t, 1, n)
-	a := f.alert("a")
-	assert.Equal(t, alertlife.StatusOpen, a.Fields[alertlife.FieldStatus])
-	assert.Equal(t, alertlife.ReasonAcceptanceExpiry, a.Fields[alertlife.FieldReopenReason])
-	assert.Equal(t, map[string]int64{"OPEN": 1}, a.Balances)
-	assert.Equal(t, int64(1), occurrences(a))
-	assert.Equal(t, alertlife.StatusAccepted, f.alert("b").Fields[alertlife.FieldStatus])
-
-	n, err = alertlife.ExpireAcceptances(t.Context(), f.s, f.rule, now, 3)
-	require.NoError(t, err)
-	assert.Zero(t, n, "a second sweep finds nothing")
-}
-
 // An up-to acceptance can carry its own ceiling: an explicit limit or a
 // margin on the amount accepted. Both become one integer at acceptance time.
 func TestAcceptCeiling(t *testing.T) {
@@ -813,33 +812,6 @@ func TestOversizedEvidenceIsTruncatedDeterministically(t *testing.T) {
 	assert.Equal(t, small, alertlife.TruncateEvidence(small, alertlife.OutcomeEvidenceBytes), "evidence within budget is untouched")
 }
 
-// An acceptance that expires reopens the alert with the fields of its episode,
-// as the planner's own reopen does: severity, labels and evidence, the latest
-// occurrence's when it wrote them.
-func TestExpiredAcceptanceKeepsTheEpisodeFields(t *testing.T) {
-	f := newFixture(t)
-	withExtra := func(evidence string) alertlife.Outcome {
-		o := fail("a", "-1")
-		o.Extra = map[string]string{"severity": "high", alertlife.FieldEvidence: evidence, "labels": `{"team":"ops"}`}
-		return o
-	}
-	f.eval(withExtra(`{"residual":"-1","n":1}`))
-	f.eval(withExtra(`{"residual":"-1","n":2}`)) // an occurrence
-	soon := f.clock.Add(10 * time.Minute)
-	_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
-	require.NoError(t, err)
-
-	n, err := alertlife.ExpireAcceptances(t.Context(), f.s, f.rule, f.clock.Add(time.Hour), 3, "severity", alertlife.FieldEvidence, "labels")
-	require.NoError(t, err)
-	require.Equal(t, 1, n)
-	a := f.alert("a")
-	assert.Equal(t, alertlife.StatusOpen, a.Fields[alertlife.FieldStatus])
-	assert.Equal(t, "high", a.Fields["severity"])
-	assert.Equal(t, `{"team":"ops"}`, a.Fields["labels"])
-	assert.Equal(t, `{"residual":"-1","n":2}`, a.Fields[alertlife.FieldEvidence], "the latest occurrence's evidence")
-	assert.Empty(t, a.Fields["acceptedBy"], "the acceptance goes")
-}
-
 // A reopened alert was last seen when it opened again: the occurrences of its
 // previous episode no longer count, nor does their time.
 func TestAReopenForgetsTheLastOccurrence(t *testing.T) {
@@ -912,8 +884,7 @@ func TestNotableCaptures(t *testing.T) {
 
 // Every alert transition is a change; an occurrence is not. The alert's
 // changes view reads notable=true, so it keeps the transitions and hides the
-// occurrences, whichever writer recorded them: an evaluation, an action or
-// the acceptance sweep.
+// occurrences, whichever writer recorded them: an evaluation or an action.
 func TestAlertTransitionsAreNotable(t *testing.T) {
 	f := newFixture(t)
 	f.eval(fail("a", "-1"))
@@ -924,8 +895,8 @@ func TestAlertTransitionsAreNotable(t *testing.T) {
 	soon := f.clock.Add(10 * time.Minute)
 	_, err = alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
 	require.NoError(t, err)
-	_, err = alertlife.ExpireAcceptances(t.Context(), f.s, f.rule, f.clock.Add(time.Hour), 3)
-	require.NoError(t, err)
+	f.clock = soon
+	f.eval(fail("a", "-3")) // the acceptance ended
 	f.eval(pass("a"))
 
 	a := f.alert("a")

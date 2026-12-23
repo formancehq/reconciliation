@@ -41,7 +41,7 @@ The types are the v2.5.0 ones, so existing webhook subscriptions keep matching.
 
 - **Every occurrence publishes `UPDATED_ALERT`** and takes the alert's next version. An evaluation that finds the same gap and the same evidence writes nothing on the alert and publishes nothing. A meta-alert has no evidence to compare: every evaluation that fails the same way is an occurrence.
 - **A snoozed alert still publishes.** The consumer holds the notifications of an alert whose `snooze.until` is ahead. Every transition that closes an alert clears its snooze.
-- **Acceptance expiry does not wait for a failure.** The scheduler reopens an acceptance past its `expiresAt` at the rule's next tick, which publishes `REOPENED_ALERT` with `acceptance_expired`.
+- **An acceptance past its `expiresAt` ends at the next evaluation.** It publishes `REOPENED_ALERT` with `acceptance_expired` when the gap is still there, `RESOLVED_ALERT` when it is gone. Nothing is published at the date itself.
 - **Meta-alerts** use the same types. Their `alert.fingerprint` is `evaluation.failed` (an evaluation could not read, evaluate or write, or found more alerts to open than one run writes; `alert.error` says why), and their `periodID` is `meta`. A consumer that only wants business discrepancies filters them out by fingerprint.
 
 ## Payload

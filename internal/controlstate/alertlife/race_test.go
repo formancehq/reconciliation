@@ -2,7 +2,6 @@ package alertlife_test
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"sync"
 	"testing"
@@ -117,124 +116,6 @@ func TestConcurrentEvaluationsReplan(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, sum.Opened, "the first evaluation opened it; the re-plan counts an occurrence")
 	assert.Equal(t, int64(2), occurrences(f.alert("a")))
-}
-
-// The expiry sweep loses its write to a concurrent evaluation that resolves
-// the accepted alert: it re-reads instead of failing, and does not reopen an
-// alert that is no longer accepted.
-func TestExpireAcceptancesRetriesAfterAConcurrentChange(t *testing.T) {
-	f := newFixture(t)
-	f.eval(fail("a", "-1"))
-	soon := f.clock.Add(10 * time.Minute)
-	_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
-	require.NoError(t, err)
-
-	rs := &racingStore{Store: f.s}
-	rs.before = func() { f.eval(pass("a")) }
-	n, err := alertlife.ExpireAcceptances(t.Context(), rs, f.rule, f.clock.Add(time.Hour), 3)
-	require.NoError(t, err)
-	assert.Zero(t, n, "the re-read finds no accepted alert left")
-	a := f.alert("a")
-	assert.Equal(t, alertlife.StatusResolved, a.Fields[alertlife.FieldStatus])
-	assert.Empty(t, a.Balances["OPEN"]+a.Balances["ACCEPTED"], "no status unit: resolved once, not reopened")
-}
-
-// A rule deleted while the expiry sweep runs. Both claim the rule's sequence,
-// so one goes first. The deletion first: the reopening conflicts, the sweep
-// finds the rule deleted and stops, and the alert stays accepted.
-func TestAnExpiryBehindADeletionReopensNothing(t *testing.T) {
-	f := newFixture(t)
-	f.eval(fail("a", "-1"))
-	soon := f.clock.Add(10 * time.Minute)
-	_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
-	require.NoError(t, err)
-
-	at := f.clock.Add(time.Hour)
-	stamp := at.UTC().Format(time.RFC3339Nano)
-	rs := &racingStore{Store: f.s}
-	rs.before = func() {
-		_, err := rulelife.Delete(t.Context(), f.s, nil, f.rule, controlstate.Absent, stamp, 3, nil)
-		require.NoError(t, err)
-		_, err = rulelife.CloseAlerts(t.Context(), f.s, f.rule, stamp, 3)
-		require.NoError(t, err)
-	}
-	before := f.alert("a")
-	n, err := alertlife.ExpireAcceptances(t.Context(), rs, f.rule, at, 3)
-	require.NoError(t, err)
-	assert.Zero(t, n)
-	assert.Equal(t, before, f.alert("a"), "neither reopened nor closed")
-
-	n, err = alertlife.ExpireAcceptances(t.Context(), f.s, f.rule, at, 3)
-	require.NoError(t, err)
-	assert.Zero(t, n, "a deleted rule is never swept")
-}
-
-// The expiry first: the deletion conflicts on the sequence, reads again and
-// lands, and its sweep closes the alert that is open by then.
-func TestADeletionBehindAnExpiryClosesTheAlert(t *testing.T) {
-	f := newFixture(t)
-	f.eval(fail("a", "-1"))
-	soon := f.clock.Add(10 * time.Minute)
-	_, err := alertlife.Accept(t.Context(), f.s, f.action("a"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
-	require.NoError(t, err)
-
-	at := f.clock.Add(time.Hour)
-	stamp := at.UTC().Format(time.RFC3339Nano)
-	rs := &racingStore{Store: f.s}
-	rs.before = func() {
-		n, err := alertlife.ExpireAcceptances(t.Context(), f.s, f.rule, at, 3)
-		require.NoError(t, err)
-		assert.Equal(t, 1, n)
-	}
-	_, err = rulelife.Delete(t.Context(), rs, nil, f.rule, controlstate.Absent, stamp, 3, nil)
-	require.NoError(t, err)
-	_, err = rulelife.CloseAlerts(t.Context(), f.s, f.rule, stamp, 3)
-	require.NoError(t, err)
-	a := f.alert("a")
-	assert.Equal(t, alertlife.StatusResolved, a.Fields[alertlife.FieldStatus])
-	assert.Equal(t, rulelife.ResolutionRuleDeleted, a.Fields[alertlife.FieldResolution])
-	assert.Empty(t, a.Balances)
-}
-
-// A sweep of several batches claims one version of the sequence for each, and
-// keeps what the last capture wrote on it. One that is cut by a concurrent
-// evaluation starts again and counts each alert once.
-func TestExpiryOfSeveralBatches(t *testing.T) {
-	f := newFixture(t)
-	count := 2*rulelife.BatchSize + 5
-	var outcomes []alertlife.Outcome
-	for i := range count {
-		outcomes = append(outcomes, fail(fmt.Sprintf("fp-%03d", i), "-1"))
-	}
-	run := f.run()
-	run.MaxAlerts = func(controlstate.Entry) int { return count }
-	_, err := alertlife.Evaluate(t.Context(), f.s, run, func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) { return outcomes, nil }, 3)
-	require.NoError(t, err)
-	soon := f.clock.Add(48 * time.Hour)
-	for i := range count {
-		_, err := alertlife.Accept(t.Context(), f.s, f.action(fmt.Sprintf("fp-%03d", i)), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
-		require.NoError(t, err)
-	}
-	_, seqKey := rulelife.Keys(f.rule)
-	seq := func() controlstate.Entry {
-		snap, err := f.s.Load(t.Context(), seqKey)
-		require.NoError(t, err)
-		return snap.Get(seqKey)
-	}
-	before := seq()
-
-	rs := &racingStore{Store: f.s}
-	rs.before = func() { f.eval(outcomes...) } // takes the sequence before the first batch
-	n, err := alertlife.ExpireAcceptances(t.Context(), rs, f.rule, soon.Add(time.Hour), 3)
-	require.NoError(t, err)
-	assert.Equal(t, count, n)
-	after := seq()
-	assert.Equal(t, before.Version+1+3, after.Version, "the evaluation, then three batches")
-	assert.Equal(t, "fail", after.Fields["lastVerdict"])
-	assert.Equal(t, rulelife.StateActive, after.Fields[rulelife.FieldState])
-	accepted, err := f.s.List(t.Context(), rulelife.KindAlert, controlstate.Match{rulelife.FieldRule: {f.rule}, rulelife.FieldStatus: {alertlife.StatusAccepted}})
-	require.NoError(t, err)
-	assert.Empty(t, accepted)
 }
 
 // The evaluation reads its active alerts before the sources, and the alerts of

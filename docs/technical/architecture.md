@@ -26,8 +26,8 @@ internal/
 │   ├── memstate/          In-memory adapter, the reference behavior for the contract suite
 │   ├── controlstatetest/  The contract suite every adapter passes
 │   ├── rulelife/          Rule creation, change, on/off, deletion and the sweep of a deleted rule's alerts
-│   └── alertlife/         The evaluation planner, one capture per scheduled tick (EvaluateTick), the expiry
-│                          of acceptances and the alert actions (ack, resolve, accept, snooze)
+│   └── alertlife/         The evaluation planner, one capture per scheduled tick (EvaluateTick) and
+│                          the alert actions (ack, resolve, accept, snooze)
 ├── ledgerpb/         Generated Ledger v3 gRPC protos, only those called: common, bucket, audit,
 │                     signature (`just sync-ledger-proto`; see proto/ledger/README.md)
 │                     and grpcprotocol, the protocol revision declared on every RPC
@@ -122,7 +122,7 @@ external and read-only to it. The layout is one account per entity (RFC 0022):
 | Account | Role |
 |---|---|
 | `rule:{id}` | The rule: its version, its configuration as metadata, `state` (`active` or `deleted`) |
-| `eval:rule:{id}` | The rule's sequence: the last evaluation, `lastTick`, and the rule's `state` and `enabled`, which every evaluation checks here. A rule change (option B) and an expiry of acceptances claim it too |
+| `eval:rule:{id}` | The rule's sequence: the last evaluation, `lastTick`, and the rule's `state` and `enabled`, which every evaluation checks here. A rule change (option B) claims it too |
 | `alert:rule:{id}:per:{period}:fp:{fp}` | One alert: version, status unit, occurrence count, evidence and resolution as metadata |
 | `pool:rule:{id}` | The rule's gauge: every unit posted to the rule's entities comes from it, so its balances count them |
 | `relay:events`, `pool:relay` | The event relay's cursor and its gauge |
@@ -227,7 +227,7 @@ The sink remains the right tool to export a ledger's raw history.
   `alertlife.EvaluateTick` lands one capture per scheduled tick (see [scheduler.md](./scheduler.md)).
 - **Recovery.** After startup `PortService.Recover` finishes, in the background, the rule deletions a
   crash cut short: it closes the alerts of the deleted rules that still have active ones. A failing
-  rule does not stop the others. Expired acceptances are reopened by the scheduler only.
+  rule does not stop the others.
 - **A capture names the version of the rule it judged.** Each rule change makes a version and records a
   snapshot of the rule under it, so an observation stays tied to the configuration evaluated.
 

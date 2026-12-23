@@ -41,7 +41,7 @@ Open questions:
 | Question | Notes |
 |---|---|
 | Product name — Ledger Clarity vs Ledger Transparency | Decided 2026-10-21: **Reconciliation** |
-| ~~Acceptance expiry — auto-reopen the alert in place at `expiresAt`, or wait for the next eval to flip it?~~ | **Decided.** The scheduler reopens an expired acceptance in place at the rule's next tick, with the reason `acceptance_expired`, without waiting for a failure (`alertlife.ExpireAcceptances`) |
+| ~~Acceptance expiry — auto-reopen the alert in place at `expiresAt`, or wait for the next eval to flip it?~~ | **Decided on 2026-12-23.** The next evaluation ends it: the alert reopens in place when the gap is still there, with the reason `acceptance_expired`, and resolves when it is gone. Before, the scheduler reopened it at the rule's next tick, without a check |
 | Daily digest scope — per-recipient only, or per-team / per-ledger | Leaning per-recipient first |
 | Scheduler host — in-process vs Temporal | Leaning Temporal (already in stack); needs architecture review |
 

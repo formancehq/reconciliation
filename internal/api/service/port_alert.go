@@ -33,13 +33,6 @@ const (
 	alertResolveActor = "resolveActor"
 )
 
-// episodeFields are the fields an evaluation writes on a failing alert
-// (Outcome.Extra): a reopen carries them on.
-var episodeFields = []string{
-	alertlife.FieldEvidence, alertlife.FieldCheck, alertSeverity, alertLabels, alertEvaluation,
-	alertlife.FieldError, alertlife.FieldFailedStage,
-}
-
 func actorOf(raw string) (*models.Actor, error) {
 	if raw == "" {
 		return nil, nil
@@ -409,8 +402,8 @@ func (s *PortService) AcceptAlert(ctx context.Context, id uuid.UUID, req *Accept
 	rule, err := s.loadRule(ctx, current.RuleID)
 	if errors.Is(err, store.ErrNotFound) {
 		// The alert exists: its rule is deleted, and the deletion sweep
-		// resolves it. An acceptance would never expire, since no scheduler
-		// visits a deleted rule.
+		// resolves it. An acceptance would never end, since a deleted rule has
+		// no evaluation.
 		return nil, acceptOnDeletedRule(current.RuleID)
 	}
 	if err != nil {

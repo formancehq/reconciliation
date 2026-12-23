@@ -1,10 +1,7 @@
 package service
 
 import (
-	"fmt"
-	"math/big"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -13,8 +10,6 @@ import (
 	"github.com/formancehq/reconciliation/internal/controlstate"
 	"github.com/formancehq/reconciliation/internal/controlstate/alertlife"
 	"github.com/formancehq/reconciliation/internal/controlstate/rulelife"
-	"github.com/formancehq/reconciliation/internal/models"
-	"github.com/formancehq/reconciliation/internal/store"
 )
 
 func storedAlert(status string, fields map[string]string) controlstate.Entry {
@@ -65,35 +60,4 @@ func TestAlertOfReadsWhatIsStored(t *testing.T) {
 	a, err = alertOf(storedAlert(alertlife.StatusResolved, map[string]string{alertlife.FieldResolution: alertlife.ResolutionManual, alertTxRefs: `["l:1"]`}))
 	require.NoError(t, err)
 	assert.Len(t, a.Resolution.TransactionRefs, 1)
-}
-
-// An accepted evaluation.failed whose acceptance expires reopens without an
-// evaluation: its error is carried on. The capture keeps what was found.
-func TestAnExpiredAcceptanceKeepsTheError(t *testing.T) {
-	f := newPortFixture(t)
-	ctx := t.Context()
-	for i := range 201 {
-		asset := fmt.Sprintf("C%c%c/2", 'A'+i/26, 'A'+i%26)
-		f.l.balances["sub"][asset], f.l.balances["control"][asset] = big.NewInt(2), big.NewInt(1)
-	}
-	r := f.rule(true)
-	c := f.evaluate(r.ID)
-	require.Contains(t, string(c.Evidence), `"evidenceDigest"`, "202 outcomes are past the budget of a capture")
-	caps, err := f.svc.ListCaptures(ctx, r.ID, store.Page[store.CapturesFilters]{})
-	require.NoError(t, err)
-	require.Equal(t, *c, caps.Data[0], "the answer is the capture as every later read gives it")
-	a := f.onlyAlert(r.ID)
-	want := "too many alerts to open: 202, the maximum is 200 per evaluation"
-	require.Equal(t, want, a.Error)
-
-	_, err = f.svc.AcceptAlert(ctx, a.ID, &AcceptAlertRequest{Note: "onboarding", ExpiresAt: new(f.clock.Add(time.Hour))})
-	require.NoError(t, err)
-	f.advance(2 * time.Hour)
-	n, err := f.svc.ExpireAcceptances(ctx, r.ID)
-	require.NoError(t, err)
-	require.Equal(t, 1, n)
-
-	a = f.onlyAlert(r.ID)
-	require.Equal(t, models.AlertOpen, a.Status)
-	require.Equal(t, want, a.Error)
 }

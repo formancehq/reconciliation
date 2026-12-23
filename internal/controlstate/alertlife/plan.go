@@ -520,12 +520,13 @@ func (p *planner) planAlerts(alerts []controlstate.Entry, outcomes []Outcome) (f
 	return failing
 }
 
-// ErrTooManyAlerts means an evaluation finds more alerts to open or reopen
-// than the rule allows. None of them opens: a part of them would look like
-// the whole.
+// ErrTooManyAlerts means an evaluation finds more alerts to open than the rule
+// allows. None of them opens: a part of them would look like the whole.
 var ErrTooManyAlerts = errors.New("too many alerts to open")
 
-// checkOpened checks the alerts to open and reopen against the rule's limit.
+// checkOpened checks the alerts to open against the rule's limit. One that
+// opens again after its resolution counts. One whose acceptance ends does not:
+// the rule had opened it within its limit.
 func (p *planner) checkOpened(rule controlstate.Entry) error {
 	limit := 0
 	if p.run.MaxAlerts != nil {
@@ -536,7 +537,7 @@ func (p *planner) checkOpened(rule controlstate.Entry) error {
 	}
 	opened := 0
 	for _, t := range p.transitions {
-		if t.Action == actionOpened || t.Action == actionReopened {
+		if t.Action == actionOpened || t.Action == actionReopened && t.From != StatusAccepted {
 			opened++
 		}
 	}
@@ -656,21 +657,10 @@ func countOccurrence(f map[string]string) {
 }
 
 // reopened returns the fields of an alert that opens again on a failure: what
-// identifies it stays, the previous resolution and acceptance go, and the
-// failure counts.
+// identifies it and its count of occurrences stay, what the evaluation found is
+// written, and the previous acknowledgement, resolution and acceptance go.
 func (p *planner) reopened(e controlstate.Entry, o Outcome, reason string) map[string]string {
-	f := Reopened(e, p.at, reason, o.Amount, o.Extra)
-	countOccurrence(f)
-	return f
-}
-
-// Reopened returns the fields of an alert that opens again at the given time:
-// its identity (id, rule, period, fingerprint, firstSeenAt) and its count of
-// occurrences stay, extra is
-// written over it, and the previous acknowledgement, resolution and
-// acceptance go.
-func Reopened(e controlstate.Entry, at, reason, amount string, extra map[string]string) map[string]string {
-	f := maps.Clone(extra)
+	f := maps.Clone(o.Extra)
 	if f == nil {
 		f = map[string]string{}
 	}
@@ -682,10 +672,11 @@ func Reopened(e controlstate.Entry, at, reason, amount string, extra map[string]
 	if f[FieldID] == "" {
 		f[FieldID] = AlertUUID(e.Key)
 	}
-	f[FieldStatus], f[FieldOpenedAt], f[FieldReopenReason] = StatusOpen, at, reason
-	if amount != "" {
-		f[FieldAmount] = amount
+	f[FieldStatus], f[FieldOpenedAt], f[FieldReopenReason] = StatusOpen, p.at, reason
+	if o.Amount != "" {
+		f[FieldAmount] = o.Amount
 	}
+	countOccurrence(f)
 	return f
 }
 
@@ -925,15 +916,10 @@ var ErrSuperseded = fmt.Errorf("%w: another evaluation of this rule started and 
 type reading struct {
 	outcomes []Outcome
 	err      error
-	rule     controlstate.Version
-	seq      map[string]string // the sequence's fields, as loaded or as the last batch wrote them
-}
-
-// holds reports whether the reading still stands for st: neither the rule nor
-// its last evaluation moved. Only a rule change and an evaluation write the
-// fields of the sequence.
-func (r *reading) holds(st State) bool {
-	return st.Rule.Version == r.rule && maps.Equal(st.Seq.Fields, r.seq)
+	// seq is the sequence as loaded, or as the last batch left it. The reading
+	// stands while it does not move: every rule change and every other
+	// evaluation takes a version of it.
+	seq controlstate.Version
 }
 
 // Evaluate runs an evaluation: load, check the rule may be evaluated and the
@@ -958,7 +944,7 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 		if err != nil {
 			return controlstate.Recorded{}, err
 		}
-		if r != nil && !r.holds(st) {
+		if r != nil && r.seq != st.Seq.Version {
 			if len(done.transitions) > 0 && rulelife.Running(st.Seq) {
 				return controlstate.Recorded{}, ErrSuperseded
 			}
@@ -975,9 +961,9 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 		run.Period = st.Period
 		if r == nil {
 			outcomes, evalErr := eval(ctx, st.Rule, st.Active())
-			r = &reading{outcomes: outcomes, err: evalErr, rule: st.Rule.Version}
+			r = &reading{outcomes: outcomes, err: evalErr}
 		}
-		r.seq, st.landed = st.Seq.Fields, done
+		r.seq, st.landed = st.Seq.Version, done
 		if r.err == nil {
 			if st, err = LoadFailing(ctx, s, run, st, r.outcomes); err != nil {
 				return controlstate.Recorded{}, err
@@ -999,7 +985,7 @@ func Evaluate(ctx context.Context, s rulelife.Store, run Run, eval Evaluator, ma
 			receipt, err = commit(ctx, s, plan, &st)
 		}
 		if errors.Is(err, controlstate.ErrConflict) {
-			r.seq, done = st.Seq.Fields, st.landed
+			r.seq, done = st.Seq.Version, st.landed
 			continue
 		}
 		if err != nil {

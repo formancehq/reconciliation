@@ -440,9 +440,9 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 					The form shows the resulting ceiling before you confirm. A margin is computed once, at acceptance,
 					and rounded towards the gap, so the ceiling never exceeds what you asked. Alert details show the
 					terms under <strong>Acceptance</strong>: what stays accepted and when it ends. Past its end date an
-					acceptance is marked <strong>Expired</strong>, and the next scheduler tick reopens the alert, even
-					when the rule no longer runs. An evaluation that comes first reopens it when it fails, and closes it when it
-					passes. An edit to what the rule checks (its template, sources, terms or limits) also ends the acceptance:
+					acceptance is marked <strong>Expired</strong>, and the next run of the rule decides: it reopens the alert when
+					the gap is still there, and closes it when the rule passes. While the rule is off, nothing changes.
+					An edit to what the rule checks (its template, sources, terms or limits) also ends the acceptance:
 					the next failing run reopens the alert, whatever the gap. A new name, severity, label or schedule does not.
 				</P>
 

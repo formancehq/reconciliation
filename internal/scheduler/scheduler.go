@@ -1,12 +1,11 @@
 // Package scheduler runs cron-scheduled rule evaluations in-process.
 //
 // A goroutine wakes at the next cron firing of a rule it knows, or after the
-// poll interval, whichever comes first. Each wake lists the rules that are not
-// deleted, reopens their expired acceptances, and evaluates each rule that is
-// on and whose cron expression came due since the previous wake, for the cron
-// instant it came due at. Waking on the instant keeps the read close to it: a
-// rule due at 09:00 reads at 09:00 plus the time of its reads, not up to a
-// poll interval later. It is the automated counterpart to the on-demand
+// poll interval, whichever comes first. Each wake lists the rules that are on
+// and evaluates each one whose cron expression came due since the previous
+// wake, for the cron instant it came due at. Waking on the instant keeps the
+// read close to it: a rule due at 09:00 reads at 09:00 plus the time of its
+// reads, not up to a poll interval later. It is the automated counterpart to the on-demand
 // POST /rules/{id}/evaluate.
 //
 // Several replicas are safe: alertlife.EvaluateTick lands one capture per rule and tick,
@@ -52,9 +51,8 @@ import (
 const defaultShutdownGrace = 10 * time.Second
 
 // runTimeout bounds each call the scheduler waits for: the list of rules, and
-// the sweep and evaluation of one rule together. A rule still running is not
-// started again, so a call that never answers would hold it back until a
-// restart. Past the bound, the run is canceled, logged, and tried again at
+// the evaluation of one rule. A rule still running is not started again, so a
+// call that never answers would hold it back until a restart. Past the bound, the run is canceled, logged, and tried again at
 // the next wake. It is above service.EvaluationTimeout, which bounds the
 // source reads and records their failure, so only a control ledger that does
 // not answer, or a run that starts over several times, reaches it.
@@ -82,9 +80,8 @@ type Scheduler struct {
 }
 
 // New builds a Scheduler. interval is the poll interval: the longest the
-// scheduler sleeps, so how late it sees a rule created, changed or turned on,
-// and how often it sweeps expired acceptances. Cron firings of the rules it
-// knows wake it on time whatever the interval.
+// scheduler sleeps, so how late it sees a rule created, changed or turned on.
+// Cron firings of the rules it knows wake it on time whatever the interval.
 func New(svc TickService, interval time.Duration, logger v5log.Logger) *Scheduler {
 	if interval <= 0 {
 		interval = time.Minute
@@ -144,12 +141,12 @@ func (s *Scheduler) sleepUntil(ctx context.Context, wake time.Time) bool {
 	}
 }
 
-// nextWake is the earliest cron firing after last of a rule that is on, or
-// last plus the poll interval when none comes before it.
+// nextWake is the earliest cron firing after last, or last plus the poll
+// interval when none comes before it.
 func nextWake(rules []service.ScheduledRule, last time.Time, interval time.Duration) time.Time {
 	wake := last.Add(interval)
 	for _, r := range rules {
-		if !r.Enabled || r.Cron == nil {
+		if r.Cron == nil {
 			continue
 		}
 		if next := r.Cron.Next(last); !next.IsZero() && next.Before(wake) {
@@ -183,20 +180,17 @@ func (s *Scheduler) drain() {
 
 // TickService is the scheduling surface of the service on the controlstate
 // port (service.PortService): it commits each scheduled capture at most once
-// per tick (alertlife.EvaluateTick), whatever the number of replicas, and sweeps expired
-// acceptances.
+// per tick (alertlife.EvaluateTick), whatever the number of replicas.
 type TickService interface {
 	ActiveRules(ctx context.Context) ([]service.ScheduledRule, error)
 	EvaluateScheduled(ctx context.Context, id uuid.UUID, at time.Time) (alertlife.TickOutcome, error)
-	ExpireAcceptances(ctx context.Context, id uuid.UUID) (int, error)
 }
 
 // tick evaluates every rule with a cron instant due since its last captured
 // tick, for that instant and not for the wall clock, so two replicas that run
 // the same tick name the same one and only one capture lands. A scheduler that
 // was down, or a rule still running from an earlier wake, thus runs the latest
-// firing missed, once. Every rule that may hold one (MayExpire), on or off, has
-// its expired acceptances reopened.
+// firing missed, once.
 //
 // It returns the rules it listed, and false when the list failed.
 func (s *Scheduler) tick(ctx context.Context, now time.Time) ([]service.ScheduledRule, bool) {
@@ -222,18 +216,8 @@ func (s *Scheduler) tick(ctx context.Context, now time.Time) ([]service.Schedule
 	return rules, true
 }
 
-// run sweeps the expired acceptances of a rule, then evaluates it if it is due.
+// run evaluates a rule if it is due.
 func (s *Scheduler) run(ctx context.Context, r service.ScheduledRule, now time.Time) {
-	if r.MayExpire {
-		if n, err := s.svc.ExpireAcceptances(ctx, r.ID); err != nil {
-			s.logger.Errorf("scheduler: expire acceptances of rule %s: %s", r.ID, err)
-		} else if n > 0 {
-			s.logger.Infof("scheduler: rule %s: %d expired acceptances reopened", r.ID, n)
-		}
-	}
-	if !r.Enabled {
-		return
-	}
 	if r.Err != nil {
 		s.logger.Errorf("scheduler: rule %s cannot be scheduled: %s", r.ID, r.Err)
 		return

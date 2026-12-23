@@ -230,6 +230,26 @@ func TestOnlyTheAlertsToOpenHaveALimit(t *testing.T) {
 	assert.Empty(t, f.openAlerts())
 }
 
+// Acceptances that end the same day never count: the rule had opened their
+// alerts within its limit. Counted, they would fail every later run.
+func TestAcceptancesThatEndHaveNoLimit(t *testing.T) {
+	f := newFixture(t)
+	f.eval(failing(3)...)
+	for _, o := range failing(3) {
+		act := f.action(o.Fingerprint)
+		expires := act.At.Add(time.Minute)
+		_, err := alertlife.Accept(t.Context(), f.s, act, alertlife.AcceptOptions{Continuous: true, ExpiresAt: &expires})
+		require.NoError(t, err)
+	}
+	run := f.run() // past the three dates
+	run.MaxAlerts = func(controlstate.Entry) int { return 2 }
+	sum, err := controlstatetest.Evaluate(t.Context(), f.s, run, finds(failing(3)...), 3)
+	require.NoError(t, err)
+	require.NoError(t, sum.Failure)
+	assert.Equal(t, 3, sum.Reopened)
+	assert.Len(t, f.openAlerts(), 3)
+}
+
 // The rule each attempt loaded gives the limit.
 func TestTheLimitComesFromTheRule(t *testing.T) {
 	f := newFixture(t)
@@ -280,34 +300,6 @@ func TestAnActionBetweenTwoBatchesKeepsTheReading(t *testing.T) {
 	last := f.alert("fp-0009")
 	assert.Equal(t, alertlife.StatusAck, last.Fields[alertlife.FieldStatus], "the acknowledgement stays")
 	assert.Equal(t, "-2", last.Fields[alertlife.FieldAmount])
-	assert.False(t, rulelife.Running(f.seq()))
-}
-
-// The sweep of expired acceptances takes the sequence between two batches. It
-// changes no result, so the evaluation goes on with its reading.
-func TestAnExpiryBetweenTwoBatchesKeepsTheReading(t *testing.T) {
-	f := newFixture(t)
-	f.eval(seen("old", "-1", `{"balance":"-1"}`))
-	soon := f.clock.Add(24 * time.Hour)
-	_, err := alertlife.Accept(t.Context(), f.s, f.action("old"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &soon})
-	require.NoError(t, err)
-	bs := &batchStore{Store: f.s}
-	bs.before = func(n int) error {
-		if n == 2 {
-			reopened, err := alertlife.ExpireAcceptances(t.Context(), f.s, f.rule, soon, 3, alertlife.FieldEvidence)
-			require.NoError(t, err)
-			require.Equal(t, 1, reopened)
-		}
-		return nil
-	}
-	reads := 0
-	_, err = alertlife.Evaluate(t.Context(), bs, f.batched("eval-1", 2), func(context.Context, controlstate.Entry, []string) ([]alertlife.Outcome, error) {
-		reads++
-		return append(failing(6), seen("old", "-1", `{"balance":"-1"}`)), nil
-	}, 3)
-	require.NoError(t, err)
-	assert.Equal(t, 1, reads)
-	assert.Len(t, f.openAlerts(), 7)
 	assert.False(t, rulelife.Running(f.seq()))
 }
 

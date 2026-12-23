@@ -13,7 +13,7 @@ import (
 	"github.com/formancehq/reconciliation/internal/store"
 )
 
-// The counts, the scheduler's sweep and an expiry read each rule's counts.
+// The counts follow the alerts of each rule.
 func TestPortAlertCounts(t *testing.T) {
 	f := newPortFixture(t)
 	ctx := t.Context()
@@ -34,20 +34,9 @@ func TestPortAlertCounts(t *testing.T) {
 	assert.Equal(t, models.AlertCounts{Acknowledged: 1}, f.counts(acked.ID))
 	assert.Equal(t, models.AlertCounts{Accepted: 1}, f.counts(accepted.ID))
 
-	// The scheduler sweeps only the rule that counts an acceptance.
-	active, err := f.svc.ActiveRules(ctx)
-	require.NoError(t, err)
-	sweep := map[uuid.UUID]bool{}
-	for _, r := range active {
-		sweep[r.ID] = r.MayExpire
-	}
-	assert.Equal(t, map[uuid.UUID]bool{open.ID: false, acked.ID: false, accepted.ID: true}, sweep)
-
-	// The counts follow the acceptance once it expires.
+	// The counts follow the acceptance once it ends.
 	f.advance(2 * time.Hour)
-	n, err := f.svc.ExpireAcceptances(ctx, accepted.ID)
-	require.NoError(t, err)
-	assert.Equal(t, 1, n)
+	f.evaluate(accepted.ID)
 	assert.Equal(t, models.AlertCounts{Open: 1}, f.counts(accepted.ID))
 }
 
@@ -60,27 +49,6 @@ func (f *portFixture) counts(ruleID uuid.UUID) models.AlertCounts {
 	require.GreaterOrEqual(f.t, i, 0)
 	require.NotNil(f.t, page.Data[i].Alerts)
 	return *page.Data[i].Alerts
-}
-
-// An acceptance on a periodic rule has no expiresAt, so the scheduler never
-// sweeps that rule, whatever it counts: such acceptances pile up over
-// the periods, and every wake used to read them all.
-func TestPortAPeriodicRuleIsNeverSwept(t *testing.T) {
-	f := newPortFixture(t)
-	ctx := t.Context()
-	r, err := f.svc.CreateRule(ctx, &CreateRuleRequest{
-		Name: "daily", TemplateKind: models.TemplateBalanceEquation, PeriodType: models.PeriodTypeDaily,
-		TemplateSpec: paritySpec(t, "sub", "control", `{"$match":{"address":"a"}}`, nil), Severity: models.SeverityHigh,
-	})
-	require.NoError(t, err)
-	f.evaluate(r.ID)
-	_, err = f.svc.AcceptAlert(ctx, f.onlyAlert(r.ID).ID, &AcceptAlertRequest{Note: "known"})
-	require.NoError(t, err)
-
-	rules, err := f.svc.ActiveRules(ctx)
-	require.NoError(t, err)
-	require.Len(t, rules, 1)
-	assert.False(t, rules[0].MayExpire)
 }
 
 // The alert list filters by status (RESOLVED includes accepted alerts),

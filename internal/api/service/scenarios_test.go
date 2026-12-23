@@ -140,9 +140,6 @@ func (s *scenario) step() {
 	case die < 52:
 		outcome, err := s.svc.EvaluateScheduled(ctx, id, s.clock.Truncate(time.Hour))
 		s.did(err, "tick of rule %d: %s", i, outcome)
-	case die < 58:
-		n, err := s.svc.ExpireAcceptances(ctx, id)
-		s.did(err, "expire %d acceptances of rule %d", n, i)
 	case die < 62:
 		rule, err := s.svc.GetRule(ctx, id)
 		if err == nil {
@@ -281,9 +278,7 @@ func (s *scenario) checkAlerts() {
 			require.Equal(s.t, last, r.Fields["fromStatus"], "%s: record %d", name, i)
 			require.False(s.t, events[r.Fields["event"]], "%s: record %d has the event ID of another", name, i)
 			events[r.Fields["event"]], last = true, r.Fields["toStatus"]
-			// The end of an acceptance reopens an alert without a new failure.
-			reopened := r.Fields["action"] == "alert.reopened" && (r.Fields["reason"] != alertlife.ReasonAcceptanceExpiry || r.Fields["evaluation"] != "")
-			if reopened || r.Fields["action"] == "alert.opened" || r.Fields["action"] == "alert.occurred" {
+			if slices.Contains([]string{"alert.opened", "alert.reopened", "alert.occurred"}, r.Fields["action"]) {
 				occurrences++
 			}
 		}
@@ -376,8 +371,10 @@ func (s *scenario) settleRule(i int, rule *models.Rule) {
 	gaps := s.data.gaps(s.t, rule)
 	want, opened := map[string]string{}, 0
 	for fingerprint, gap := range gaps {
-		if want[fingerprint] = nextStatus(s.t, before[fingerprint], gap, maxOf(s.t, rule), s.clock); want[fingerprint] == alertlife.StatusOpen &&
-			before[fingerprint].Fields[alertlife.FieldStatus] != alertlife.StatusOpen {
+		want[fingerprint] = nextStatus(s.t, before[fingerprint], gap, maxOf(s.t, rule), s.clock)
+		// An alert whose acceptance ends opens again outside the limit.
+		was := before[fingerprint].Fields[alertlife.FieldStatus]
+		if want[fingerprint] == alertlife.StatusOpen && was != alertlife.StatusOpen && was != alertlife.StatusAccepted {
 			opened++
 		}
 	}

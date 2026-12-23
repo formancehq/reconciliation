@@ -332,15 +332,11 @@ func TestPortAcceptanceAndExpiry(t *testing.T) {
 	f.evaluate(r.ID)
 	assert.Equal(t, models.AlertResolved, f.onlyAlert(r.ID).Status, "stays accepted")
 
-	n, err := f.svc.ExpireAcceptances(ctx, r.ID)
-	require.NoError(t, err)
-	assert.Zero(t, n)
 	f.advance(2 * time.Hour)
-	n, err = f.svc.ExpireAcceptances(ctx, r.ID)
-	require.NoError(t, err)
-	assert.Equal(t, 1, n)
+	assert.Equal(t, models.AlertResolved, f.onlyAlert(r.ID).Status, "nothing moves the alert before the next run")
+	f.evaluate(r.ID)
 	a = f.onlyAlert(r.ID)
-	assert.Equal(t, models.AlertOpen, a.Status, "reopened by the sweep, without a run")
+	assert.Equal(t, models.AlertOpen, a.Status, "the first run past expiresAt reopens it")
 	assert.Equal(t, a.ID, f.onlyAlert(r.ID).ID, "the reopened alert keeps its API id")
 }
 
@@ -361,14 +357,22 @@ func TestPortScheduledTickCommitsOnce(t *testing.T) {
 	require.Len(t, caps.Data, 1)
 	assert.Equal(t, TriggerScheduled, caps.Data[0].Trigger)
 
+	listed := func() int {
+		t.Helper()
+		rules, err := f.svc.ActiveRules(ctx)
+		require.NoError(t, err)
+		return len(rules)
+	}
+	assert.Equal(t, 1, listed())
+	_, err = f.svc.PatchRule(ctx, r.ID, store.RulePatch{Enabled: new(false)})
+	require.NoError(t, err)
+	assert.Zero(t, listed(), "a rule that is off is not scheduled")
+
 	require.NoError(t, f.svc.DeleteRule(ctx, r.ID))
 	out, err = f.svc.EvaluateScheduled(ctx, r.ID, at.Add(15*time.Minute))
 	require.NoError(t, err)
 	assert.Equal(t, alertlife.TickRuleDeleted, out)
-
-	rules, err := f.svc.ActiveRules(ctx)
-	require.NoError(t, err)
-	assert.Empty(t, rules)
+	assert.Zero(t, listed())
 }
 
 func TestPortDeleteClosesAlerts(t *testing.T) {
@@ -549,11 +553,9 @@ func TestAnAcceptanceCoversTheCheckThatFoundTheGap(t *testing.T) {
 	require.Equal(t, models.AlertResolved, status())
 
 	f.advance(2 * time.Hour)
-	n, err := f.svc.ExpireAcceptances(t.Context(), r.ID)
-	require.NoError(t, err)
-	require.Equal(t, 1, n)
+	require.Equal(t, models.AlertOpen, status(), "the acceptance ended")
 	f.accept(r)
-	require.Equal(t, models.AlertResolved, status(), "the alert reopened on an expiry keeps its check")
+	require.Equal(t, models.AlertResolved, status())
 
 	edit("c")
 	require.Equal(t, models.AlertOpen, status())
@@ -564,7 +566,7 @@ func TestAnAcceptanceCoversTheCheckThatFoundTheGap(t *testing.T) {
 }
 
 // Recover finishes the deletion a crash cut short, and nothing else: an
-// expired acceptance waits for the scheduler's next tick.
+// expired acceptance waits for the rule's next run.
 func TestPortRecoverFinishesCutDeletions(t *testing.T) {
 	f := newPortFixture(t)
 	ctx := t.Context()
@@ -588,11 +590,6 @@ func TestPortRecoverFinishesCutDeletions(t *testing.T) {
 	assert.Equal(t, Recovery{DeletedRules: 1, AlertsClosed: 1}, rec)
 	assert.Equal(t, models.AlertResolved, f.onlyAlert(deleted.ID).Status)
 	assert.Equal(t, models.AlertResolved, f.onlyAlert(accepted.ID).Status, "accepted reads as resolved")
-
-	n, err := f.svc.ExpireAcceptances(ctx, accepted.ID) // the scheduler's tick
-	require.NoError(t, err)
-	assert.Equal(t, 1, n)
-	assert.Equal(t, models.AlertOpen, f.onlyAlert(accepted.ID).Status)
 
 	rec, err = f.svc.Recover(ctx)
 	require.NoError(t, err)

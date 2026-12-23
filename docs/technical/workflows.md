@@ -258,15 +258,12 @@ flowchart LR
   finds. Each failure keeps on its alert which check found it (the field `check`), and the planner reopens
   an accepted alert whose failure comes from another one, reason `rule_changed`. The edit itself moves no
   alert: the next evaluation does.
-- **Expiry** does not wait for a failure. On every tick, the scheduler runs
-  `alertlife.ExpireAcceptances` for every continuous rule whose gauge counts an accepted alert: it reopens
-  the accepted alerts past their `expiresAt`, reason `acceptance_expired`. The reopened alert keeps
-  the fields of its episode: severity, labels, evidence and evaluation. Nothing else runs it: with
-  no scheduler enabled, an expired acceptance reopens only on a failing evaluation. Each batch (100 alerts at most) also claims
-  the next version of the rule's sequence, like an evaluation and a deletion, so an expiry and a deletion
-  of the rule never cross: the one that lands second reads again. An expiry behind a deletion stops, and the
-  alert stays accepted. A deletion behind an expiry closes the alert (`rule_deleted`). An evaluation in
-  progress plans again from its reading.
+- **Expiry waits for an evaluation.** The first evaluation after `expiresAt` that gives a verdict ends the
+  acceptance: the alert reopens when the gap is still there, reason `acceptance_expired`, and resolves
+  when it is gone. A reopened alert thus always carries evidence of now. Until that evaluation the
+  alert stays accepted: up to the next firing of a scheduled rule, and for as long as the rule is off,
+  has no schedule, or cannot read its sources. In the last case the `evaluation.failed` alert says so. A
+  client compares `expiresAt` with the time to show an acceptance as expired.
 - **A rule deletion** is a rule change, then a sweep (`rulelife.CloseAlerts`) that resolves the
   rule's open and acknowledged alerts in batches of 100. The sweep lists the rule's `open` and
   `ack` alerts through the `status` and `rule` indexes, so it never reads a resolved or
@@ -348,14 +345,15 @@ only. It is resolved by hand without the check.
 ```mermaid
 flowchart TB
     Read["One reading of the sources"] --> Plan[alertlife.Plan]
-    Plan --> Count{"alerts to open or reopen<br/>> the rule's maxAlerts?"}
+    Plan --> Count{"alerts to open<br/>> the rule's maxAlerts?"}
     Count -- yes --> Fail["Failed evaluation<br/>evaluation.failed opens<br/>no data alert moves"]
     Count -- no --> Cut["Cut the transitions into batches<br/>that the Ledger accepts"]
     Cut --> First["Every batch but the last:<br/>alerts + runningEvaluation on the sequence"]
     First --> Last["Last batch: the rest of the alerts<br/>+ the capture"]
 ```
 
-**The rule limits the alerts it opens.** `maxAlerts` counts the alerts that one evaluation opens or reopens:
+**The rule limits the alerts it opens.** `maxAlerts` counts the alerts that one evaluation opens, those that open
+again after a resolution included. An alert whose acceptance ends does not count: the rule opened it within its limit. It is
 200 by default (`alertlife.DefaultMaxAlerts`), and from 1 to 5,000 on an `account_differences` rule with one
 alert per account ([templates.md](./templates.md#6-account_differences)). Past it the evaluation fails
 (`ErrTooManyAlerts`, `failedStage=commit`): no data alert moves, the verdict is `error`, and
@@ -444,7 +442,7 @@ describe:
   `alert.resolved` when it is a person's checked resolution, `alert.auto_resolved` otherwise.
 - **On each alert**: one `activity` record per transition, occurrences and actions included.
   `GET /alerts/{id}/events` reads them. Every transition carries `notable=true`, whoever wrote it (an
-  evaluation, an action, the acceptance sweep, a rule deletion); an occurrence does not, so the
+  evaluation, an action, a rule deletion); an occurrence does not, so the
   events' `changes` view hides the occurrences.
 
 Records are found through the account their transaction posts to and `cs_record_kind`, both indexed, so a

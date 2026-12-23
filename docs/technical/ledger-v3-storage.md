@@ -46,7 +46,7 @@ key `{kind, id}` maps to an address:
 |---|---|---|---|
 | `gauge` | `pool:rule:{rule}` | none | The overdraft source of every posting of the rule |
 | `rule` | `rule:{rule}` | `{rule, <ruleId>}` | The rule: version and configuration |
-| `eval` | `eval:rule:{rule}` | `{eval, <ruleId>}` | The rule's sequence: last evaluation (`lastVerdict`, `lastCaptureAt`, `lastEvaluationID`), `lastTick`, the evaluation that is writing in several batches (`runningEvaluation`, `runningSince`, `runningAlerts`), and `state` and `enabled`, copied from the rule and checked by every evaluation; captures and rule activity are recorded on it. An expiry of acceptances claims it too, without a record |
+| `eval` | `eval:rule:{rule}` | `{eval, <ruleId>}` | The rule's sequence: last evaluation (`lastVerdict`, `lastCaptureAt`, `lastEvaluationID`), `lastTick`, the evaluation that is writing in several batches (`runningEvaluation`, `runningSince`, `runningAlerts`), and `state` and `enabled`, copied from the rule and checked by every evaluation; captures and rule activity are recorded on it |
 | `alert` | `alert:rule:{rule}:per:{period}:fp:{fp}` | `{alert, <ruleId>:<period>:<fpHash>}` | One alert: version, status unit, occurrences, fields |
 | `relay` | `relay:{name}` | `{relay, <name>}` | A cursor of the event relay (`relay:events`) |
 | `relay-gauge` | `pool:relay` | none | The overdraft source of the relay cursors |
@@ -111,7 +111,7 @@ outdated version gets `TRANSACTION_REFERENCE_CONFLICT`, which the adapter return
 
 **No check without a write.** The version a write takes is the only version check, so a unit of work
 cannot check an entity it does not write. A deletion that crosses an
-acceptance or an expiry needs no lock on the rule either: see
+acceptance needs no lock on the rule either: see
 [workflows.md](./workflows.md#3-alert-lifecycle).
 
 **Idempotency keys.** The key sent to the Ledger is `cs2:` followed by the hex SHA-256 of the

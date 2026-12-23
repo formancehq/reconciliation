@@ -36,23 +36,14 @@ changed or turned on since the previous wake is seen at the next poll, so its
 first firing can still run up to one interval late. On each wake, for each
 rule that is not still running from an earlier one:
 
-1. It lists the rules that are not deleted, on or off
-   (`PortService.ActiveRules`, one list on `state=active`). The same call reads
-   each rule's sequence and gauge: the last tick captured, and whether an
-   acceptance of the rule can expire.
-2. For a continuous rule whose gauge counts an accepted alert
-   (`ScheduledRule.MayExpire`), it reopens the accepted alerts whose
-   `expiresAt` has passed (`ExpireAcceptances`, reason `acceptance_expired`).
-   This runs for rules that are off too, never for a deleted rule. Each
-   batch claims the rule's sequence, so a deletion that lands first stops the
-   sweep. A rule with no accepted
-   alert costs no sweep, nor does a periodic rule: its acceptances have no
-   `expiresAt`.
-3. A rule that is on, and whose stored schedule does not decode or whose
+1. It lists the rules that are on (`PortService.ActiveRules`, one list on
+   `state=active` and `enabled=true`). The same call reads the last tick
+   captured on each rule's sequence.
+2. A rule whose stored schedule does not decode or whose
    creation date or last captured tick does not read back, is reported in the
    logs on every wake and is not evaluated: a start read as year 1 would be a window of two thousand
    years.
-4. For a rule that is on, it checks whether its cron expression came due in the
+3. It checks whether the rule's cron expression came due in the
    window (`latestFiring`). A stored cron that never fires is never due. The window starts at the rule's last captured tick, else
    at its creation, when that is earlier than the previous tick. So a scheduler
    that was down runs the latest missed firing once (RFC 0022, Failover).
@@ -62,7 +53,7 @@ rule that is not still running from an earlier one:
    does not step through every firing it missed. If one came due, it runs
    `EvaluateScheduled`, which runs `alertlife.EvaluateTick`.
 
-**One run at a time per rule.** A wake skips a rule whose sweep or evaluation
+**One run at a time per rule.** A wake skips a rule whose evaluation
 has not finished, so a read slower than the poll interval is not started again
 on every wake. Nothing is lost: the window starts at the last captured tick, so
 the first wake after the run ends evaluates the latest firing missed meanwhile.
@@ -75,10 +66,9 @@ replica can still read beside it, and the sequence keeps one capture per tick
 (`failedStage=read`) and the `evaluation.failed` meta-alert. The limit also
 applies to Run now and to the check of a resolution. The scheduler gives ten
 minutes to each call it waits for (`runTimeout`): the list of rules, and the
-sweep and evaluation of one rule together. Only a control ledger that does not
+evaluation of one rule. Only a control ledger that does not
 answer, or a run that starts over several times, reaches it. The run is then
-canceled and logged, and is tried again at the next wake. Its evaluation writes nothing; the expiry batches
-already committed stay.
+canceled and logged, and is tried again at the next wake.
 Without these limits, a call that never answers would hold its rule back until
 a restart (`TestRun_GoesOnAfterACallThatHangs`,
 `TestPortAnEvaluationThatHangsIsRecordedAsAFailedRead`).
@@ -88,11 +78,14 @@ every scheduler names the same one. The evaluation itself is dated by the
 service's clock, which is when the sources are read: its capture records that
 read time and belongs to that time's period, even when a late tick runs after a
 cut-off. Waking on the instant keeps that read close to it, but never at it: the
-list of rules, the expiry sweep, the rule's reload and the reads themselves
+list of rules, the rule's reload and the reads themselves
 come first, the Ledger reads are live, and a transient failure retries. A rule
 due at `0 0 * * *` therefore reads just after midnight and its capture belongs
 to the day that starts. A read at the exact cut-off needs a Ledger query
 checkpoint.
+
+**Acceptances.** The scheduler does not watch their `expiresAt`. The first evaluation of the
+rule after that date ends the acceptance ([workflows.md](./workflows.md#3-alert-lifecycle)).
 
 Each rule runs in its own goroutine. A failure is logged and never stops the
 loop. A failure that another attempt would not change is recorded under the
@@ -122,8 +115,7 @@ replica names it alike (`service.ParseCron`).
 
 **Enabling it:** off by default. `--scheduler-enabled` turns it on;
 `--scheduler-interval` (default `1m`) sets the poll interval: the longest the
-scheduler sleeps, so how late it sees a new or changed rule and how often it
-sweeps expired acceptances. Cron firings wake it on time whatever the interval.
+scheduler sleeps, so how late it sees a new or changed rule. Cron firings wake it on time whatever the interval.
 The alert event
 relay runs on the same replica (see [Event delivery](./architecture.md#event-delivery)).
 
@@ -144,7 +136,6 @@ correctness comes from the sequence. Tests: the contract scenarios
 `TwoSchedulersCommitATickOnce` and `OlderTickStopsAfterANewerOne`,
 the `EvaluateTick` tests of `alertlife`, and in `internal/scheduler`
 `TestTick_RunsTheLatestMissedFiringOnce`,
-`TestTick_SweepsOnlyRulesThatHoldAnAcceptance`,
 `TestTick_SkipsARuleWhoseScheduleDoesNotDecode` and `TestTickOnTheService`.
 The wake on the instant: `TestNextWake`, `TestRun_WakesAtTheCronInstant` and
 `TestRun_SleepsTheRestWhenTheTimerFiresEarly`.

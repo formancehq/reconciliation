@@ -603,7 +603,7 @@ Filters, all applied on the control ledger and carried by the cursor:
 
 An unknown value answers `400 VALIDATION`. The timeline holds only the alert transitions committed
 with a capture, a checked resolution included. Every other change of an alert (an acknowledgment, an
-acceptance, a snooze, a resolution without a check, an expired acceptance, a deletion sweep) is on the alert's
+acceptance, a snooze, a resolution without a check, a deletion sweep) is on the alert's
 [events](#get-alertsidevents--append-only-timeline), not here.
 
 ### Alerts
@@ -670,8 +670,7 @@ acknowledged.
 - `evidence` is the latest recorded failure's, or its summary above 4 KiB.
 - `severity` and `labels` are the rule's when the alert opened, or last reopened. A `PATCH` of the
   rule's severity or labels reaches an alert when it next opens: an alert that stays open keeps
-  them, and the `severity` filter of `GET /alerts` reads them too. A reopen on
-  `acceptance_expired` keeps the alert's previous values, since no evaluation ran. A meta-alert is
+  them, and the `severity` filter of `GET /alerts` reads them too. A meta-alert is
   always `high`.
 - An accepted alert reads as `RESOLVED` with `resolution.kind = "accepted_by_business"`.
 - `resolution.kind` is one of `auto` (a run passed), `not_reported` (a run no longer reports the
@@ -779,8 +778,8 @@ reference; when several fail, the answer names the first in the request's order.
 
 `note` is required, and the alert must be open or acknowledged (`409 INVALID_TRANSITION`
 otherwise). An alert whose rule is deleted, before the deletion sweep resolves it, cannot be accepted
-either (`409 INVALID_TRANSITION`, not `404`): an acceptance on a rule no scheduler visits would
-never expire. An acceptance that crosses
+either (`409 INVALID_TRANSITION`, not `404`): no evaluation of the rule would ever end the
+acceptance. An acceptance that crosses
 the deletion counts as given just before it: it lands, and the alert stays accepted, as every accepted
 alert of a deleted rule does. Nor can the
 alert of an `account_differences` rule with one alert per rule be accepted (`409 INVALID_TRANSITION`):
@@ -800,8 +799,8 @@ latest amount is kept as `resolution.acceptedAmount`, and the evidence as
   `excursionBps`, in basis points: there `acceptedAmount` and `limit` are basis points too. Which
   evidence value is the gap, and whether it includes the rule's tolerance, is in
   [templates.md](./templates.md#tolerance-and-acceptance).
-- **`expiresAt`** is required on a `continuous` rule, at most 90 days ahead. A periodic rule
-  refuses it: its acceptance ends with the period.
+- **`expiresAt`** is required on a `continuous` rule, at most 90 days ahead. The first run after it judges
+  the gap again. A periodic rule refuses it: its acceptance ends with the period.
 
 Each of these mistakes answers `400 VALIDATION`, with a message that names it (for example
 `give a limit or a margin, not both`), and nothing is written.
@@ -813,10 +812,11 @@ rule checks something else than when the gap accepted was found, whatever its am
 `rule_changed`): another `templateKind`, or another `templateSpec` apart from `maxAlerts`,
 `contextKeys` and `maxAccountsScanned`. An edit of the name, severity, labels or schedule ends no
 acceptance. A passing run resolves it
-(`auto`). After `expiresAt`, the scheduler's next wake reopens it with the reason
-`acceptance_expired`, whether the rule fails or not. An evaluation that runs before that wake reopens it when it
-fails and resolves it when it passes. Deleting the rule leaves an accepted alert as it
-is (see [`DELETE /rules/{id}`](#delete-rulesid)).
+(`auto`). The first run after `expiresAt` judges the gap again: it reopens the alert when it fails
+(reason `acceptance_expired`), and resolves it when it passes. Until that run the alert reads as accepted, for
+as long as the rule is off, has no schedule or cannot read its sources: compare `expiresAt` with the time to show
+that the acceptance has expired. An alert whose acceptance ends does not count towards `maxAlerts`: the rule
+opened it within its limit. Deleting the rule leaves an accepted alert as it is (see [`DELETE /rules/{id}`](#delete-rulesid)).
 
 #### `POST /alerts/{id}/snooze` — mute notifications until a future instant
 
@@ -1004,6 +1004,6 @@ returns `400 VALIDATION`, and the message names the parameters that the endpoint
 `unknown query parameter "name": this endpoint reads only cursor, enabled, pageSize, templateKind`.
 A malformed query string, such as `status=%ZZ` or a `;` separator, also returns `400 VALIDATION`.
 
-An evaluation that finds more alerts to open or reopen than the rule allows (`maxAlerts`, 200 by default) fails the same way: it answers `200` with
+An evaluation that finds more alerts to open than the rule allows (`maxAlerts`, 200 by default) fails the same way: it answers `200` with
 `verdict: "error"` and moves no data alert
 ([workflows.md §6b](./workflows.md#6b-what-one-evaluation-writes)).

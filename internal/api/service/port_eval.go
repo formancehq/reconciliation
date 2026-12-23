@@ -223,16 +223,6 @@ func (s *PortService) EvaluateScheduled(ctx context.Context, id uuid.UUID, at ti
 	return out, portErr(err)
 }
 
-// ExpireAcceptances reopens the rule's accepted alerts past their expiresAt.
-// The scheduler runs it on every wake for each rule that MayExpire.
-func (s *PortService) ExpireAcceptances(ctx context.Context, id uuid.UUID) (int, error) {
-	n, err := alertlife.ExpireAcceptances(ctx, s.cs, id.String(), s.now(), s.attempts, episodeFields...)
-	if n > 0 {
-		s.committed()
-	}
-	return n, portErr(err)
-}
-
 // isContinuous tells a rule with no period, whose acceptances end at their
 // expiresAt, from a periodic one, whose acceptances end with the period.
 func isContinuous(p models.PeriodType) bool {
@@ -241,9 +231,8 @@ func isContinuous(p models.PeriodType) bool {
 
 // ScheduledRule is a rule the scheduler considers.
 type ScheduledRule struct {
-	ID      uuid.UUID
-	Enabled bool
-	Cron    cron.Schedule // nil for a rule on demand, and when Err is set
+	ID   uuid.UUID
+	Cron cron.Schedule // nil for a rule on demand, and when Err is set
 	// Since is the instant after which a firing is still to run: the last
 	// tick captured, else the rule's creation. A scheduler that was down
 	// runs the latest missed firing once (RFC 0022, Failover).
@@ -252,25 +241,19 @@ type ScheduledRule struct {
 	// start of its window, does not read back. The scheduler reports it on
 	// every tick.
 	Err error
-	// MayExpire is false when no acceptance of the rule can expire, so the
-	// sweep has nothing to do: the rule is periodic, so its acceptances carry
-	// no expiresAt, or it counts no accepted alert.
-	MayExpire bool
 }
 
-// ActiveRules lists the rules that are not deleted, for the scheduler: the
-// ones that are on, to evaluate, and all of them, to sweep expired
-// acceptances. Their sequences give the last tick captured, and their counts
-// tell which ones hold an accepted alert, in one read.
+// ActiveRules lists the rules that are on, for the scheduler. Their sequences
+// give the last tick captured, in one read.
 func (s *PortService) ActiveRules(ctx context.Context) ([]ScheduledRule, error) {
-	entries, err := s.cs.List(ctx, rulelife.KindRule, controlstate.Match{rulelife.FieldState: {rulelife.StateActive}})
+	entries, err := s.cs.List(ctx, rulelife.KindRule, controlstate.Match{rulelife.FieldState: {rulelife.StateActive}, rulelife.FieldEnabled: {"true"}})
 	if err != nil {
 		return nil, portErr(err)
 	}
-	keys := make([]controlstate.Key, 0, 2*len(entries))
+	keys := make([]controlstate.Key, 0, len(entries))
 	for _, e := range entries {
 		_, seq := rulelife.Keys(e.Key.ID)
-		keys = append(keys, seq, controlstate.CountsOf(e.Key))
+		keys = append(keys, seq)
 	}
 	snap, err := s.cs.Load(ctx, keys...)
 	if err != nil {
@@ -285,8 +268,7 @@ func (s *PortService) ActiveRules(ctx context.Context) ([]ScheduledRule, error) 
 			continue
 		}
 		_, seqKey := rulelife.Keys(e.Key.ID)
-		r := ScheduledRule{ID: id, Enabled: e.Fields[rulelife.FieldEnabled] == "true",
-			MayExpire: isContinuous(models.PeriodType(e.Fields[rulePeriodType])) && snap.Get(controlstate.CountsOf(e.Key)).Balances[alertlife.AssetAccepted] > 0}
+		r := ScheduledRule{ID: id}
 		r.Cron, r.Since, r.Err = scheduleOf(e.Fields, snap.Get(seqKey).Fields[alertlife.FieldTick])
 		out = append(out, r)
 	}

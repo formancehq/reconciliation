@@ -608,7 +608,7 @@ func (s *Store) Feed(ctx context.Context, kind string, after uint64, limit int) 
 // countsOf reads a gauge as the counts of its group (controlstate.CountsOf).
 // A gauge only gives units away, so its balance is zero or negative. Anything
 // else is a broken invariant and an error, never a zero: a wrong zero would
-// skip an expiry or deletion sweep.
+// skip a deletion sweep.
 func countsOf(k controlstate.Key, acct *commonpb.Account) (controlstate.Entry, error) {
 	e := controlstate.Entry{Key: k}
 	for _, v := range acct.GetVolumes() {

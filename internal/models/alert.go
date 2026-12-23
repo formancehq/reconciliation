@@ -200,8 +200,8 @@ const (
 	// AlertEventSnooze records an operator muting the alert's notifications
 	// until a future instant. Status-neutral: prev_status == new_status.
 	AlertEventSnooze AlertEventType = "snooze"
-	// AlertEventUnsnooze records an operator (or the auto-expiry sweep) lifting
-	// a snooze early. Status-neutral: prev_status == new_status.
+	// AlertEventUnsnooze records an operator lifting a snooze early.
+	// Status-neutral: prev_status == new_status.
 	AlertEventUnsnooze AlertEventType = "unsnooze"
 )
 

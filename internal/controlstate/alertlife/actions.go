@@ -8,7 +8,6 @@ import (
 	"maps"
 	"math/big"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -468,92 +467,5 @@ func Unsnooze(ctx context.Context, cs controlstate.ControlState, a Action) (cont
 // is not snoozed.
 const FieldSnoozedUntil = "snoozedUntil"
 
-// Store is what the evaluation and the sweeps need: commits and lists.
+// Store is what an evaluation needs: commits and lists.
 type Store = rulelife.Store
-
-// AcceptanceExpired reports whether an accepted alert is past its expiresAt
-// at the given time. The API shows such an alert as expired even before the
-// sweep reopens it.
-func AcceptanceExpired(e controlstate.Entry, at time.Time) bool {
-	if status(e) != StatusAccepted || e.Fields[FieldExpiresAt] == "" {
-		return false
-	}
-	t, err := time.Parse(time.RFC3339Nano, e.Fields[FieldExpiresAt])
-	return err != nil || !at.Before(t)
-}
-
-// ExpireAcceptances reopens the rule's accepted alerts that are past their
-// expiresAt, with the reason acceptance_expired, in batches. A rule that is
-// not evaluated any more would otherwise keep them accepted for good: the
-// planner only reopens them on the next failure. The scheduler runs it on
-// every tick of each rule that may hold one, evaluated or not. It can run again at any time.
-//
-// keep names the fields of the episode that the reopened alert carries on,
-// as the planner's reopen does with the outcome's fields (severity, labels,
-// evidence…): each takes its current value, the latest occurrence's when it
-// belongs to this episode.
-//
-// Each batch claims the next version of the rule's sequence, like an
-// evaluation and a deletion do. A deletion that lands first makes the batch
-// conflict, and the next attempt finds the rule deleted and stops: the alert
-// stays accepted. One that lands after finds the alert open and closes it.
-func ExpireAcceptances(ctx context.Context, s Store, ruleID string, at time.Time, maxAttempts int, keep ...string) (int, error) {
-	reopened := 0
-	_, seqKey := rulelife.Keys(ruleID)
-	for range maxAttempts {
-		snap, err := s.Load(ctx, seqKey)
-		if err != nil {
-			return reopened, err
-		}
-		// Read before the list: every write of this walk expects it.
-		seq := snap.Get(seqKey)
-		if !seq.Exists() || rulelife.Deleted(seq) {
-			return reopened, nil
-		}
-		err = rulelife.Sweep(ctx, s, rulelife.KindAlert, controlstate.Match{FieldRule: {ruleID}, FieldStatus: {StatusAccepted}}, func(page []controlstate.Entry) error {
-			expired := slices.DeleteFunc(page, func(e controlstate.Entry) bool { return !AcceptanceExpired(e, at) })
-			if len(expired) == 0 {
-				return nil
-			}
-			receipt, err := s.Commit(ctx, expiryBatch(seq, expired, at, keep))
-			if err != nil {
-				return err
-			}
-			reopened += len(expired)
-			seq.Version = receipt.Versions[seqKey]
-			return nil
-		})
-		// The sequence or an alert moved, or another scheduler swept them
-		// first: start again from the sequence.
-		if !errors.Is(err, controlstate.ErrConflict) {
-			return reopened, err
-		}
-	}
-	return reopened, ErrExhausted
-}
-
-// expiryBatch reopens the expired alerts of one page and claims the next
-// version of the rule's sequence.
-func expiryBatch(seq controlstate.Entry, expired []controlstate.Entry, at time.Time, keep []string) controlstate.UnitOfWork {
-	stamp := at.UTC().Format(time.RFC3339Nano)
-	slices.SortFunc(expired, func(a, b controlstate.Entry) int { return strings.Compare(a.Key.ID, b.Key.ID) })
-	uow := controlstate.UnitOfWork{Put: []controlstate.Write{seq.Write(seq.Fields)}}
-	for _, e := range expired {
-		carried := map[string]string{}
-		for _, k := range keep {
-			if v, ok := e.Fields[k]; ok {
-				carried[k] = v
-			}
-		}
-		f := Reopened(e, stamp, ReasonAcceptanceExpiry, e.Fields[FieldAmount], carried)
-		w := e.Write(f)
-		w.Move = map[string]int64{AssetAccepted: -1, AssetOpen: 1}
-		w.Record = &controlstate.Record{Kind: "activity", Fields: map[string]string{
-			"action": "alert.reopened", "reason": ReasonAcceptanceExpiry, "at": stamp,
-			"event": uuid.Must(uuid.NewV7()).String(), "fromVersion": fmt.Sprint(e.Version),
-			"fromStatus": StatusAccepted, "toStatus": StatusOpen, rulelife.FieldNotable: "true",
-		}}
-		uow.Put = append(uow.Put, w)
-	}
-	return uow
-}

@@ -15,7 +15,7 @@ This spike implements the control ledger layout of RFC 0022 (`9959818`) behind t
 | `internal/controlstate/rulelife` | Rule creation, turning a rule on and off, deletion, and the sweep that resolves a deleted rule's alerts. See [Deleting a rule](#deleting-a-rule) and [Turning a rule off](#turning-a-rule-off). |
 | `internal/controlstate/alertlife` | The evaluation planner and the alert actions (acknowledge, resolve, accept, snooze, unsnooze). See [The alert lifecycle](#the-alert-lifecycle). |
 | `internal/api/service` (`port*.go`) | `PortService`, the API on the port: rules, evaluations, alerts, captures, timeline, transaction references, startup recovery. See [The service on the port](#the-service-on-the-port-s12). |
-| `internal/scheduler` | On the port, each due rule goes through `tick.Commit` for its cron instant, and the expired acceptances of every rule that holds an accepted alert are swept on every tick. |
+| `internal/scheduler` | On the port, each due rule goes through `tick.Commit` for its cron instant. |
 | `cmd` | serves `PortService` on the control ledger `--ledger-control-v3-name` (`recon-control`), created STRICT with the reconciliation chart and the ownership marker (a ledger without it is refused). The prototype store and `--control-store` were removed on 2026-12-01 (see Prototype removed). |
 
 How the new adapter maps the port:
@@ -38,7 +38,7 @@ Fact checked against this Ledger: an index needs its field declared in the metad
 - `TestIntegration_RejectedBatchFreesItsReferences`: a batch the ledger rejects takes none of its transaction references. The batch writes a new rule A, then a stale write on rule B, in that order. B's reference conflict rejects the batch, and A's reference `rule:{a}:v1` stays free: no transaction holds it, and the same write re-planned under a new idempotency key commits at version 1. Replaying the rejected idempotency key returns the first outcome, the same conflict. So re-planning after a conflict never needs a new reference, only a new idempotency key.
 
 - `TestIntegration_ReconAlertLifecycle`: the planner and the alert actions on the reconciliation chart in STRICT mode. An alert opens, takes an occurrence, is acknowledged and accepted, absorbs a failure with the same amount, reopens on a new amount and is resolved by a pass. A read failure opens `evaluation.failed`, and the next run resolves it. At the end the rule's gauge counts no open, acknowledged or accepted alert.
-- `TestIntegration_ReconCheckedResolveAndExpiry`: on the STRICT chart, a checked resolution is refused while the gap is there and closes the alert once it is gone, each time with a capture; an `up_to` acceptance past its `expiresAt` is reopened by the expiry sweep.
+- `TestIntegration_ReconCheckedResolveAndExpiry`: on the STRICT chart, a checked resolution is refused while the gap is there and closes the alert once it is gone, each time with a capture; an `up_to` acceptance past its `expiresAt` is reopened by the next failing evaluation.
 - `TestIntegration_ReconRuleDeletion`: a rule with an open alert is deleted on the reconciliation chart in STRICT mode. The rule leaves the active list, the alert is resolved, the gauge counts no open alert, and the rule account stays, marked `deleted`.
 
 Run them with `RECON_LEDGER_ADDR=<ledger> go test -tags it -run 'TestIntegration_' ./internal/controlstate/ledgerstate/`.
@@ -106,7 +106,7 @@ The ledger deletes nothing, so a deleted rule keeps its accounts, captures and t
 |---|---|---|
 | List rules (default) | `state=active` | Deleted rules are left out. |
 | Deleted rules (port only) | `state=deleted` | Deleted rules only, for a future audit view. The API does not expose it: `GET /rules` rejects a `state` key. |
-| Scheduler | `state=active` (`ActiveRules`) | A deleted rule is never listed. Every listed rule has its expired acceptances swept; only a rule that is on is evaluated. |
+| Scheduler | `state=active` and `enabled=true` (`ActiveRules`) | A deleted rule is never listed, nor a rule that is off since 2026-12-23. |
 | List alerts (default) | `status=open` | Swept alerts are left out. |
 | Alert history | `status=resolved` | Swept alerts appear with the resolution `rule_deleted`. |
 | Counts per rule | the gauge `pool:rule:{id}` | Zero open and acknowledged alerts after the sweep. |
@@ -127,7 +127,7 @@ Now turning a rule on or off is a rule change like the others:
 - **No evaluation while off.** `rulelife.Evaluable(seq)` is the check every evaluation runs on the sequence it loaded: `ErrDisabled` for a rule that is off, `ErrNotFound` for a deleted one. `tick.Commit` returns `RuleDisabled` before reading any source. An evaluation planned while the rule was on conflicts on the sequence, and its re-read finds the rule off.
 - **Run now is refused with `409`.** The API maps `service.ErrRuleDisabled` (`port_eval.go`) to `409 INVALID_TRANSITION` (`internal/api/module.go`) on `POST /rules/{id}/evaluate`, instead of `500`. The console already disables Run now on a rule that is off.
 - **Alerts stay as they are.** Turning a rule off stops new evidence. It does not settle what was found: open alerts stay open and keep counting on the rule's gauge.
-- **Lists.** A rule that is off stays in the default list (`state=active`), where the console shows it as Off. The scheduler lists `state=active` (`ActiveRules`), sweeps expired acceptances for every listed rule, and evaluates only the rules that are on. `state=active` with `enabled=false` lists the rules that are off.
+- **Lists.** A rule that is off stays in the default list (`state=active`), where the console shows it as Off. The scheduler lists the rules that are on, `state=active` with `enabled=true` (`ActiveRules`). `state=active` with `enabled=false` lists the rules that are off.
 
 Contract scenarios: `DisabledRuleLeavesTheSchedulerList`, `DisableStopsAScheduledTickInFlight` (the rule is turned off while the tick reads its sources: one read, no capture, `RuleDisabled`), and `TurningARuleOnOrOffRequiresTheVersionRead`, on `memstate` and on Ledger `main`.
 
@@ -153,7 +153,7 @@ Package `internal/controlstate/alertlife` holds the evaluation planner and the a
 - **Resolve on a continuous rule** is `ResolveChecked` (decision of 2026-10-12): it runs an evaluation like any other. If that evaluation closes the alert, the person did. Otherwise its capture says why: the gap is still there (`ErrStillFailing`, `409`), or the evaluation failed (`ErrNotChecked`, `503`).
 - **Resolve without the check** (`Resolve`) is for periodic rules after their cut-off, which cannot be evaluated again, for rules that are turned off, and for the meta-alerts. Both need a note.
 - **Accept** needs a note and records the latest amount as the amount accepted. The person chooses the mode: `exact` (the default) holds for that amount only; `up_to` holds while a later gap keeps the same sign and is no larger in absolute value than a ceiling, so a gap that shrinks does not reopen it. The ceiling is the amount accepted, or an explicit `Limit` (a signed integer in the gap's unit: minor units, or basis points for `exchange_rate_bounds`; on the side of the gap and not below it), or the amount accepted plus `MarginBps` basis points (at most 10,000, that is 100 %). A margin is computed once, in integers, and rounded towards the amount accepted, so the ceiling never exceeds what was asked: 10 % on −5,005 gives −5,505. The alert keeps the request (`acceptMarginBps`) and the ceiling (`acceptLimit`), and the planner only compares two integers. A continuous rule needs `expiresAt`, at most 90 days ahead. A periodic rule refuses it: its acceptance ends with the period, because the next period has alerts of its own.
-- **Expiry** does not wait for a failure. `ExpireAcceptances` reopens the rule's accepted alerts past their `expiresAt` (reason `acceptance_expired`) through a status-filtered list, in batches; the scheduler runs it on every tick of every rule whose gauge counts an accepted alert. The reopened alert keeps the fields of its episode (severity, labels, evidence, contract version, evaluation). `AcceptanceExpired` lets the API show an acceptance as expired before the sweep reopens it.
+- **Expiry.** The first evaluation after `expiresAt` ends the acceptance: the alert reopens when the gap is still there (reason `acceptance_expired`), and resolves when it is gone. Until 2026-12-23 the scheduler also reopened expired acceptances on every tick, on rules that were off too (`ExpireAcceptances`). It was removed: it reopened an alert with old evidence, and cost the scheduler a second read per wake.
 
 **This fixes the third race of the 2026-10-07 review**: an accepted alert no longer reopens on the next failing run that reports the same amount.
 
@@ -199,7 +199,7 @@ Limits on the prototype store, at the time (superseded by [The service on the po
 
 ## The console on the prototype store
 
-Superseded: the service and the console moved to the port on 2026-12-01 (see [The service on the port](#the-service-on-the-port-s12)), which runs the expiry sweep (`ExpireAcceptances`) and lands a checked resolution with its capture.
+Superseded: the service and the console moved to the port on 2026-12-01 (see [The service on the port](#the-service-on-the-port-s12)), which lands a checked resolution with its capture.
 
 The service then ran on the prototype store, so the console could only show what that store served. On 2026-11-30 the prototype service gained the alert rules of `alertlife`, so that the console tells the truth:
 
@@ -209,7 +209,7 @@ The service then ran on the prototype store, so the console could only show what
 - **`not_reported`.** A fingerprint that disappears from the result is resolved with this kind instead of `auto`.
 - **Console.** The accept form offers the four choices (exactly, up to this gap, up to a limit, up to the gap plus a margin), shows the resulting ceiling, and asks for an end date only on continuous alerts. Alert details show the terms under Acceptance, with an Expired marker. A refused resolution shows "The gap is still there". The user guide has a "What stays accepted" table and a "How alerts close by themselves" list.
 
-Not in the prototype: the expiry sweep (an expired acceptance reopened on the next failing run only) and the checked resolution's capture (the check wrote nothing). Both exist on the port.
+Not in the prototype: the checked resolution's capture (the check wrote nothing). It exists on the port.
 
 ## Coverage and exchange-rate templates
 
@@ -305,7 +305,7 @@ On 2026-12-01 the service and the console moved to the port. `internal/api/servi
 
 **What the alert keeps.** The planner writes what the service gives it: `Outcome.Extra` for a data alert (evidence, severity, labels, evaluation ID), `Run.Meta` for a meta-alert, `Run.Capture` for the capture (template, revision, contract version, PIT), `Action.Extra` for an action (actor, note, transaction references, accepted evidence). An occurrence writes the same values as live fields, stamped with the `episode` (the `openedAt`) it counted on; a live value counts only when that episode is the alert's current `openedAt` (`alertlife.LiveCurrent`), because live fields outlive a reopen. Before 2026-12-02 it compared times. A reopen keeps the alert's identity (`id`, rule, period, fingerprint, `firstSeenAt`).
 
-**The scheduler.** On the port, the scheduler wakes at the next cron firing of the rules it knows, or after its poll interval (since 2026-12-07, review B4), and lists the active rules on each wake. For each rule it reopens the expired acceptances, then, for a rule that is on and due, commits the capture of the cron instant it came due at (`tick.Commit` with `alertlife.TickPlan`). Two replicas name the same instant, so one capture lands. Missed firings collapse into the latest. Since 2026-12-02 the cron instant only names the tick: the capture is dated by its read time. See [Deep audit of 2026-12-02](#deep-audit-of-2026-12-02).
+**The scheduler.** On the port, the scheduler wakes at the next cron firing of the rules it knows, or after its poll interval (since 2026-12-07, review B4), and lists the active rules on each wake. For each rule that is due, it commits the capture of the cron instant it came due at (`tick.Commit` with `alertlife.TickPlan`). Two replicas name the same instant, so one capture lands. Missed firings collapse into the latest. Since 2026-12-02 the cron instant only names the tick: the capture is dated by its read time. See [Deep audit of 2026-12-02](#deep-audit-of-2026-12-02).
 
 **The console.** Changes needed by the store:
 - `If-Match` uses `version`.
@@ -330,7 +330,7 @@ Known limits of `PortService`:
 
 ## Recovery, pagination and the occurrence guard
 
-**Changed on 2026-12-22.** Startup recovery finishes deletions only; the scheduler alone reopens expired acceptances, within a tick (one minute by default). The rest of this section describes the first version.
+**Changed on 2026-12-22.** Startup recovery finishes deletions only. Since 2026-12-23 nothing sweeps expired acceptances: the next evaluation ends them. The rest of this section describes the first version.
 
 **Startup recovery.** `PortService.Recover` runs at startup, after provisioning. It walks the rules one page at a time, reads each page's gauges in one call, and finishes two kinds of sweep that a crash or a restart cut short:
 - a deleted rule whose gauge still counts open or acknowledged alerts gets its `CloseAlerts` sweep;
@@ -368,7 +368,7 @@ Tests: `RecordsFilterOnAField` in the contract suite (memory and live Ledger), `
 - **The port.** `RecordReader.Records` takes a `RecordQuery{Kind, Match, From, To}`. A match without a kind is accepted on the fields the layout projects for every kind (`RecordProjected("")`). `Recorded.At` is the commit time: the transaction timestamp on the ledger, the commit instant in `memstate`.
 - **`transitionCount`.** A capture lists at most 50 transitions; the API now returns their total on the capture, and the console shows "+N more" with a link to the rule's alerts.
 - **The console** opens a rule's timeline on the `changes` view, with filters for the view, the category, the verdict, the period and a range of days (the last day kept whole). The latest evaluation shown above the timeline is read apart, whatever the filters hide. The alert list opens on one rule's alerts (`#reconcile?view=alerts&rule=…`). After **Run now**, when the filters hide the new evaluation (a routine pass on the `changes` view), the toast says so and offers every evaluation. On the default `changes` view it decides from the response's `notable`; it reads the filtered timeline once only when other filters narrow it.
-- **Alert events, `view=changes`.** Every alert transition record carries `notable=true`, whichever writer recorded it (the planner, an action, the acceptance sweep, a rule deletion); an occurrence carries none. The events' `changes` view matches it on the ledger and hides the occurrences, which a long-open alert takes once per failing evaluation. The console's alert detail opens on it, with "With occurrences" as the other view.
+- **Alert events, `view=changes`.** Every alert transition record carries `notable=true`, whichever writer recorded it (the planner, an action, a rule deletion); an occurrence carries none. The events' `changes` view matches it on the ledger and hides the occurrences, which a long-open alert takes once per failing evaluation. The console's alert detail opens on it, with "With occurrences" as the other view.
 - **`periodID`.** The captures and the timeline read the period as `periodID`, as the v3.0.0 contract names it (it was `period`).
 
 Records written before 2026-12-08 carry no `notable`: on a ledger that holds them, the `changes` view hides them. No released ledger holds any.

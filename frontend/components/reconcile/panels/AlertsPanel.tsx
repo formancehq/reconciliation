@@ -2136,7 +2136,7 @@ function closedBecause(alert: Alert): string | undefined {
 /**
  * What an acceptance covers, as the server applies it: the gap accepted, the
  * ceiling of an up-to acceptance, and when it ends. An acceptance past its
- * date is shown as expired before the sweep reopens the alert.
+ * date is shown as expired until the next run of the rule judges the gap.
  */
 function AcceptanceTerms({ alert }: { alert: Alert }) {
   const r = alert.resolution
@@ -2169,7 +2169,7 @@ function AcceptanceTerms({ alert }: { alert: Alert }) {
               {new Date(r.expiresAt).toLocaleString()}
               {expired && (
                 <span className="ml-2 rounded-sm bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-amber-foreground">
-                  Expired: the next scheduler tick reopens it
+                  Expired: the next run checks it again
                 </span>
               )}
             </>

@@ -146,26 +146,32 @@ func TestAResolutionNeverSkipsTheOpeningCheckOnAnUnreadableDate(t *testing.T) {
 	require.NotEqual(t, alertlife.StatusResolved, snap.Get(found[0].Key).Fields[alertlife.FieldStatus], "nothing was written")
 }
 
-// A rule whose creation date or last tick does not read back is reported,
-// not scheduled from year 1.
+// A rule whose creation date, last tick or cron does not read back is
+// reported, not scheduled from year 1, and stops no other rule.
 func TestARuleWithAnUnreadableStartIsReportedNotScheduled(t *testing.T) {
 	for name, corrupt := range map[string]func(f *portFixture, ruleKey, seqKey controlstate.Key){
 		"creation date": func(f *portFixture, ruleKey, _ controlstate.Key) { f.corrupt(ruleKey, ruleCreatedAt, "yesterday") },
 		"last tick": func(f *portFixture, _, seqKey controlstate.Key) {
 			f.corrupt(seqKey, alertlife.FieldTick, "yesterday")
 		},
+		"cron": func(f *portFixture, ruleKey, _ controlstate.Key) {
+			f.corrupt(ruleKey, ruleSchedule, `{"kind":"cron","expr":"every day"}`)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newPortFixture(t)
-			r := f.rule(true)
+			r, other := f.rule(true), f.rule(true)
 			f.evaluate(r.ID)
 			ruleKey, seqKey := rulelife.Keys(r.ID.String())
 			corrupt(f, ruleKey, seqKey)
 
 			rules, err := f.svc.ActiveRules(t.Context())
 			require.NoError(t, err)
-			require.Len(t, rules, 1)
-			require.Error(t, rules[0].Err)
+			require.Len(t, rules, 2)
+			for _, listed := range rules {
+				require.Equal(t, listed.ID == r.ID, listed.Err != nil, "%v", listed.Err)
+				require.Contains(t, []uuid.UUID{r.ID, other.ID}, listed.ID)
+			}
 		})
 	}
 }

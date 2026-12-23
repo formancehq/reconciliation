@@ -763,7 +763,8 @@ func scenarioScheduler(s *seed, sk *sink) {
 	res := call("POST", "/alerts/"+aid+"/resolve", map[string]any{})
 	errCode("resolve an accepted alert", res, 409, "INVALID_TRANSITION")
 
-	// Expiry: accept a continuous alert for a few seconds, the sweep reopens it.
+	// Expiry: accept a continuous alert for a few seconds, the first run after
+	// them reopens it.
 	rate := call("GET", "/rules?templateKind=exchange_rate_bounds", nil)
 	rid := data(rate)[0]["id"].(string)
 	ra := alertOf(rid)
@@ -775,15 +776,10 @@ func scenarioScheduler(s *seed, sk *sink) {
 	if !status("accept with a short expiry", acc, 200) {
 		return
 	}
-	var g resp
-	for time.Since(exp) < 30*time.Second {
-		g = getAlert(ra["id"].(string))
-		if g.s("status") == "OPEN" {
-			break
-		}
-		time.Sleep(time.Second)
-	}
-	check("the sweep reopens an expired acceptance", g.s("status") == "OPEN", "%s", trunc(g.Raw))
+	time.Sleep(time.Until(exp) + time.Second)
+	status("evaluate past the expiry", call("POST", "/rules/"+rid+"/evaluate", nil), 200)
+	g := getAlert(ra["id"].(string))
+	check("the first run past expiresAt reopens the alert", g.s("status") == "OPEN", "%s", trunc(g.Raw))
 	evs := call("GET", "/alerts/"+ra["id"].(string)+"/events?pageSize=1", nil)
 	if len(data(evs)) != 1 {
 		check("the reopen's event", false, "%s", trunc(evs.Raw))

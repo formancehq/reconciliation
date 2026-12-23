@@ -22,7 +22,7 @@ type Recovery struct {
 // Recover finishes, at startup, the rule deletions a crash or a restart cut
 // short: a deleted rule that still counts open or acknowledged alerts
 // has an unfinished sweep. The scheduler lists no deleted rule, so nothing else
-// finishes one but a second DELETE. Expired acceptances are the scheduler's.
+// finishes one but a second DELETE.
 //
 // Deleted rules are read one page at a time, and each page's counts in one
 // read.

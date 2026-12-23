@@ -27,7 +27,7 @@ Three properties follow from the identity:
 - The period is a field of its own, not part of the fingerprint. A client can still group alerts by
   fingerprint across periods.
 - A new period opens a **new alert**, with a new ID. An evaluation never moves the alerts of another
-  period. A person's action, the expiry of an acceptance or the rule's deletion still can.
+  period. A person's action or the rule's deletion still can.
 - A reopen in place happens within a period only. The period bounds flapping, so there is no separate
   reopen timer.
 

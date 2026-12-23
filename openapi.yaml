@@ -653,9 +653,8 @@ components:
       description: |
         One row of the alert's append-only event log. Captures every
         evaluation that changed the alert or counted an occurrence on it, plus
-        every manual transition (ack / resolve / accept / snooze / unsnooze),
-        the expiry of an acceptance and the deletion of the rule. `prevStatus`
-        is absent only on the event that opened the alert. `isReopen` is true
+        every manual transition (ack / resolve / accept / snooze / unsnooze)
+        and the deletion of the rule. `prevStatus` is absent only on the event that opened the alert. `isReopen` is true
         when a `fail` event takes the alert from `RESOLVED` to `OPEN`. A failure
         that an acceptance covers leaves the alert `RESOLVED`: it is an
         occurrence.
@@ -1111,9 +1110,10 @@ components:
           maximum: 5000
           default: 200
           description: >-
-            How many alerts one evaluation may open or reopen, with `alertPer: account` only. Above it,
-            the evaluation fails and opens none of them: `evaluation.failed` says how many there were.
-            Each alert sends an event.
+            How many alerts one evaluation may open, with `alertPer: account` only. An alert that opens
+            again after a resolution counts; one whose acceptance ends does not. Above it, the evaluation
+            fails and opens none of them: `evaluation.failed` says how many there were. Each alert sends an
+            event.
 
     RuleRequestCommon:
       type: object
@@ -1761,7 +1761,7 @@ components:
         status: { type: string, enum: [OPEN, ACKNOWLEDGED, RESOLVED] }
         severity:
           allOf: [{ $ref: '#/components/schemas/Severity' }]
-          description: The rule's severity when the alert opened or last reopened. A rule edit reaches the alert when it next opens. A reopen on an expired acceptance keeps the alert's severity and labels. A meta-alert is always `high`.
+          description: The rule's severity when the alert opened or last reopened. A rule edit reaches the alert when it next opens. A meta-alert is always `high`.
         firstSeenAt: { type: string, format: date-time }
         lastSeenAt: { type: string, format: date-time, description: The last failure recorded. A run that finds the same evidence and amount does not change it. }
         occurrenceCount: { type: integer, format: int64, description: 'The failures recorded on the alert: its opening, its reopenings on a failure and its occurrences. A run that finds the same evidence and amount does not count.' }
@@ -1887,7 +1887,7 @@ components:
         expiresAt:
           type: string
           format: date-time
-          description: Required on a continuous rule, at most 90 days ahead. Refused on a periodic rule, whose acceptance ends with the period.
+          description: Required on a continuous rule, at most 90 days ahead. The first run after it judges the gap again. Refused on a periodic rule, whose acceptance ends with the period.
         mode:
           type: string
           enum: [exact, up_to]

@@ -326,8 +326,8 @@ func TestIntegration_ReconAlertLifecycle(t *testing.T) {
 
 // TestIntegration_ReconCheckedResolveAndExpiry checks, on the STRICT chart,
 // that a checked resolution is refused while the gap is there and lands with
-// its capture once it is gone, and that the expiry sweep reopens an
-// acceptance past its expiresAt through a status-filtered list.
+// its capture once it is gone, and that the first failing evaluation past the
+// expiresAt of an acceptance reopens the alert.
 func TestIntegration_ReconCheckedResolveAndExpiry(t *testing.T) {
 	store, _, _ := newStore(t, ledgerstate.Recon{}, commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT)
 	ctx := t.Context()
@@ -366,13 +366,13 @@ func TestIntegration_ReconCheckedResolveAndExpiry(t *testing.T) {
 	_, err = alertlife.Accept(ctx, store, act("b"), alertlife.AcceptOptions{Continuous: true, ExpiresAt: &exp, Limit: "-5"})
 	require.NoError(t, err)
 	assert.Equal(t, "-5", load("b").Fields[alertlife.FieldAcceptLimit], "the ceiling is stored on the alert")
-	n, err := alertlife.ExpireAcceptances(ctx, store, rid, clock.Add(time.Hour), 3)
+	clock = clock.Add(time.Hour)
+	_, err = alertlife.Evaluate(ctx, store, check(), found(alertlife.Outcome{Fingerprint: "b", Amount: "-2"}), 3)
 	require.NoError(t, err)
-	assert.Equal(t, 1, n)
 	b := load("b")
 	assert.Equal(t, alertlife.StatusOpen, b.Fields[alertlife.FieldStatus])
 	assert.Equal(t, map[string]int64{"OPEN": 1}, b.Balances, "the checked resolution was a real evaluation: b failed once more")
-	assert.Equal(t, int64(3), occurrences(b), "both checks counted")
+	assert.Equal(t, int64(4), occurrences(b), "both checks counted, and the run that ended the acceptance")
 }
 
 // TestIntegration_CheckProtocol: this build speaks the protocol of the ledger

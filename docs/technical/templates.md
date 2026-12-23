@@ -760,7 +760,8 @@ The account's address and its context values are in the alert, its events and th
 keeps them for life. The address is also in the transitions a capture lists, so in the rule's timeline. Changing `alertPer` closes the alerts of the former mode as `not_reported` at the next
 run.
 
-**`maxAlerts`** is how many alerts one evaluation may open or reopen, 200 by default. Above it, no alert opens
+**`maxAlerts`** is how many alerts one evaluation may open, 200 by default. An alert that opens again after a
+resolution counts; one whose acceptance ends does not. Above it, no alert opens
 and the evaluation fails: one alert, `evaluation.failed`, says how many accounts crossed their limit. Raise it
 when a normal day can have more, and keep in mind that each alert sends an event. Resolutions have no limit
 ([workflows.md](./workflows.md#6b-what-one-evaluation-writes)).
